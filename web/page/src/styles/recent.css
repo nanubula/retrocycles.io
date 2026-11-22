@@ -1,0 +1,404 @@
+/* Recent games: the Server Browser's frame (servers.css .sb),
+   with a context line in the filter line's place (GAMES and SHARE LINKS as the browser's tabs when the
+   platform has the player's games), the sessions under a head for each day (replays.css .rg-day-h)
+   or the links as the board's rows, and the focused one in the docked details. A session's result is
+   its main thing: YOU WON n OF m in words and weight, the score under it. No state colour: recording
+   ON is ink and weight, OFF quiet; a round's winner has its team's colour in a square. */
+
+/* ---- the context line: the state, SETTINGS, the space used ----------------------------- */
+
+.rg-context {
+  grid-row: 3;
+  display: flex;
+  align-items: center;
+  gap: calc(22 * var(--u));
+  min-height: calc(48 * var(--u));
+  padding-bottom: calc(6 * var(--u));
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+
+/* with the tabs: they stand on the line's hairline, the rest keeps its own line */
+.rg-context.has-tabs { align-items: flex-end; padding-bottom: 0; }
+.rg-context.has-tabs > :not(.rg-tabs):not(.sb-sep) { margin-bottom: calc(14 * var(--u)); }
+.rg-context.has-tabs .sb-sep { margin-bottom: calc(14 * var(--u)); }
+.rg-context.has-tabs .rg-line-act,
+.rg-context.has-tabs .rg-save .st-switch { padding: 0; }
+.rg-context.has-tabs .rg-state,
+.rg-context.has-tabs .rg-line-act,
+.rg-context.has-tabs .st-switch,
+.rg-context.has-tabs .rg-used { line-height: 1; }
+
+.rg-state {
+  font-size: calc(18 * var(--u));
+  font-weight: 400;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+.rg-state.is-on { font-weight: 600; color: var(--ink); }
+/* SAVE GAMES ON THIS DEVICE and its OFF ON (settings.css .st-switch): the words ink-rest, ink while on */
+.rg-save { display: inline-flex; align-items: center; gap: calc(18 * var(--u)); }
+.rg-save .rg-state { color: var(--ink-rest); }
+.rg-save.is-on .rg-state { color: var(--ink); }
+.rg-save .st-switch { font-size: calc(17 * var(--u)); }
+.rg-save .st-switch:focus-visible { box-shadow: 0 calc(2 * var(--u)) 0 var(--ink); }
+
+/* a line's act (SETTINGS): quiet caps and the arrow, ink with the pointer or the focus */
+.rg-line-act {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  margin: 0;
+  padding: calc(8 * var(--u)) 0;
+  border: 0;
+  background: none;
+  color: var(--ink-rest);
+  font-size: calc(16 * var(--u));
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 140ms ease-out;
+}
+.rg-line-act:hover,
+.rg-line-act:focus-visible { color: var(--ink); outline: none; }
+.rg-line-act:focus-visible { box-shadow: 0 calc(2 * var(--u)) 0 var(--ink); }
+.rg-line-icon { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+
+/* the space the games use of the cap: a 1px line with the used part in ink-rest, then the words */
+.rg-used {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(14 * var(--u));
+  margin-left: auto;
+  font-size: calc(16 * var(--u));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+  font-variant-numeric: tabular-nums;
+}
+.rg-meter { position: relative; width: calc(140 * var(--u)); height: calc(6 * var(--u)); border: 1px solid var(--cell-line); }
+.rg-meter i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink-rest); }
+
+/* ---- the board ------------------------------------------------------------------------ */
+
+.rg-head,
+.rg-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(190 * var(--u)) calc(84 * var(--u)) calc(84 * var(--u)) calc(84 * var(--u));
+  gap: calc(16 * var(--u));
+  align-items: center;
+}
+
+.rg-head {
+  padding: calc(16 * var(--u)) calc(18 * var(--u)) calc(10 * var(--u)) calc(22 * var(--u));
+  font-size: calc(15 * var(--u));
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+.rg-c-n { text-align: right; }
+
+/* a session: the time of day (the mode under it), the server, the result, the length over the rounds */
+.rg-row.rg-game {
+  grid-template-columns: calc(88 * var(--u)) minmax(0, 1fr) minmax(calc(190 * var(--u)), 0.8fr) calc(100 * var(--u));
+  gap: calc(22 * var(--u));
+  min-height: calc(76 * var(--u));
+}
+
+/* the result: YOU WON 5 OF 8 ROUNDS over SCORE 42 (NO ROUNDS WON, WATCHED quiet) */
+.rg-result { display: flex; flex-direction: column; gap: calc(7 * var(--u)); min-width: 0; white-space: nowrap; }
+.rg-result-top { display: flex; align-items: baseline; gap: calc(10 * var(--u)); min-width: 0; }
+.rg-result-top:empty { display: none; }
+.rg-youwon { font-size: calc(14 * var(--u)); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink); }
+.rg-of { font-size: calc(22 * var(--u)); font-weight: 600; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
+.rg-of-word { font-size: calc(13 * var(--u)); font-weight: 400; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-rest); }
+.rg-result-quiet { font-size: calc(14 * var(--u)); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-quiet); }
+.rg-result-score { font-size: calc(13 * var(--u)); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-quiet); }
+.rg-result-n { margin-left: calc(4 * var(--u)); font-size: calc(17 * var(--u)); letter-spacing: 0.02em; color: var(--ink-rest); font-variant-numeric: tabular-nums; }
+.rg-result-top:empty + .rg-result-score .rg-result-n { font-size: calc(20 * var(--u)); color: var(--ink); }
+
+/* SHARE LINKS: the game, when the link was made, when it stops working */
+.rg-head.rg-links,
+.rg-row.rg-links { grid-template-columns: minmax(0, 1fr) calc(220 * var(--u)) calc(160 * var(--u)); }
+
+.rg-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  border-top: 1px solid var(--hairline);
+  scrollbar-width: thin;
+  scrollbar-color: var(--cell-line) transparent;
+}
+
+.rg-row {
+  min-height: calc(72 * var(--u));
+  padding: calc(10 * var(--u)) calc(18 * var(--u)) calc(10 * var(--u)) calc(22 * var(--u));
+  border-bottom: 1px solid var(--hairline);
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+.rg-row:hover { background: var(--row-hover, #0b0f14); }
+.rg-row.is-on { background: var(--row-focus, #10151c); box-shadow: inset calc(4 * var(--u)) 0 0 var(--ink-quiet); border-bottom-color: transparent; }
+.rg-row.is-on:focus-visible { outline: none; box-shadow: inset calc(4 * var(--u)) 0 0 var(--ink); }
+.rg-row:focus-visible { outline: none; }
+
+.rg-name { display: flex; flex-direction: column; gap: calc(6 * var(--u)); min-width: 0; }
+.rg-name-line { display: flex; align-items: center; gap: calc(10 * var(--u)); min-width: 0; }
+.rg-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(22 * var(--u));
+  color: var(--ink);
+}
+.rg-row.is-on .rg-name-text { font-weight: 600; }
+.rg-kept { border: 1px solid var(--ink-quiet); color: var(--ink-rest); padding: calc(1 * var(--u)) calc(4 * var(--u)) 0; }
+
+.rg-sub { display: flex; gap: calc(16 * var(--u)); }
+.rg-sub:not(:has(span:not(.rg-sub-when))) { display: none; }
+.rg-sub-when { display: none; }
+.rg-sub.is-always { display: flex; }
+.rg-sub > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rg-head > span { white-space: nowrap; }
+.rg-sub-plain { text-transform: none; letter-spacing: 0.02em; }
+
+.rg-when { font-size: calc(17 * var(--u)); color: var(--ink-rest); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rg-n { text-align: right; font-size: calc(20 * var(--u)); color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.rg-off-say { margin: calc(14 * var(--u)) 0 0; font-family: var(--font-ui); font-size: calc(15 * var(--u)); color: var(--ink-quiet); }
+.rg-none .sb-none-say { max-width: 52ch; line-height: 1.45; text-wrap: pretty; }
+.rg-none .sb-none-say.rg-none-more { margin-top: calc(-12 * var(--u)); }
+.rg-none-acts { display: flex; flex-wrap: wrap; gap: calc(10 * var(--u)); }
+.rg-none-acts .sb-act { white-space: nowrap; }
+.sb-act.is-quiet { font-weight: 500; color: var(--ink-quiet); }
+
+/* ---- the details ---------------------------------------------------------------------- */
+
+.rg-d-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 calc(22 * var(--u));
+  margin: calc(10 * var(--u)) 0 0;
+  font-size: calc(16 * var(--u));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-rest);
+}
+
+/* a session's result large, its length, rounds and space (or until when) in one quiet line */
+.rg-d-result { display: flex; flex-direction: column; gap: calc(12 * var(--u)); margin: calc(22 * var(--u)) 0 0; padding-top: calc(14 * var(--u)); border-top: 1px solid var(--hairline); }
+.rg-result.is-big { gap: calc(10 * var(--u)); }
+.rg-result.is-big .rg-youwon { font-size: calc(17 * var(--u)); }
+.rg-result.is-big .rg-of { font-size: calc(44 * var(--u)); }
+.rg-result.is-big .rg-of-word { font-size: calc(16 * var(--u)); }
+.rg-result.is-big .rg-result-quiet { font-size: calc(18 * var(--u)); }
+.rg-result.is-big .rg-result-score { font-size: calc(15 * var(--u)); }
+.rg-result.is-big .rg-result-n { font-size: calc(24 * var(--u)); font-weight: 600; color: var(--ink); }
+.rg-d-facts { display: flex; flex-wrap: wrap; gap: 0 calc(22 * var(--u)); margin: 0; font-size: calc(15 * var(--u)); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-quiet); font-variant-numeric: tabular-nums; }
+
+/* a round's winner: its team's colour in a square before the words */
+.rg-swatch { display: inline-block; flex: none; width: calc(10 * var(--u)); height: calc(10 * var(--u)); margin-right: calc(8 * var(--u)); vertical-align: 0.05em; }
+
+.rg-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: calc(14 * var(--u));
+  margin: calc(22 * var(--u)) 0 0;
+}
+.rg-facts > div { padding-top: calc(10 * var(--u)); border-top: 1px solid var(--hairline); }
+.rg-facts dt { font-size: calc(14 * var(--u)); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-quiet); }
+.rg-facts dd { margin: calc(6 * var(--u)) 0 0; font-size: calc(28 * var(--u)); font-weight: 600; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.rg-d-body { display: flex; flex-direction: column; flex: 1 1 auto; }
+.rg-rounds { flex: 1 1 auto; min-height: 0; }
+
+/* a round: press it to watch from there */
+.rg-round {
+  display: grid;
+  grid-template-columns: calc(96 * var(--u)) minmax(0, 1fr) calc(64 * var(--u)) calc(44 * var(--u));
+  gap: calc(12 * var(--u));
+  align-items: center;
+  width: 100%;
+  height: calc(42 * var(--u));
+  margin: 0;
+  padding: 0 calc(6 * var(--u)) 0 calc(10 * var(--u));
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: none;
+  color: var(--ink);
+  font-family: var(--font-label);
+  font-size: calc(18 * var(--u));
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+.rg-round:hover:not(:disabled),
+.rg-round:focus-visible { background: var(--well-ground, #10151c); outline: none; box-shadow: inset calc(4 * var(--u)) 0 0 var(--ink); }
+.rg-round:disabled { cursor: default; }
+.rg-round-n { font-size: calc(15 * var(--u)); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-rest); }
+.rg-round-won { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(14 * var(--u)); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-rest); white-space: nowrap; }
+.rg-round-won.is-you { color: var(--ink); font-weight: 600; }
+.rg-round.is-wait { cursor: default; }
+
+/* a room's round: the row watches from it, the link mark at its end shares it */
+.rg-round-line { display: flex; align-items: stretch; }
+.rg-round-line .rg-round { flex: 1; min-width: 0; padding-right: calc(14 * var(--u)); }
+.rg-round-share {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(42 * var(--u));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-left: 1px solid var(--hairline);
+  background: none;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  transition: color 120ms ease-out, background-color 120ms ease-out;
+}
+.rg-round-share svg { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+.rg-round-share:hover,
+.rg-round-share:focus-visible { color: var(--ink); background: var(--well-ground, #10151c); outline: none; }
+.rg-round-share:focus-visible { box-shadow: inset calc(3 * var(--u)) 0 0 var(--ink); }
+.rg-round-len,
+.rg-round-score { text-align: right; color: var(--ink-rest); font-variant-numeric: tabular-nums; }
+.rg-round-score { color: var(--ink); }
+
+.rg-d-row { display: grid; grid-template-columns: minmax(0, 1fr) calc(136 * var(--u)) calc(170 * var(--u)); gap: calc(10 * var(--u)); }
+.rg-keep { display: inline-flex; align-items: center; justify-content: center; gap: calc(8 * var(--u)); }
+.rg-keep.is-on { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.rg-keep-icon { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+.rg-delete.is-sure,
+.sb-cell.is-sure { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.rg-keep-say { margin: calc(10 * var(--u)) 0 0; font-family: var(--font-ui); font-size: calc(14 * var(--u)); line-height: 1.4; color: var(--ink-quiet); }
+.rg-watch-act:disabled { opacity: 1; }
+.rg-d-row.is-two { grid-template-columns: minmax(0, 1fr) calc(170 * var(--u)); }
+.rg-d-row .sb-bookmark { height: calc(64 * var(--u)); }
+.rg-d-row > button { white-space: nowrap; }
+.rg-d-body.is-folded { flex: none; }
+.rg-d-body.is-folded + .sb-d-acts .rg-sharing { border-top: 0; }
+
+/* a share link: its address in the field well, COPY beside it, and what the link does */
+.rg-link { display: grid; grid-template-columns: minmax(0, 1fr) calc(130 * var(--u)); gap: calc(10 * var(--u)); margin: calc(12 * var(--u)) 0 0; }
+.rg-link-well { height: calc(50 * var(--u)); cursor: text; }
+.rg-link-well input { font-family: var(--font-ui); font-size: calc(16 * var(--u)); letter-spacing: 0; color: var(--ink-rest); text-overflow: ellipsis; }
+.rg-link-well input:focus { color: var(--ink); }
+.rg-link-well input::selection { background: var(--ink); color: #000; }
+.rg-link .sb-bookmark { height: calc(50 * var(--u)); }
+.rg-copy.is-on { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.rg-share-say { margin: calc(12 * var(--u)) 0 0; }
+.rg-share-say p { margin: 0; font-family: var(--font-ui); font-size: calc(15 * var(--u)); line-height: 1.4; color: var(--ink-rest); }
+.rg-sharing { padding-top: calc(4 * var(--u)); border-top: 1px solid var(--hairline); }
+.rg-sharing-h { border-bottom: 0; }
+.rg-sharing-acts { margin-top: calc(16 * var(--u)); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.rg-sharing-acts .sb-spectate { height: calc(52 * var(--u)); font-size: calc(17 * var(--u)); }
+.rg-making { margin: calc(12 * var(--u)) 0 0; }
+.cell.rg-fail { display: table; margin: calc(12 * var(--u)) 0 0; font-family: var(--font-label); font-weight: 600; font-size: calc(16 * var(--u)); text-transform: none; letter-spacing: 0.02em; }
+.rg-link-body { flex: 1 1 auto; }
+.rg-d > .sb-d-h { flex: none; }
+.rg-unseen { visibility: hidden; }
+
+/* a share link opened: the frame's plate and one calm message */
+.rg-shared-main { grid-template-columns: minmax(0, 1fr); }
+
+/* the viewer over the page: Replay.tsx lays itself out (replay.css) */
+.rg-watch { position: absolute; inset: 0; }
+
+/* ---- short desktops and narrow ones ----------------------------------------------------- */
+
+@media (min-width: 761px) and (max-width: 1180px) {
+  .rg-head,
+  .rg-row { grid-template-columns: minmax(0, 1fr) calc(150 * var(--u)) calc(70 * var(--u)) calc(64 * var(--u)) calc(64 * var(--u)); gap: calc(12 * var(--u)); }
+  .rg-head.rg-links,
+  .rg-row.rg-links { grid-template-columns: minmax(0, 1fr) calc(170 * var(--u)) calc(110 * var(--u)); }
+  .rg-facts dd { font-size: calc(24 * var(--u)); }
+}
+
+/* ---- a phone: the board alone, a session's details full width ------------------------------ */
+
+@media (max-width: 760px) {
+  /* DELETE ALL stays beside the title */
+  .rg .sb-plate { flex-wrap: nowrap; align-items: center; }
+  .rg .sb-tools { flex: none; }
+  /* the date under the name instead of its own column */
+  .rg-sub,
+  .rg-sub:not(:has(span:not(.rg-sub-when))) { display: flex; gap: 12px; }
+  .rg-sub-when { display: inline; text-transform: none; letter-spacing: 0.02em; }
+  .rg-context { flex-wrap: wrap; gap: 4px 16px; min-height: 0; padding: 4px 0 8px; }
+  .rg-state { font-size: 14px; }
+  .rg-line-act { font-size: 13px; min-height: 44px; padding: 0; }
+  .rg-line-icon { width: 14px; height: 14px; }
+  .rg-used { font-size: 12px; gap: 10px; }
+  .rg-meter { width: 72px; height: 5px; }
+
+  .rg-head,
+  .rg-row { grid-template-columns: minmax(0, 1fr) 54px 40px; gap: 10px; }
+  .rg-head { padding: 12px 10px 8px 14px; font-size: 11px; }
+  .rg-head .rg-c-when,
+  .rg-row > .rg-when { display: none; }
+  /* a session: the server over its result, the time and the length at the sides */
+  .rg-row.rg-game { grid-template-columns: 48px minmax(0, 1fr) 54px; grid-template-areas: "at name len" "at result len"; gap: 6px 10px; min-height: 64px; }
+  .rg-row.rg-game > .pk-at { grid-area: at; }
+  .rg-row.rg-game > .rg-name { grid-area: name; }
+  .rg-row.rg-game > .rg-result { grid-area: result; flex-direction: row; align-items: baseline; gap: 12px; }
+  .rg-row.rg-game > .pk-len { grid-area: len; }
+  .rg-youwon, .rg-result-quiet { font-size: 11px; }
+  .rg-of { font-size: 16px; }
+  .rg-of-word, .rg-result-score { font-size: 10px; }
+  .rg-result-n { font-size: 13px; }
+  .rg-result.is-big .rg-of { font-size: 34px; }
+  .rg-d-result { margin-top: 12px; padding-top: 10px; }
+  .rg-d-facts { font-size: 12px; gap: 0 14px; }
+  /* a link's row: the game and when it stops working */
+  .rg-head.rg-links,
+  .rg-row.rg-links { grid-template-columns: minmax(0, 1fr) 104px; }
+  .rg-head.rg-links > .rg-c-when:last-child,
+  .rg-row.rg-links > .rg-when:last-child { display: block; text-align: right; white-space: nowrap; }
+  .rg-row.rg-links > .rg-when:last-child { font-size: 13px; }
+  /* the tabs on a line of their own over a hairline, the recording line under them */
+  .rg-context.has-tabs { align-items: center; gap: 0 16px; padding-bottom: 4px; }
+  .rg-context.has-tabs .rg-tabs { flex-basis: 100%; margin-bottom: 0; border-bottom: 1px solid var(--hairline); }
+  .rg-context.has-tabs .sb-sep { display: none; }
+  .rg-context.has-tabs > :not(.rg-tabs):not(.sb-sep) { margin-bottom: 0; }
+  .rg-context.has-tabs .rg-line-act { min-height: 44px; }
+  .rg-context.has-tabs:not(:has(.rg-state)) { padding-bottom: 0; border-bottom: 0; }
+  .rg-row { min-height: 60px; padding: 8px 10px 8px 14px; }
+  .rg-name-text { font-size: 18px; }
+  .rg-n { font-size: 16px; }
+
+  .rg-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+  .rg-facts > div { padding-top: 6px; }
+  .rg-facts dt { font-size: 10px; }
+  .rg-facts dd { font-size: 18px; }
+  .rg-d-sub { font-size: 13px; }
+  .rg-round { height: 46px; font-size: 16px; grid-template-columns: 70px minmax(0, 1fr) 46px 30px; gap: 8px; }
+  .rg-round-won { font-size: 13px; }
+  .rg-round-share { width: 46px; }
+  .rg-d-row.is-two { grid-template-columns: minmax(0, 1fr) 120px; }
+  .rg-d-row .sb-bookmark { height: 52px; font-size: 15px; }
+  .rg-link { grid-template-columns: minmax(0, 1fr) 104px; gap: 8px; }
+  .rg-link-well { height: 46px; }
+  .rg-link-well input { font-size: 14px; }
+  .rg-link .sb-bookmark { height: 46px; font-size: 14px; }
+  .rg-share-say p { font-size: 13px; }
+  .rg-sharing-acts .sb-spectate { height: 48px; font-size: 14px; }
+  .rg-d-row { grid-template-columns: minmax(0, 1fr) 96px 104px; gap: 8px; }
+  .rg-d-row .sb-join { height: 52px; font-size: 20px; }
+  .rg-d-row .sb-spectate { height: 52px; font-size: 14px; }
+  .rg-keep-say { font-size: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rg-row,
+  .rg-round,
+  .rg-round-share,
+  .rg-line-act { transition: none; }
+}

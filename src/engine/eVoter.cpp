@@ -726,7 +726,7 @@ private:
 
 tList< eVoteItem > eVoteItem::items_;				// list of vote items
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 // browser build: the vote menu is replaced by the page (gBrowserApi.cpp)
 void se_BrowserVisitVotes( se_BrowserVoteVisitor * visit, void * context )
 {

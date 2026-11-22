@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gCycle.h"
 #include "gCamera.h"
 #include "gGame.h"
+#include "gReplay.h"
 #include "ePlayer.h"
 #include "rFont.h"
 
@@ -70,7 +71,10 @@ REAL gCamera::SpeedMultiplier() const
 void gCamera::Timestep(REAL ts){
     eCamera::Timestep(ts);
     if (Center()!=lastCenter){
-        if (!netPlayer || !netPlayer->Object() ||
+        // a replay's viewer names the cycle on camera itself (its cameras change cycle often)
+        if (gReplay::On())
+            lastCenter=Center();
+        else if (!netPlayer || !netPlayer->Object() ||
                 netPlayer->Object()!=center){
             if (dynamic_cast<gCycle *>(Center())){
                 eNetGameObject *x=dynamic_cast<eNetGameObject *>(Center());

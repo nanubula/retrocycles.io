@@ -54,13 +54,19 @@ UI_SOURCES := uInput.cpp uInputQueue.cpp uMenu.cpp
 # libtron.a plus the armagetronad_main sources and the browser glue
 TRON_SOURCES := \
 	gAIBase.cpp gAICharacter.cpp gArena.cpp gCamera.cpp gCycle.cpp \
-	gCycleMovement.cpp gExplosion.cpp gGame.cpp gHud.cpp gLanguageMenu.cpp \
+	gCycleMovement.cpp gExplosion.cpp gGame.cpp gHud.cpp gHudModern.cpp gHudDraw.cpp gHudFeed.cpp gHudFeedSort.cpp \
+	gHudChat.cpp gHudChatSort.cpp gHudChatLine.cpp gHudSuggest.cpp gHudScores.cpp gHudScoresSort.cpp \
+	gLanguageMenu.cpp \
 	gLogo.cpp gMenus.cpp gParser.cpp gParticles.cpp gSensor.cpp gServerBrowser.cpp \
 	gSparks.cpp gSpawn.cpp gStuff.cpp gTeam.cpp gWall.cpp gWinZone.cpp gRouteGuide.cpp \
 	gFriends.cpp gServerFavorites.cpp \
-	gFloor.cpp gArmagetron.cpp gBrowser.cpp gBrowserApi.cpp gBrowserQuality.cpp gScene.cpp \
+	cockpit/cCockpit.cpp cockpit/cCockpitFiles.cpp cockpit/cGauges.cpp cockpit/cGradient.cpp cockpit/cLabel.cpp \
+	cockpit/cMap.cpp cockpit/cRectangle.cpp cockpit/cValue.cpp cockpit/cWidgetBase.cpp cockpit/cXml.cpp \
+	gFloor.cpp gArmagetron.cpp gBrowser.cpp gBrowserApi.cpp gBrowserWasm.cpp gBrowserQuality.cpp gLook.cpp gScene.cpp \
 	gStadium.cpp \
-	gPlatformEvents.cpp
+	gPlatformEvents.cpp \
+	gRecordFormat.cpp gReplayRound.cpp gReplay.cpp gArenaNames.cpp gText.cpp \
+	gRecordLocal.cpp gRecordLocalRound.cpp gRecordLocalText.cpp
 
 # relative to $(BUILD)/<variant>/
 CLIENT_OBJECTS := \
@@ -108,7 +114,7 @@ CXXFLAGS := -std=c++17 $(EXCEPTIONS) \
 # sdlshim/SDL.h and sdl_shim.cpp).
 PORTS := --use-port=libpng --use-port=zlib -sUSE_SDL=0
 
-CLIENT_CPPFLAGS := $(CPPFLAGS) -Isdlshim -I$(DEPS)/include/libxml2 -DHAVE_LIBSDL -DHAVE_LIBSDL_IMAGE -DHAVE_SDL_IMAGE_H -DAA_GLES2
+CLIENT_CPPFLAGS := $(CPPFLAGS) -DAA_PAGE_HOST -Isdlshim -I$(DEPS)/include/libxml2 -DHAVE_LIBSDL -DHAVE_LIBSDL_IMAGE -DHAVE_SDL_IMAGE_H -DAA_GLES2
 CLIENT_CXXFLAGS := $(CXXFLAGS) $(PORTS)
 
 # No Asyncify: the client is event driven (gBrowser.cpp registers the frame
@@ -129,8 +135,10 @@ space := $(empty) $(empty)
 API_EXPORTS := $(subst $(space),$(comma),$(strip _aa_connect _aa_disconnect _aa_get_state _aa_get_players _aa_get_cycle _aa_turn _aa_brake \
 	_aa_chat _aa_set_chatting _aa_set_chat_utf8 _aa_set_page_scores _aa_console _aa_get_config _aa_set_config _aa_list_config _aa_save_config \
 	_aa_get_bindings _aa_get_actions _aa_set_binding _aa_unbind _aa_keysym_from_code _aa_code_from_keysym \
-	_aa_get_votes _aa_vote _aa_get_teams _aa_join_team _aa_create_team _aa_set_spectating 	_aa_login _aa_auth _aa_auth_cancel _aa_platform_login _aa_export_config _aa_import_config \
+	_aa_get_votes _aa_vote _aa_get_teams _aa_join_team _aa_create_team _aa_set_spectating 	_aa_login _aa_auth _aa_auth_cancel _aa_auth_keep _aa_auth_stored _aa_forget_logins _aa_platform_login _aa_export_config _aa_import_config \
 	_aa_start_local _aa_stop_local _aa_scene _aa_scene_stop \
+	_aa_replay_load _aa_replay_play _aa_replay_pause _aa_replay_seek _aa_replay_speed _aa_replay_step _aa_replay_state \
+	_aa_replay_follow _aa_replay_camera _aa_replay_close _aa_replay_info _aa_replay_view _aa_replay_fly \
 	_aa_visibility _aa_background_tick _aa_uncapped_tick _sdlshim_audio_fill _sdlshim_canvas_changed))
 
 # The client: fixed function GL through src/render/rGLES2.cpp (AA_GLES2) on
@@ -143,7 +151,7 @@ CLIENT_LDFLAGS := $(LDFLAGS_COMMON) $(PORTS) \
 	-sSTACK_SIZE=4194304 \
 	-sENVIRONMENT=web \
 	-sEXPORTED_FUNCTIONS=_main,_malloc,_free,_nRtcJsDeliver,$(API_EXPORTS) \
-	-sEXPORTED_RUNTIME_METHODS=ccall,cwrap,stringToNewUTF8,UTF8ToString,FS,IDBFS \
+	-sEXPORTED_RUNTIME_METHODS=ccall,cwrap,stringToNewUTF8,UTF8ToString,FS,IDBFS,HEAPU8 \
 	-lidbfs.js \
 	-L$(DEPS)/lib -lxml2 \
 	--preload-file $(BUILD)/data/aa@/aa
@@ -171,6 +179,8 @@ $(BUILD)/data.stamp: $(wildcard $(TOP)/language/*.txt*) $(wildcard $(TOP)/config
 	cp -r $(TOP)/language $(TOP)/textures $(TOP)/models $(TOP)/sound $(BUILD)/data/aa/share/
 	rm -f $(BUILD)/data/aa/share/*/AGENTS.md $(BUILD)/data/aa/share/textures/*.xcf $(BUILD)/data/aa/share/models/*.obj
 	rm -rf $(BUILD)/data/aa/share/models/tools $(BUILD)/data/aa/share/textures/tools
+	# the game-drawn chat lines are the desktop client's (INTERFACE_CHAT 2): the browser leaves their font out
+	rm -f $(BUILD)/data/aa/share/textures/hud_font_chat*
 	sed -e 's/@progtitle@/Armagetron Advanced/' $(TOP)/language/languages.txt.in > $(BUILD)/data/aa/share/language/languages.txt
 	rm -f $(BUILD)/data/aa/share/language/languages.txt.in
 	cp $(TOP)/config/*.cfg $(TOP)/config/*.srv $(BUILD)/data/aa/etc/

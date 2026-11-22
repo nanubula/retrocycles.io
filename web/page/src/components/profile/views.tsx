@@ -70,13 +70,58 @@ interface GuestHomeProps {
   busy: boolean;
   error: string | null;
   linked: boolean; // Linked IDs is shown (features.linking)
+  desktop?: boolean; // the desktop client: no guests; the forms here, Discord and Google in the player's own browser
   onSignUp(): void;
   onSignIn(): void;
+  onBrowser?(): void; // the desktop client: sign in with the player's own browser
   onNewPlayer(): void;
   onLinked(): void;
+  deviceCode?: { code: string; site: string } | null; // the desktop client's fallback: the code on screen, while it waits
+  onUseCode?(): void;
+  onCancelCode?(): void;
 }
 
-export function GuestHome({ progression, user, busy, error, linked, onSignUp, onSignIn, onNewPlayer, onLinked }: GuestHomeProps) {
+export function GuestHome({ progression, user, busy, error, linked, desktop, onSignUp, onSignIn, onBrowser, onNewPlayer, onLinked, deviceCode, onUseCode, onCancelCode }: GuestHomeProps) {
+  if (!user && desktop)
+    return (
+      <div className="pf-view pf-home" id="home-nobody">
+        {deviceCode ? (
+          <>
+            <p className="pf-say">{t("profile.desktop.codeSay", { site: deviceCode.site })}</p>
+            <p className="pf-device-code" id="device-code">
+              {deviceCode.code}
+            </p>
+            <p className="pf-say">{t("profile.desktop.codeWaiting")}</p>
+            <Lanes>
+              <Act id="device-cancel" first onClick={() => onCancelCode?.()}>
+                {t("profile.desktop.codeCancel")}
+              </Act>
+            </Lanes>
+          </>
+        ) : (
+          <>
+            <Lanes>
+              <Act id="pick-signin" first disabled={busy} onClick={onSignIn}>
+                {t("profile.home.signIn")}
+              </Act>
+              <Act id="pick-signup" disabled={busy} onClick={onSignUp}>
+                {t("profile.home.signUp")}
+              </Act>
+            </Lanes>
+            <p className="pf-say">{t("profile.desktop.say")}</p>
+            <Lanes>
+              <Act id="pick-browser" disabled={busy} onClick={() => onBrowser?.()}>
+                {t("profile.desktop.signIn")}
+              </Act>
+              <Act id="pick-code" onClick={() => onUseCode?.()}>
+                {t("profile.desktop.useCode")}
+              </Act>
+            </Lanes>
+          </>
+        )}
+        <Cell text={error} id="form-error" />
+      </div>
+    );
   if (!user)
     return (
       <div className="pf-view pf-home" id="home-nobody">
@@ -392,6 +437,7 @@ interface LinkedProps {
   // features.linkByPassword: the ID and its password on this screen, the code
   // for the desktop game below it
   byPassword: boolean;
+  onPlayAs?(gid: string | null): void; // the desktop client: which id rooms see
   busy: boolean;
   error: string | null;
   onLink(gid: string, password: string): void;
@@ -401,7 +447,7 @@ interface LinkedProps {
   onBack(): void;
 }
 
-export function LinkedIds({ account, ids, code, byPassword, busy, error, onLink, onCode, onUnlink, onSave, onBack }: LinkedProps) {
+export function LinkedIds({ account, ids, code, byPassword, onPlayAs, busy, error, onLink, onCode, onUnlink, onSave, onBack }: LinkedProps) {
   const [gid, setGid] = useState("");
   const [password, setPassword] = useState("");
   const [gidError, setGidError] = useState<string | null>(null);
@@ -453,7 +499,12 @@ export function LinkedIds({ account, ids, code, byPassword, busy, error, onLink,
           ) : (
             <dl className="pf-rows" id="linked-list">
               {ids.map((l) => (
-                <Row key={l.gid} id={"linked-" + l.gid} keyText={t("profile.linked.key")} value={l.gid} note={t("profile.linked.since", { ago: ago(l.linkedAt) })}>
+                <Row key={l.gid} id={"linked-" + l.gid} keyText={t("profile.linked.key")} value={l.gid} note={l.playAs ? t("profile.linked.playing") : t("profile.linked.since", { ago: ago(l.linkedAt) })}>
+                  {onPlayAs && (
+                    <RowAct id={"play-as-" + l.gid} disabled={busy} onClick={() => onPlayAs(l.playAs ? null : l.gid)}>
+                      {l.playAs ? t("profile.linked.playHandle") : t("profile.linked.playAs")}
+                    </RowAct>
+                  )}
                   <RowAct id={"unlink-" + l.gid} disabled={busy} onClick={() => onUnlink(l.gid)}>
                     {t("profile.linked.unlink")}
                   </RowAct>

@@ -109,7 +109,13 @@ void rFont::ProcessImage( SDL_Surface * surface )
     // pre-blend alpha values
     GLubyte *pixels =reinterpret_cast<GLubyte *>(surface->pixels);
 
-    if (surface->format->BytesPerPixel == 4)
+#if SDL_VERSION_ATLEAST(3,0,0)
+    int const bytesPerPixel = SDL_BYTESPERPIXEL(surface->format);
+#else
+    int const bytesPerPixel = surface->format->BytesPerPixel;
+#endif
+
+    if (bytesPerPixel == 4)
     {
         for (int i=surface->w*surface->h-1;i>=0;i--){
             GLubyte alpha=pixels[4*i+3];
@@ -118,7 +124,7 @@ void rFont::ProcessImage( SDL_Surface * surface )
             pixels[4*i+2] = (alpha * pixels[4*i+2]) >> 8;
         }
     }
-    else if (surface->format->BytesPerPixel == 2)
+    else if (bytesPerPixel == 2)
     {
         for (int i=surface->w*surface->h-1;i>=0;i--){
             GLubyte alpha=pixels[2*i+1];
@@ -206,6 +212,14 @@ static REAL sr_bigFontThresholdHeight = 20;
 static tSettingItem< REAL > sr_bigFontThresholdWidthConf(  "FONT_BIG_THRESHOLD_WIDTH", sr_bigFontThresholdWidth );
 static tSettingItem< REAL > sr_bigFontThresholdHeightConf( "FONT_BIG_THRESHOLD_HEIGHT", sr_bigFontThresholdHeight );
 
+// sharp text: the large font for all game text, also for small characters
+#ifdef __EMSCRIPTEN__
+static bool sr_fontSharp = false;
+#else
+static bool sr_fontSharp = true;
+#endif
+static tConfItem< bool > sr_fontSharpConf( "FONT_SHARP", sr_fontSharp );
+
 static REAL sr_smallFontThresholdWidth  = 5;
 static REAL sr_smallFontThresholdHeight = 8;
 
@@ -218,7 +232,7 @@ rTextField::rTextField(REAL Left,REAL Top,
         :parIndent(0),
         left(Left),top(Top),cwidth(Cwidth),cheight(Cheight),
         F(f),x(0),y(0),realx(0),cursor(0),cursorPos(0){
-    if ( cwidth*sr_screenWidth < sr_bigFontThresholdWidth*2 || cheight*sr_screenHeight < sr_bigFontThresholdHeight*2 )
+    if ( !sr_fontSharp && ( cwidth*sr_screenWidth < sr_bigFontThresholdWidth*2 || cheight*sr_screenHeight < sr_bigFontThresholdHeight*2 ) )
         F=&rFont::s_defaultFontSmall;
     if (cwidth*sr_screenWidth <= sr_smallFontThresholdWidth*2 + 1E-4)
     {
@@ -257,6 +271,11 @@ REAL rTextField::AspectWidthMultiplier()
 REAL rTextField::AspectHeightMultiplier()
 {
     return std::min(((3.0f/4.0f)*sr_screenWidth)/sr_screenHeight,1.0f);
+}
+
+bool rTextField::SharpFont()
+{
+    return sr_fontSharp;
 }
 
 REAL rTextField::Pixelize(REAL xy, int WidthHeight)

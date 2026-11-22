@@ -100,6 +100,9 @@ static nSettingItem<bool> a_i
 ("CAMERA_FORBID_IN",
  forbid_camera[CAMERA_IN]);
 
+// forbid mer camera
+static nSettingItem<bool> cafmer("CAMERA_FORBID_MER", forbid_camera[CAMERA_MER]);
+
 // forbid custom camerea
 static nSettingItem<bool> a_c
 ("CAMERA_FORBID_CUSTOM",
@@ -140,6 +143,10 @@ static nSettingItem<bool> a_fcg
 ("CAMERA_FORBID_CUSTOM_GLANCE",
  se_forbidCustomGlance);
 
+// the server can turn off the 0.4 HUD's map (cockpit/cMap.cpp), as for 0.4 clients
+bool stc_forbidHudMap = false;
+static nSettingItem<bool> fcs("FORBID_HUD_MAP", stc_forbidHudMap);
+
 #ifndef DEDICATED
 #include "rGL.h"
 #endif
@@ -150,6 +157,21 @@ static const REAL rimDistanceHeight = 0.1f;
 
 REAL se_cameraRise=0;
 REAL se_cameraZ=10;
+
+REAL eCamera::nearFloor = 0;
+static eCamera::AfterWorld se_afterWorld[4] = { 0, 0, 0, 0 };
+void eCamera::AddAfterWorld( AfterWorld step )
+{
+    for ( int i = 0; i < 4; ++i )
+        if ( se_afterWorld[i] == step )
+            return;
+    for ( int i = 0; i < 4; ++i )
+        if ( !se_afterWorld[i] )
+        {
+            se_afterWorld[i] = step;
+            return;
+        }
+}
 
 // List<eCamera> se_cameras;
 
@@ -236,6 +258,58 @@ static tSettingItem<REAL> s_frY("CAMERA_FREE_START_Y", s_startFreeY);
 static tSettingItem<REAL> s_foZ("CAMERA_FOLLOW_START_Z", s_startFollowZ);
 static tSettingItem<REAL> s_smZ("CAMERA_SMART_START_Z", s_startSmartZ);
 static tSettingItem<REAL> s_frZ("CAMERA_FREE_START_Z", s_startFreeZ);
+
+// the free camera's start turn (degrees, relative to looking at the watched cycle) and pitch (0: it looks at the cycle)
+static REAL s_startFreeRotate = 0, s_startFreePitch = 0;
+static tSettingItem<REAL> s_frR("CAMERA_FREE_START_ROTATE", s_startFreeRotate);
+static tSettingItem<REAL> s_frP("CAMERA_FREE_START_PITCH", s_startFreePitch);
+
+// mercam configuration
+static REAL mercamxydist = 20;
+static REAL mercamz = 16;
+
+static tSettingItem<REAL> s_mercamxydist("CAMERA_MER_XYDIST",mercamxydist);
+static tSettingItem<REAL> s_mercamz("CAMERA_MER_Z",mercamz);
+
+// glancing configuration of 0.4. CAMERA_GLANCE_MODE -1 (the default) keeps this game's own glance (CAMERA_GLANCE_SNAP,
+// CAMERA_GLANCE_FORWARD_SNAP, CAMERA_GLANCE_HOLD and the custom glance camera); 0, 1 and 2 are 0.4's ways to turn the camera
+// to a glance, and any higher number turns it at once. The other settings here apply to 0.4's glance only.
+static int glanceMode = -1;
+static REAL glanceAngularVelocity = 4*M_PI; //!< angular velocity if target direction perpendicular to current one
+static bool se_glanceReturn = true;     // if true, releasing glance keys automatically glances forward
+static bool se_glanceStacking = false;  // if true, subsequent glances stack: pressing left twice quickly glances back etc.
+static REAL se_glanceReturnStop = 0.99; // cosine of the angle between driving direction and glance direction the return glance will automatically stop and return control to the regular camera logic for all but the smart camera
+static REAL se_glanceReturnStopSmart = 0; // same for the smart camera
+static REAL const se_glanceSnap04 = -.5; // if the cosine the angle between glance target and current glance is smaller than this, the glance snaps instantly to the target (0.4's default of its CAMERA_GLANCE_SNAP)
+static REAL glanceAngularVelocityBonus = 12.; //!< factor to glanceAngularVelocity for glances larger than M_PI_2
+static REAL smartcamGlancingBack = 20;
+static REAL smartcamGlancingHeight = 10;
+
+static tSettingItem<int>  s_glanceMode("CAMERA_GLANCE_MODE",glanceMode);
+static tSettingItem<REAL> s_glanceRotSpeed("CAMERA_GLANCE_ANGULAR_VELOCITY",glanceAngularVelocity);
+static tSettingItem<bool>  s_glanceReturn("CAMERA_GLANCE_RETURN",se_glanceReturn);
+
+// the custom and in-cycle cameras turn to the cycle model's heading (0.2.9, 0.4) instead of the driving direction
+static bool se_followModelTurn = false;
+static tConfItem<bool> se_followModelTurnConf( "CAMERA_FOLLOW_MODEL_TURN", se_followModelTurn );
+static tSettingItem<REAL>  s_glanceReturnStop("CAMERA_GLANCE_RETURN_STOP",se_glanceReturnStop);
+static tSettingItem<REAL>  s_glanceReturnStopSmart("CAMERA_GLANCE_RETURN_STOP_SMART",se_glanceReturnStopSmart);
+static tSettingItem<bool>  s_glanceStacking("CAMERA_GLANCE_STACKING",se_glanceStacking);
+static tSettingItem<REAL> s_glanceRotSpeedBonus("CAMERA_GLANCE_ANGULAR_VELOCITY_BONUS",glanceAngularVelocityBonus);
+static tSettingItem<REAL> s_smartcamGlanceBack("CAMERA_SMART_GLANCING_BACK",smartcamGlancingBack);
+static tSettingItem<REAL> s_smartcamGlanceHeight("CAMERA_SMART_GLANCING_HEIGHT",smartcamGlancingHeight);
+
+// 3D: the distance between the camera's two eyes (0: one picture) and the colours each eye draws (bits: red 1, green 2, blue 4)
+static float se_cameraEyeDistance = 0; // .1 to .5 appear to be good values
+static tSettingItem<float> secced("CAMERA_EYE_DISTANCE", se_cameraEyeDistance);
+
+static int se_cameraEye1Color = 1; // 001b (bgR)
+static tSettingItem<int> sece1ca("CAMERA_EYE_1_COLOR", se_cameraEye1Color);
+static tSettingItem<int> sece1cb("CAMERA_EYE_1_COLOUR", se_cameraEye1Color);
+
+static int se_cameraEye2Color = 6; // 110b (BGr)
+static tSettingItem<int> sece2ca("CAMERA_EYE_2_COLOR", se_cameraEye2Color);
+static tSettingItem<int> sece2cb("CAMERA_EYE_2_COLOUR", se_cameraEye2Color);
 
 // custom camera displacement
 static REAL s_customBack = 30, s_customRise = 20, s_customBackSpeed = 0, s_customRiseSpeed = 0 , s_customPitch = -.7, s_customZoom = 0.5, s_customTurnSpeed=40, s_customTurnSpeed180 = 2;
@@ -349,6 +423,19 @@ void eCamera::MyInit(){
     if (forbid_camera[mode] && bool(netPlayer) && netPlayer->Object()==Center())
         SwitchView();
 
+    PlaceBehindCenter();
+    lastrendertime=se_GameTime();
+    grid->cameras.Add(this,id);
+    for(int i = hitCacheSize-1; i>=0; --i)
+        hitCache_[i] = 1;
+
+    lastSwitch=-100;
+}
+
+// where a new camera starts: at its center, set back as its mode wants (MyInit; a replay's follow camera after a
+// jump, which keeps its offset from where its center was otherwise)
+void eCamera::PlaceBehindCenter()
+{
     centerPos=eCoord(100,100);
     centerSpeedSmooth=0;
     if ( Center() )
@@ -366,8 +453,6 @@ void eCamera::MyInit(){
     zNear=0.1f;
     //  foot=tNEW(eGameObject)(pos,dir,0);
     distance=0;
-    lastrendertime=se_GameTime();
-    grid->cameras.Add(this,id);
     //  se_ResetVisibles(id);
     smoothTurning=turning=0;
     centerPosLast=CenterPos();
@@ -376,9 +461,6 @@ void eCamera::MyInit(){
     smartcamSkewSmooth=0;
     smartcamIncamSmooth=1;
     smartcamFrontSmooth=0;
-
-    for(int i = hitCacheSize-1; i>=0; --i)
-        hitCache_[i] = 1;
 
     switch (mode){
     case CAMERA_CUSTOM:
@@ -399,6 +481,11 @@ void eCamera::MyInit(){
         pos=pos+dir.Turn(eCoord(s_startFreeX,s_startFreeY)) ;
         z=s_startFreeZ;
         break;
+    case CAMERA_MER:
+        pos=pos-dir*mercamxydist;
+        z=CenterZ();
+        rise=0;
+        break;
     default:
         break;
     }
@@ -411,15 +498,28 @@ void eCamera::MyInit(){
         rise=(CenterZ()-z)/dist;
     }
 
+    // modify rotation and pitch
+    if( mode == CAMERA_FREE )
+    {
+        if( s_startFreePitch != 0 )
+        {
+            rise = s_startFreePitch;
+        }
+        REAL rot = s_startFreeRotate*M_PI/180;
+        dir = dir.Turn( cosf(rot), sinf(rot) );
+    }
+
+    glanceRequests_.clear();
+    glanceReturning_ = false;
+
     glancingForward=glancingBack=glancingLeft=glancingRight=false;
     glancingLast = false;
     returnGlanceRequest = false;
     glanceDirAbs = glanceDirLast = dir;
     smartGlanceReturn = false;
     smartGlanceOffset = eCoord(1,0);
+    takenOverDrive_ = false;
     glanceSmooth=glanceSmoothAbs=0;
-
-    lastSwitch=-100;
 }
 
 const ePlayerNetID* eCamera::Player() const { return netPlayer; }
@@ -430,7 +530,7 @@ eCamera::eCamera(eGrid *g, rViewport *view,ePlayerNetID *p,
         :id(-1),grid(g),netPlayer(p),localPlayer(lp),
         // centerID(0),
         mode(m),pos(0,0),dir(1,0),top(0,0),
-vp(view){
+vp(view), glanceReturning_(false){
     /*
       if (p->pID>=0)
       localPlayer=playerConfig[p->pID];
@@ -492,8 +592,10 @@ void eCamera::SwitchView(){
         // rotate the mode
         int m = mode;
         m--;
-        if ( m<0 )
+        if ( m == CAMERA_SMART_IN )
             m = CAMERA_SERVER_CUSTOM;
+        if ( m<0 )
+            m = CAMERA_MER;
         mode = static_cast< eCamMode >( m );
 
         count--;
@@ -542,6 +644,7 @@ bool eCamera::Act(uActionCamera *Act,REAL x){
         dir = dir.Turn( glanceDir_ );
         pos = Glance( pos, glanceDir_ );
         glanceSmooth = 0;
+        takenOverDrive_ = true;
     }
 
     if (turn){
@@ -585,6 +688,14 @@ bool eCamera::Act(uActionCamera *Act,REAL x){
         mu=-x;
     else if (se_switchView==*Act && x>0)
         SwitchView();
+    else if (glanceMode >= 0 && se_glanceForward==*Act)
+        Glance04(0, x>0);
+    else if (glanceMode >= 0 && se_glanceBack==*Act)
+        Glance04(1, x>0);
+    else if (glanceMode >= 0 && se_glanceRight==*Act)
+        Glance04(2, x>0);
+    else if (glanceMode >= 0 && se_glanceLeft==*Act)
+        Glance04(3, x>0);
     else if (se_glanceForward==*Act)
         glancingForward=(x>0);
     else if (se_glanceBack==*Act)
@@ -1412,7 +1523,7 @@ void eCamera::Render(){
 
 
     if(CenterCockpitFixedBefore()){
-        vp->Perspective(fov,zNear,1E+20);
+        vp->Perspective(fov,zNear > nearFloor ? zNear : nearFloor,1E+20,se_cameraEyeDistance/2.);
 
         /*
           gluLookAt(pos.x,
@@ -1452,12 +1563,57 @@ void eCamera::Render(){
         if (zNear < -.1 )
             zNear = .1;
 
+        if (se_cameraEyeDistance) {
+            glColorMask(se_cameraEye1Color & 1, se_cameraEye1Color & 2, se_cameraEye1Color & 4, GL_TRUE);
+        }
+
         grid->Render( this, id, zNear );
+        for ( int i = 0; i < 4 && se_afterWorld[i]; ++i )
+            se_afterWorld[i]( this );
 
         zNear *= .3f;
         if ( zNear < 0.0001f )
         {
             zNear = 0.0001f;
+        }
+
+        if (se_cameraEyeDistance) {
+            glClear(GL_DEPTH_BUFFER_BIT);
+            glColorMask(se_cameraEye2Color & 1, se_cameraEye2Color & 2, se_cameraEye2Color & 4, GL_TRUE);
+            glMatrixMode(GL_PROJECTION);
+            glLoadIdentity();
+            glMatrixMode(GL_MODELVIEW);
+            glLoadIdentity();
+
+            vp->Perspective(fov,zNear,1E+20,-se_cameraEyeDistance/2.);
+
+            gluLookAt(0,
+                      0,
+                      0,
+
+                      glancedir.x,
+                      glancedir.y,
+                      rise,
+
+                      top.x,top.y,
+                      1);
+
+            glTranslatef(-pos_diff.x,-pos_diff.y,-z);
+            glMatrixMode(GL_MODELVIEW);
+
+            eCoord poscopy2 = pos;
+            zNear = - eWallRim::Bound( poscopy2, 0.0f );
+            if (zNear < -.1 )
+                zNear = .1;
+
+            grid->Render( this, id, zNear );
+
+            zNear *= .3f;
+            if ( zNear < 0.0001f )
+            {
+                zNear = 0.0001f;
+            }
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         }
 
         if (c) c->RenderCockpitVirtual();
@@ -1488,6 +1644,55 @@ static tSettingItem< bool > se_glanceSnapForwardConf( "CAMERA_GLANCE_FORWARD_SNA
 static bool se_holdGlancing = false;
 static tSettingItem< bool > se_holdGlancingConf( "CAMERA_GLANCE_HOLD", se_holdGlancing );
 
+
+void eCamera::GetPose( Pose & p ) const
+{
+    p.pos = pos; p.lastPos = lastPos; p.dir = dir; p.top = top;
+    p.centerDirSmooth = centerDirSmooth; p.centerDirLast = centerDirLast; p.centerPos = centerPos;
+    p.centerPosSmooth = centerPosSmooth; p.centerPosLast = centerPosLast;
+    p.z = z; p.rise = rise; p.fov = fov; p.turning = turning; p.smoothTurning = smoothTurning; p.distance = distance;
+    p.zNear = zNear; p.lastSwitch = lastSwitch;
+    p.smartcamSkewSmooth = smartcamSkewSmooth; p.smartcamIncamSmooth = smartcamIncamSmooth;
+    p.smartcamFrontSmooth = smartcamFrontSmooth; p.centerSpeedSmooth = centerSpeedSmooth;
+    p.userCameraControl = userCameraControl; p.centerIncam = centerIncam;
+}
+
+void eCamera::SetPose( Pose const & p )
+{
+    pos = p.pos; lastPos = p.lastPos; dir = p.dir; top = p.top;
+    centerDirSmooth = p.centerDirSmooth; centerDirLast = p.centerDirLast; centerPos = p.centerPos;
+    centerPosSmooth = p.centerPosSmooth; centerPosLast = p.centerPosLast;
+    z = p.z; rise = p.rise; fov = p.fov; turning = p.turning; smoothTurning = p.smoothTurning; distance = p.distance;
+    zNear = p.zNear; lastSwitch = p.lastSwitch;
+    smartcamSkewSmooth = p.smartcamSkewSmooth; smartcamIncamSmooth = p.smartcamIncamSmooth;
+    smartcamFrontSmooth = p.smartcamFrontSmooth; centerSpeedSmooth = p.centerSpeedSmooth;
+    userCameraControl = p.userCameraControl; centerIncam = p.centerIncam;
+}
+
+bool eCamera::WatchFree() const
+{
+    return !netPlayer || !InterestingToWatch( netPlayer->Object() );
+}
+
+bool eCamera::WatchStep( int d )
+{
+    if ( !WatchFree() )
+        return false;
+    SwitchCenter( d );
+    se_SetWatchedObject( this, center );
+    return center != NULL;
+}
+
+bool eCamera::WatchObject( eGameObject * object )
+{
+    if ( !WatchFree() || !InterestingToWatch( object ) )
+        return false;
+    zNear = 0.01f;
+    center = object;
+    lastSwitch = lastTime;
+    se_SetWatchedObject( this, center );
+    return true;
+}
 
 void eCamera::SwitchCenter(int d){
     zNear = 0.01f;
@@ -1800,8 +2005,22 @@ void eCamera::Timestep(REAL ts){
                 }
             }
             
-            eCoord cycleDir = CenterCycleDir();
-            
+            // the turn's target: the driving direction, as 0.2.8 (crisp turns), or the cycle model's
+            // turning heading (CAMERA_FOLLOW_MODEL_TURN, 0.2.9 and 0.4), which eases in after each turn
+            eCoord cycleDir = se_followModelTurn ? CenterCycleDir() : CenterDir();
+
+            // after a turn took over the glance the camera already looks the new way; the cycle's turning model
+            // (CenterCycleDir) still points mostly the old way and would pull the view back. 0.2.8 followed the
+            // driving direction here (its gCamera::CenterCycleDir did not override, a const mismatch)
+            if ( takenOverDrive_ )
+            {
+                eCoord const drive = CenterDir();
+                if ( eCoord::F( cycleDir, drive ) > .9999 * sqrt( cycleDir.NormSquared() * drive.NormSquared() ) )
+                    takenOverDrive_ = false;
+                else
+                    cycleDir = drive;
+            }
+
             if( se_holdGlancing )
             {
                 if( !glancingLast )
@@ -2197,6 +2416,21 @@ void eCamera::Timestep(REAL ts){
            newrise=(CenterZ()-newz)/dist;       }
         break;
         */
+    case CAMERA_MER: {
+            // perform initial animation if lastTime<0
+            REAL zoom = lastTime > 0 ? 1 : exp( s_customZoom * lastTime );
+            REAL dist = mercamxydist*zoom;
+
+            eCoord t = CenterPos()-pos;
+            t.Normalize();
+
+            // update camera state
+            newpos  = usernewpos=CenterPos()-t*dist;
+            newz    = CenterZ()*(1-zoom) +mercamz*zoom;
+            newdir  = t;
+            newrise = (CenterZ()-newz)/dist;
+        }
+        break;
     default:
         break;
     }
@@ -2212,6 +2446,16 @@ void eCamera::Timestep(REAL ts){
         smartGlanceReturn = false;
     }
 
+    eCoord glanceTarget;
+    bool const glancing04 = ActiveGlance( glanceTarget );
+    if ( glancing04 && mode == CAMERA_SMART )
+    {
+        newdir     = dir;
+        newpos     = CenterPos()+newdir*smartcamGlancingBack;
+        newz       = smartcamGlancingHeight;
+        newrise    = (CenterZ()-newz)/smartcamGlancingBack;
+    }
+
 
     // REAL ratio=1-exp(-100*exp(-userCameraControl)*ts);
 
@@ -2222,6 +2466,59 @@ void eCamera::Timestep(REAL ts){
       ratio=exp(-ratio);
     */
 
+    if ( glancing04 )
+    {
+        bool internal = mode==CAMERA_IN || mode==CAMERA_SMART_IN;
+
+        // avoid division by zero later
+        if( rise >= 0 )
+        {
+            rise = -1;
+        }
+
+        if (internal) {
+            pos  = newpos;
+            dir  = NextDirIfGlancing(dir,glanceTarget,ts);
+            z    = newz;
+            rise = newrise;
+        } else {
+            REAL c = 5*ts;
+            eCoord focusTarget     = (mode==CAMERA_SMART) ? centerpos     : CenterPos();
+            eCoord focusTargetLast = (mode==CAMERA_SMART) ? centerPosLast : centerPosLast;
+
+            // reconstruct focal point
+            REAL focusZ = (newpos-focusTarget).Norm()*newrise+newz;
+            eCoord focus = dir*((focusZ-z)/rise) + pos;
+
+            // move focal point towards focusTargetLast
+            focus = focus * (1-c) + focusTargetLast * c;
+
+            // rotate camera
+            eCoord t = focus-pos;
+            REAL tnorm = t.Norm();
+            t.Normalize();
+            t = NextDirIfGlancing(t,glanceTarget,ts);
+
+            // if we have just finished returning from a glance...
+            if (glanceReturning_ && glanceRequests_.empty() && eCoord::F(t,CenterDir()) >= ((mode == CAMERA_SMART) ? se_glanceReturnStopSmart : se_glanceReturnStop)) {
+                glanceReturning_ = false;
+            }
+
+            // advance time
+            focus = focus + focusTarget - focusTargetLast;
+
+            // adjust distance to camera
+            tnorm = tnorm * (1-c) + (newpos-focusTarget).Norm() * c;
+
+            // update camera state
+            pos  = focus - t * tnorm;
+            dir  = t;
+            z    = z * (1-c) + newz * c;
+            rise = (focusZ-z) / tnorm;
+        }
+    }
+    else
+    {
     // calcualte ratios under which user and automatic camera positions should be blended
     REAL aratio = exp(-4*userCameraControl);
     REAL ratio = 1 - aratio;
@@ -2240,6 +2537,7 @@ void eCamera::Timestep(REAL ts){
     {
         rise=newrise;
     }
+    }
 
     // normalize direction
     dir=dir*(1/sqrt(dir.NormSquared()));
@@ -2252,6 +2550,105 @@ void eCamera::Timestep(REAL ts){
 }
 
 
+
+// acos with meaningful results for arguments a little outside [-1,1]
+static inline REAL robust_acos(REAL arg) {
+    if (arg>=1)
+        return 0;
+    else if (arg<=-1)
+        return M_PI;
+    else
+        return acos(arg);
+}
+
+bool eCamera::ActiveGlance( eCoord & dir ) const
+{
+    if ( glanceMode < 0 )
+        return false;
+    if ( !glanceRequests_.empty() )
+    {
+        dir = glanceRequests_.back().dir;
+        return true;
+    }
+    if ( glanceReturning_ )
+    {
+        dir = glanceReturnDir_;
+        return true;
+    }
+    return false;
+}
+
+void eCamera::Glance04( int key, bool pressed )
+{
+    for ( size_t i = 0; i < glanceRequests_.size(); ++i )
+        if ( glanceRequests_[i].key == key )
+        {
+            glanceRequests_.erase( glanceRequests_.begin() + i );
+            break;
+        }
+
+    // forward, back, right, left
+    static eCoord const relDirs[4] = { eCoord(1,0), eCoord(-1,0), eCoord(0,-1), eCoord(0,1) };
+    if ( pressed )
+    {
+        glanceReturning_ = false; // cancel any returning from glance
+        eCoord baseDir = grid->GetDirection( grid->DirectionWinding( se_glanceStacking ? dir : CenterDir() ) );
+        GlanceRequest request;
+        request.key = key;
+        request.dir = baseDir.Turn( relDirs[key] );
+        glanceRequests_.push_back( request );
+    }
+    else if ( se_glanceReturn && glanceRequests_.empty() && key != 0 )
+    {
+        // align the camera with the cycle again by a forward glance
+        glanceReturning_ = true;
+        glanceReturnDir_ = grid->GetDirection( grid->DirectionWinding( CenterDir() ) );
+    }
+}
+
+eCoord eCamera::NextDirIfGlancing( eCoord const & dir, eCoord const & targetDir, REAL ts ) const
+{
+    if( eCoord::F(dir, targetDir) < se_glanceSnap04 )
+    {
+        return targetDir;
+    }
+
+    switch (glanceMode) {
+    case 0: {
+            // glance keys rotate the camera with constant angular velocity
+            REAL d = dir*targetDir;
+            REAL arc = glanceAngularVelocity*ts;
+            if (fabs(d)<arc && eCoord::F(dir,targetDir)>0) {
+                return targetDir;
+            } else {
+                eCoord newdir = dir.Turn(1,(d>0) ? -arc : arc);
+                newdir.Normalize();
+                return newdir;
+            }
+    } case 1: {
+            // glance keys rotate camera with angular velocity proportional to alpha
+            REAL arc = robust_acos(eCoord::F(dir,targetDir)) * ts * glanceAngularVelocity / (M_PI_2);
+            if (dir*targetDir>0)
+                arc=-arc;
+            return dir.Turn(cos(arc),sin(arc));
+    } case 2: {
+            // glance keys rotate camera with angular velocity =
+            // glanceAngularVelocity * ((alpha<PI/2) ? sin(alpha) : glanceAngularVelocityBonus)
+            REAL arc = glanceAngularVelocity*ts;
+            eCoord newdir;
+            if (eCoord::F(dir,targetDir)>0) {
+                newdir = dir+targetDir*arc;
+            } else if (dir*targetDir>0) {
+                newdir = dir.Turn(1,-arc*glanceAngularVelocityBonus);
+            } else {
+                newdir = dir.Turn(1,arc*glanceAngularVelocityBonus);
+            }
+            newdir.Normalize();
+            return newdir;
+    } default:
+        return targetDir;
+    }
+}
 
 void eCamera::s_Timestep(eGrid *grid, REAL time){
     if (fabs(time-lastTime)>1) lastTime=time-.1;

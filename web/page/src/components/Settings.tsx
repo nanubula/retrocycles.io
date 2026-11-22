@@ -17,7 +17,11 @@ import { isTextField, moveFocus } from "../keyboard";
 import { keyLabel } from "../keys";
 import { applyReview, applyUndo, copyText, isStock, readPaste, stockText, type Review, type Undo } from "../settings/cfg";
 import { CLASSIC_START_VALUES, CLASSIC_VALUES, lookOf, MODERN_VALUES, noteLook } from "../settings/classicLook";
-import { CLASSIC_HUD_VALUES, setHudStyle, setRubberGlow, useHudStyle, useRubberGlow } from "../settings/hudStyle";
+import { CLASSIC_HUD_VALUES, setAliveCount, setHudStyle, setRubberGlow, useAliveCount, useHudStyle, useRubberGlow } from "../settings/hudStyle";
+import { CLASSIC_HUD_OPTIONS, HUD_029, classicHudChoice, classicHudValues, is04 } from "../settings/hudChoice";
+import { isDesktop } from "../aa/host/interface";
+import { COMMUNITY_LOGIN_KEY, type CommunityChoice } from "../platform/communityLogin";
+import { DesktopUpdateStatus } from "./DesktopUpdate";
 import { CAMERA_PRESETS, GLANCE_029, GLANCE_04, LAYOUT_ACTIONS, LAYOUTS, layoutOf, presetOf, type Layout } from "../settings/presets";
 import { ALL_ROWS, actionWords, INSTANT_CHATS, optionText, REFERENCE_SPEED, rowOf, pitchFromTilt, TAB_ROWS, TABS, tiltFromPitch, TOUCH_ROWS, TOUCH_TABS, type Option, type Placed, type Row, type SliderRow, type TabId } from "../settings/schema";
 import { en, LANGS, setLang, t, useLang, type Lang, type PlainKey } from "../i18n";
@@ -35,7 +39,10 @@ const TOUCH_LAYOUTS: Option[] = [
 const shownOptions = (options: Option[]) => options.map((o) => ({ value: o.value, label: optionText(o) }));
 
 // the stock camera preset is named; the others are players' names, as they are
-const presetName = (id: string, label: string) => (id === "browser" ? t("settings.camera.browser") : label);
+// the stock camera is BROWSER in the browser, STANDARD on the desktop client
+const presetName = (id: string, label: string) => (id === "browser" ? t(isDesktop() ? "settings.camera.standard" : "settings.camera.browser") : label);
+// a group head as this build says it: "this browser" is "this computer" on the desktop client
+const headKey = <K extends PlainKey>(k: K): K | "settings.group.computer" => (k === "settings.group.browser" && isDesktop() ? "settings.group.computer" : k);
 import { unescapeValue, type SettingsStore } from "../settings/store";
 import { Choice, clampTo, css, RowShell, Rig, Segment, Slider, Swatches, Switch, TextWell, type GlanceKeys, type RigChange, type RigValues } from "./settings/controls";
 import { ColorText } from "./ColorInput";
@@ -45,6 +52,14 @@ import { PasteView } from "./settings/paste";
 import { SheetClose } from "./SheetClose";
 import { privateRoomsEnabled } from "../platform/quickplay";
 import { setChallenges, unblockChallenges, useDuelSettings } from "../platform/duels";
+import { capMb, recordOn, setCapMb, setRecordOn, useRecordPrefs } from "../platform/localGames";
+import { CAP_CHOICES_MB, DEFAULT_CAP_MB } from "../platform/localGamesModel";
+import { BEFORE_DEFAULT, BEFORE_MAX, BEFORE_MIN, setClipBefore, setClipKey, setClipVideo, useClipPrefs } from "../platform/clipPrefs";
+import { CLIP_KEY_DEFAULT, clashOf, parseCombo } from "../platform/clipKey";
+import { VIDEO_DEFAULT, VIDEO_LIMITS, isVideoLimit, isVideoRes, offeredRes } from "../platform/clipsModel";
+import { videoSupport } from "../platform/clipVideo";
+import { LIMIT_WORD } from "./tournaments/history/replay/ClipPanel";
+import { ClipKeyCell } from "./settings/clipKey";
 
 export const SHARED_COMPUTER_KEY = "rc.sharedComputer";
 const TAB_KEY = "rc.settingsTab";
@@ -110,12 +125,16 @@ interface SettingsProps {
   onPreview?(preview: SettingsPreview): void;
   onAccount(): void;
   onPrivacy(): void;
+  // the desktop client signed in to an account: the IDs LOG IN can use on community servers, and the one it uses now
+  communityIds?: { account: string; linked: string[]; choice: CommunityChoice } | null;
+  onForgetLogins?(): boolean; // the desktop client: delete the logins kept in the OS password store (aa.forgetLogins)
+  onRecentGames?(): void; // the Recent games page; none in a game
   onClose(): void;
 }
 
-// a touch device keeps six tabs and the rows a phone player uses (schema.ts TOUCH_TABS, TOUCH_ROWS)
+// a touch device keeps seven tabs and the rows a phone player uses (schema.ts TOUCH_TABS, TOUCH_ROWS)
 const TOUCH = touchPrimary();
-const SHOWN_TABS = TOUCH ? TABS.filter((t) => TOUCH_TABS.includes(t.id)) : TABS;
+const SHOWN_TABS = (TOUCH ? TABS.filter((t) => TOUCH_TABS.includes(t.id)) : TABS).filter((t) => t.id !== "interface" || isDesktop());
 const shownTab = (t: TabId | null | undefined): TabId | null => (t && SHOWN_TABS.some((x) => x.id === t) ? t : null);
 
 function readTab(): TabId | null {
@@ -141,7 +160,7 @@ function haystack(p: Placed): string {
   const row = p.row;
   const names = "name" in row && typeof row.name === "string" ? row.name : row.kind === "keys" ? row.action : "";
   const tab = TABS.find((x) => x.id === p.tab)?.title;
-  const words = [row.label, p.group.head, tab].flatMap((k) => (k ? [t(k), en(k)] : []));
+  const words = [row.label, p.group.head && headKey(p.group.head), tab].flatMap((k) => (k ? [t(k), en(k)] : []));
   return [...words, names, ...(row.keywords ?? [])].join(" ").toLocaleLowerCase().replace(/_/g, " ");
 }
 
@@ -153,7 +172,13 @@ function matches(p: Placed, q: string): boolean {
 }
 
 export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Settings(props, ref) {
-  const { shown, open, inGame, store, name, onName, onColour, audio, onAudio, startTab, onTab, onPreview, onAccount, onPrivacy, onClose } = props;
+  const { shown, open, inGame, store, name, onName, onColour, audio, onAudio, startTab, onTab, onPreview, onAccount, onPrivacy, communityIds, onForgetLogins, onClose } = props;
+  const [forgot, setForgot] = useState<"sure" | "done" | null>(null);
+  useEffect(() => {
+    if (!open) setForgot(null);
+  }, [open]);
+  // the Recent games rows read the page settings again when they change (platform/localGames.ts)
+  useRecordPrefs();
   // 1v1 challenges: the platform's, read once the sheet is open where it has duels
   const duelsOn = privateRoomsEnabled();
   const duelSettings = useDuelSettings(open && duelsOn);
@@ -170,6 +195,8 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   const [query, setQuery] = useState("");
   const [everyQuery, setEveryQuery] = useState("");
   const [pasteText, setPasteText] = useState("");
+  // an old install imported (the desktop client's IMPORT): the rows are read again
+  const [, setImported] = useState(0);
   const [groupOn, setGroupOn] = useState<Record<string, boolean>>({});
   const [undo, setUndo] = useState<Undo | null>(null);
   const [capture, setCapture] = useState<Capture | null>(null);
@@ -183,6 +210,22 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   const [focusRow, setFocusRow] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement);
   const [notes, setNote] = useRowNotes();
+  const clipPrefs = useClipPrefs();
+  // the video resolutions this browser encodes (REPLAYS, video resolution); asked once the sheet first opens (the
+  // desktop client asks its encoder, which takes a moment)
+  const [resSupport, setResSupport] = useState<Awaited<ReturnType<typeof videoSupport>>>(null);
+  const [resAsked, setResAsked] = useState(false);
+  useEffect(() => {
+    if (open && !resAsked) setResAsked(true);
+  }, [open, resAsked]);
+  useEffect(() => {
+    if (!resAsked) return;
+    let gone = false;
+    void videoSupport().then((x) => !gone && setResSupport(x));
+    return () => {
+      gone = true;
+    };
+  }, [resAsked]);
   const sheet = useRef<HTMLElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -274,6 +317,25 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     };
   }, [shown, tab, view, query, moreOpen, instantOpen]);
 
+  // the tab row fits its width: the names and the gaps between them get smaller together (the desktop client's
+  // INTERFACE tab, a long translation), to three quarters at most; a row still too wide scrolls, its edge marked
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = tabsRef.current;
+    if (!row || !shown) return;
+    const fit = () => {
+      row.style.setProperty("--st-tab-fit", "1");
+      const need = row.scrollWidth, have = row.clientWidth;
+      const scale = need > have ? Math.max(0.75, Math.floor((have / need) * 1000) / 1000) : 1;
+      row.style.setProperty("--st-tab-fit", String(scale));
+      row.toggleAttribute("data-more", row.scrollWidth > row.clientWidth + 1);
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(row);
+    return () => watch.disconnect();
+  }, [shown, lang]);
+
   // ---- values -------------------------------------------------------------------------------
 
   const tabTitle = (id: TabId) => {
@@ -284,6 +346,9 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   const value = (n: string) => store.get(n).value;
   const hudStyle = useHudStyle();
   const glowOn = useRubberGlow();
+  const aliveOn = useAliveCount();
+  // a 0.4 HUD draws: CLASSIC on the desktop client with COCKPIT_FILE set
+  const hud04 = hudStyle === "classic" && isDesktop() && is04(value("COCKPIT_FILE"));
 
   const ensureCustom = () => {
     const q = value("BROWSER_QUALITY");
@@ -302,6 +367,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
 
   const resetRow = (row: Row) => {
     if (row.kind === "rubber-glow") return setRubberGlow(true);
+    if (row.kind === "alive-count") return setAliveCount(false);
     const stock = stockText(row);
     if (stock !== null) setRow(row, stock);
   };
@@ -504,7 +570,16 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     } else if (values.length) store.setMany(values);
     if (which === "controls") applyLayout(LAYOUTS[0]);
     if (which === "camera") store.setMany(Object.entries(CAMERA_PRESETS[0].values));
-    if (which === "hud") setRubberGlow(true);
+    if (which === "hud") {
+      setRubberGlow(true);
+      setAliveCount(false);
+    }
+    // the clip settings (page settings of this device); the recording and its space stay as the player set them
+    if (which === "replays") {
+      setClipKey(null);
+      setClipBefore(BEFORE_DEFAULT);
+      setClipVideo(VIDEO_DEFAULT);
+    }
   };
 
   const resetNow = () => {
@@ -620,13 +695,17 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
 
   // ---- rows ---------------------------------------------------------------------------------
 
-  const renderRow = (p: Placed, where: string | null): ReactNode => {
+  const renderRow = (p: Placed, where: ReactNode): ReactNode => {
     const row = p.row;
     if (row.showWhen && value(row.showWhen.name) !== row.showWhen.value) return null;
+    if (row.desktopOnly && !isDesktop()) return null;
     // the game's own readouts: only under CLASSIC; MODERN draws its own
     if (row.classicHud && hudStyle !== "classic") return null;
     // and the page's own, only under MODERN
     if (row.modernHud && hudStyle !== "modern") return null;
+    // a 0.4 HUD's parts, and what only the other HUDs have
+    if (row.hud04 && !hud04) return null;
+    if (row.hudNot04 && hud04) return null;
     const off = greyed(row);
     const common = { id: row.id, label: t(row.label), hint: row.hint && t(row.hint), tab: where };
     switch (row.kind) {
@@ -705,7 +784,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     }
   };
 
-  const sliderRow = (row: SliderRow, off: string | null, where: string | null) => {
+  const sliderRow = (row: SliderRow, off: string | null, where: ReactNode) => {
     const text = value(row.name);
     const n = row.fromGame ? row.fromGame(text) : Number(text);
     return (
@@ -715,10 +794,16 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     );
   };
 
-  const special = (p: Placed, where: string | null): ReactNode => {
+  const special = (p: Placed, where: ReactNode): ReactNode => {
     const row = p.row;
     const common = { id: row.id, label: t(row.label), hint: row.hint && t(row.hint), tab: where };
     switch (row.kind) {
+      case "update-status":
+        return (
+          <RowShell {...common} wide>
+            <DesktopUpdateStatus />
+          </RowShell>
+        );
       case "fps-now":
         return (
           <RowShell {...common} hint={inGame ? undefined : t("settings.row.fps-now.hint")}>
@@ -785,6 +870,9 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         );
       }
       case "shared": {
+        // the browser's sign-in only: the desktop client signs in through the player's own browser and keeps its device
+        // session in the OS password store of this computer's user, so the flag changed nothing there
+        if (isDesktop()) return null;
         const on = store.page(SHARED_COMPUTER_KEY) === "1";
         return (
           <RowShell {...common} changed={on} onReset={() => store.setPage(SHARED_COMPUTER_KEY, null)}>
@@ -792,6 +880,112 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
           </RowShell>
         );
       }
+      case "community-login": {
+        // the ID LOG IN uses on community servers (communityLogin.ts communityChoiceOf): the account, a linked
+        // old ID, or off. Nothing chosen: a linked old ID if there is one, else the account
+        // the browser too: it keeps no password of an old ID, so its hint says that one is typed each time
+        if (!communityIds) return null;
+        const { account, linked, choice } = communityIds;
+        const value = choice.kind === "off" ? "off" : choice.kind === "account" ? "account" : choice.login;
+        const options = [{ value: "account", label: account }, ...linked.map((g) => ({ value: g, label: g })), { value: "off", label: t("common.off") }];
+        return (
+          <RowShell
+            {...common}
+            hint={isDesktop() ? common.hint : t("settings.row.communityLogin.hintBrowser")}
+            changed={store.page(COMMUNITY_LOGIN_KEY) != null}
+            onReset={() => store.setPage(COMMUNITY_LOGIN_KEY, null)}
+          >
+            <Choice id={row.id} options={options} value={value} onChange={(x) => store.setPage(COMMUNITY_LOGIN_KEY, x)} />
+          </RowShell>
+        );
+      }
+      case "kept-logins": {
+        ///W7: passwords for other authorities (name@forums) that "Remember on this computer" put in the OS
+        // password store; DELETE (twice) removes them all, and those kept for this run
+        if (!isDesktop() || !onForgetLogins) return null;
+        return (
+          <RowShell {...common} note={forgot === "done" ? t("settings.row.keptLogins.done") : null}>
+            <button
+              className="st-act"
+              id={"st-" + row.id + "-ctl"}
+              type="button"
+              data-nav=""
+              onClick={() => {
+                if (forgot !== "sure") return setForgot("sure");
+                setForgot(onForgetLogins() ? "done" : null);
+              }}
+            >
+              {forgot === "sure" ? t("settings.row.keptLogins.sure") : t("settings.row.keptLogins.delete")}
+            </button>
+          </RowShell>
+        );
+      }
+      case "record-games": {
+        // Recent games: a page setting of this device, given to the client as RECORD_LOCAL by App
+        const on = recordOn();
+        return (
+          <RowShell {...common} changed={on} onReset={() => setRecordOn(false)}>
+            <Switch id={row.id} on={on} onChange={(x) => setRecordOn(x)} />
+          </RowShell>
+        );
+      }
+      case "record-cap": {
+        const mb = capMb();
+        return (
+          <RowShell {...common} changed={mb !== DEFAULT_CAP_MB} onReset={() => setCapMb(DEFAULT_CAP_MB)}>
+            <Segment id={row.id} options={CAP_CHOICES_MB.map((n) => ({ value: String(n), label: t("recent.mb", { n }) }))} value={String(mb)} onChange={(x) => setCapMb(Number(x))} />
+          </RowShell>
+        );
+      }
+      case "clip-key": {
+        // a page setting of this device (platform/clipPrefs.ts): the key that marks a clip
+        if (TOUCH) return null;
+        const n = notes[row.id];
+        // the key in use, when a game control has it too (F8 bound by the player): the row says which
+        const inUse = parseCombo(clipPrefs.key);
+        const clash = inUse ? clashOf(inUse, bindings) : null;
+        const say = n?.text ?? (clash ? t("settings.clip.bound", { action: actionWords(clash.action) }) : null);
+        return (
+          <RowShell {...common} changed={clipPrefs.key !== CLIP_KEY_DEFAULT} onReset={() => setClipKey(null)} hint={say ? <span className="st-keynote">{say}</span> : common.hint}>
+            <ClipKeyCell id={row.id} value={clipPrefs.key} bindings={bindings} onChange={(k) => setClipKey(k)} onRefused={(why) => setNote(row.id, why ? { text: why } : null)} />
+          </RowShell>
+        );
+      }
+      case "clip-before": {
+        if (TOUCH) return null;
+        return (
+          <RowShell {...common} changed={clipPrefs.before !== BEFORE_DEFAULT} onReset={() => setClipBefore(BEFORE_DEFAULT)}>
+            <Slider id={row.id} row={{ min: BEFORE_MIN, max: BEFORE_MAX, step: 1, unit: "s", def: BEFORE_DEFAULT }} value={clipPrefs.before} onChange={(x) => setClipBefore(x)} />
+          </RowShell>
+        );
+      }
+      case "clip-res": {
+        // a resolution this browser cannot encode is not offered
+        const v = clipPrefs.video;
+        return (
+          <RowShell {...common} changed={v.res !== VIDEO_DEFAULT.res} onReset={() => setClipVideo({ ...v, res: VIDEO_DEFAULT.res })}>
+            <Segment id={row.id} options={offeredRes(resSupport).filter((x) => !resSupport || resSupport[x] || x === v.res).map((x) => ({ value: x, label: x }))} value={v.res} onChange={(x) => isVideoRes(x) && setClipVideo({ ...v, res: x })} />
+          </RowShell>
+        );
+      }
+      case "clip-limit": {
+        const v = clipPrefs.video;
+        return (
+          <RowShell {...common} changed={v.limit !== VIDEO_DEFAULT.limit} onReset={() => setClipVideo({ ...v, limit: VIDEO_DEFAULT.limit })}>
+            <Segment id={row.id} options={VIDEO_LIMITS.map((x) => ({ value: x, label: t(LIMIT_WORD[x]) }))} value={v.limit} onChange={(x) => isVideoLimit(x) && setClipVideo({ ...v, limit: x })} />
+          </RowShell>
+        );
+      }
+      case "record-open":
+        if (!props.onRecentGames || inGame) return null;
+        return (
+          <RowShell {...common}>
+            <button className="st-act" id={"st-" + row.id + "-ctl"} type="button" data-nav="" onClick={props.onRecentGames}>
+              {t("settings.act.recentGames")}
+              <ArrowMark />
+            </button>
+          </RowShell>
+        );
       case "duels": {
         // off: nobody can challenge me (I still can); CHANGED resets it to on
         if (!duelsOn) return null;
@@ -824,6 +1018,30 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
               </RowShell>
             ))}
           </Fragment>
+        );
+      }
+      case "interface-fastest": {
+        const parts = ["INTERFACE_MENU", "INTERFACE_CHAT", "INTERFACE_SCORES", "INTERFACE_HUD"];
+        // the HUD, the chat and the scores are the game's own with 0 (classic) and with 2 (drawn by the game in the page's
+        // look): only 1 is the page's
+        const own = (name: string) => value(name) === "0" || (name !== "INTERFACE_MENU" && value(name) === "2");
+        const done = parts.every(own) && value("DESKTOP_CLOSE_PAGE_IN_GAME") === "1";
+        return (
+          <RowShell {...common} hint={t("settings.row.interface-fastest.hint")}>
+            <button
+              className="st-act"
+              id={"st-" + row.id + "-ctl"}
+              type="button"
+              data-nav=""
+              disabled={done}
+              onClick={() => {
+                for (const name of parts) if (!own(name)) store.set(name, name === "INTERFACE_HUD" ? "2" : "0");
+                store.set("DESKTOP_CLOSE_PAGE_IN_GAME", "1");
+              }}
+            >
+              {t(done ? "settings.act.all-game-done" : "settings.act.all-game")}
+            </button>
+          </RowShell>
         );
       }
       case "link-account":
@@ -921,6 +1139,22 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
             <Switch id={row.id} on={glowOn} onChange={setRubberGlow} />
           </RowShell>
         );
+      // MODERN's alive count (settings/hudStyle.ts): a page choice, off by default
+      case "alive-count":
+        return (
+          <RowShell {...common} changed={aliveOn} onReset={() => setAliveCount(false)}>
+            <Switch id={row.id} on={aliveOn} onChange={setAliveCount} />
+          </RowShell>
+        );
+      // CLASSIC's HUD on the desktop client (settings/hudChoice.ts): the 0.2.9 HUD or a 0.4 HUD
+      case "classic-hud": {
+        const now = classicHudChoice(value("COCKPIT_FILE"));
+        return (
+          <RowShell {...common} key={row.id} changed={now !== HUD_029} onReset={() => store.setMany(classicHudValues(HUD_029))}>
+            <Choice id={row.id} options={shownOptions(CLASSIC_HUD_OPTIONS)} value={now} onChange={(x) => store.setMany(classicHudValues(x))} />
+          </RowShell>
+        );
+      }
       case "graphics-preset": {
         const now = lookOf(value);
         return (
@@ -996,6 +1230,13 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         );
       }
       case "fullscreen":
+        // the desktop client: the game's window itself (the Fullscreen API would only fill the window with the page)
+        if (isDesktop())
+          return (
+            <RowShell {...common}>
+              <Switch id={row.id} on={value("FULLSCREEN") === "1"} onChange={(on) => store.set("FULLSCREEN", on ? "1" : "0")} />
+            </RowShell>
+          );
         return (
           <RowShell {...common}>
             <Switch
@@ -1056,7 +1297,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
       case "config-file":
         return (
           <div className="st-file" key={row.id}>
-            <p className="st-group-say">{t("settings.file.say")}</p>
+            <p className="st-group-say">{t(isDesktop() ? "settings.file.say.desktop" : "settings.file.say")}</p>
             <div className="st-file-acts">
               <button className="st-act" type="button" data-nav="" onClick={exportFile}>
                 {t("settings.file.export")}
@@ -1091,7 +1332,8 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
               String(n)
             ) : (
               <>
-                {n} · {said ? <ColorText text={said} /> : t("settings.instant.empty")}
+                <span className="st-instant-n">{n}</span>
+                {said ? <ColorText text={said} /> : t("settings.instant.empty")}
               </>
             )
           }
@@ -1118,20 +1360,39 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         }}
         onToggle={(g, on) => setGroupOn((o) => ({ ...o, [g]: on }))}
         onApply={apply}
+        onImported={() => {
+          // the old install's name and colour reach the chip and the page's colour, as a paste's do
+          setImported((n) => n + 1);
+          onColour();
+          const imported = store.get("PLAYER_1").value;
+          if (imported) onName(unescapeValue(imported));
+        }}
       />
     );
   } else if (query.trim()) {
-    const hits = ALL_ROWS.filter((p) => p.row.kind !== "every-setting" && p.row.kind !== "config-file" && p.row.kind !== "touch-layout" && matches(p, query));
+    // only rows of the tabs this build shows (the browser has no Interface tab: its rows are the desktop client's)
+    const hits = ALL_ROWS.filter((p) => shownTab(p.tab) !== null && p.row.kind !== "every-setting" && p.row.kind !== "config-file" && p.row.kind !== "touch-layout" && matches(p, query));
     const curated = new Set(hits.flatMap((p) => ("name" in p.row && typeof p.row.name === "string" ? [p.row.name] : [])));
     const q = query.trim().toLowerCase().replace(/\s+/g, "_");
     const raw = q.length >= 3 ? everyItems.filter((i) => i.name.toLowerCase().includes(q) && !curated.has(i.name)).slice(0, 12) : [];
     body = (
       <div className="st-tabview st-found" id="settings-found">
         {hits.length === 0 && raw.length === 0 && <p className="pf-say st-none">{t("settings.find.none")}</p>}
-        {hits.map((p) => renderRow(p, `${tabTitle(p.tab)}${p.group.head ? " · " + t(p.group.head) : ""}`))}
+        {hits.map((p) =>
+          renderRow(
+            p,
+            <>
+              <span className="st-where-tab">{tabTitle(p.tab)}</span>
+              {p.group.head && <span className="st-where-group">{t(headKey(p.group.head))}</span>}
+            </>
+          )
+        )}
         {raw.length > 0 && (
           <section className="st-group">
-            <h3 className="st-group-head">{t("settings.find.every")}</h3>
+            <h3 className="st-group-head st-where">
+              <span className="st-where-tab">{tabTitle("advanced")}</span>
+              <span className="st-where-group">{t("settings.group.every")}</span>
+            </h3>
             <EverySetting items={raw} query="" onQuery={() => {}} onSet={(n, x) => store.set(n, x)} />
           </section>
         )}
@@ -1147,7 +1408,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
             return (
               <section className="st-group" key={g.id}>
                 <button className="st-more" type="button" data-nav="" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
-                  <span>{g.head && t(g.head)}</span>
+                  <span>{g.head && t(headKey(g.head))}</span>
                   <span className="st-more-say">{moreOpen ? t("settings.more.less") : t("settings.more.count", { n: g.rows.length })}</span>
                 </button>
                 {moreOpen && rows}
@@ -1155,8 +1416,8 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
             );
           }
           return (
-            <section className="st-group" key={g.id} aria-label={g.head && t(g.head)}>
-              {g.head && <h3 className="st-group-head">{t(g.head)}</h3>}
+            <section className="st-group" key={g.id} aria-label={g.head && t(headKey(g.head))}>
+              {g.head && <h3 className="st-group-head">{t(headKey(g.head))}</h3>}
               {rows}
             </section>
           );
@@ -1227,7 +1488,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         <SheetClose label={t("settings.title")} onClose={onClose} />
       </header>
 
-      <div className="st-tabs" role="tablist" aria-label={t("settings.title")}>
+      <div className="st-tabs" role="tablist" aria-label={t("settings.title")} ref={tabsRef}>
         {SHOWN_TABS.map((x) => {
           const on = x.id === tab && view === "tab" && !query;
           return (

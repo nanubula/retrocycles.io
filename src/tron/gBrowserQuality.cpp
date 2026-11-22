@@ -17,7 +17,9 @@ GNU General Public License for more details.
 /* Graphics quality tiers for the browser client.
 
    BROWSER_QUALITY picks a tier: 0 Auto (the default), 1 Low, 2 Medium,
-   3 High, 4 Ultra, -1 Custom. A tier is a set of values for the look
+   3 High, 4 Ultra, -1 Custom; the native client also has 5 Competitive
+   (Low's look at the highest frame rate, see gLook.cpp).
+   A tier is a set of values for the look
    settings that cost GPU time (bloom, MSAA, the floor reflection, the
    stadium's lights; gCycle.cpp, gBrowser.cpp, gStadium.cpp). Custom leaves
    every one of those settings to the player.
@@ -37,16 +39,44 @@ GNU General Public License for more details.
 
 #include "gBrowserQuality.h"
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_GLES2
 
 #include "gBrowser.h"
 #include "gMenus.h"
+#include "rGL.h"
 #include "rScreen.h"
 #include "tConfiguration.h"
+#include "tSysTime.h"
 #include "uMenu.h"
 
+#ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#endif
 #include <SDL.h>
+
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+
+#ifndef __EMSCRIPTEN__
+/* The native client (--enable-gles): the browser's clock and render density have
+   no counterpart; a native window draws at its drawable size, density 1. */
+static double emscripten_get_now()
+{
+    return tRealSysTimeFloat() * 1000;
+}
+static void sdlshim_SetRenderDensity( double )
+{
+}
+static double sdlshim_GetRenderDensity()
+{
+    return 1;
+}
+static double sdlshim_GetDevicePixelRatio()
+{
+    return 1;
+}
+#endif
 
 #include <algorithm>
 #include <sstream>
@@ -54,43 +84,54 @@ GNU General Public License for more details.
 #include <vector>
 
 static int sg_quality = 0;
+#ifdef __EMSCRIPTEN__
 static tSettingItem< int > sg_qualityConf( "BROWSER_QUALITY", sg_quality );
+#else
+// the native client has no page to keep it: user.cfg does
+static tConfItem< int > sg_qualityConf( "BROWSER_QUALITY", sg_quality );
+#endif
 static REAL sg_renderScale = 1;
 static tSettingItem< REAL > sg_renderScaleConf( "BROWSER_RENDER_SCALE", sg_renderScale );
 // Auto's current step, kept so the next session starts where this one ended (-1: not yet chosen)
 static int sg_autoLevel = -1;
 static tSettingItem< int > sg_autoLevelConf( "BROWSER_QUALITY_LEVEL", sg_autoLevel );
 
-enum { Tier_Low = 1, Tier_Medium, Tier_High, Tier_Ultra };
+enum { Tier_Low = 1, Tier_Medium, Tier_High, Tier_Ultra, Tier_Competitive };
 
 /* The tiers' values. Every tier sets every name, so switching is clean.
    Every tier draws the game's own walls (WALL_STYLE 0) with TRAIL_GLASS 1,
    which leaves out their glow (BROWSER_WALL_GLOW, WALL_CONTACT_GLOW). */
-struct gQualityValue { char const * name; char const * low, * medium, * high, * ultra; };
+struct gQualityValue { char const * name; char const * low, * medium, * high, * ultra, * competitive; };
 static gQualityValue const sg_tierValues[] =
 {
-    //  name                       low    medium high   ultra
-    { "BROWSER_MSAA",             "0",   "2",   "4",   "4" },
-    { "BROWSER_BLOOM",            "0",   "1",   "1",   "1" },
-    { "BROWSER_BLOOM_INTENSITY",  ".45", ".45", ".45", ".45" },
-    { "BROWSER_BLOOM_WIDE",       "0",   "0",   ".4",  ".6" },
-    { "BROWSER_BLOOM_SPILL",      "0",   "0",   ".2",  ".3" },
-    { "BROWSER_WALL_GLOW",        "0",   "1",   "1",   "1" },
-    { "CYCLE_LIGHTING",           "1",   "1",   "1",   "1" },
-    { "WALL_STYLE",               "0",   "0",   "0",   "0" },
-    { "WALL_EMIT",                "0",   "0",   "0",   "0" },
-    { "WALL_CONTACT_GLOW",        ".8",  ".8",  ".8",  ".8" },
-    { "WALL_CONTACT_HEIGHT",      ".06", ".06", ".06", ".06" },
+    //  name                       low    medium high   ultra  competitive
+    { "BROWSER_MSAA",             "0",   "2",   "4",   "4", "0"   },
+    { "BROWSER_BLOOM",            "0",   "1",   "1",   "1", "0"   },
+    { "BROWSER_BLOOM_INTENSITY",  ".45", ".45", ".45", ".45", ".45" },
+    { "BROWSER_BLOOM_WIDE",       "0",   "0",   ".4",  ".6", "0"   },
+    { "BROWSER_BLOOM_SPILL",      "0",   "0",   ".2",  ".3", "0"   },
+    { "BROWSER_WALL_GLOW",        "0",   "1",   "1",   "1", "0"   },
+    { "CYCLE_LIGHTING",           "1",   "1",   "1",   "1", "0"   },
+    { "WALL_STYLE",               "0",   "0",   "0",   "0", "0"   },
+    { "WALL_EMIT",                "0",   "0",   "0",   "0", "0"   },
+    { "WALL_CONTACT_GLOW",        ".8",  ".8",  ".8",  ".8", "0"   },
+    { "WALL_CONTACT_HEIGHT",      ".06", ".06", ".06", ".06", ".06" },
     // the floor mirror is off in every tier
-    { "FLOOR_REFLECT",            "0",   "0",   "0",   "0" },
-    { "FLOOR_REFLECT_SPREAD",     "4",   "4",   "4",   "4" },
-    { "FLOOR_REFLECT_FADE",       "0",   "0",   "0",   "0" },
-    { "TRAIL_GLASS",              "1",   "1",   "1",   "1" },
+    { "FLOOR_REFLECT",            "0",   "0",   "0",   "0", "0"   },
+    { "FLOOR_REFLECT_SPREAD",     "4",   "4",   "4",   "4", "4"   },
+    { "FLOOR_REFLECT_FADE",       "0",   "0",   "0",   "0", "0"   },
+    { "TRAIL_GLASS",              "1",   "1",   "1",   "1", "0"   },
     // the stadium's light cones: one wall on Low (gStadium.cpp)
-    { "STADIUM_CONE_WALLS",       "1",   "2",   "2",   "2" },
+    { "STADIUM_CONE_WALLS",       "1",   "2",   "2",   "2", "1"   },
     // the floodlights' cones, pools and halos left out of games on Low (the menu keeps them)
-    { "STADIUM_GAME_LIGHTS",      "0",   "1",   "1",   "1" },
-    { 0, 0, 0, 0, 0 }
+    { "STADIUM_GAME_LIGHTS",      "0",   "1",   "1",   "1", "0"   },
+    // COMPETITIVE (native client): the game's own look (stock walls, per vertex
+    // cycle shading, no glow: the page's CLASSIC look) drawn straight into the window's back buffer,
+    // swap interval 0, no MAX_FPS cap (gLook.cpp); the browser ignores it
+    { "NATIVE_FRAME_DIRECT",      "0",   "0",   "0",   "0",   "1"   },
+    // the game's own display lists (rGLES2.cpp glGenLists), as the stock client on NVIDIA
+    { "USE_DISPLAYLISTS",         "0",   "0",   "0",   "0",   "1"   },
+    { 0, 0, 0, 0, 0, 0 }
 };
 
 // Auto's ladder, cheapest first: the tiers (the resolution is not Auto's to change)
@@ -107,10 +148,12 @@ static char const * TierName( int tier )
     case Tier_Medium: return "medium";
     case Tier_High: return "high";
     case Tier_Ultra: return "ultra";
+    case Tier_Competitive: return "competitive";
     default: return "custom";
     }
 }
 
+#ifdef __EMSCRIPTEN__
 EM_JS_DEPS( gBrowserQuality, "$stringToNewUTF8" );
 
 // the unmasked GPU name, lower case ("" where the browser hides it)
@@ -124,6 +167,17 @@ EM_JS( char *, gQualityRendererName, (), {
     } catch ( e ) {}
     return stringToNewUTF8( name.toLowerCase() );
 } );
+#else
+// natively the context's own renderer string, lower case
+static char * gQualityRendererName()
+{
+    char const * name = reinterpret_cast< char const * >( glGetString( GL_RENDERER ) );
+    char * lower = strdup( name ? name : "" );
+    for ( char * c = lower; *c; ++c )
+        *c = static_cast< char >( tolower( static_cast< unsigned char >( *c ) ) );
+    return lower;
+}
+#endif
 
 static std::string sg_renderer;
 
@@ -158,7 +212,7 @@ static void ApplyTier( int tier )
     for ( gQualityValue const * value = sg_tierValues; value->name; ++value )
     {
         char const * text = tier == Tier_Low ? value->low : tier == Tier_Medium ? value->medium
-                          : tier == Tier_High ? value->high : value->ultra;
+                          : tier == Tier_High ? value->high : tier == Tier_Ultra ? value->ultra : value->competitive;
         lines << value->name << " " << text << "\n";
     }
     tCurrentAccessLevel level( tAccessLevel_Owner, true );
@@ -350,7 +404,12 @@ void gBrowserQualityFrame( bool rendering, gBrowserFrameKind kind )
         return;
     }
     sg_auto.level = -1; // back to Auto starts from the remembered step
+#ifdef __EMSCRIPTEN__
     Apply( sg_quality < 0 ? -1 : std::min( (int)Tier_Ultra, sg_quality ) );
+#else
+    // the native client also has COMPETITIVE (5)
+    Apply( sg_quality < 0 ? -1 : std::min( (int)Tier_Competitive, sg_quality ) );
+#endif
 }
 
 std::string gBrowserQualityStatus()
@@ -370,6 +429,13 @@ std::string gBrowserQualityStatus()
     return text + " density=" + density;
 }
 
+std::string gBrowserQualityName()
+{
+    if ( sg_quality != 0 )
+        return TierName( sg_quality );
+    return sg_appliedTier >= Tier_Low ? std::string( "auto:" ) + TierName( sg_appliedTier ) : std::string( "auto" );
+}
+
 // --- the menu: Display Settings, Graphics Quality ---
 
 class gQualityMenuItem : public uMenuItemSelection< int >
@@ -383,6 +449,9 @@ public:
         NewChoice( "$browser_quality_medium_text", "$browser_quality_medium_help", Tier_Medium );
         NewChoice( "$browser_quality_high_text", "$browser_quality_high_help", Tier_High );
         NewChoice( "$browser_quality_ultra_text", "$browser_quality_ultra_help", Tier_Ultra );
+#ifndef __EMSCRIPTEN__
+        NewChoice( "$browser_quality_competitive_text", "$browser_quality_competitive_help", Tier_Competitive );
+#endif
         NewChoice( "$browser_quality_custom_text", "$browser_quality_custom_help", -1 );
     }
 };
@@ -398,4 +467,4 @@ static void BuildMenu()
     new gQualityMenuItem( &sg_screenMenu );
 }
 
-#endif // __EMSCRIPTEN__
+#endif // AA_GLES2

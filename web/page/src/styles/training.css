@@ -30,16 +30,16 @@
   text-align: center;
 }
 
+/* a head in Akshar: the game's bitmap face is the wordmark's alone */
 .training-title {
   margin: 0;
-  font-family: var(--font-display);
-  font-weight: 400;
-  font-size: calc(72 * var(--u));
+  font-family: var(--font-label);
+  font-weight: 600;
+  font-size: calc(64 * var(--u));
   line-height: 1;
-  letter-spacing: calc(-4 * var(--u));
+  letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--ink);
-  text-shadow: calc(3 * var(--u)) 0 0 currentColor;
 }
 
 .training-say {
@@ -109,7 +109,7 @@
 }
 
 @media (max-width: 760px) {
-  .training-title { font-size: 44px; letter-spacing: -2px; text-shadow: 2px 0 0 currentColor; }
+  .training-title { font-size: 40px; }
   .training-say { font-size: 15px; }
   .training-go { font-size: 14px; }
 }

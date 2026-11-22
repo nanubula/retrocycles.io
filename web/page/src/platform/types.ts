@@ -10,6 +10,7 @@ import type { IceServer } from "../aa/types";
 // hands out none (web/wasm/API.md "ICE servers"); a community host's way to its own relay.
 export interface PageConfig {
   apiUrl: string | null; // e.g. "http://localhost:5080", no trailing slash
+  siteUrl: string; // where the page lives on the web: the desktop client's sign-in opens it in the player's browser
   iceServers: IceServer[];
   iceTransportPolicy: "all" | "relay";
 }
@@ -26,6 +27,7 @@ export interface PlatformFeatures {
   accounts: boolean;
   platformLogin: boolean;
   directConnect?: boolean; // the /v1/direct endpoints (probe, gateway, blocklist, reports); absent: off
+  desktopSignIn?: boolean; // /v1/auth/desktop: the desktop client's sign-in
   progression: boolean;
   moderation: boolean;
   ranked: boolean;
@@ -40,6 +42,7 @@ export interface PlatformFeatures {
   privateRooms?: boolean; // private 1v1 sumo duels: a link, or a challenge in a room; /v1/duels
   leaderboards?: boolean; // /v1/leaderboards: the boards, the death note's places
   news?: boolean; // /v1/me/news, the bell, and the site's /news pages (absent: off)
+  tournaments?: boolean; // /v1/tournaments: the TOURNAMENTS lane and its pages
 }
 
 // an external sign-in provider the platform offers (the page offers exactly these)
@@ -51,9 +54,17 @@ export interface ProviderInfo {
 export interface PlatformConfig {
   apiVersion: string;
   authority: string;
+  // what community servers check the account as (handle@communityAuthority); absent: authority
+  communityAuthority?: string;
   features: PlatformFeatures;
   providers?: ProviderInfo[];
+  // the desktop client's download page (a desktop-only tournament's DOWNLOAD THE DESKTOP CLIENT); absent: the
+  // site's /download (platform/tournaments.ts desktopDownloadUrl)
+  desktopDownloadUrl?: string;
+  // the Discord app the Activity runs as (its public client id: discord.ts, platform/clipShare.ts); absent: none
+  discord?: { clientId: string };
   // the page's Google tag (googleTag.ts); absent: none
+
   googleAnalytics?: { measurementId: string; consentRequired: boolean };
 }
 
@@ -67,6 +78,7 @@ export interface PlatformUser {
   progression?: Progression; // GET /v1/me with features.progression (platform/progression.ts keeps it)
   moveOffer?: MoveOffer; // GET /v1/me with features.moveOffers, when a closer server is offered (platform/offers.ts)
   inviteCode?: string; // GET /v1/me: the player's invite code, ?l= on their INVITE link (platform/session.ts myInviteCode)
+  canOrganise?: boolean; // GET /v1/me: the account has the role organiser or admin (absent: no)
 }
 
 // ---- offers of a closer server (contract section 1, "Offers")
@@ -259,6 +271,7 @@ export interface LinkedIdInfo {
   gid: string; // "cycler@forums", as the room reported it
   linkedAt: number;
   serverId: string; // the room it was linked in, or "page" (linked with its password)
+  playAs?: boolean; // the account plays as this id
 }
 
 // GET /v1/me/game-passwords, oldest first (never the password)
@@ -276,6 +289,13 @@ export interface NewGamePassword {
   createdAt: number;
   password: string; // four words, spaced; typed with spaces, dashes or nothing between, any of the usual cases
   login: string; // "nova@retrocycles": what the desktop game logs in as
+}
+
+// POST /v1/auth/community-otp: a one-time password (2 minutes, once) for a community server's login request
+export interface CommunityOtp {
+  password: string;
+  login: string; // "ana@retrocycles.io": the id the community server checks
+  expiresAt: number;
 }
 
 // GET /v1/auth/external/pending: "Link <providerName> to <handle>?"
@@ -320,6 +340,7 @@ export interface QuickPlayAnswer {
   expiresAt: number; // Unix seconds
   mode?: string; // the room's Quick Play mode ("qp-ffa", "qp-fort"); absent on an older platform
   board?: string | null; // the room's leaderboard ("deathmatch", "fortress"); null: none; absent: not said
+  udpAddress?: string; // host:port: where the desktop client plays it; absent: none known
 }
 
 // POST /v1/private-rooms and .../{code}/join: a private 1v1 room and one way in

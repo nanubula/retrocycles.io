@@ -24,7 +24,7 @@
 //   page_location is always set, to the path and the campaign only: no other parameter reaches GA.
 import { platformSession } from "./platform/session";
 import { automated, deviceClass, type EventName, type Props } from "./platform/analytics";
-import { DISCORD, EMBED } from "./links";
+import { DISCORD, EMBED, publicPath } from "./links";
 
 declare global {
   interface Window {
@@ -187,10 +187,11 @@ function campaignOf(code: string): { source: string; medium: string } {
 }
 
 // the address GA is told: the path and the campaign alone (the address's own utm_ parameters, else
-// the ?c= or ?ref= code as utm_), never the rest, which can hold private codes (?duel=, ?join=, ?connect=)
+// the ?c= or ?ref= code as utm_), never the rest, which can hold private codes (?duel=, ?join=, ?connect=),
+// nor a team link's token (links.ts publicPath)
 function campaignLocation(): string {
   const params = new URLSearchParams(location.search);
-  const url = new URL(location.origin + location.pathname);
+  const url = new URL(location.origin + publicPath());
   const utm = [...params].filter(([k]) => k.startsWith("utm_"));
   const code = (params.get("c") ?? params.get("ref") ?? "").trim().toLowerCase();
   if (utm.length > 0) {

@@ -135,6 +135,7 @@ public:												// public methods
     void			AddScore		( int s );
     void			ResetScore		(		);
     void			SetScore		( int s );
+    void			SetLook			( unsigned short r, unsigned short g, unsigned short b, tString const & name ); //!< replay mode: name and colour come from the record
 
     void 			AddScore		( int points,
                         const tOutput& reasonwin,

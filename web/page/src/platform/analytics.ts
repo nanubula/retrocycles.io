@@ -21,7 +21,7 @@
 //   it; `<html data-analytics>` says pending/on/debug/off.
 import type { SaveTrigger } from "./savePrompt";
 import { platformSession, platformState, setPageLoad } from "./session";
-import { DISCORD, EMBED } from "../links";
+import { DISCORD, EMBED, publicPath } from "../links";
 import { cookieChoice, gaEvent, onCookieChoice } from "../googleTag";
 import { type ErrorWhere, whereOfFile, whereOfStack } from "./errorWhere";
 
@@ -206,10 +206,10 @@ function utm(): { utmSource?: string; utmMedium?: string; utmCampaign?: string; 
   };
 }
 
-// the path the page loaded at (/, /play/, /2/): the landing page, lower case, only when it is a
-// plain path (the contract's pattern); never the query or the fragment
+// the path the page loaded at (/, /play/, /2/, /tournaments/<slug>): the landing page, lower case, only
+// when it is a plain path (the contract's pattern); never the query, the fragment or a team link's token
 function landingPath(): string | undefined {
-  const path = location.pathname.toLowerCase();
+  const path = publicPath().toLowerCase();
   return /^(?!.*(\.\.|\/\/))\/[a-z0-9/._-]{0,63}$/.test(path) ? path : undefined;
 }
 

@@ -113,7 +113,8 @@ rendering; only keys held at that moment are released.
 ```
 
 - `idle`: nothing running; the page's `#ws://...` fragment, if present, connects at
-  once, otherwise the client waits for `connect()`.
+  once (any other fragment, such as a page anchor, is not a server),
+  otherwise the client waits for `connect()`.
 - `connecting`: signalling WebSocket + WebRTC handshake, then the login exchange. The
   `handshake` event marks its steps: `signalling` (the server answered the offer) and `ice`
   (the data channel is open); the login follows, and `syncing` means it was accepted.
@@ -157,8 +158,9 @@ is empty; a handshake that cannot even start moves to `disconnected` with reason
 (reason `requested`). Redirections by the server are reported in the reason and not
 followed; a platform room moves browser clients with the `move` event instead ("Moves").
 
-Two more states exist, both standalone (`netstate: 0`), both reachable from
-`idle`, `disconnected` and `scene`:
+Three more states exist, all standalone (`netstate: 0`), all reachable from
+`idle`, `disconnected` and `scene` (`replay`, the third, behaves as `local`;
+see "Replays"):
 
 ```
    idle / disconnected ──startLocal()──► local ──stopLocal() | disconnect()──► disconnected
@@ -184,6 +186,16 @@ Two more states exist, both standalone (`netstate: 0`), both reachable from
   `scene()` while a network session or the local game runs is refused
   (`false` + `error`).
 
+## The desktop client
+
+The same page and the same `aa_api.js` run in a webview over the native game (`web/page/src/aa/host/desktop.ts`,
+`src/tron/gBrowserDesktop.cpp`). Every call and event here holds there, with these differences. The messages are strings, nothing
+blocks: to the game a JSON array (`["aa_set_config","NAME","1"]`), from the game `<type>\n<json>`. Queries answer from a mirror the game
+keeps current (`_boot`, `_state`, `_config`, `_bindings`, `_teams`, `_cycle`, `_master`), so a query can lag a change the game made by
+itself by up to 2 s. `connect()` takes `udp://host:port`, or `ws://host:port/` (the game port is one less); other URLs end in
+`disconnected` with reason `no UDP address`. ICE options are ignored, and both `handshake` steps come at once. `exportConfig()` is built from
+the mirror. Sound has no gesture to wait for.
+
 ## Functions
 
 All functions throw if called before the `ready` event.
@@ -197,6 +209,15 @@ All functions throw if called before the `ready` event.
 | `stopLocal()` | – | ends the local game at the next frame; the state becomes `disconnected` with reason `requested` |
 | `scene(k)` | `true` if accepted | the attract scene (below): starts it if it is not running and plays towards state `k` (1-4), one transition at a time. `k` above the current state plays forward, below it plays the reverse choreography. Refused (`false` + `error`) for `k` outside 1-4, while a session runs, or when the scene's map fails to load. |
 | `sceneStop()` | – | tears the scene down; back to `idle` (or `disconnected`) |
+| `replayLoad(bytes)` | `true` if taken | one round of a game record (a `.rcgr` file, as an `ArrayBuffer` or `Uint8Array`); see "Replays". The first round starts the replay (state `replay`); a round given while a replay runs is the next round. `false` + `error` for a file the client cannot play, or while a network session or the local game runs. |
+| `replayPlay()` / `replayPause()` | – | the replay clock runs or stands. `replayPlay()` at the end of a round goes on to the next round, or starts the round again if none is queued |
+| `replaySeek(t)` | – | to `t` seconds from the round's start (clamped to `0..length`). Up to 1 s on: the world runs on without drawing; any other seek builds the round at `t` from the record ("Replays", Clock), in a frame or two, so a page may seek on every frame of a drag. The time it took is a `REPLAY: seek` line on the output |
+| `replaySpeed(x)` | – | the playing speed, clamped to 1/16..16 (the test page offers 0.25 to 8) |
+| `replayStep(seconds)` | – | pauses and moves by `seconds` (default 1/60; negative goes back) |
+| `replayState()` | replay state (below) or `null` | the replay clock and the round as it stands; `null` without a replay. Cheap enough to poll each frame |
+| `replayFollow(playerId)` | `true` if the camera moved | the camera follows this player's cycle (`playerId` from `replayState().players`, the record's ids). `false` while the player has no cycle |
+| `replayCamera(what)` | `true` if done | `"next"` / `"prev"`: the next or previous living cycle, as the turn keys do; `"mode"`: the next camera, as the switch view key does; or a camera by name: `inside`, `custom`, `free`, `follow`, `smart`, `server`, `smartin` (`false` if the local player's settings do not allow it) |
+| `replayClose()` | – | ends the replay at the next frame; the state becomes `disconnected` with reason `requested` |
 | `getState()` | state object (below) | the same object the `state` event carries; cheap, poll it for ping/fps |
 | `getPlayers()` | array of player objects | the `players` field of the state alone |
 | `turn(dir, count)` | turns taken (0-2) | turns the first local player's cycle as its turn keys do, whatever they are bound to: `dir` < 0 left, else right; `count` 2 a double turn (two turns the cycle queues, as two quick presses), else 1. Nothing during chat, before the round starts or without a living cycle (`ePlayer::Act`). The play page's touch buttons (`web/page/src/components/TouchControls.tsx`) |
@@ -212,7 +233,7 @@ All functions throw if called before the `ready` event.
 | `setConfig(name, value)` | `true` if the item exists | `console(name + " " + value)` with an existence check and an `error` event for unknown names. In a game, a changed value also sends the player to the server (name, color); a call during the login or the sync does not. Values are texts; bools `0`/`1`; multi word strings need no quotes (the rest of the line is the value for `tConfItemLine` items such as `PLAYER_1`). |
 | `listConfig(prefix)` | array of `{name, value, savable, writable}` | every configuration item whose name starts with `prefix` (empty: all, about 1,200 items in the browser build). Commands are listed too (`INCLUDE`, `SAY`, `KICK`: `savable` false, `value` ""), and so are the servers' settings (`savable` false); `getConfig` knows both as well. A page listing the player's own settings filters on `savable`. For building settings pages. |
 | `saveConfig()` | – | writes `user.cfg` (everything `savable`, key bindings included) plus `var/autoexec.cfg` (below) and flushes the persistent mount to IndexedDB. Also done automatically when a session ends. |
-| `getActions()` | array of `{name, kind, description, help, analog}` | every bindable action (58); `kind` is `player` (`CYCLE_TURN_LEFT/RIGHT`, `CYCLE_BRAKE`, `CYCLE_BRAKE_TOGGLE`, `CHAT`, `INSTANT_CHAT_1`..`_28`, `TOGGLE_SPECTATOR`), `camera` (`SWITCH_VIEW`, `GLANCE_LEFT/RIGHT/BACK`, `MOVE_*`, `ZOOM_*`, `LOOK_*`, `BANK_*`), or `global` (`INGAME_MENU` and `CONSOLE_INPUT` raise the `menuOpen`/`consoleOpen` events, `SCORE`, `PAUSE_GAME`, `MESS_UP/DOWN/END` scroll the on-canvas console; `TOGGLE_FULLSCREEN` raises the `fullscreen` event; `SCREENSHOT`, `TOGGLE_MOUSEGRAB`, `RELOAD_TEXTURES` are inert in the browser). `description`/`help` are the localized texts. |
+| `getActions()` | array of `{name, kind, description, help, analog}` | every bindable action (58); `kind` is `player` (`CYCLE_TURN_LEFT/RIGHT`, `CYCLE_BRAKE`, `CYCLE_BRAKE_TOGGLE`, `CHAT`, `INSTANT_CHAT_1`..`_28`, `TOGGLE_SPECTATOR`), `camera` (`SWITCH_VIEW`, `GLANCE_LEFT/RIGHT/BACK`, `MOVE_*`, `ZOOM_*`, `LOOK_*`, `BANK_*`), or `global` (`INGAME_MENU` and `CONSOLE_INPUT` raise the `menuOpen`/`consoleOpen` events, `SCORE`, `PAUSE_GAME`, `MESS_UP/DOWN/END` raise the `chatScroll` event (the desktop client with `INTERFACE_CHAT` 0 or 2: they scroll the classic console); `TOGGLE_FULLSCREEN` raises the `fullscreen` event; `SCREENSHOT`, `TOGGLE_MOUSEGRAB`, `RELOAD_TEXTURES` are inert in the browser). `description`/`help` are the localized texts. |
 | `getBindings()` | array of `{keysym, keyName, code, action, player}` | the key map: `keysym` is the SDL 1.2 keysym the client stores (what `user.cfg`'s `KEYBOARD` lines hold), `code` the DOM `KeyboardEvent.code` the client's key table maps to it (`null` for keys without one, e.g. mouse buttons), `keyName` a short label, `player` 1-4 for player actions (`INSTANT_CHAT`, turns), 0 for global actions. |
 | `setBinding(action, player, key)` | `true` if bound | `key`: a DOM `KeyboardEvent.code` (`"ArrowLeft"`, `"KeyA"`, `"Space"`, `"F1"` – capture it from a `keydown` event) or an SDL keysym number. Replaces whatever the key was bound to (one action per key, any number of keys per action, exactly like the desktop key menu). Keys the client does not translate (`error` event: `no keysym for ...`) cannot be bound: Ctrl/Meta combinations and unknown codes. The change is in memory; `saveConfig()` persists it. |
 | `unbind(key)` | `true` | removes the binding of that key |
@@ -226,6 +247,9 @@ All functions throw if called before the `ready` event.
 | `login(globalId)` | `true` if the request went out | the desktop in-game menu's "Login" item: sets `USER_1` to `globalId` (`user@authority`; `user@` or `@` for the server's local accounts, `LOCAL_USER`) when given, and asks the server to start an authentication (`ePlayer::LogIn`). The server answers with a password request: the `authRequest` event. Needs a player in the game. The other trigger is the server-side chat command, `chat("/login user@authority")`. |
 | `auth(username, password)` | `true` if a request was pending | answers the pending password request: the password is scrambled inside the wasm (the method the server named, `md5`/`bmd5`), the scrambled form is remembered for this run (`PASSWORD_STORAGE` 0; `-1` never, `1` also in `user.cfg`) so a reconnect answers the next request automatically, and the answer goes to the server. The result comes back as console lines (`... has been logged in as user@ at access level "..."`, or `Login failed, reason: ...`; a failed local login is asked again with `failed: true`). The password never appears in any event, log line or export. |
 | `authCancel()` | `true` if a request was pending | answers "aborted" (the desktop menu's cancel); the server keeps the player unauthenticated |
+| `authRemember(username, password, remember)` | `true` if a request was pending | the desktop client: `auth()` that also keeps the scrambled password (never the password) in the OS password store (Windows Credential Manager, the Secret Service, the macOS keychain) when `remember`, or removes an older entry for that login when not. The browser has no store: it is `auth()` |
+| `authStored()` | `true` if it answered | the desktop client: answers the pending request with the password the OS store keeps for it (`stored` in `authRequest`). With a page, the game never answers from the store by itself: the page decides |
+| `forgetLogins()` | `true` | "Delete Passwords": the logins kept for this run and those in the OS store |
 | `exportConfig()` | text | `user.cfg` as the game writes it right now (`saveConfig()` first): every `savable` item, the `KEYBOARD` lines of the key map included, minus `PASSWORD` lines (stored hashes). The way to move settings to another browser. |
 | `importConfig(text)` | `true` if applied | runs the text through the console path line by line (`console(text)`: `user.cfg` syntax, unknown names print `Unknown command`) and saves. Replaces what the lines name and leaves everything else. |
 | `on(type, fn)` / `off(type, fn)` | unsubscribe function / – | event listeners, `fn(data, type)`; `"*"` receives every event |
@@ -250,7 +274,7 @@ below), `aa.Module`.
 ```js
 {
   state: "idle" | "connecting" | "syncing" | "playing" | "fetching" | "disconnected"
-         | "local" | "scene",
+         | "local" | "scene" | "replay",
   reason: "",            // why the last session ended (see the diagram), "" otherwise
   resource: null,        // in "fetching": the file being downloaded ("Author/cat/map-1.0.aamap.xml")
   url: "ws://...",       // signalling URL of the current/last session ("" for local/scene)
@@ -268,7 +292,7 @@ below), `aa.Module`.
   sceneTransitioning: false, // a scene transition is playing
   players: [ { id: 477, name: "Browser", coloredName: "0xff0000Browser", color: [15, 15, 15],
                score: 3, team: "Browser" | null, teamId: 480 | null, nextTeamId: 480 | null,
-               ping: 21, local: true, bot: false, alive: true, spectating: false, chatting: false, active: true }, ... ]
+               teamScore: 5 | null, deaths: 2, ping: 21, local: true, bot: false, alive: true, spectating: false, chatting: false, active: true }, ... ]
 }
 ```
 
@@ -276,6 +300,11 @@ below), `aa.Module`.
 `COLOR_R/G/B` 0-15 (the cycle color, `r/15` etc.); `team` is the team name (the
 player's own name in single player teams), `teamId`/`nextTeamId` the ids of the team in
 the current round and of the one the server accepted for the next (`getTeams()`);
+`teamScore` the current team's own score (`eTeam`, synced by the server: in Fortress it has the
+round wins and the zone points too, so it is not the sum of the members' scores; `null` without a
+team); `deaths` the deaths of the player's cycle this client saw (the server sends no count: each
+death is the cycle's sync), counted from the start of the session and cleared at a round start
+when the scores went back to 0 (a new match; the client is not told of one);
 `local` marks the player(s) of this client; `bot` an AI player (`gAIPlayer`, which has its
 own network class, so a client knows it); `alive` whether the player's cycle rides now (false while it is dead, waiting to respawn, or the player spectates; the score table's Alive). The access level and the authenticated global id
 are not synced to clients (the 0.2.9 protocol has no field for them); the login
@@ -291,11 +320,12 @@ announcement on the console names them.
 | `state` | the state object | on every transition of `state` (the diagram above); also once at startup |
 | `console` | `{line, text}` | every line the game console prints, `line` with color codes, `text` without: chat, server messages, round results, setting changes, errors. Everything the desktop console shows; the page owns the console display. The client's own `BROWSER:` diagnostics are not among them (stdout only; "Diagnostics" below) unless `BROWSER_CONSOLE_LOG` is 1. |
 | `chat` | `{line, text, playerId, name, local}` | a chat line arrived (a subset of the `console` lines, tagged): `line`/`text` are the full `name: text` line as formatted by the server (with/without colors), `playerId`/`name`/`local` identify the sender (`null`/`false` if unknown, e.g. server messages routed through chat). Own lines come back from the server too. |
-| `menuOpen` | `{}` | the player pressed the key bound to `INGAME_MENU` (Escape by default): the desktop client opened its in-game menu here; the page should open (or close) its menu overlay - the test page shows the team list (`getTeams`/`joinTeam`/`createTeam`), the spectator switch, a login field and disconnect |
-| `authRequest` | `{username, serverMessage, method, failed}` | the server asks for a password (after `login()`, a `/login` chat line, or on its own on servers that require it): `username` the account the server wants the password for, `serverMessage` its prompt ("Login with Authority forums", "Login with Local Account"), `method` the scrambling method, `failed` whether the previous attempt was refused. The page shows a password form and answers with `auth()` or `authCancel()`; `getState().authPending` is `true` meanwhile. The request is dropped when the session ends. No password material is ever part of an event. |
+| `menuOpen` | `{}` | the player pressed the key bound to `INGAME_MENU` (Escape by default): the desktop client opened its in-game menu here; the page should open (or close) its menu overlay. A score table that is up is hidden first (a `scores` event with `show: false`), so it is not up again when the menu closes - the test page shows the team list (`getTeams`/`joinTeam`/`createTeam`), the spectator switch, a login field and disconnect |
+| `authRequest` | `{username, serverMessage, method, failed}` | the server asks for a password (after `login()`, a `/login` chat line, or on its own on servers that require it): `username` the account the server wants the password for, `serverMessage` its prompt ("Login with Authority forums", "Login with Local Account"), `method` the scrambling method, `failed` whether the previous attempt was refused. The desktop client adds `canRemember` (an OS password store is there) and `stored` (it keeps a password for this login). The page shows a password form and answers with `auth()` or `authCancel()`; `getState().authPending` is `true` meanwhile. The request is dropped when the session ends. No password material is ever part of an event. |
 | `consoleOpen` | `{}` | the key bound to `CONSOLE_INPUT` was pressed: the page should open its console command input |
 | `fullscreen` | `{}` | the key bound to `TOGGLE_FULLSCREEN` (`p` in the browser's key template, `browser_keys.cfg`) was pressed: the page toggles the browser's fullscreen (`requestFullscreen` / `exitFullscreen`). The event comes in the frame after the key press, inside the press's user activation, so the browser allows it. The game's own display is never switched. |
 | `chatOpen` | `{prefill}` | the player pressed the game's chat key (action `CHAT`) or an instant chat whose string ends in `\` (a template): the page should open its chat input with `prefill` in it (the desktop client opened its own line here). Plain instant chats are sent directly and never raise this. |
+| `chatScroll` | `{dir}` | the key bound to `MESS_UP` (`dir` `"up"`, Page Up), `MESS_DOWN` (`"down"`, Page Down) or `MESS_END` (`"end"`) was pressed while the game has the keys: the page pages through its chat lines. The desktop client raises it only with `INTERFACE_CHAT` 1 |
 | `scores` | `{show}` | with `setPageScores(true)`: the score table should show (`true`: the `SCORE` key pressed while hidden, or a round ended and the client shows the scores) or hide (`false`: the key again, or a new round). Never raised otherwise. |
 | `message` | `{title, body, timeout}` | what the desktop client shows as a modal message box: server fullscreen messages (`FULLSCREEN_MESSAGE`, greetings, round-end messages on servers that use them), connection errors (`Login denied`, `Connection lost` with the server's kick reason and redirect target in `body`), and internal errors. `timeout` is the seconds the desktop box would stay; the game is not paused. Also printed to the console. |
 | `players` | `{players}` | the player list changed (names, scores, teams, join/leave, chat/spectator flags), checked twice per second |
@@ -304,12 +334,328 @@ announcement on the console names them.
 | `round` | `{state}` | the game's round rhythm, in a network game and in the local game: `state` `"started"` when a round comes into play on this client (the game enters its play state: the round's cycles exist, the countdown runs; also the round the client joins in), `"ended"` when it leaves it while the session goes on (the server ended the round; the next one is being set up). Once per transition, in order (a standalone game that sets up the next round within one frame still gives both), so `started` and `ended` alternate, beginning with `started`; an `ended` is often followed by the next `started` at once. A session that ends (disconnect, leave, lost connection, the local game stopped) ends without an `ended` for its last round. The client does not know which match a round belongs to; a platform reports matches (`platform-contract/README.md`, "Progression"). |
 | `scene` | `{state, transitioning}` | the attract scene changed: `{state: k, transitioning: true}` when the transition towards state `k` starts, `{state: k, transitioning: false}` when `k` is reached (its pose stands still from then on, except for state 4's circling bots). A multi step jump (`scene(4)` from state 1) emits one pair per step. `scene(k)` for the state the scene already stands in emits the "reached" event again right away. |
 | `move` | `{moveId, serverId, name, signalUrl, reason}` | the server sends this client to another room (a platform's `move_players`, see "Moves" below): `serverId` and `signalUrl` of the target (as a Quick Play answer has them), `name` its name (may carry colour codes), `reason` `merge` / `drain` / `closer` / `admin`, `moveId` the platform's id of the move. The session goes on; the page is expected to leave (`disconnect()`) and connect to the target. |
+| `recordRound` | `{serial, unixTime, map, server, address, self, start, end, winner, players, bytes}` | with `RECORD_LOCAL 1` ("Recording my games" below): a round of a network game this client saw from its start to its end, as one game record file: `bytes` is the file in base64 (what `replayLoad()` and `replayInfo()` take once decoded) |
 | `error` | `{text}` | an API call was refused (not in a game, unknown item/action, key not bindable) |
 | `exit` | `{code}` | the runtime exited (should not happen any more; sessions return to `disconnected`) |
 
 Events are dispatched synchronously from the game loop (inside the animation frame
 or a DataChannel message callback); keep handlers cheap and do not call `disconnect()`
 from inside a `state` handler for the state being entered.
+
+## Replays (`replayLoad()`)
+
+The client plays **game records** (format: `src/tron/gRecordFormat.h`, one
+`.rcgr` file per round, either version: the room's full record or the compact public
+form, version 2, about a quarter of its size) in the game's own renderer, standalone: no server, no
+network. The player (`src/tron/gReplay.cpp`) builds a local game from the record:
+the room's settings (network settings only, the ones a server could send; the
+player's own values come back when the replay closes, and `MAP_URI`,
+`RESOURCE_REPOSITORY_*` and `CAMERA_FORBID_*` are left out), its map (fetched by
+path from the resource repository like any map, "fetching"), its teams and players
+with their names, colours and scores, its zones, and its cycles: each spawned and
+forced to every recorded state at its time, so the walls are laid from the
+movement. Deaths explode where the record says, nothing else kills, the game's own
+rules (rounds, scores, team balance, AI) stay off. The local players are
+spectators: the HUD, the scoreboard (Tab) and the cameras work as for a spectator
+in a network game.
+
+**Clock.** The replay keeps its own clock: play, pause, speed, seek, step. A seek
+up to 1 s forward runs the world on without drawing. Any other seek builds the round
+at its time from the record, with no simulation: the grid again (the map stays
+parsed), the events up to `t` at once (teams, players, scores, zones, deaths), and
+each cycle made at the recorded state from which its visible trail starts
+(`CYCLE_WALLS_LENGTH`; from its spawn with endless walls), driven through its later
+states and placed on its segment at `t`. Cycles dead longer than the walls stay up
+are left out. The followed player and the camera mode are kept. On a 381 s round of
+12 players a seek takes 11-25 ms natively. Rounds come **one at a time**: the page gives the next
+round with `replayLoad()` while one plays, and the replay goes on to it when the
+current round ends (at once if it is already at its end). A replay starts
+playing at its round's start. At a round's end with no next round queued the clock
+stops and `playing` turns false. While the clock stands (paused, or stopped at the end) the
+cameras still step by the wall clock, so the free camera and the glances follow their keys.
+
+**Chat** is not in the record: the page plays it from the match's side file
+(`chat.jsonl`: `round` and `t`, the round's game time) against
+`replayState().gameTime`.
+
+**Team names in the arena.** `setConfig("REPLAY_TEAMS", "<record team>=<name>[=#rrggbb];...")`
+(side a first; never saved) names the record's teams (`Team gold`) as the match has them. With
+`STADIUM 1` each named team's name is written again and again on a banner on the lower tier of
+the stands behind its base (its fortress zone, else where its cycles start), in its colour (the
+given one, else the team's own), in the scoreboard's 5x7 font drawn as solid blocks; the banner
+stands clear of the seat rows, so a camera low in the arena sees it over the rim. The roof
+scoreboards show `A 3 - 2 B` with the teams' scores. `""` shows none. The page also gives replays
+the stadium look of its games (`HIGH_RIM 0`, no sky).
+
+**Player names on the cycles.** `setConfig("REPLAY_NAMES", "<record name>=<name>;...")` (never
+saved) gives the name tag over a cycle another name: the record's player name (as
+`replayState().players[].name` gives it, with its colour codes) to the name to show. Players not in
+the list keep the record's name; `""` shows the record's names.
+
+**Name labels.** `setConfig("REPLAY_NAME_PX", "22")` (never saved) draws the replay's own labels
+instead of the game's: over each live cycle its name (as `REPLAY_NAMES` gives it) in its team's
+colour with a dark outline, its capitals that many pixels high in a 1080-line picture. They stay
+on (no fade after a few seconds), never cover each other (a label is pushed up and glides to its
+new place), and are drawn over the finished picture. `0` (the default): the game's labels; below
+`0`: no labels.
+
+**Team shades.** `setConfig("REPLAY_SHADES", "1")` (never saved) draws each team's cycles in shades of
+the team's colour, for records whose teammates share one colour (the pickup matches rebuilt from match logs):
+the team's first player by id in the team's colour, each next one lighter, the last 60% of the way to white.
+Cycles, walls, explosions and the name labels (each its own shade) agree; `replayState().players[].shade`
+gives each one's shade (0..255) for the page's lists and feed. Set it before the first round loads.
+
+**Explosions.** `setConfig("EXPLOSION_STYLE", "1")` replaces the game's rays with the broadcast
+explosion: a flash on the floor and the walls round it, a shock ring in the cycle's colour, the
+hole's cut edges glowing white and cooling to the wall's colour, the cycle's shards thrown up and
+bouncing, and a burst of sparks; `EXPLOSION_SIZE` its size (0.85). It is drawn from the game clock,
+so a seek shows the same picture as playback. The page also sets `SPARKS 0` for replays and puts
+both back when the replay closes. The replay state keeps the
+record's names.
+
+**Untrusted input.** The record's codec checks every length and number; the
+player also refuses numbers the game cannot use (positions beyond 100,000 units,
+speeds beyond 10,000, rounds longer than 4 hours, more than 256 players or teams,
+more than 64 MB). A file it cannot play gives `false` and an `error` event
+(`replayLoad: <reason>`) and changes nothing; a file cut short after the round's
+setup plays what it has (`partial: true`). `src/test/record_fuzz.cpp` runs the
+codec and the player's checks on random and changed files.
+
+**The arena's size.** The client's own recordings from older releases do not hold
+`REAL_ARENA_SIZE_FACTOR`, and the replay built their arena at the default size: on a
+server with another `SIZE_FACTOR` the cycles drove outside the rim. For a record without
+it the player finds the size from the setup's spawns: the first cycle at a spawn point of
+the map is at the point times the size (`gReplay::SizeFromSpawns`). If the arena was built
+at another size, it is built again before the round plays (a `REPLAY: round N: the arena
+size` line on the output). If no spawn is on a spawn point and the recorded cycles drive
+outside the rim, the round does not play: `replayState().wrongArena` is `true` and the
+viewer says that the round cannot be replayed.
+
+### Recording my games (`RECORD_LOCAL`)
+
+`setConfig("RECORD_LOCAL", "1")` (default `0`; the client never saves it, the page sets it at every start)
+makes the client record each round of a network game it sees from start to end, also as a spectator,
+from what the server sends it (`src/tron/gRecordLocal.h`): the round's map, its gameplay settings (an
+allow list: the cycle, wall, zone, team, score and limit settings and the arena's size and speed factors
+`REAL_ARENA_SIZE_FACTOR` and `REAL_CYCLE_SPEED_FACTOR`; never passwords, keys, addresses,
+access levels or the server's identity), teams, players, each cycle's spawn, a turn state on each
+corner (from the server's walls, else from a sync whose turn count went up), a sample at each sync
+and a brake state where the brake changed, deaths, zones and players leaving. No pings: the file is the
+compact public form, version 2. At the round's end the file comes
+as a `recordRound` event:
+
+```js
+{ serial: 3,                 // this client's round counter (the record's RoundBegin serial)
+  unixTime: 1763500000,      // when the round began, the device's clock
+  map: "Anonymous/polygon/regular/square-1.0.1.aamap.xml",
+  server: "",                // not known to the client; the page names the room
+  address: "wss://...",      // the session's signalling URL ("" on the desktop's UDP)
+  self: { id, name, score, team, spectating },   // the local player at the round's end (id/score null if none)
+  start: -3.2, end: 95.1,    // the round's game times
+  winner: "Team blue",       // the round's winner as the server said it (below), else null
+  players: 8,                // players with a cycle in the round
+  bytes: "UkNH..." }         // the record file, base64
+```
+
+**Killer, cause and winner come from what the server says** (casual play: the server is trusted, nothing is
+worked out from the walls). A death's killer and cause come from the server's console line about it: the
+client matches each line, colour codes removed, against the stock message templates of every bundled
+language (`language/*.txt`: `player_free_frag`, `player_win_frag`, `player_teamkill`,
+`player_free_suicide`, `player_lose_suicide` (also the death zone's line), `player_kill_collapse`,
+`player_admin_kill`; `src/tron/gRecordLocalText.h`), with the players' exact names at that moment. A line
+counts within 2 s before or after that victim's death sync; a name two players share or no player has
+leaves the killer `0`; a line no template fits (a server's own wording) changes nothing, and the death
+keeps killer `0` and cause `other`. The winner: first a team whose score grew by more than its players'
+scores did (the round's award goes to the team), then the server's win lines (`player_win_survivor`,
+`_instant`, `_command`, `_conquest`, the centre line `gamestate_winner_winner`) when they name one team;
+else none (`winnerTeam` 0, `winner` null). The text itself is never written to the file.
+
+A round joined in its middle, one cut by a disconnect or one the client cannot write is not sent.
+While a round is recorded, `chat` events also carry `gameTime` (the round's game time) and
+`recordRound` (that round's serial; `null` between rounds), so the page can keep the public lines with
+it (the page keeps public lines only). With `RECORD_LOCAL 0` the hooks do no work. Test runs:
+`RECORD_LOCAL_DIR <folder>` (never saved) also writes each round there as `<unixTime>-<serial>.rcgr`,
+and the console gets a `RECORD_LOCAL: round ...` line per round (its size, states, corners, the time
+the file took).
+
+### The replay state object
+
+```js
+{
+  time: 12.5,            // seconds from the round's start (what replaySeek takes)
+  gameTime: 12.5,        // the round's game time: start + time (chat.jsonl's t)
+  start: 0,              // the round's first game time in the record
+  length: 214.2,         // seconds
+  playing: true, speed: 1,
+  loading: false,        // true while the round's map and world are being built
+  atEnd: false,          // the clock is at the round's end, everything applied
+  ended: true,           // the record holds the round's end (false: the recording stopped)
+  partial: false,        // the file was cut short after the setup
+  wrongArena: true,      // only when set: the arena's size is not known and the cycles drive outside the rim
+  next: false,           // a next round is queued
+  winner: null,          // once the round's end is reached: the team the record names as the winner (a team id)
+  serial: 2, rounds: 1,  // the room's round serial and round counter
+  unixTime: 1185740130,  // when the round began (the room's clock)
+  map: "Z-Man/fortress/for_old_clients-0.1.0.aamap.xml",
+  follow: 1646,          // the player the camera follows, or null
+  camera: "smart",       // inside, custom, free, follow, smart, server, smartin
+  view: "game",          // the scripted view (replayView): game, orbit, chase, fly, pose, split, frame
+  eye: [12.5, -40, 22],  // where the camera stands (grid units; z up), or null
+  look: [12.5, -30, 20], // the point it looks at (a scripted view's; the game camera's: 10 units ahead), or null
+  alive: 6,              // living cycles
+  players: [{ id, name, team, score, alive, color: [r, g, b], shade? }],   // name with colour codes; team: a team id or null; shade: with REPLAY_SHADES, the drawn colour 0..255
+  teams: [{ id, name, score }]
+}
+```
+
+### A round's summary (`replayInfo()`)
+
+`aa.replayInfo(bytes)` (an ArrayBuffer or a Uint8Array: one round file) reads the file with the
+player's own checks and returns its summary, or `null` for a file it cannot read. It plays nothing
+and does not touch the replay that runs, so the page can call it for every round of a match as
+soon as the files are loaded (a 300 KB round reads in a few milliseconds). Times are seconds from
+the round's start, as `replayState().time`; places are grid units. Colours are 0..255. On the desktop client
+the answer is a Promise of the same (the native game reads the file; `desktop/win/README.md`).
+
+```js
+{
+  serial: 1, rounds: 1, unixTime: 1275868598,
+  length: 482.3, start: 0,         // seconds; start: the round's first game time
+  ended: true, partial: false,     // as in replayState
+  map: "Z-Man/fortress/...",
+  winner: 2,                       // the team the record names as the winner, or null
+  teams: [{ id, name, color: [r, g, b], scoreStart, scoreEnd }],   // scores once the setup is done and at the end
+  players: [{ id, name, team, color: [r, g, b] }],                 // name with colour codes; team: a team id or null
+  deaths: [{ t, player, killer, cause, x, y }],    // killer: a player id or null;
+                                                   // cause: "frag", "suicide", "teamkill", "zone" or "other"
+  zones: [{ id, t, x, y, radius, color: [r, g, b], effect, team, fell, gone, radii }],
+  bounds: { x0, y0, x1, y1 },      // the arena's rim, or null
+  paths: { "<player id>": [t, x, y, dx, dy, speed, t, x, y, ...] }  // each cycle's recorded states
+}
+```
+
+Teams and players hold their last name, colour and team in the file. A zone gives its first state
+(`t`, its place and radius then, its colour, its `effect`: `fortress`, `death`, `win`, ...).
+`team` is the team of the zone's colour (a fortress zone is tinted its owner's colour; of two teams
+with one colour, the one whose cycles start nearest), `null` for grey, white, death and win zones.
+`fell` is the time a fortress zone starts to collapse (conquered: its radius shrinks by more than a
+fifth of itself a second, after a state that did not shrink; a sumo zone that shrinks slowly all
+round has none), else `null`; a zone that moved before it fell also has `fellX`, `fellY`. `gone` is
+the time the zone was removed, else `null`. `radii` is its radius over time, three numbers for each
+state the record has: the time, the radius then and its change a second (a sumo zone shrinks all
+round; the replay viewer's sumo orbit follows it). `bounds` is known for a map once a round on it was
+built in this session (call again after the first round loads), else `null`. `paths` holds each
+cycle's states as the record has them (its spawn, then each state: at a turn in old records, more
+often in new ones), six numbers each: the time, the place, the direction (a unit vector) and the
+speed. Between two states the cycle drives straight on.
+
+### Scripted cameras (`replayView()`, `replayFly()`)
+
+`aa.replayView(spec)` puts the viewer's camera on a scripted path over the replay; `true` if the
+spec was taken, `false` (nothing changes) if not. The view moves by the wall clock every frame,
+also while the replay is paused, and stays over seeks, rebuilds and the next rounds until another
+`replayView()`. While it is on, the camera is the free camera (`replayState().camera` is `free`)
+placed every frame; `replayFollow()` and `replayCamera()` first turn it off. Places are grid units,
+z up; angles degrees.
+
+```js
+aa.replayView({ mode: "game" });   // off: the game's own cameras, in the mode they had before
+aa.replayView({ mode: "orbit" });  // circles the whole arena
+aa.replayView({ mode: "orbit", x: 250, y: 40, radius: 45, height: 25, speed: 6, angle: 90 });
+aa.replayView({ mode: "chase", player: 1646 });
+aa.replayView({ mode: "fly" });
+aa.replayView({ mode: "pose", eye: [250, 0, 60], target: [250, 250, 0], fov: 60 });
+aa.replayView({ mode: "split", a: [250, 50, 40], b: [250, 450, 40] });
+```
+
+- **orbit**: circles the point `x`, `y` (both, else the arena's centre) at the distance `radius`
+  (default: the whole arena in view without a point, else 45) and the height `height` (default
+  0.55 of the radius), `speed` degrees a second (default 6; 0 holds still; negative turns the other
+  way), starting at `angle` (default: where the camera stands, seen from the centre, so it goes on
+  smoothly). It looks at the centre, 0.5 above the floor (the whole-arena orbit aims a little nearer,
+  between the near and the far corner, so all of the arena is in the frame; an orbit round a point
+  aims 4.5 degrees nearer, so the point sits a little above the picture's middle). With a point, the
+  eye stays over the field: when part of the circle is outside the rim (6 units in), the camera swings
+  to and fro over the longest arc inside it instead, at `speed` in the arc's middle and slowing to a
+  stop at each end, from the place on the arc nearest `angle`. `watch` (player ids: a base's
+  attackers), `reach` (default 3.2 times `base`) and `base` (the zone's radius): while one of those
+  cycles is alive within `reach` of the point (out again beyond 1.2 times it), the view leaves the
+  circle for a framing of the base and them, looking one way all the shot, from the arena's middle
+  at the base, on the line through the base (as **frame** with `at` the point, 34 degrees down, no
+  higher than 150): it only comes closer and backs off, never to the side. It backs off as soon as
+  they need it and comes closer only when they need 0.3 less (and keeps its depth until they move it
+  by 0.3 of the distance); springs settle it over about 4.5 s, it blends in and out over 2.5 s, and the circle goes on from where the framing stood.
+  `zoom` ([nearest, seconds]) closes the orbit in as the round goes on: at round time t the radius, the height
+  and the aim are scaled by nearest + (1 - nearest) * exp(-t / seconds) (the viewer's sumo rounds: [0.3, 45]).
+- **frame**: keeps the cycles `players` (ids; the live ones) in the picture, looking the way `dir`
+  ([x, y] on the floor) all the time, `pitch` degrees down (default 34), `margin` units round them
+  (default 15), never nearer than `min` (default 40): the look on the line along `dir` through `at`
+  ([x, y]; default the arena's middle), in the middle of their depth, so the camera never moves to the
+  side, only closer and back; back as far as the picture's width (the viewport's own) on either side
+  of that line and their depth need, no farther than the rim (6 in) lets it, where it rises up to 15
+  degrees steeper instead. It keeps its distance until they need more, or 0.3 less. Until `in`
+  seconds of the round (default 0) it only comes closer, never backs off, straight towards `at`
+  (the opening: the teams drive at each other until they split). With `reach` and `base` it frames
+  a base from behind: `at` the zone's middle, `base` its radius; the eye 1.5 radii behind the zone
+  (out to 2 as the view turns away from the arena's middle: gradually from about 70 degrees round to all of
+  it at 180),
+  at most `behind` units past the rim (default -6: 6 units inside it; past it, over the stands'
+  first rows, it looks over the rim wall, but never so far that the picture's foot is more than 4
+  units past the rim), looking along `dir`. Only its height changes,
+  from `min` to `high` (default 150), and with it the angle down, from `low` degrees (default
+  `pitch`) to `pitch`: flatter when low. As low as the zone and those of `players` within
+  `reach` of it (out again beyond 1.2 times it) allow: the zone's far rim and those cycles under
+  the picture's top edge with `margin`; the zone's sides, and a cycle in its last 3 s before its
+  death time in `dying` ([id, round seconds, id, round seconds, ...]; counted from twice `reach`),
+  inside the picture's sides,
+  other cycles may be cut at the sides. Higher at once, lower only when a quarter lower does.
+  `spin` (degrees a second) takes that view round the zone from `dir`: the same view at every
+  angle, the eye coming in where the rim is nearer. The angle follows the round's clock from `spinAt`
+  (round seconds; default the time the spec came), so a seek lands on that moment's angle and a pause
+  holds it. Springs settle it over about 2.5 s of game time. With none of them alive
+  it stays.
+- **chase**: behind and above the player's cycle, looking ahead of it along its smoothed path
+  (springs on its heading and place: a turn does not whip the view), slowly rising from low and
+  close to higher and farther back and down again over 20 s of game time. It follows the cycle's
+  later lives too (a jump of more than 20 units cuts). When the cycle dies the camera settles on its
+  explosion and stays there; the page picks the next one. A player with no cycle yet: the camera
+  holds where it is until the cycle comes.
+- **fly**: free flight from where the camera stands, looking where it looks; `replayFly()` moves it.
+- **pose**: holds the eye at `eye` looking at `target`.
+- **split**: the screen in two halves, a base on each: `a` on the left, `b` on the right, each
+  `[x, y, radius]` of its zone, or `[x, y, radius, upX, upY]`, where (upX, upY) on the floor
+  is the way that team's cycles face at the spawn (towards the field). Each half looks at its zone
+  from the field in front of it, against that way (without it, from the arena's middle), at about
+  32 degrees, still (no orbit): the zone in the upper middle, the field in front of it below, the
+  rim near the top. Or `chase: [left, right]` (two player ids): a chase camera on each cycle, one
+  in each half (as **chase**, each with its own springs). It always cuts in
+  and out (`blend` is not used). The sounds and `replayState().eye` are the left half's.
+
+Every spec may carry `blend` (seconds, default 0.8): the camera glides from where it is to the new
+view, its eye and the point it looks at each on a line, eased in and out (no spin); `blend: 0`
+cuts, and so does any glide to a view that looks more than 60 degrees the other way (on the floor)
+from the camera as it is (the eye would go through the scene and the view swing round). `{ mode: "game" }` has no glide of its own: the game's camera moves in from where the
+scripted one was by its own smoothing. `fov` (degrees, 10..150) sets the field of view of any
+scripted view; without it the camera keeps the one it had, and gets it back with `game`.
+
+`aa.replayFly({ move: [forward, right, up], look: [yaw, pitch], fast })` steers the fly view and
+does nothing in the others. `move` (each -1..1) is held until the next call that has one
+(`[0, 0, 0]` stops): forward and right along the camera's heading on the floor, up in the world.
+30 units a second, 90 with `fast: true` (held until a call that has `fast`). Speed changes are
+smoothed over about 0.15 s. `look` adds radians now (mouse drags: send each delta once): yaw
+turns to the left (counter-clockwise seen from above), pitch looks up; the pitch stops at 80
+degrees either way. The camera stays within 20 units of the arena's rim and between 0.5 and 400
+above the floor.
+
+### Keys while a replay plays (test page)
+
+Space play/pause, `[` / `]` 5 s back / on, `,` / `.` a step of 0.1 s back / on,
+`-` / `=` half / double speed, Home / End the round's start / end. The turn keys
+choose the next or previous cycle and the switch view key the camera, as for any
+spectator. The test page (`client.html`) has a row for replays: a file picker (one
+or more `.rcgr` files, played in name order) and `?replay=<url>` (repeatable,
+played in order). Natively: `armagetronad --replay <file> [--replay <next> ...]
+[--replay-exit]`.
 
 ## The attract scene (`scene()`)
 
@@ -491,7 +837,7 @@ The stadium's own settings apply to the scene and to games alike (the scene forc
 |---|---|---|
 | `STADIUM` | 0 | the stadium in games (local and network): 0 off, 1 on. It only shows with a low rim (`HIGH_RIM 0`) and no sky (`UPPER_SKY 0`, `LOWER_SKY 0`) |
 | `STADIUM_INTENSITY` | 1 | crowd lights and floodlights (a livelier ranked presentation would raise it) |
-| `STADIUM_REFLECT` | 0.5 | how strongly the floor reflects the stadium's lights; 0 off |
+| `STADIUM_REFLECT` | 0.5 | how strongly the floor reflects the stadium's lights; 0 off, and none while `FLOOR_MIRROR` is 0 (the floor mirror off means no reflection of any kind) |
 | `STADIUM_SIZE` | 1 | the bowl's scale (it always follows the arena's bounds) |
 | `STADIUM_SCOREBOARD` | RETROCYCLES | the scoreboards' dot matrix text: A-Z, 0-9, space, `- . : ! /`, at most 40 characters |
 | `STADIUM_LISTS` | 1 | draw the static parts from compiled display lists (0: immediate mode, for measuring) |

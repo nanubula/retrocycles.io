@@ -12,14 +12,19 @@
 // And MODERN's rubber warning glow, the screen's edges warming as rubber runs out (CycleHud.tsx):
 // on by default; a switch under the HUD style turns it off for players who find it distracting
 // (`rc.rubberGlow`: "off", or nothing for on). The rail's cells and colours stay.
+//
+// And MODERN's alive count, the teammates and the enemies still riding, beside the rail (CycleHud.tsx):
+// off by default (`rc.aliveCount`: "1" while it is on).
 import { useSyncExternalStore } from "react";
 import type { Aa } from "../aa/types";
+import { isDesktop } from "../aa/host/interface";
 
 export type HudStyle = "modern" | "classic";
 
 const KEY = "rc.hudStyle";
 const FPS_KEY = "rc.showFps";
 const GLOW_KEY = "rc.rubberGlow";
+const ALIVE_KEY = "rc.aliveCount";
 
 // CLASSIC's readouts, set once when it is picked; the HUD tab's switches change them from there
 export const CLASSIC_HUD_VALUES: Record<string, string> = {
@@ -64,6 +69,32 @@ export function setHudStyle(next: HudStyle): void {
   for (const fn of listeners) fn();
 }
 
+// the desktop client's INTERFACE_HUD and this style say the same thing; a change on either side moves the other
+export function followInterfaceHud(aa: Aa): void {
+  if (!isDesktop()) return;
+  const part = () => aa.getConfig("INTERFACE_HUD")?.value;
+  const pull = () => {
+    const wanted: HudStyle = part() === "0" ? "classic" : "modern";
+    if (wanted !== style) setHudStyle(wanted);
+  };
+  pull();
+  listeners.add(() => {
+    // MODERN is the game's own drawing of this HUD (2, src/tron/gHudModern.cpp): no page over the game. A player who
+    // set 1 (the page's meters) keeps it
+    const now = part();
+    if (style === "classic" ? now !== "0" : now === "0") aa.setConfig("INTERFACE_HUD", style === "classic" ? "0" : "2");
+  });
+  window.setInterval(pull, 500);
+  // the game draws the glow and the alive count then: it follows the page's two switches
+  const tell = () => {
+    aa.setConfig("HUD_RUBBER_GLOW", glow ? "1" : "0");
+    aa.setConfig("HUD_ALIVE_COUNT", aliveShown ? "1" : "0");
+  };
+  tell();
+  glowListeners.add(tell);
+  aliveListeners.add(tell);
+}
+
 export function useHudStyle(): HudStyle {
   return useSyncExternalStore(
     (fn) => {
@@ -99,6 +130,33 @@ export function useRubberGlow(): boolean {
     },
     rubberGlow,
     rubberGlow
+  );
+}
+
+// ---- the alive count -------------------------------------------------------------------------
+
+let aliveShown = read(ALIVE_KEY) === "1";
+const aliveListeners = new Set<() => void>();
+
+export function aliveCount(): boolean {
+  return aliveShown;
+}
+
+export function setAliveCount(on: boolean): void {
+  if (on === aliveShown) return;
+  aliveShown = on;
+  write(ALIVE_KEY, on ? "1" : null);
+  for (const fn of aliveListeners) fn();
+}
+
+export function useAliveCount(): boolean {
+  return useSyncExternalStore(
+    (fn) => {
+      aliveListeners.add(fn);
+      return () => aliveListeners.delete(fn);
+    },
+    aliveCount,
+    aliveCount
   );
 }
 

@@ -288,6 +288,10 @@ static tString se_platformClientCapabilities;
 static bool se_platformCapabilitiesDue = false; // logged in to a server, not announced yet
 static ePlatform::MoveCallback* se_platformMoveCallback = nullptr;
 
+// server side: CLIENT_CAPS_LOG 1 says what each connection announced
+static bool se_platformCapsLog = false;
+static tSettingItem<bool> se_platformCapsLogConf("CLIENT_CAPS_LOG", se_platformCapsLog);
+
 // server side: what each connection announced
 static std::string se_platformPeerCapabilities[MAXCLIENTS + 2];
 
@@ -389,6 +393,8 @@ static void se_PlatformClientCapsHandler(nMessage& m)
     tString raw;
     m.ReadRaw(raw);
     se_platformPeerCapabilities[user] = se_CleanCapabilities(raw);
+    if (se_platformCapsLog)
+        con << "Client " << user << " can: " << se_platformPeerCapabilities[user].c_str() << "\n";
 }
 
 static void se_PlatformMoveHandler(nMessage& m)

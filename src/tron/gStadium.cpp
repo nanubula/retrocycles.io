@@ -26,6 +26,8 @@ GNU General Public License for more details.
    reflection correctly). */
 
 #include "gStadium.h"
+#include "gArenaNames.h"
+#include "gText.h"
 
 #include "defs.h"
 
@@ -64,7 +66,7 @@ GNU General Public License for more details.
 static int sg_stadium = 0;                   // 0 off, 1 on
 static int sg_stadiumOverride = -1;          // the attract scene's choice, -1 none
 static REAL sg_stadiumIntensity = 1;         // crowd lights and floodlights
-static REAL sg_stadiumReflect = .5;          // the lights' reflection in the floor, 0 off
+static REAL sg_stadiumReflect = .5;          // the lights' reflection in the floor, 0 off (and none with FLOOR_MIRROR off)
 static REAL sg_stadiumSize = 1;              // the bowl's scale
 static tString sg_stadiumScoreboard( "RETROCYCLES" );
 
@@ -1624,6 +1626,170 @@ void ModelGlow( Layout const & layout, REAL intensity )
     RenderEnd();
 }
 
+// *******************************************************************************************
+// a replay's team names (gArenaNames.h): on the floor behind each team's base and on banners on
+// the podium wall, in the scoreboard's 5x7 font drawn as solid blocks (geometry, not a texture:
+// they stay sharp at any distance and size)
+// *******************************************************************************************
+
+//! the width of a line of `chars` letters whose capitals are `height` high
+REAL BlockTextWidth( size_t chars, REAL height )
+{
+    return chars > 0 ? ( chars * 6 - 1 ) * height / 7 : 0;
+}
+
+//! a line of text centred on `center` in the plane of `right` (along the line) and `up` (towards
+//! the letters' top); a character the font does not have leaves a gap
+void BlockText( std::string const & text, Vec const & center, Vec const & right, Vec const & up, REAL height )
+{
+    REAL const cell = height / 7;
+    Vec const topLeft = center - right * ( BlockTextWidth( text.size(), height ) * .5f ) + up * ( height * .5f );
+    BeginQuads();
+    for ( size_t i = 0; i < text.size(); ++i )
+    {
+        Glyph const * glyph = FindGlyph( text[i] );
+        if ( !glyph )
+            continue;
+        for ( int row = 0; row < 7; ++row )
+            for ( int col = 0; col < 5; )
+            {
+                if ( glyph->rows[row][col] != '#' )
+                {
+                    ++col;
+                    continue;
+                }
+                // a run of lit cells is one quad
+                int end = col;
+                while ( end < 5 && glyph->rows[row][end] == '#' )
+                    ++end;
+                Vec const a = topLeft + right * ( ( i * 6 + col ) * cell ) - up * ( row * cell );
+                Vec const b = topLeft + right * ( ( i * 6 + end ) * cell ) - up * ( row * cell );
+                V( a - up * cell );
+                V( b - up * cell );
+                V( b );
+                V( a );
+                col = end;
+            }
+    }
+    RenderEnd();
+}
+
+//! the floor's edge nearest p (0: low y, 1: high x, 2: high y, 3: low x, as BuildLayout counts the
+//! sides) and how far p is from it
+int NearestEdge( eRectangle const & area, eCoord const & p, REAL & gap )
+{
+    eCoord const lo = area.GetLow(), hi = area.GetHigh();
+    REAL const gaps[4] = { p.y - lo.y, hi.x - p.x, hi.y - p.y, p.x - lo.x };
+    int side = 0;
+    for ( int k = 1; k < 4; ++k )
+        if ( gaps[k] < gaps[side] )
+            side = k;
+    gap = gaps[side];
+    return side;
+}
+
+void DrawArenaNames( eRectangle const & area, Layout const & layout )
+{
+    std::vector< gArenaTeam > const & teams = gArenaNamesTeams();
+    if ( teams.empty() )
+        return;
+    eCoord const lo = area.GetLow(), hi = area.GetHigh();
+    eCoord const normals[4] = { eCoord( 0, -1 ), eCoord( 1, 0 ), eCoord( 0, 1 ), eCoord( -1, 0 ) };
+    // the lower tier: from the top of the podium up the seats to the concourse (the bowl's profile points 2 and 3)
+    ProfilePoint const & foot = sg_profile[2], & head = sg_profile[3];
+    REAL const slopeD = head.d - foot.d, slopeZ = head.z - foot.z;
+    REAL const slopeLength = sqrt( slopeD * slopeD + slopeZ * slopeZ );
+    if ( slopeLength <= 0 )
+        return;
+    REAL const sd = slopeD / slopeLength, sz = slopeZ / slopeLength;
+    REAL const unit = layout.unit;
+
+    Untextured();
+    glEnable( GL_DEPTH_TEST );
+    glDepthFunc( GL_LEQUAL );
+    for ( size_t i = 0; i < teams.size(); ++i )
+    {
+        gArenaTeam const & team = teams[i];
+        if ( !team.hasBase || team.name.empty() )
+            continue;
+        std::string name = team.name;
+        for ( size_t k = 0; k < name.size(); ++k )
+            if ( name[k] >= 'a' && name[k] <= 'z' )
+                name[k] = name[k] - 'a' + 'A';
+        REAL gap;
+        int const side = NearestEdge( area, team.base, gap );
+        eCoord const n = normals[side];
+        bool const alongX = side == 0 || side == 2;
+        REAL const at = alongX ? team.base.x : team.base.y;
+        REAL const from = alongX ? lo.x : lo.y, to = alongX ? hi.x : hi.y;
+        REAL const length = to - from;
+        if ( length <= 0 )
+            continue;
+        // reading from the field: right as a viewer facing the stand has it
+        Vec const right( n.y, -n.x, 0 );
+        // up the seats, and off them towards the field
+        Vec const up( n.x * sd, n.y * sd, sz ), off( -n.x * sz, -n.y * sz, sd );
+
+        // a banner laid over the lower tier's seats behind the base, high enough to be seen over the rim from a
+        // camera near the floor: a dark cloth, a line of the team's colour along its top and foot, the name once in
+        // the middle in Akshar Bold, the face of the page's score bug (gText.h)
+        // the card as wide as the name and a margin of its height each side
+        REAL const a0 = 0, a1 = slopeLength * .26f * unit, panel = a1 - a0;
+        gTextTexture * text = gTextFor( name, gTextBanner );
+        REAL const wide = text ? gTextWidth( text, 1 ) : (REAL)name.size(); // the name's width per unit of size
+        REAL const size = std::min( panel * .5f, length * .5f / std::max( (REAL)1, wide ) );
+        REAL const half = std::min( length * .3f, wide * size * .5f + panel * 1.1f );
+        REAL const c = std::min( std::max( at, from + half + length * .08f ), to - half - length * .08f );
+        eCoord const edge = alongX ? eCoord( c, side == 0 ? lo.y : hi.y ) : eCoord( side == 1 ? hi.x : lo.x, c );
+        Vec const footAt( edge.x + n.x * foot.d * unit, edge.y + n.y * foot.d * unit, foot.z * unit );
+        Vec const lift = off * ( 2.4f * unit ); // clear of the seat rows and the crowd of the modelled bowl
+        Vec const bottom = footAt + up * a0 + lift, top = footAt + up * a1 + lift;
+        Normal();
+        glColor4f( .025f, .03f, .045f, 1 );
+        BeginQuads();
+        V( bottom - right * half );
+        V( bottom + right * half );
+        V( top + right * half );
+        V( top - right * half );
+        REAL const line = panel * .07f;
+        Vec const raise = off * ( .1f * unit );
+        glColor4f( team.r, team.g, team.b, 1 );
+        for ( int k = 0; k < 2; ++k )
+        {
+            Vec const b = ( k ? top - up * line : bottom ) + raise, t = b + up * line;
+            V( b - right * half );
+            V( b + right * half );
+            V( t + right * half );
+            V( t - right * half );
+        }
+        RenderEnd();
+        Vec const middle = ( bottom + top ) * .5f + raise;
+        gTextFrame frame;
+        frame.origin[0] = middle.x;
+        frame.origin[1] = middle.y;
+        frame.origin[2] = middle.z;
+        frame.right[0] = right.x;
+        frame.right[1] = right.y;
+        frame.right[2] = right.z;
+        frame.up[0] = up.x;
+        frame.up[1] = up.y;
+        frame.up[2] = up.z;
+        frame.size = size;
+        if ( text )
+        {
+            glEnable( GL_TEXTURE_2D );
+            glEnable( GL_ALPHA_TEST );
+            glAlphaFunc( GL_GREATER, .5f );
+            REAL const lit = .25f;
+            gTextDraw( text, frame, team.r + ( 1 - team.r ) * lit, team.g + ( 1 - team.g ) * lit, team.b + ( 1 - team.b ) * lit, 1 );
+            glAlphaFunc( GL_GREATER, 0 );
+            glDisable( GL_ALPHA_TEST );
+            Untextured();
+        }
+    }
+    Normal();
+}
+
 GLuint NewLists()
 {
 #ifdef AA_GLES2
@@ -1645,13 +1811,17 @@ void Render( eGrid *, eCamera const * camera )
     if ( bounds.GetHigh().x <= bounds.GetLow().x || bounds.GetHigh().y <= bounds.GetLow().y )
         return;
 
-    std::string text( static_cast< char const * >( sg_stadiumScoreboard ) );
+    // a replay's teams and scores (gArenaNames.h), else the setting's text
+    std::string text;
+    if ( !gArenaNamesBoard( text ) )
+        text = static_cast< char const * >( sg_stadiumScoreboard );
     if ( (int)text.size() > BOARD_MAX_CHARS )
         text.resize( BOARD_MAX_CHARS );
 
     bool const textures = rTextureGroups::TextureMode[ rTextureGroups::TEX_OBJ ] != 0;
     REAL const intensity = sg_stadiumIntensity > 0 ? sg_stadiumIntensity : 0;
-    REAL const reflect = sg_stadiumReflect > 0 ? sg_stadiumReflect : 0;
+    // the lights in the floor are part of the floor mirror: FLOOR_MIRROR off, no reflection of any kind
+    REAL const reflect = sr_floorMirror > 0 && sg_stadiumReflect > 0 ? sg_stadiumReflect : 0;
     REAL const time = tSysTimeFloat();
     Vec const eye( camera->CameraPos().x, camera->CameraPos().y, camera->CameraZ() );
 
@@ -1838,6 +2008,8 @@ void Render( eGrid *, eCamera const * camera )
         }
         RenderEnd();
     }
+
+    DrawArenaNames( bounds, layout );
 
     Normal();
     Untextured();

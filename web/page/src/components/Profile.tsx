@@ -20,7 +20,10 @@ import * as api from "../platform/client";
 import { onExternalResult, openExternalPopup } from "../platform/external";
 import { answerCheck } from "../platform/linking";
 import { progressionOn, refreshProgression, useProgression } from "../platform/progression";
-import { refreshPlatformUser, setPlatformUser } from "../platform/session";
+import { loadPageConfig, refreshPlatformUser, setPlatformUser } from "../platform/session";
+import { desktopDeviceSignIn, desktopPasswordSignIn, desktopSignIn, DesktopSignInStopped, desktopSignUp, stopBrowserSignIn } from "../platform/desktopSignIn";
+import { isDesktop } from "../aa/host/interface";
+import { offlineNow } from "../offline";
 import type { AccountInfo, ExternalResult, GamePasswordInfo, LinkCode, LinkedIdInfo, NewGamePassword, PendingLink, PlatformState, PlatformUser, ProviderInfo, SessionInfo } from "../platform/types";
 import { NAME_MAX, randomName, signedInName } from "../player";
 import { SHARED_COMPUTER_KEY } from "./Settings";
@@ -268,7 +271,8 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       setPlatformUser(next);
       setAccount(null);
       setSessions(null);
-      if (!next || next.isGuest) onName(guestName ?? randomName());
+      // the desktop client keeps the player's name: no guests there, and PLAYER_1 is theirs
+      if ((!next || next.isGuest) && !isDesktop()) onName(guestName ?? randomName());
     },
     [onName]
   );
@@ -291,7 +295,8 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
     run(async () => {
       const guest = !!user?.isGuest;
       if (guest) claim(false, "password", "signin");
-      const next = await api.signIn(apiUrl, login, password, shared);
+      // the desktop client keeps no cookie: a device session, as the browser's sign-in gives
+      const next = isDesktop() ? await desktopPasswordSignIn(apiUrl, login, password) : await api.signIn(apiUrl, login, password, shared);
       if (guest) claim(true, "password", "signin");
       await afterSignIn(next, t("profile.notice.signedInAs", { gid: next.gid }));
     });
@@ -301,7 +306,8 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
     run(async () => {
       const guest = !!user?.isGuest;
       if (guest) claim(false, "password", "signup");
-      const next = await api.register(apiUrl, { email: v.email, handle: v.handle, name: v.name || undefined, password: v.password, sharedComputer: shared, newsEmails: v.newsEmails });
+      const body = { email: v.email, handle: v.handle, name: v.name || undefined, password: v.password, newsEmails: v.newsEmails };
+      const next = isDesktop() ? await desktopSignUp(apiUrl, body) : await api.register(apiUrl, { ...body, sharedComputer: shared });
       if (guest) claim(true, "password", "signup");
       await afterSignIn(next, t("profile.notice.created", { gid: next.gid, email: v.email }));
     });
@@ -396,6 +402,15 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
     go("linked");
     if (apiUrl && isAccount) void run(async () => setLinkedIds(await api.getLinkedIds(apiUrl)));
   };
+
+  // "Play as": rooms that take the login token see this id
+  const playAs = (gid: string | null) =>
+    apiUrl &&
+    void run(async () => {
+      await api.setPlayAs(apiUrl, gid);
+      setLinkedIds(await api.getLinkedIds(apiUrl));
+      setNotice(gid ? t("profile.linked.playAsSaid", { gid }) : t("profile.linked.playAsHandle"));
+    });
 
   const newLinkCode = () => {
     if (!apiUrl) return;
@@ -497,12 +512,64 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       setFocusTick((n) => n + 1);
     });
 
+  // the desktop client: the player's own browser signs in
+  const signInWithBrowser = () =>
+    apiUrl &&
+    run(async () => {
+      setNotice(t("profile.desktop.waiting"));
+      try {
+        const next = await desktopSignIn(apiUrl, (await loadPageConfig()).siteUrl);
+        await afterSignIn(next, t("profile.notice.yourId", { gid: next.gid }));
+      } catch (e) {
+        setNotice(null);
+        if (e instanceof DesktopSignInStopped) {
+          if (e.why !== "switched") setError(desktopStopText(e.why));
+        } else throw e;
+      }
+    });
+
+  // Discord or Google from the desktop client's forms: the player's own browser signs in, and home shows the wait with the code lane
+  const providerSignIn = (p: ProviderInfo) => {
+    if (!isDesktop()) return external(p, "signin");
+    go("home");
+    void signInWithBrowser();
+  };
+
+  // the fallback: a short code the player types on the site, in any browser
+  const [deviceCode, setDeviceCode] = useState<{ code: string; site: string } | null>(null);
+  const deviceStop = useRef<AbortController | null>(null);
+  const desktopStopText = (why: DesktopSignInStopped["why"]) =>
+    why === "timeout" ? t("profile.desktop.timeout") : why === "cancelled" ? t("profile.desktop.cancelled") : why === "denied" ? t("profile.desktop.denied") : t("profile.desktop.failed");
+  const signInWithCode = () => {
+    if (!apiUrl) return;
+    stopBrowserSignIn();
+    // after the browser's wait has ended and let go of the busy state
+    window.setTimeout(() => {
+      void run(async () => {
+        setNotice(null);
+        const stop = new AbortController();
+        deviceStop.current = stop;
+        const site = (await loadPageConfig()).siteUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "") + "/#device";
+        try {
+          const next = await desktopDeviceSignIn(apiUrl, (code) => setDeviceCode({ code, site }), stop.signal);
+          setDeviceCode(null);
+          await afterSignIn(next, t("profile.notice.yourId", { gid: next.gid }));
+        } catch (e) {
+          setDeviceCode(null);
+          if (!(e instanceof DesktopSignInStopped)) throw e;
+          if (!stop.signal.aborted) setError(desktopStopText(e.why));
+        }
+      });
+    }, 0);
+  };
+  useEffect(() => () => deviceStop.current?.abort(), []);
+
   const signOut = (say = t("profile.notice.signedOut")) =>
     apiUrl &&
     run(async () => {
       await api.logout(apiUrl);
       become(null);
-      go("home", say);
+      go("home", isDesktop() ? t("profile.notice.signedOutDesktop") : say);
     });
 
   const revoke = (s: SessionInfo) => {
@@ -525,7 +592,7 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
     run(async () => {
       await api.logoutAll(apiUrl);
       become(null);
-      go("home", t("profile.notice.signedOutAll"));
+      go("home", isDesktop() ? t("profile.notice.signedOutAllDesktop") : t("profile.notice.signedOutAll"));
     });
 
   const newPlayer = () =>
@@ -550,6 +617,16 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
   const external = (p: ProviderInfo, mode: "signin" | "link") => {
     if (!apiUrl) return;
     setError(null);
+    // the desktop client: Google refuses an embedded webview and the provider's page needs the site's cookie, so a link happens on
+    // the site, in the player's own browser, for the account signed in there
+    if (isDesktop()) {
+      void loadPageConfig().then(({ siteUrl }) => {
+        window.open(siteUrl.replace(/\/+$/, "") + "/", "_blank");
+        setNotice(t("profile.desktop.linkInBrowser", { provider: p.name, handle: user?.handle ?? "" }));
+        setFocusTick((n) => n + 1);
+      });
+      return;
+    }
     const guest = mode === "signin" && !!user?.isGuest;
     if (guest) claim(false, p.id, "signin");
     popup.current = { provider: p.id, mode, userId: user?.id ?? null, guest, at: Date.now() };
@@ -691,8 +768,10 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
   }, [refusedAt]);
 
   let who: string;
-  if (platform.mode !== "platform" || !accounts) who = platform.mode === "community" ? t("profile.who.communityNoAccounts") : t("profile.who.community");
-  else if (!user) who = t("profile.who.nobody");
+  // the desktop client with no network connection: the name still works in Training; the account comes back with the connection
+  if (offlineNow()) who = t("home.offline.line");
+  else if (platform.mode !== "platform" || !accounts) who = platform.mode === "community" ? t("profile.who.communityNoAccounts") : t("profile.who.community");
+  else if (!user) who = isDesktop() ? t("profile.who.desktopNobody") : t("profile.who.nobody");
   else if (user.isGuest) who = t("profile.who.guest");
   else who = t("profile.who.account", { gid: user.gid });
 
@@ -724,8 +803,13 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
             busy={busy}
             error={error}
             linked={linking}
+            desktop={isDesktop()}
             onSignUp={() => go("signup")}
             onSignIn={() => go("signin")}
+            onBrowser={() => void signInWithBrowser()}
+            deviceCode={deviceCode}
+            onUseCode={signInWithCode}
+            onCancelCode={() => deviceStop.current?.abort()}
             onNewPlayer={newPlayer}
             onLinked={showLinked}
           />
@@ -744,7 +828,7 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
             go("forgot");
           }}
           onSignUp={() => go("signup")}
-          onProvider={(p) => external(p, "signin")}
+          onProvider={providerSignIn}
         />
       );
     else if (view === "signup")
@@ -758,7 +842,7 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
           waiting={waiting}
           onSubmit={signUp}
           onSignIn={() => go("signin")}
-          onProvider={(p) => external(p, "signin")}
+          onProvider={providerSignIn}
         />
       );
     else if (view === "forgot") body = <ForgotForm {...common} email={forgot.email} sent={forgot.sent} onSubmit={sendForgot} onBack={() => go("signin")} />;
@@ -804,6 +888,7 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
           ids={linkedIds}
           code={linkCode}
           byPassword={linkByPassword}
+          onPlayAs={isDesktop() ? playAs : undefined}
           busy={busy}
           error={error}
           onLink={(gid, password) => void linkWithPassword(gid, password)}

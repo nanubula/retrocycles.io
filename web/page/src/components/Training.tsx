@@ -21,6 +21,7 @@ import { t, type PlainKey } from "../i18n";
 import { touchPrimary } from "../compact";
 import { rowLayout, type TouchLayout } from "../touchLayout";
 import { KeyGroups } from "./KeyCaps";
+import { isDesktop } from "../aa/host/interface";
 
 const SECTIONS: Array<{ head: PlainKey; actions: ActionWords[] }> = [
   {
@@ -71,6 +72,9 @@ function pressPause(aa: Aa) {
 // seconds of the countdown run before the pause (the arena faded in)
 const LEAD = 0.6;
 
+// how long the clock must stand still to count as paused: longer than the desktop client's state step (0.25 s)
+const STILL_MS = 400;
+
 const gametime = (aa: Aa): number | null => {
   try {
     const s = aa.getState();
@@ -85,6 +89,9 @@ export function Training({ aa, layout, onClose }: { aa: Aa; layout: TouchLayout;
   const touch = touchPrimary();
   const shownAt = useRef(performance.now());
   const closed = useRef(false);
+  // the watch below, for close(): when the clock last moved, and when the watch last pressed
+  const movedAtRef = useRef(performance.now());
+  const pressedAtRef = useRef(0);
 
   // paused while up. The press waits until the round's clock has run LEAD seconds of the
   // countdown (the cycles stand still until 0): at its very start the game has not faded the
@@ -102,7 +109,7 @@ export function Training({ aa, layout, onClose }: { aa: Aa; layout: TouchLayout;
       if (closed.current) return;
       const now = gametime(aa);
       const running = now !== null && last !== null && now !== last;
-      if (running) movedAt = performance.now();
+      if (running) movedAt = movedAtRef.current = performance.now();
       if (now !== null && (from === null || now < from)) from = now;
       last = now;
       if (pressedAt === 0) {
@@ -112,35 +119,48 @@ export function Training({ aa, layout, onClose }: { aa: Aa; layout: TouchLayout;
         if (ran) {
           pressPause(aa);
           presses++;
+          pressedAtRef.current = performance.now();
         }
         if (ran || still) pressedAt = performance.now();
         return;
       }
       if (running && presses < 4 && performance.now() - pressedAt > 600) {
         pressPause(aa);
-        pressedAt = performance.now();
+        pressedAt = pressedAtRef.current = performance.now();
         presses++;
       }
     }, 50);
     return () => window.clearInterval(t);
   }, [aa]);
 
-  // on: a clock that stands still is pressed (and pressed again if the press was missed)
+  // on: a clock that stands still is pressed, and pressed again if the press was missed. The desktop client sends the
+  // state 4 times a second, and none while the page is hidden (the page can hide as the game goes on): the clock the
+  // watch saw standing still is pressed at once, and the look after the press is longer than that step and only
+  // while the page shows (a copy of the clock that stands still while the game runs paused it again)
   const close = () => {
     if (closed.current || performance.now() - shownAt.current < 300) return;
     closed.current = true;
     document.getElementById("canvas")?.focus({ preventScroll: true });
     const still = (then: () => void) => {
+      if (document.hidden) return;
       const before = gametime(aa);
       window.setTimeout(() => {
         const after = gametime(aa);
-        if (before !== null && after === before) then();
-      }, 150);
+        if (!document.hidden && before !== null && after === before) then();
+      }, STILL_MS);
     };
-    still(() => {
+    // the look after the press only in the browser: the desktop client sends no clock while the page is hidden, and
+    // the webview still says visible there, so a clock that only looks still paused the running game again
+    // (Training stood frozen behind the closed screen). Its key press reaches the game at once.
+    const press = () => {
       pressPause(aa);
-      window.setTimeout(() => still(() => pressPause(aa)), 450);
-    });
+      if (!isDesktop()) window.setTimeout(() => still(() => pressPause(aa)), 450);
+    };
+    const now = performance.now();
+    const paused = now - movedAtRef.current > STILL_MS || (pressedAtRef.current > 0 && now - pressedAtRef.current < 600);
+    if (paused) press();
+    // (a clock that ran as the screen closed is not pressed on the desktop client: the look would see a stale clock)
+    else if (!isDesktop()) still(press);
     onClose();
   };
 

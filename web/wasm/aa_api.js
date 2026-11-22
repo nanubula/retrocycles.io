@@ -26,6 +26,19 @@ var AA = (function () {
         stopLocal: ["aa_stop_local", null, []],
         scene: ["aa_scene", "number", ["number"]],
         sceneStop: ["aa_scene_stop", null, []],
+        replayLoad: ["aa_replay_load", "number", ["number", "number"]],
+        replayPlay: ["aa_replay_play", null, []],
+        replayPause: ["aa_replay_pause", null, []],
+        replaySeek: ["aa_replay_seek", null, ["number"]],
+        replaySpeed: ["aa_replay_speed", null, ["number"]],
+        replayStep: ["aa_replay_step", null, ["number"]],
+        replayState: ["aa_replay_state", "string", []],
+        replayFollow: ["aa_replay_follow", "number", ["number"]],
+        replayCamera: ["aa_replay_camera", "number", ["string"]],
+        replayClose: ["aa_replay_close", null, []],
+        replayInfo: ["aa_replay_info", "string", ["number", "number"]],
+        replayView: ["aa_replay_view", "number", ["string"]],
+        replayFly: ["aa_replay_fly", null, ["number", "number", "number", "number", "number", "number", "number"]],
         getState: ["aa_get_state", "string", []],
         getPlayers: ["aa_get_players", "string", []],
         getCycle: ["aa_get_cycle", "string", []],
@@ -55,6 +68,9 @@ var AA = (function () {
         login: ["aa_login", "number", ["string"]],
         auth: ["aa_auth", "number", ["string", "string"]],
         authCancel: ["aa_auth_cancel", "number", []],
+        authKeep: ["aa_auth_keep", "number", ["string", "string", "number"]],
+        authStored: ["aa_auth_stored", "number", []],
+        forgetLogins: ["aa_forget_logins", "number", []],
         platformLogin: ["aa_platform_login", "number", ["string"]],
         exportConfig: ["aa_export_config", "string", []],
         importConfig: ["aa_import_config", "number", ["string"]]
@@ -338,6 +354,76 @@ var AA = (function () {
         api.scene = function (state) { need(); return fns.scene(Number(state)) === 1; };
         api.sceneStop = function () { need(); fns.sceneStop(); };
 
+        // replays (API.md "Replays"): one round of a game record (a .rcgr file) at a time.
+        // bytes: an ArrayBuffer or a Uint8Array. The first round starts the replay (state "replay"),
+        // a round given while one plays comes next. False for a file the client cannot play (an error event says why)
+        api.replayLoad = function (bytes) {
+            need();
+            var data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+            if (!data.length) {
+                dispatch("error", { text: "replayLoad: empty file" });
+                return false;
+            }
+            // the desktop client: the bytes go to the native game (web/page/src/aa/host/desktop.ts), its refusal comes
+            // as an error event
+            if (Module.__aaBytes)
+                return Module.__aaBytes("load", data) === 1;
+            var ptr = Module._malloc(data.length);
+            if (!ptr) {
+                dispatch("error", { text: "replayLoad: out of memory" });
+                return false;
+            }
+            try {
+                Module.HEAPU8.set(data, ptr);
+                return fns.replayLoad(ptr, data.length) === 1;
+            } finally {
+                Module._free(ptr);
+            }
+        };
+        api.replayPlay = function () { need(); fns.replayPlay(); };
+        api.replayPause = function () { need(); fns.replayPause(); };
+        // seconds from the round's start
+        api.replaySeek = function (t) { need(); fns.replaySeek(Number(t)); };
+        api.replaySpeed = function (x) { need(); fns.replaySpeed(Number(x)); };
+        // pauses and moves by this many seconds (default: one 60 Hz frame); negative goes back
+        api.replayStep = function (seconds) { need(); fns.replayStep(seconds === undefined ? 1 / 60 : Number(seconds)); };
+        // the replay clock and the round as it stands (API.md "replayState"); null without a replay
+        api.replayState = function () { need(); return json(fns.replayState()); };
+        api.replayFollow = function (playerId) { need(); return fns.replayFollow(Number(playerId)) === 1; };
+        // "next", "prev", "mode" or a camera name (inside, custom, free, follow, smart, server, smartin)
+        api.replayCamera = function (what) { need(); return fns.replayCamera(String(what || "mode")) === 1; };
+        api.replayClose = function () { need(); fns.replayClose(); };
+        // a round file's summary (API.md "replayInfo"), read without playing it or touching the
+        // replay; null if the file cannot be read
+        api.replayInfo = function (bytes) {
+            need();
+            var data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+            if (!data.length)
+                return null;
+            // the desktop client: a Promise of the summary (the native game answers by message)
+            if (Module.__aaBytes)
+                return Module.__aaBytes("info", data).then(json);
+            var ptr = Module._malloc(data.length);
+            if (!ptr)
+                return null;
+            try {
+                Module.HEAPU8.set(data, ptr);
+                return json(fns.replayInfo(ptr, data.length));
+            } finally {
+                Module._free(ptr);
+            }
+        };
+        // a scripted camera over the replay (API.md "replayView"): { mode: "game" | "orbit" | "chase" | "fly" | "pose", ... }
+        api.replayView = function (spec) { need(); return fns.replayView(JSON.stringify(spec || { mode: "game" })) === 1; };
+        // the fly view's input (API.md "replayFly"): { move: [forward, right, up], look: [yaw, pitch], fast }
+        api.replayFly = function (input) {
+            need();
+            input = input || {};
+            var move = input.move || [], look = input.look || [];
+            fns.replayFly(input.move ? 1 : 0, Number(move[0]) || 0, Number(move[1]) || 0, Number(move[2]) || 0,
+                Number(look[0]) || 0, Number(look[1]) || 0, input.fast === undefined ? -1 : (input.fast ? 1 : 0));
+        };
+
         api.getState = function () { need(); return json(fns.getState()); };
         api.getPlayers = function () { need(); return json(fns.getPlayers()); };
         // the cycle the camera follows, as the HUD reads it (API.md "getCycle"); cheap, poll it per frame
@@ -415,6 +501,16 @@ var AA = (function () {
         api.login = function (globalId) { need(); return fns.login(globalId ? String(globalId) : "") === 1; };
         api.auth = function (username, password) { need(); return fns.auth(String(username || ""), String(password || "")) === 1; };
         api.authCancel = function () { need(); return fns.authCancel() === 1; };
+        // the desktop client's OS password store (the authRequest's canRemember/stored): auth() that also keeps the
+        // scrambled password there (remember) or removes an older entry, the answer with the kept one, and Delete
+        // Passwords. A bundle without them: auth() and false
+        api.authRemember = function (username, password, remember) {
+            need();
+            if (!fns.authKeep) return api.auth(username, password);
+            return fns.authKeep(String(username || ""), String(password || ""), remember ? 1 : 0) === 1;
+        };
+        api.authStored = function () { need(); return fns.authStored ? fns.authStored() === 1 : false; };
+        api.forgetLogins = function () { need(); return fns.forgetLogins ? fns.forgetLogins() === 1 : false; };
 
         // settings as text: user.cfg as the game saves it (bindings included,
         // password hashes left out) and the reverse, applied line by line and saved

@@ -92,6 +92,9 @@ bool sr_DesktopScreensizeSupported();
 extern rScreenSettings currentScreensetting;
 extern rScreenSettings lastSuccess;
 
+//! SDL2/SDL3 clients: sets the context's swap interval from VSYNC (0 in the COMPETITIVE look tier)
+void sr_ApplySwapInterval();
+
 struct SDL_Surface;
 extern SDL_Surface *sr_screen;
 
@@ -183,12 +186,22 @@ public:
 bool sr_InitDisplay();
 void sr_ExitDisplay();
 void sr_ReinitDisplay();
+void sr_WindowResized(); //!< SDL2 and 3: the player resized the window, take over its size
+//! a borderless window: does the page over it have a part that moves the window here (window pixels)? NULL: no page
+extern bool ( *sr_windowCaptionAt )( int x, int y );
+//! a borderless window: does a drag from here (window pixels) move it (Alt held, or the page's part for that)?
+bool sr_WindowDragAt( int x, int y );
+void sr_WindowMoved();   //!< the player moved the window: the next start opens it there (WINDOW_POS_X, WINDOW_POS_Y)
+void sr_WindowFrame();   //!< once a frame: saves the window's size and place once it has stayed so for a moment
 
 void sr_LoadDefaultConfig();
 
 void sr_ResetRenderState(bool menu=0);
 void sr_DepthOffset(bool offset);
 void sr_Activate(bool active); // set activation staus
+#if !defined(DEDICATED) && defined(AA_SDL3)
+void sr_ScreenFullscreenKind( bool exclusive ); // exclusive or borderless, now and for a window yet to open
+#endif
 
 void sr_LockSDL();
 void sr_UnlockSDL();

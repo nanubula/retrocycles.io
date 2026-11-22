@@ -1,0 +1,564 @@
+// see tSettingsImport.h
+#include "tSettingsImport.h"
+
+#include "tConfiguration.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <fstream>
+#include <map>
+#include <sstream>
+
+#include <sys/stat.h>
+#include <dirent.h>
+
+namespace tSettingsImport
+{
+
+static std::string Upper( std::string text )
+{
+    std::transform( text.begin(), text.end(), text.begin(), []( unsigned char c ) { return static_cast< char >( std::toupper( c ) ); } );
+    return text;
+}
+
+static std::string Lower( std::string text )
+{
+    std::transform( text.begin(), text.end(), text.begin(), []( unsigned char c ) { return static_cast< char >( std::tolower( c ) ); } );
+    return text;
+}
+
+static bool StartsWith( std::string const & text, char const * start )
+{
+    return text.compare( 0, std::strlen( start ), start ) == 0;
+}
+
+static bool EndsWith( std::string const & text, char const * end )
+{
+    size_t const n = std::strlen( end );
+    return text.size() >= n && text.compare( text.size() - n, n, end ) == 0;
+}
+
+bool IsSecret( std::string const & upperName, std::string const & value )
+{
+    // PASSWORD (the saved logins), ADMIN_PASS and whatever a fork calls theirs
+    static char const * const words[] = { "PASS", "SECRET", "TOKEN", "CREDENTIAL", "COOKIE", "SESSION", 0 };
+    for ( char const * const * word = words; *word; ++word )
+        if ( upperName.find( *word ) != std::string::npos )
+            return true;
+
+    // an instant chat line that logs in, for example
+    std::string const low = Lower( value );
+    return low.find( "/login" ) != std::string::npos || low.find( "/admin" ) != std::string::npos;
+}
+
+bool IsMachineState( std::string const & name )
+{
+    // Screen state, the old install's driver, and what would fight this game's own choices. TEXT_OUT and
+    // CONSOLE_COLUMNS: a saved value can hide all text (0 is "no text" and "cram nothing", depending on the version).
+    static char const * const names[] = {
+        "FAILED_ATTEMPTS", "FIRST_USE", "FULLSCREEN", "COLORDEPTH", "ZDEPTH", "CHECK_ERRORS", "USE_SDL", "USE_DIRECTX",
+        "SOFTWARE_RENDERER", "USE_DISPLAYLISTS", "SWAP_MODE", "ZTRICK", "SAVED_IN_VERSION", "TEXT_OUT", "CONSOLE_COLUMNS",
+        "MOVIEPACK", "SERVER_NAME", "SERVER_IP", "SERVER_DNS", "SERVER_PORT", "CLIENT_PORT",
+        "TALK_TO_MASTER", "BROWSER_QUALITY", "MAX_FPS", "SOUND_BUFFER_SHIFT", "SOUND_BUFFER_SIZE", 0 };
+    for ( char const * const * one = names; *one; ++one )
+        if ( name == *one )
+            return true;
+    static char const * const prefixes[] = {
+        "ARMAGETRON_", "LAST_", "GL_", "CUSTOM_SCREEN", "CHOSEN_", "NATIVE_", "BOOKMARK__MASTER", "AUTHORITY_",
+        "HASH_METHOD", 0 };
+    for ( char const * const * one = prefixes; *one; ++one )
+        if ( StartsWith( name, *one ) )
+            return true;
+    return EndsWith( name, "_LAST" );
+}
+
+bool KeyNumber( std::string const & name, int & keysym )
+{
+    static int const keyLimit = 337; // SDLK_NEWLAST: the game's key map has this many entries
+
+    if ( !name.empty() && std::isdigit( static_cast< unsigned char >( name[0] ) ) )
+    {
+        keysym = std::atoi( name.c_str() );
+        return keysym >= 0 && keysym < keyLimit;
+    }
+    if ( !StartsWith( name, "SCANCODE_" ) )
+        return false;
+
+    std::string const key = name.substr( 9 );
+    if ( key.size() == 1 )
+    {
+        unsigned char const c = key[0];
+        if ( std::isalpha( c ) )
+        {
+            keysym = std::tolower( c );
+            return true;
+        }
+        if ( std::isdigit( c ) || std::strchr( "`-=[]\\;',./", c ) )
+        {
+            keysym = c;
+            return true;
+        }
+        return false;
+    }
+    if ( key.size() >= 2 && key.size() <= 3 && key[0] == 'F' && std::isdigit( static_cast< unsigned char >( key[1] ) ) )
+    {
+        int const n = std::atoi( key.c_str() + 1 );
+        if ( n >= 1 && n <= 15 )
+        {
+            keysym = 281 + n;
+            return true;
+        }
+        return false;
+    }
+
+    // SDL 1.2's numbers, which the game's key map keeps
+    static std::map< std::string, int > const keys = {
+        { "RETURN", 13 }, { "ESCAPE", 27 }, { "BACKSPACE", 8 }, { "TAB", 9 }, { "SPACE", 32 }, { "DELETE", 127 },
+        { "UP", 273 }, { "DOWN", 274 }, { "RIGHT", 275 }, { "LEFT", 276 }, { "INSERT", 277 }, { "HOME", 278 },
+        { "END", 279 }, { "PAGEUP", 280 }, { "PAGEDOWN", 281 }, { "NUMLOCKCLEAR", 300 }, { "CAPSLOCK", 301 },
+        { "SCROLLLOCK", 302 }, { "RSHIFT", 303 }, { "LSHIFT", 304 }, { "RCTRL", 305 }, { "LCTRL", 306 },
+        { "RALT", 307 }, { "LALT", 308 }, { "RGUI", 309 }, { "LGUI", 310 }, { "PAUSE", 19 }, { "PRINTSCREEN", 316 },
+        { "KP_0", 256 }, { "KP_1", 257 }, { "KP_2", 258 }, { "KP_3", 259 }, { "KP_4", 260 }, { "KP_5", 261 },
+        { "KP_6", 262 }, { "KP_7", 263 }, { "KP_8", 264 }, { "KP_9", 265 }, { "KP_PERIOD", 266 }, { "KP_DIVIDE", 267 },
+        { "KP_MULTIPLY", 268 }, { "KP_MINUS", 269 }, { "KP_PLUS", 270 }, { "KP_ENTER", 271 }, { "KP_EQUALS", 272 } };
+    auto const found = keys.find( key );
+    if ( found == keys.end() )
+        return false;
+    keysym = found->second;
+    return true;
+}
+
+std::string Latin1FromUtf8( std::string const & text )
+{
+    std::string out;
+    out.reserve( text.size() );
+    for ( size_t i = 0; i < text.size(); )
+    {
+        unsigned char const c = text[i];
+        if ( c < 0x80 )
+        {
+            out += static_cast< char >( c );
+            ++i;
+            continue;
+        }
+        int const length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        if ( length == 2 && i + 1 < text.size() && c <= 0xC3 )
+            out += static_cast< char >( ( ( c & 0x03 ) << 6 ) | ( text[i + 1] & 0x3F ) );
+        else
+            out += '?';
+        i += length;
+    }
+    return out;
+}
+
+// a name to put in a report: anything else in that place might be a piece of a value
+static bool LooksLikeName( std::string const & name )
+{
+    if ( name.empty() || name.size() > 64 )
+        return false;
+    for ( unsigned char c : name )
+        if ( !std::isupper( c ) && !std::isdigit( c ) && c != '_' )
+            return false;
+    return true;
+}
+
+static void Note( std::vector< std::string > & list, std::string const & name )
+{
+    if ( std::find( list.begin(), list.end(), name ) == list.end() )
+        list.push_back( name );
+}
+
+// 0.3 and 0.4 number the cameras with the mer camera at 5, before the server custom camera; here it is 7, after the
+// internal smart camera. START_CAM_<player> holds a number, ALLOW_CAM_<player>_<camera> has one in its name.
+static int Camera04( int camera )
+{
+    switch ( camera )
+    {
+    case 5: return 7; // mer
+    case 6: return 5; // server custom
+    case 7: return 6; // smart internal
+    default: return camera;
+    }
+}
+
+bool Map04Line( std::string & name, std::string & value )
+{
+    if ( name == "CAMERA_GLANCE_SNAP" )
+        return false; // a number in 0.4, a switch here
+    if ( StartsWith( name, "START_CAM_" ) )
+    {
+        std::istringstream in( value );
+        int camera = 0;
+        if ( in >> camera )
+        {
+            std::ostringstream out;
+            out << Camera04( camera );
+            value = out.str();
+        }
+        return true;
+    }
+    if ( StartsWith( name, "ALLOW_CAM_" ) )
+    {
+        size_t const last = name.find_last_of( '_' );
+        if ( last != std::string::npos && last + 1 < name.size() && last > 10 )
+        {
+            int const camera = std::atoi( name.c_str() + last + 1 );
+            std::ostringstream out;
+            out << name.substr( 0, last + 1 ) << Camera04( camera );
+            name = out.str();
+        }
+        return true;
+    }
+    return true;
+}
+
+static void ReadKeyLine( std::string const & rest, Result & result, std::string const & line )
+{
+    std::istringstream in( rest );
+    std::string key, word;
+    in >> key >> word;
+    if ( key.empty() || key[0] == '-' )
+        return; // "KEYBOARD -1": an empty key map
+
+    int keysym = 0;
+    if ( word != "PLAYER_BIND" || !KeyNumber( key, keysym ) )
+    {
+        // old key names are short and plain; the line itself stays out of the report
+        Note( result.badKeys, key.size() <= 32 ? key : std::string( "?" ) );
+        return;
+    }
+    std::string binding;
+    std::getline( in, binding );
+    std::ostringstream out;
+    out << "KEYBOARD " << keysym << " PLAYER_BIND" << binding;
+    result.saved.push_back( out.str() );
+    ++result.keys;
+    (void)line;
+}
+
+void ReadLines( std::istream & in, bool utf8, Lookup const & lookup, Result & result )
+{
+    std::string line;
+    while ( std::getline( in, line ) )
+    {
+        if ( !line.empty() && line[line.size() - 1] == '\r' )
+            line.resize( line.size() - 1 );
+        size_t const start = line.find_first_not_of( " \t" );
+        if ( start == std::string::npos || line[start] == '#' )
+            continue;
+        if ( utf8 )
+            line = Latin1FromUtf8( line );
+
+        size_t const end = line.find_first_of( " \t", start );
+        std::string name = Upper( line.substr( start, end == std::string::npos ? std::string::npos : end - start ) );
+        size_t const valueStart = end == std::string::npos ? std::string::npos : line.find_first_not_of( " \t", end );
+        std::string value = valueStart == std::string::npos ? std::string() : line.substr( valueStart );
+
+        if ( !LooksLikeName( name ) )
+        {
+            ++result.otherLines;
+            continue;
+        }
+        if ( IsSecret( name, value ) )
+        {
+            Note( result.secrets, name );
+            continue;
+        }
+        if ( name == "KEYBOARD" )
+        {
+            ReadKeyLine( value, result, line );
+            continue;
+        }
+        if ( IsMachineState( name ) )
+        {
+            Note( result.machine, name );
+            continue;
+        }
+        if ( utf8 && !Map04Line( name, value ) )
+        {
+            Note( result.unknown, name );
+            continue;
+        }
+
+        switch ( lookup( name ) )
+        {
+        case Kind_Saved:
+            result.saved.push_back( name + " " + value );
+            break;
+        case Kind_Unsaved:
+            result.unsaved.push_back( name + " " + value );
+            break;
+        case Kind_Command:
+            Note( result.commands, name );
+            break;
+        case Kind_Unknown:
+            // a stray word may be a piece of a value: only what looks like a setting's name gets named
+            if ( name.find( '_' ) != std::string::npos )
+                Note( result.unknown, name );
+            else
+                ++result.otherLines;
+            break;
+        }
+    }
+}
+
+Result Read( Install const & install, Lookup const & lookup )
+{
+    Result result;
+    {
+        std::ifstream in( install.file.c_str(), std::ios::in | std::ios::binary );
+        ReadLines( in, install.utf8, lookup, result );
+    }
+    for ( std::string const & file : install.autoexecs )
+    {
+        std::ifstream in( file.c_str(), std::ios::in | std::ios::binary );
+        // the autoexec.cfg files of user_3_1_utf8.cfg's versions are UTF-8 too
+        ReadLines( in, install.utf8, lookup, result );
+    }
+    return result;
+}
+
+Kind ConfigKind( std::string const & name )
+{
+    tConfItemBase::tConfItemMap const & items = tConfItemBase::GetConfItemMap();
+    auto const found = items.find( tString( name.c_str() ) );
+    if ( found == items.end() )
+        return Kind_Unknown;
+    tConfItemBase * const item = found->second;
+    // a function item keeps CanSave() true, but it holds no value: it runs
+    if ( !item->CanSave() || dynamic_cast< tConfItemFunc * >( item ) )
+        return Kind_Command;
+    return item->Save() ? Kind_Saved : Kind_Unsaved;
+}
+
+static long long FileTime( std::string const & path )
+{
+    struct stat info;
+    if ( stat( path.c_str(), &info ) != 0 )
+        return 0;
+    return static_cast< long long >( info.st_mtime );
+}
+
+static std::string FileName( std::string const & path )
+{
+    size_t const slash = path.find_last_of( "/\\" );
+    return slash == std::string::npos ? path : path.substr( slash + 1 );
+}
+
+std::vector< std::string > const & TextureNames()
+{
+    // the cycle, its trail, the floor and the rim: what players change; fonts, sky and the rest stay this game's
+    static std::vector< std::string > const names = { "cycle_body.png", "cycle_wheel.png", "dir_wall.png", "floor.png", "rim_wall.png" };
+    return names;
+}
+
+static std::string StripColors( std::string const & text )
+{
+    std::string out;
+    for ( size_t i = 0; i < text.size(); ++i )
+    {
+        if ( text.compare( i, 2, "0x" ) == 0 && i + 8 <= text.size() )
+        {
+            i += 7;
+            continue;
+        }
+        out += text[i];
+    }
+    return out;
+}
+
+// the first value of a setting in a file, for the list of installs
+static std::string FirstValue( Install const & install, char const * wanted )
+{
+    std::ifstream in( install.file.c_str(), std::ios::in | std::ios::binary );
+    std::string line;
+    size_t const wantedLength = std::strlen( wanted );
+    while ( std::getline( in, line ) )
+    {
+        if ( !line.empty() && line[line.size() - 1] == '\r' )
+            line.resize( line.size() - 1 );
+        size_t const start = line.find_first_not_of( " \t" );
+        if ( start == std::string::npos || line.compare( start, wantedLength, wanted ) != 0 )
+            continue;
+        size_t const value = line.find_first_not_of( " \t", start + wantedLength );
+        if ( start + wantedLength < line.size() && value != std::string::npos && value > start + wantedLength )
+            return install.utf8 ? Latin1FromUtf8( line.substr( value ) ) : line.substr( value );
+    }
+    return std::string();
+}
+
+bool Inspect( std::string const & root, Install & install )
+{
+    install = Install();
+    install.root = root;
+
+    // 0.2.8 and 0.2.9 keep var/user.cfg; 0.3 and 0.4 config/user_3_1_utf8.cfg. A folder used by both has both.
+    std::string const forms[] = { root + "/var/user.cfg", root + "/config/user_3_1_utf8.cfg", root + "/user.cfg" };
+    for ( std::string const & form : forms )
+    {
+        long long const time = FileTime( form );
+        if ( time > install.modified )
+        {
+            install.modified = time;
+            install.file = form;
+        }
+    }
+    if ( install.file.empty() )
+        return false;
+
+    install.utf8 = FileName( install.file ) == "user_3_1_utf8.cfg";
+    for ( std::string const & form : { root + "/config/autoexec.cfg", root + "/var/autoexec.cfg" } )
+        if ( FileTime( form ) > 0 )
+            install.autoexecs.push_back( form );
+
+    // the player's own files beside user.cfg: a bind or the console INCLUDEs them by name
+    if ( DIR * dir = opendir( ( root + "/var" ).c_str() ) )
+    {
+        while ( dirent * entry = readdir( dir ) )
+        {
+            std::string const name = entry->d_name;
+            std::string lower = name;
+            std::transform( lower.begin(), lower.end(), lower.begin(), []( unsigned char c ) { return std::tolower( c ); } );
+            if ( lower.size() > 4 && lower.compare( lower.size() - 4, 4, ".cfg" ) == 0 && lower != "user.cfg" && lower != "autoexec.cfg"
+                 && FileTime( root + "/var/" + name ) > 0 )
+                install.extraConfigs.push_back( root + "/var/" + name );
+        }
+        closedir( dir );
+        std::sort( install.extraConfigs.begin(), install.extraConfigs.end() );
+    }
+
+#ifdef WIN32
+    // 0.2.8 and 0.2.9 read their textures from the program folder, and players put their own there. The installer's
+    // folder is "Armagetron Advanced" under Program Files (32 bit builds: Program Files (x86)); the user folder is "Armagetron".
+    if ( FileName( root ) == "Armagetron" )
+    {
+        for ( char const * variable : { "ProgramFiles(x86)", "ProgramFiles" } )
+        {
+            char const * const programs = std::getenv( variable );
+            if ( !programs || !*programs )
+                continue;
+            std::string const folder = std::string( programs ) + "/Armagetron Advanced/textures/";
+            for ( std::string const & name : TextureNames() )
+                if ( FileTime( folder + name ) > 0 )
+                    install.textures.push_back( folder + name );
+            if ( !install.textures.empty() )
+                break;
+        }
+    }
+#endif
+
+    install.player = StripColors( FirstValue( install, "PLAYER_1" ) );
+    std::string const saved = FirstValue( install, "SAVED_IN_VERSION" );
+    if ( !saved.empty() )
+        install.version = saved;
+    else
+        install.version = install.utf8 ? "0.4" : "0.2.8";
+    return true;
+}
+
+bool EasedCameraTurn( std::string const & version )
+{
+    // the numbers before the first character that is not a digit or a dot: "0.2.9.2.0", "0.4.0_alpha20230111"
+    int part[5] = { 0, 0, 0, 0, -1 };
+    int count = 0;
+    std::size_t i = 0;
+    while ( count < 5 && i < version.size() && std::isdigit( static_cast< unsigned char >( version[i] ) ) )
+    {
+        int value = 0;
+        while ( i < version.size() && std::isdigit( static_cast< unsigned char >( version[i] ) ) )
+            value = value * 10 + ( version[i++] - '0' );
+        part[count++] = value;
+        if ( i < version.size() && version[i] == '.' )
+            ++i;
+        else
+            break;
+    }
+    if ( count < 2 )
+        return false;
+    if ( part[0] > 0 || part[1] > 2 )
+        return true;
+    if ( part[1] < 2 || part[2] < 9 )
+        return false;
+    // 0.2.9: from 0.2.9.2; a 0.2.9 build without the fourth number is a later branch build
+    return count < 4 || part[3] >= 2;
+}
+
+std::vector< std::string > KnownRoots()
+{
+    std::vector< std::string > roots;
+#ifdef WIN32
+    char const * const appdata = std::getenv( "APPDATA" );
+    if ( appdata && *appdata )
+    {
+        // 0.2.8 and 0.2.9: Armagetron; 0.4: Armagetron Experimental (both seen on a real PC). The others
+        // follow the same naming: from what the installers call the program, not seen on a machine yet.
+        for ( char const * name : { "Armagetron", "Armagetron Experimental", "Armagetron Advanced",
+                                    "Armagetron Advanced Experimental", "Armagetron Beta", "Armagetron Alpha" } )
+            roots.push_back( std::string( appdata ) + "/" + name );
+    }
+#else
+    char const * const home = std::getenv( "HOME" );
+    if ( home && *home )
+    {
+        std::string const h( home );
+#ifdef __APPLE__
+        // the program's title (upstream tDirectories.cpp: "~/Library/Application Support/" PROGTITLE). 0.2.8 and 0.2.9 releases and
+        // the 0.2.9 macOS bundle: Armagetron Advanced (src/macosx/client/config.h). 0.4 builds take their title from
+        // docker/scripts/brand.sh: Advanced, Beta, Alpha, Experimental, WIP. "Armagetron": old readme_macosx. Not checked on a Mac.
+        for ( char const * name : { "Armagetron Advanced", "Armagetron Experimental", "Armagetron Beta", "Armagetron Alpha",
+                                    "Armagetron WIP", "Armagetron" } )
+            roots.push_back( h + "/Library/Application Support/" + name );
+#endif
+        // the program's id, as in --userdatadir's default; not checked on a machine yet except .armagetronad
+        for ( char const * name : { "/.armagetronad", "/.armagetronad-experimental", "/.armagetronad-alpha",
+                                    "/.armagetronad-beta", "/.armagetronad-rc",
+                                    "/snap/armagetronad/current/.armagetronad" } )
+            roots.push_back( h + name );
+    }
+#endif
+    return roots;
+}
+
+std::vector< Install > Find()
+{
+    std::vector< Install > installs;
+    for ( std::string const & root : KnownRoots() )
+    {
+        Install install;
+        if ( Inspect( root, install ) )
+            installs.push_back( install );
+    }
+    std::stable_sort( installs.begin(), installs.end(), []( Install const & a, Install const & b ) { return a.modified > b.modified; } );
+    return installs;
+}
+
+static void ReportList( std::ostream & out, char const * title, std::vector< std::string > const & list )
+{
+    if ( list.empty() )
+        return;
+    out << title << " (" << list.size() << "):\n";
+    for ( std::string const & name : list )
+        out << "  " << name << "\n";
+}
+
+std::string Report( Install const & install, Result const & result )
+{
+    std::ostringstream out;
+    out << "Settings import. The old folder was only read.\n";
+    out << "From: " << install.root << " (" << install.version << ")\n";
+    out << "File: " << FileName( install.file ) << "\n";
+    out << "Imported: " << result.saved.size() - result.keys + result.unsaved.size() << " settings, " << result.keys << " key binds\n\n";
+    ReportList( out, "Skipped, may hold a secret", result.secrets );
+    ReportList( out, "Skipped, screen or machine state", result.machine );
+    ReportList( out, "Skipped, not in this game", result.unknown );
+    ReportList( out, "Skipped, commands", result.commands );
+    ReportList( out, "Skipped, keys without a number here", result.badKeys );
+    if ( result.otherLines > 0 )
+        out << "Skipped, lines that are not settings: " << result.otherLines << "\n";
+    return out.str();
+}
+
+}

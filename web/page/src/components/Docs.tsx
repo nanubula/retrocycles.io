@@ -9,15 +9,20 @@
 import type { ReactNode } from "react";
 import { t, tx, type PlainKey } from "../i18n";
 import { CommunityLink } from "./CommunityLink";
-import { DISCORD } from "../links";
+import { DISCORD, pageRoot } from "../links";
 import { openOutside } from "../discord";
+import { isDesktop } from "../aa/host/interface";
 import { useNews } from "../platform/news";
+import { pageSiteUrl } from "../platform/session";
 
 export type DocId = "how-to-play" | "play-with-friends" | "about" | "conduct" | "privacy" | "terms" | "age";
 
-// relative to the play page (Vite's base "./"): the document's directory
+// beside the play page (Vite's base "./"): the document's directory, from the page's own directory (links.ts
+// pageRoot: also on a Tournaments path). The desktop client's page folder has no
+// documents: there they are the site's, and open in the player's browser (a relative one showed a file-not-found
+// page in place of the game's)
 export function docHref(id: DocId): string {
-  return "./" + id + "/";
+  return isDesktop() ? pageSiteUrl() + "/" + id + "/" : pageRoot() + id + "/";
 }
 
 // a link to a document in a new tab (from the Profile or over the game)
@@ -38,13 +43,16 @@ const LINE: Array<{ id: DocId; label: PlainKey }> = [
 ];
 
 export function DocsLine() {
-  // the news page (features.news), the site's own like the documents; outside Discord from inside it
+  // the news page (features.news), the site's own like the documents; in the player's browser from inside Discord and
+  // from the desktop client
   const news = useNews();
   const newsUrl = news.status === "ready" ? news.allUrl : null;
   return (
     // the foot of the home screen: the documents, then The Grid in the corner (desktop); on an
-    // upright phone one small centred line, The Grid as the Discord mark at its end (page.css)
+    // upright phone one small centred line, The Grid as the Discord mark at its end (page.css).
+    // The desktop client keeps only The Grid: the documents and the news are the site's, for the browser
     <div className="home-foot">
+      {!isDesktop() && (
       <nav className="docs-line" id="docs-line" aria-label={t("home.docs.aria")}>
         {newsUrl && (
           <a
@@ -52,20 +60,34 @@ export function DocsLine() {
             id="docs-news"
             href={newsUrl}
             onClick={(e) => {
-              if (!DISCORD) return;
+              if (!DISCORD && !isDesktop()) return;
               e.preventDefault();
-              openOutside(newsUrl);
+              // the desktop client hands a new window to the player's browser; at once, inside the click
+              if (DISCORD) openOutside(newsUrl);
+              else window.open(newsUrl, "_blank", "noopener");
             }}
           >
             {t("home.docs.news")}
           </a>
         )}
         {LINE.map((d) => (
-          <a key={d.id} className="docs-link" id={"docs-" + d.id} href={docHref(d.id)}>
+          <a
+            key={d.id}
+            className="docs-link"
+            id={"docs-" + d.id}
+            href={docHref(d.id)}
+            onClick={(e) => {
+              if (!isDesktop()) return;
+              // the desktop client hands a new window to the player's browser, as the news link does
+              e.preventDefault();
+              window.open(docHref(d.id), "_blank", "noopener");
+            }}
+          >
             {t(d.label)}
           </a>
         ))}
       </nav>
+      )}
       <CommunityLink />
     </div>
   );

@@ -18,6 +18,7 @@ import type { PlateColour } from "./components/profile/colour";
 import { MatchSummary, XpLine } from "./components/Rewards";
 import { OfferPanel } from "./components/Offer";
 import { stripColors } from "./components/Colored";
+import { LEFT_FRESH_MS, withoutLeft, type LeftRoom } from "./platform/leftRoom";
 import { AuthPrompt } from "./components/AuthPrompt";
 import { ChatOverlay, type ChatOverlayHandle, type ChatTab, type PanelView, type Settings } from "./components/ChatOverlay";
 import { audible, useChat } from "./chat/useChat";
@@ -38,26 +39,30 @@ import { NewsCell, NewsPanel } from "./components/NewsBell";
 import { markNewsSeen, refreshNews, settleNews, useNews } from "./platform/news";
 import { ChatDock, type ChatDockHandle } from "./components/ChatDock";
 import { friendsAccount, friendsOn, mutesOn, refreshFriends, refreshMutes, setMute, socialText, socialText as messageText, useFriends, useMutes, useRoomPlayers } from "./platform/friends";
-import { askFriend, reportPresence, sendMessage } from "./platform/client";
+import { askFriend, getCommunityOtp, getLinkedIds, reportPresence, sendMessage } from "./platform/client";
+import { COMMUNITY_LOGIN_KEY, PENDING_MS, answerFor, asksFor, communityChoiceOf, communityLoginOf, keptAnswerFor, loginNameOf, teamStepOf, type PendingLogin } from "./platform/communityLogin";
 import { onMessage, useConversations, useEventStream, useUnread } from "./platform/messages";
 import { directEntry } from "./chat/sort";
-import type { FriendInfo, PageState } from "./platform/types";
+import type { FriendInfo, LinkedIdInfo, PageState } from "./platform/types";
 import { configText, playerColor, signedInName } from "./player";
 import { isMe } from "./chat/sort";
 import type { ChatSocial } from "./chat/useChat";
 import { focusableIn, isTextField, moveFocus, wouldWrap } from "./keyboard";
-import { HINT_ACTIONS, dropMouseCamera, embedKeys, hintItems, moveOffOldDefaults, type HintItem } from "./keys";
+import { HINT_ACTIONS, dropMouseCamera, dropStockF8, embedKeys, raiseSoundSources, hintItems, moveOffOldDefaults, type HintItem } from "./keys";
 import { embedSoundOff } from "./embedSound";
-import { MODES, isQuick, modeForBoard, modeIndex, quickModeId, setFortress, setPrivateRooms, type Mode } from "./modes";
+import { MODES, isQuick, modeForBoard, modeIndex, quickModeId, setFortress, setPrivateRooms, setRecentGames, setTournaments, type Mode } from "./modes";
+
 import { discordJoinable, invitedServer, loadServers, serverCode, signalUrl } from "./servers";
-import { Banned, banText, iceOptionsFor, loginTokenFor, myInviteCode, platformState, refreshPlatformUser } from "./platform/session";
+import { Banned, banText, iceOptionsFor, loginTokenFor, myInviteCode, platformState, platformUnreachable, refreshPlatformUser } from "./platform/session";
+import { checkConnection, useOffline, worksOffline } from "./offline";
+import { usePlatformRetry } from "./platform/usePlatformRetry";
 import { noteWebRtcBlocked, noteWebRtcWorked, webRtcBlocked } from "./platform/webrtcFallback";
 import { NOTE_MAX, REASONS, reportsOffered, sendReport, type ReasonId, type ReportResult, type ReportTarget, type RoomLine } from "./platform/reports";
 import type { ChatEntry } from "./chat/sort";
 import { DUEL_ARRIVE_MS, FindFailure, copyText, findRoom, giveBackSeat, inviteLink, keepLinkOpen, livePlayers, platformServers, preferredRegion, privateRoomLink, privateRoomTicket, privateRoomsEnabled, quickPlayEnabled, readInvite, readPrivateInvite, regionLatencies, type FindingPhase, type JoinTarget } from "./platform/quickplay";
 import { blockChallenges, challengesBlocked, duelFailText, msOf, nudgeDuels, setChallenges, setDuelName, unblockChallenges, useDuelSettings, useDuels } from "./platform/duels";
 import { PlatformError, acceptDuel, cancelDuel, createDuel, declineDuel, getAccount, goDuel, laterDuel } from "./platform/client";
-import { alertArrival, primeAlerts, stopFlash, setUnreadBadge } from "./alerts";
+import { alertArrival, arrivalChirp, flashTitle, primeAlerts, stopFlash, setUnreadBadge } from "./alerts";
 import { DuelPanel, type DuelLine } from "./components/Duel";
 import { DuelRoom, REMATCH_CLOSED } from "./components/DuelRoom";
 import { ConnectAttempt, claimOpened, countMatch, countRound, endGame, flush, noteAction, reasonOf, sampleGame, setScreen, sinceNavigation, startGame, track, type ConnectMode } from "./platform/analytics";
@@ -66,19 +71,54 @@ import { MoveFailure, findMoveSeat, foreignMove, moveLine, moveReason } from "./
 import { DIRECT_OFFERED, directReportsOffered, isBlocked, readConnectLink, sendDirectReport, throughGateway, type DirectLine } from "./platform/direct";
 import { addressText, signalHost } from "./directAddress";
 import { MoveAsk, type MoveAskLine } from "./components/MoveAsk";
+import { TeamBar, type TeamChoice, type TeamStep } from "./components/TeamBar";
+import { PICK_SLOW_MS, pickByLine, pickByTeams, pickDone, pickOf, teamGame, type TeamPick } from "./teamPick";
+import type { AaTeam } from "./aa/types";
 import { useRewards } from "./platform/useRewards";
 import { progressionOn, progressionOwner, refreshProgression, useProgression, xpText } from "./platform/progression";
 import { usePlayer } from "./player";
-import { DISCORD, EMBED, WEBSOCKET_TRANSPORT, fullPageLink, readPlayLink } from "./links";
-import { DISCORD_PLATFORM, DISCORD_SHARED_ROOM, discordInvite, discordPresence, openOutside, useDiscord } from "./discord";
+import { CLIP_EMBED, DISCORD, EMBED, WEBSOCKET_TRANSPORT, fullPageLink, pageRoot, readPlayLink } from "./links";
+import { sharedTokenOf } from "./platform/playerReplays";
+import { clipTokenOf } from "./platform/clips";
+import { listenForDesktopLinks } from "./platform/desktopLinks";
+import { DISCORD_PLATFORM, DISCORD_SHARED_LINK, DISCORD_SHARED_ROOM, discordInvite, discordPresence, openOutside, useDiscord } from "./discord";
 import { DiscordTogether, EmbedPlay, FullGameCell, FullscreenCell, fullscreenOffered } from "./components/Embed";
-import { pageMetersAvailable, touchPrimary, useCompact, useGameHud } from "./compact";
+import { gameDrawsFeed, pageMetersAvailable, touchPrimary, useCompact, useGameHud } from "./compact";
 import { useHudStyle } from "./settings/hudStyle";
+import { desktopCanPlay, hostAppReady, hostUpdateRejoinTaken, isDesktop, isTooOldReason, keepHostContext, onHostUpdate, partIsPage, resumeHostContext } from "./aa/host/interface";
+import { DESKTOP_DEVICE_PAGE, DESKTOP_RETURN } from "./platform/desktopSignIn";
+import { DesktopDevice } from "./components/DesktopDevice";
+import { DesktopReturn } from "./components/DesktopReturn";
+import { DesktopTooOldNotice, DesktopUpdateNotice } from "./components/DesktopUpdate";
+import { DesktopCrashNotice } from "./components/DesktopCrash";
 import { CycleHud } from "./components/CycleHud";
+import { GameFeed } from "./components/GameFeed";
 import { RespawnCountdown } from "./components/RespawnCountdown";
 import { DeathNote } from "./components/DeathNote";
 import type { LeaderboardsHandle } from "./components/Leaderboards";
+import type { PlayerInput } from "./platform/tournamentTypes";
+import type { TournamentsHandle } from "./components/tournaments/Tournaments";
+import { LIVE_SOURCE, type TourView, laneLine, useTourEvent, withAfterJoin, onDesktop, readTournamentLink, syncTourPath, tourErrorOf, tourViewOfPath, tournamentsOn, laneEventOf, useTournamentList } from "./platform/tournaments";
+import { useWinners } from "./platform/useWinners";
+import { homeCorner } from "./platform/winners";
+import { WinnersPanel } from "./components/tournaments/Winners";
+
+import { aaReplayEngine, type GraphicsSettings } from "./platform/replay";
+import type { RecentGamesHandle } from "./components/RecentGames";
+import { recordOn, useLocalRecorder } from "./platform/localGames";
+import { addDraft, setLiveClipHandler } from "./platform/liveClips";
+import { clipBefore } from "./platform/clipPrefs";
+
+import { fold, inMatchRoom, isFolded, joinRetryIn, nextMatchHere, panelOf, pickPanel, readyKey, type Folds, type Where } from "./platform/matchDay";
+import { useMatchDay } from "./platform/useMatchDay";
+import { MatchReady, YourMatch, YourMatchChip, matchSub } from "./components/tournaments/YourMatch";
+import { ReadyCheck } from "./components/tournaments/ReadyCheck";
+import { READY_OFF, readyPressed, readyStep, type ReadyState } from "./platform/readyCheck";
+import { AnnounceNotice } from "./components/tournaments/Announce";
+import { DISMISSED_KEY, dismiss, noticeOf, parseDismissed, type Dismissed } from "./platform/announce";
 import { SCORE_TABS, Scoreboard, type ScoreTab } from "./components/Scoreboard";
+import { HomeScoreBar, TourScoreBug, TourScoreboard } from "./components/TourBoard";
+import { featuredMatch, tourBoard, watchable, type BoardView } from "./platform/tourBoard";
 import { boardSorts, leaderboardsOn, readLastBoard, readMyPlaces, saveLastBoard, useBoardList, useBoardSorts, useLeaderboardBaseline, useMatchTally, useRoomBoard } from "./platform/leaderboards";
 import type { MyPlace } from "./platform/types";
 import { onScoreKey } from "./scoreKeys";
@@ -109,6 +149,46 @@ function readAccountLink(): ProfileIntent | null {
   return userId && token ? { kind, userId, token } : null;
 }
 
+// the team choice (TeamBar.tsx): the server's words when it keeps a player off the teams for their access level
+// (language/english_base.txt player_teamchanges_accesslevel), and when a login went through (login_message)
+const NO_PLAY_ACCESS = /access level is not high enough to play/i;
+const LOGGED_IN = /has been logged in as/i;
+// how long a player is in a community room before the bar asks (the server teams most players itself)
+const TEAM_BAR_AFTER_MS = 4000;
+
+// the servers where the player chose JUST WATCH (their signalling or udp:// URLs)
+const TEAM_WATCH_KEY = "rc.teams.watch";
+function loadTeamWatch(): ReadonlySet<string> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(TEAM_WATCH_KEY) ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+function storeTeamWatch(urls: ReadonlySet<string>, key = TEAM_WATCH_KEY): void {
+  try {
+    localStorage.setItem(key, JSON.stringify([...urls].slice(-200)));
+  } catch {
+    // private mode: for this run only
+  }
+}
+// the servers that said they let only logged-in players play (NO_PLAY_ACCESS): the desktop client logs in to them at
+// the next join. Not before a server said so: a login tells the server who the player is, and the server says it in
+// its chat
+const TEAM_LOGIN_KEY = "rc.teams.login";
+function loadTeamLogin(): Set<string> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(TEAM_LOGIN_KEY) ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+// a login that the page started and that did not end (no "logged in" line, no failure): the team step comes anyway
+const JOIN_LOGIN_MS = 15000;
+const LOGIN_FAILED = /login failed|logins with the same account/i;
+
 // how often a network game's ping is read for play_stats
 const PING_SAMPLE_MS = 3000;
 // how long `playing` may wait for its first round and the sync before the game is shown anyway
@@ -126,6 +206,44 @@ const MOVE_ASK_MS = 30000;
 // a bare flag: this browser's game name was checked once for an account name a sign-in had copied
 const ACCOUNT_NAME_DROPPED_KEY = "rc.accountNameDropped";
 
+// "Your match" folded to its chip, per match and state, for the tab's session
+const MATCH_FOLDS_KEY = "rc.matchFolds";
+
+function readMatchFolds(): Folds {
+  try {
+    const raw: unknown = JSON.parse(sessionStorage.getItem(MATCH_FOLDS_KEY) ?? "{}");
+    if (!raw || typeof raw !== "object") return {};
+    return Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"));
+  } catch {
+    return {};
+  }
+}
+
+// the announcements closed, per event: kept across loads
+function readDismissed(): Dismissed {
+  try {
+    return parseDismissed(localStorage.getItem(DISMISSED_KEY));
+  } catch {
+    return {};
+  }
+}
+
+function saveDismissed(d: Dismissed) {
+  try {
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(d));
+  } catch {
+    /* private mode: it may show again */
+  }
+}
+
+function saveMatchFolds(folds: Folds) {
+  try {
+    sessionStorage.setItem(MATCH_FOLDS_KEY, JSON.stringify(folds));
+  } catch {
+    /* storage off: the fold lasts for this page only */
+  }
+}
+
 // the states in which scene(k) is allowed (API.md: from idle, disconnected, scene)
 function canScene(s: SessionState): boolean {
   return s === "idle" || s === "disconnected" || s === "scene";
@@ -141,6 +259,12 @@ export function App() {
   const client = useClient(canvas);
   const { aa, phase, state, scene, error, menuPresses, chatPresses, chatPrefill, consolePresses, rounds, players, auth, scores } = client;
   const platform = usePlatform();
+  // the desktop client with no network connection (offline.ts): Training and the settings work, the rest says it needs the internet.
+  // A platform that gave no answer at the start is asked again when the connection is back, and from time to time while it is
+  const offline = useOffline();
+  const offlineRef = useRef(offline);
+  offlineRef.current = offline;
+  usePlatformRetry(offline, platform.mode);
   // the platform's friends: the friends cell, the panel, the card's ADD FRIEND
   const friendsLive = friendsOn(platform);
   const player = usePlayer(aa, platform.mode === "platform" ? platform.apiUrl : null);
@@ -167,6 +291,10 @@ export function App() {
   const [boardList, setBoardList] = useState<ServerEntry[] | null>(null);
   const browserRef = useRef<ServerBrowserHandle>(null);
   const boardsRef = useRef<LeaderboardsHandle>(null);
+  const toursRef = useRef<TournamentsHandle>(null);
+  const gamesRef = useRef<RecentGamesHandle>(null);
+  // the mode that put the player in the room they play now (Recent games names a session's mode by it)
+  const roomMode = useRef<Mode | null>(null);
   // the Leaderboards page's PLAY: Quick Play (the board's own mode) once its stage has closed
   const [quickNext, setQuickNext] = useState<Mode | null>(null);
   const [focused, setFocused] = useState(0);
@@ -200,6 +328,10 @@ export function App() {
   // the Settings sheet: the same three phases, from its status cell (or the Esc
   // menu's SETTINGS lane in a game); its open tab, for the scene behind it
   const [settingsUp, setSettingsUp] = useState(false);
+  // a room refused this desktop client for an old release: the update notice shows (DesktopUpdate.tsx)
+  const [tooOld, setTooOld] = useState(false);
+  // the room that refused: "update and restart" hands it to the new release, which comes back to it (HostUpdateStatus.rejoin)
+  const tooOldRejoin = useRef("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsShown, setSettingsShown] = useState(false);
   const [settingsTab, setSettingsTab] = useState<TabId | null>(null);
@@ -230,6 +362,10 @@ export function App() {
   const [ban, setBan] = useState<string | null>(null);
   // the server id of the room the game runs in, official or not: the invite link's room
   const [gameServerId, setGameServerId] = useState<string | null>(null);
+  // the tournament match the running game was joined for (GO TO MATCH), else null
+  const [tourGame, setTourGame] = useState<string | null>(null);
+  // the tournament match the running game watches (WATCH LIVE), else null: the spectator's board and score bug
+  const [tourWatch, setTourWatch] = useState<{ slug: string; matchId: string } | null>(null);
   // the invite code of the server the game runs on (servers.ts serverCode): any listed server
   const [gameCode, setGameCode] = useState<string | null>(null);
   // an invite link's room (?join=), joined once the page is ready
@@ -241,7 +377,7 @@ export function App() {
   const [privateCode, setPrivateCode] = useState<string | null>(null);
   // Quick Play once the page is ready: the /play link (?play), the embed's PLAY pressed while loading,
   // or a Discord launch (straight into a game; leaving it lands on the menu) unless a share link names a room
-  const [playNow, setPlayNow] = useState(() => readPlayLink() || (DISCORD && !DISCORD_SHARED_ROOM));
+  const [playNow, setPlayNow] = useState(() => readPlayLink() || (DISCORD && !DISCORD_SHARED_ROOM && !DISCORD_SHARED_LINK));
   // iPhone Safari: the way to full screen, Add to Home Screen (HomeScreenHint), until put away
   const [homeHint, setHomeHint] = useState(() => !EMBED && iphoneSafari() && !standalone() && !homeScreenHintSeen());
   // Google Analytics' cookie question (googleTag.ts), in the hint's place while it is up
@@ -278,6 +414,9 @@ export function App() {
   // leaves first), and the spectator switch for the next game and what it was before
   // where to go once this game is left: a room, a friend, a duel, or plain Quick Play (a duel room's QUICK PLAY)
   const [pendingJoin, setPendingJoin] = useState<JoinTarget | { quick: true } | null>(null);
+  // for the end of a game: a leave on the way to a join (a friend, a duel, a match) does not go back to the Server Browser
+  const pendingJoinRef = useRef(pendingJoin);
+  pendingJoinRef.current = pendingJoin;
   // the duel room's opponent by the name they play under (its VS card), while in a duel's room
   const [duelWith, setDuelWith] = useState<string | null>(null);
   const spectateNext = useRef(false);
@@ -287,6 +426,15 @@ export function App() {
   // filter and its reports, and its moves are checked
   const [roomFrom, setRoomFrom] = useState<{ url: string; official: boolean; entry: ServerEntry } | null>(null);
   const roomFromRef = useRef(roomFrom);
+  // the room the player just left, and the names this computer plays under in the room now: the board takes them out
+  // of that room's line for a minute, as its own poll is behind (platform/leftRoom.ts)
+  const leftRoom = useRef<LeftRoom | null>(null);
+  const roomNames = useRef<string[]>([]);
+  const [, setLeftTick] = useState(0);
+  if (roomFrom) {
+    const mine = players.filter((p) => p.local).map((p) => p.name);
+    if (mine.length) roomNames.current = mine;
+  }
   roomFromRef.current = roomFrom;
   // a move such a server asked for to another host: the player answers it (MoveAsk), never the page
   const [moveAsk, setMoveAsk] = useState<{ kind: "ask"; move: AaMoveEvent; until: number } | { kind: "note"; text: string; until: number } | null>(null);
@@ -298,6 +446,35 @@ export function App() {
     return address ? { address, warn: true } : null;
   });
   const clearConnectLink = useCallback(() => setConnectLink(null), []);
+  // the Tournaments page: the platform's; a Tournaments path or ?tournament= / ?team= link opens it
+  // on that view once the page is ready
+  const toursLive = tournamentsOn(platform);
+  const tourSource = LIVE_SOURCE;
+  // the page's acts that can put the caller on a team read match day's list again at once
+  const matchDayRefresh = useRef<() => void>(() => {});
+  const pageTourSource = useMemo(() => withAfterJoin(tourSource, () => matchDayRefresh.current()), [tourSource]);
+  const [tourLink, setTourLink] = useState(() => readTournamentLink());
+  // a replay share link: Recent games' share view once the page is ready;
+  // inside Discord a launch's custom_id "replay-<token>" (discord.ts DISCORD_SHARED_LINK)
+  const [sharedReplay, setSharedReplay] = useState<string | null>(() =>
+    DISCORD ? (DISCORD_SHARED_LINK?.kind === "replay" ? DISCORD_SHARED_LINK.token : null) : EMBED ? null : sharedTokenOf(location.pathname)
+  );
+  // a clip's link: the same, on the clip; also the clip card's player (CLIP_EMBED) and
+  // a Discord launch's "clip-<token>"
+  const [sharedClip, setSharedClip] = useState<string | null>(() =>
+    DISCORD ? (DISCORD_SHARED_LINK?.kind === "clip" ? DISCORD_SHARED_LINK.token : null) : CLIP_EMBED ?? (EMBED ? null : clipTokenOf(location.pathname))
+  );
+  const sharedOpened = useRef(false);
+  // the replay viewer's player: the client's once it is ready;
+  // replayOwned: a replay holds the client (the transitions below leave it to the viewer)
+  const replayOwned = useRef(false);
+  const tourEngine = useMemo(
+    () => (aa && phase === "ready" ? aaReplayEngine(aa, { began: () => void (replayOwned.current = true), idle: () => void (replayOwned.current = false) }) : null),
+    [aa, phase]
+  );
+  const tourStart: TourView = tourLink ?? { kind: "hub" };
+  const tourList = useTournamentList(toursLive, toursLive ? tourSource : null);
+  const laneEvent = laneEventOf(tourList);
   // the panel open now (for handlers that must not take the focus from it), and where the
   // focus was when the Console opened over the home screen (it goes back there)
   const chatOpenRef = useRef(false);
@@ -336,7 +513,7 @@ export function App() {
   const playRegion = useRef<string | null>(null);
   // Esc stepping back through the Profile over a running game also reaches the game as its
   // menu key (menuOpen): that press must not open the menu
-  const profileEscAt = useRef(0);
+  const profileEscAt = useRef(-1000);
   const loadReported = useRef(false);
   const sceneReported = useRef(false);
   // a move to another room (the room's `move` event, API.md "Moves"): `leaving` until the old
@@ -375,11 +552,18 @@ export function App() {
     if (!sessionLive) roundsBefore.current = rounds.started;
   }, [sessionLive, rounds.started]);
   const [gameShown, setGameShown] = useState(false);
-  // a room's message of the day (the API's `message` event) is not held on the connecting screen;
-  // the client prints it to the console too, so it reaches the chat overlay's lines like any server line
+  // a room's message of the day (the API's `message` event) is not held on the connecting screen
+  //; the client prints it to the console too, so
+  // it reaches the chat overlay's lines like any server line
+  // the desktop client: a page that came back into a running game has nothing to wait for
+  const connectedHere = useRef(false);
   useEffect(() => {
     setGameShown(false);
     if (real !== "playing" || !aa) return;
+    if (isDesktop() && !connectedHere.current) {
+      setGameShown(true);
+      return;
+    }
     const since = performance.now();
     const t = window.setInterval(() => {
       const ready = roundsNow.current > roundsBefore.current && aa.getState().synced;
@@ -387,13 +571,27 @@ export function App() {
       window.clearInterval(t);
       setGameShown(true);
     }, 50);
-    return () => window.clearInterval(t);
+    // the desktop client draws a room's message of the day itself, full screen (and "Waiting for real players..." after
+    // it): the connecting screen gives way to it rather than standing over it
+    const off = isDesktop()
+      ? aa.on("message", () => {
+          window.clearInterval(t);
+          setGameShown(true);
+        })
+      : null;
+    return () => {
+      window.clearInterval(t);
+      off?.();
+    };
   }, [real, aa]);
-  const inGame = (session === "playing" && gameShown) || session === "local";
+  // the desktop client logs in to a server that said it lets only logged-in players play (joinLogin, below): the
+  // connecting screen stays, on its login step, until the login ends
+  const [joinHold, setJoinHold] = useState(false);
+  const inGame = (session === "playing" && gameShown && !joinHold) || session === "local";
   // the Server Browser's page is up (not a connect from it, not a ban): the status bar works over it
   // (the Leaderboards page stands in the same frame: the status bar works over it too)
   const serversPage =
-    (mode === "browser" || mode === "boards") && !ban && !inGame && !(session === "connecting" || session === "syncing" || session === "fetching" || session === "playing");
+    (mode === "browser" || mode === "boards" || mode === "tours" || mode === "games") && !ban && !inGame && !(session === "connecting" || session === "syncing" || session === "fetching" || session === "playing");
 
   // the bell: put away when a game starts; asked again when the player comes back from one
   useEffect(() => {
@@ -403,17 +601,23 @@ export function App() {
   // the server's password request (AuthPrompt.tsx) until it is answered here or the session
   // ends; it takes the menu's place, once the game shows (it lives in the game frame)
   const [answered, setAnswered] = useState<typeof auth>(null);
+  // a request being answered with the account's one-time password: no prompt meanwhile
+  const [autoAuth, setAutoAuth] = useState<typeof auth>(null);
   // when the player last typed /login (chat or Console): a request soon after is theirs; one
   // the server sends unasked is confirmed first (AuthPrompt.tsx)
   const loginTypedAt = useRef(0);
+  // the name that /login asked for (loginNameOf), if any: a kept password answers at once only for that name
+  const loginWanted = useRef<string | null>(null);
   const noteLogin = (text: string) => {
-    if (/^\s*\/login(\s|$)/i.test(text)) loginTypedAt.current = Date.now();
+    if (!/^\s*\/login(\s|$)/i.test(text)) return;
+    loginTypedAt.current = Date.now();
+    loginWanted.current = loginNameOf(text);
   };
-  const authAsked = useMemo(() => !!auth && Date.now() - loginTypedAt.current < 60000, [auth]);
-  const authUp = !!auth && auth !== answered && session === "playing" && inGame;
-  const answerAuth = (run: () => void) => {
+  const authAsked = useMemo(() => !!auth && (auth.asked === true || Date.now() - loginTypedAt.current < 60000), [auth]);
+  const authUp = !!auth && auth !== answered && auth !== autoAuth && session === "playing" && inGame;
+  const answerAuth = (run: () => void, request: typeof auth = auth) => {
     run();
-    setAnswered(auth);
+    setAnswered(request);
     canvas?.focus({ preventScroll: true });
   };
   useEffect(() => {
@@ -452,6 +656,15 @@ export function App() {
     },
     [mode, playScene]
   );
+
+  // offline on the home screen: the focus goes to Training, so that Enter plays at once
+  useEffect(() => {
+    if (!offline || mode || loading) return;
+    const at = MODES[focusedRef.current];
+    if (at && worksOffline(at.mode)) return;
+    const i = modeIndex("local");
+    if (i >= 0) focusTile(i, true);
+  }, [offline, mode, loading, focusTile]);
 
   const closeStage = useCallback(() => {
     setStageOpen(false);
@@ -503,25 +716,49 @@ export function App() {
     track("move_result", { reason: moveReason(m.move.reason), result, ms: performance.now() - m.at });
   }, []);
 
+  // what the page holds about the room it plays in. On the desktop client the game keeps a copy: the webview closes in a
+  // classic game, and the page that comes back finds itself in the same room
+  const noteRoom = useCallback((server: ServerEntry) => {
+    setSub(stripColors(server.name));
+    setSessionName(stripColors(server.name));
+    beginSession(stripColors(server.name));
+    setRewardGame(!!server.platformLogin && !!server.serverId);
+    setRoomServerId(server.platformLogin && server.serverId ? server.serverId : null);
+    setGameServerId(server.serverId || null);
+    setTourGame(server.tourJoin?.matchId ?? null);
+    setTourWatch(server.tourWatch ?? null);
+    setGameCode(serverCode(server.url));
+    setPrivateCode(server.privateCode ?? null);
+    if (!server.privateCode) setDuelWith(null);
+    if (isDesktop()) {
+      const { ticket: _single, ...kept } = server;
+      keepHostContext(JSON.stringify(kept));
+    }
+  }, []);
+
   const connect = useCallback(
     (server: ServerEntry | undefined) => {
       if (!server) {
         showNote(t("home.note.noServer"), false, modeIndex("quick"));
         return;
       }
-      setSub(stripColors(server.name));
-      setSessionName(stripColors(server.name));
-      beginSession(stripColors(server.name));
-      setRewardGame(!!server.platformLogin && !!server.serverId);
-      setRoomServerId(server.platformLogin && server.serverId ? server.serverId : null);
-      setGameServerId(server.serverId || null);
-      setGameCode(serverCode(server.url));
-      setPrivateCode(server.privateCode ?? null);
-      if (!server.privateCode) setDuelWith(null);
+      noteRoom(server);
+      connectedHere.current = true;
       const a = attempt.current && !attempt.current.done ? attempt.current : null;
       if (!aa) {
         a?.fail("error");
         showNote(t("home.note.notLoaded"), false, modeIndex("quick"));
+        return;
+      }
+      // the desktop client plays over UDP: a private room's ticket, or a room known only by its wss:// address, has no way in
+      if (isDesktop() && (server.privateCode || !desktopCanPlay(signalUrl(server)))) {
+        console.info("desktop: no UDP path to " + (server.serverId ?? "the room"));
+        a?.fail("refused");
+        dropSeat();
+        // the connecting screen closes, and the note goes under the tile that was pressed (Quick Play or Fortress)
+        const pressedMode = modeRef.current;
+        closeStage();
+        showNote(server.privateCode ? t("home.note.desktopPrivate") : t("home.note.desktopNoUdp"), false, pressedMode ? modeIndex(pressedMode) : modeIndex("quick"));
         return;
       }
       // an official room (platform login) runs our server, which carries UTF-8 chat; any other
@@ -552,11 +789,14 @@ export function App() {
       // (never through the platform's signalling gateway: that would relay every packet)
       const viaSocket = webRtcBlocked() && server.lobby?.webSocket === true && !server.direct?.gateway;
       // a private room also needs its single-use ticket, which rides on the signalling URL
-      Promise.all([loginTokenFor(server), iceOptionsFor(server.serverId, viaSocket), privateRoomTicket(server)])
+      // (the desktop client plays over UDP: no ICE servers)
+      Promise.all([loginTokenFor(server), isDesktop() ? {} : iceOptionsFor(server.serverId, viaSocket), privateRoomTicket(server)])
         .then(([loginToken, ice, ticket]) => {
           if (seq !== connectSeq.current) return;
           let url = signalUrl(server);
-          if (ticket) url += (url.includes("?") ? "&" : "?") + "ticket=" + encodeURIComponent(ticket);
+          // a ticket rides on the signalling URL only: the desktop client's UDP address takes none (the room admits a desktop
+          // player by their roster gid), and "udp://host:port?ticket=..." is no address the client can play
+          if (ticket && !url.startsWith("udp://")) url += (url.includes("?") ? "&" : "?") + "ticket=" + encodeURIComponent(ticket);
           // false + an `error` event when refused
           if (!aa.connect(url, { ...(loginToken ? { loginToken } : {}), ...ice })) {
             a?.fail("refused");
@@ -624,7 +864,7 @@ export function App() {
     reroute.current = target ? null : again ?? { avoid: [], tries: 0, mode: line };
     const qm = target ? "quick" : reroute.current?.mode ?? line;
     // a friend's room watched rather than played: the spectator switch for that game (connect)
-    spectateNext.current = !!target && "friend" in target && target.spectate;
+    spectateNext.current = !!target && (("friend" in target && target.spectate) || "watch" in target);
     const seq = ++connectSeq.current;
     const i = Math.max(0, modeIndex(qm));
     const a = startAttempt("quick");
@@ -646,18 +886,21 @@ export function App() {
         connect(listed);
         return;
       }
-      if (!enabled && target) {
+      if (!enabled && target && !("match" in target) && !("watch" in target)) {
         a.fail("error");
         closeStage();
         showNote(t("home.note.inviteNotHere"), false, i);
         return;
       }
-      if (!enabled) {
+      // a match's room comes from the match's join, Quick Play on or off
+      if (!enabled && !(target && ("match" in target || "watch" in target))) {
         connect(servers[0]);
         return;
       }
-      setFinding({ phase: "asking", invite: !!room });
+      setFinding(target && ("match" in target || "watch" in target) ? { phase: "asking", match: true } : { phase: "asking", invite: !!room });
       setQuickRoom("");
+      if (target && "match" in target) setSub(target.match.sub);
+      if (target && "watch" in target) setSub(target.watch.sub);
       const abort = new AbortController();
       findAbort.current = abort;
       a.begin("quickplay");
@@ -801,6 +1044,33 @@ export function App() {
     requestAnimationFrame(() => requestAnimationFrame(() => setSettingsOpen(true)));
   }, [aa, inGame, loading, mode, profile, serversPage, settingsUp]);
 
+  // the replay viewer's Graphics section: the same store as the Settings sheet (saved, synced); its "All
+  // graphics settings" opens the sheet on GRAPHICS over the viewer
+  const openGraphics = useCallback(() => {
+    if (settingsUp || loading || !aa) return;
+    setFriendsOpen(false);
+    setFriendsUp(false);
+    setMenuOpen(false);
+    setNote(null);
+    setSettingsStart("graphics");
+    setSettingsUp(true);
+    requestAnimationFrame(() => requestAnimationFrame(() => setSettingsOpen(true)));
+  }, [aa, loading, settingsUp]);
+  const tourGraphics = useMemo<GraphicsSettings | null>(
+    () =>
+      aa
+        ? {
+            get: (name) => {
+              const v = settingsStore.get(name);
+              return v.known ? v.value : null;
+            },
+            set: (name, value) => void settingsStore.set(name, value),
+            openAll: openGraphics
+          }
+        : null,
+    [aa, settingsStore, openGraphics]
+  );
+
   // the cycle colour, which the Profile's swatch sets (the same COLOR_*_1 as Settings' PLAYER tab)
   const colourKnown = settingsStore.get("COLOR_R_1");
   const plateColour: PlateColour | null =
@@ -855,9 +1125,24 @@ export function App() {
   const select = useCallback(
     (m: Mode, room: JoinTarget | null = null) => {
       if (mode || profile || friendsUp || loading) return;
+      selectNow(m, room);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, profile, friendsUp, loading]
+  );
+  // the same without the "nothing else is up" check, for a stage the page itself brings back (the Server Browser
+  // after a game joined from it, App's `disconnected`)
+  const selectNow = useCallback(
+    (m: Mode, room: JoinTarget | null = null) => {
       const i = modeIndex(m);
       if (i < 0) return; // a mode out of the queue (Ranked)
+      // offline: only what works on this computer. The game looks at the connection again at once
+      if (offlineRef.current && !worksOffline(m)) {
+        checkConnection(m);
+        return;
+      }
       noteAction("menu-" + m);
+      if (isQuick(m) || m === "custom" || m === "browser") roomMode.current = m;
       // a phone or tablet goes full screen where its browser allows (fullscreen.ts; from the press)
       if (isQuick(m) || m === "browser" || m === "local" || m === "custom") fullscreenOnPlay();
       const tile = stripRef.current?.children[i] as HTMLElement | undefined;
@@ -901,6 +1186,10 @@ export function App() {
     },
     [aa, closeStage, friendsUp, loading, mode, playScene, pressed, profile, quickPlay, showNote]
   );
+  const selectNowRef = useRef(selectNow);
+  selectNowRef.current = selectNow;
+  // a network session reached `playing` (its end puts the Console away)
+  const sessionCameUp = useRef(false);
 
   useEffect(() => {
     if (!quickNext || mode) return;
@@ -911,7 +1200,9 @@ export function App() {
   const collapse = useCallback(() => {
     if (!mode) return;
     noteAction("back");
-    const i = modeIndex(mode);
+    // a line the menu leaves out (Tournaments with no live or upcoming event, opened by its tab or a link) has
+    // no tile: back lands on the first line
+    const i = Math.max(0, modeIndex(mode));
     connectSeq.current++;
     dropSeat();
     endMove("cancelled");
@@ -1067,6 +1358,28 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [joinRoom, phase, aa, serversLoaded]);
 
+  // "update and restart" from a room: this new release goes back to it once the page is ready. A failure shows its
+  // usual note on the home screen
+  const [rejoin, setRejoin] = useState<string | null>(null);
+  useEffect(() => (isDesktop() ? onHostUpdate((s) => { if (s.rejoin) setRejoin(s.rejoin); }) : undefined), []);
+  useEffect(() => {
+    if (!rejoin || phase !== "ready" || !aa || !serversLoaded) return;
+    const target = rejoin;
+    setRejoin(null);
+    hostUpdateRejoinTaken();
+    console.info("desktop: back to " + target + " after the update");
+    if (target.startsWith("room:")) setPendingJoin({ room: target.slice(5) });
+    else if (target.startsWith("match:")) {
+      const [slug, matchId, room] = target.slice(6).split("/");
+      if (room === "active" || room === "main" || room === "backup") setPendingJoin({ match: { slug, matchId, room, sub: "" } });
+    } else if (target.startsWith("udp://")) {
+      const listed = servers.find((s) => signalUrl(s) === target);
+      const address = target.slice(6);
+      window.setTimeout(() => joinServer(listed ?? { name: address, url: target, description: "" }, false), 0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rejoin, phase, aa, serversLoaded]);
+
   // the Challenge a Friend line follows the platform's answer once it came (modes.ts; shown from the
   // first paint as last time); the lines after it move by one, the focus stays on its line
   const [, setModesVersion] = useState(0);
@@ -1080,17 +1393,26 @@ export function App() {
     if (platform.mode === "loading") return;
     privateRoomsLine(privateRoomsEnabled());
   }, [platform, privateRoomsLine]);
+  // Recent games: the client records while the player has it on. The line is always
+  // there; the page reads the room's games when it opens (RecentGames.tsx)
+  useLocalRecorder(aa, phase === "ready", {
+    pageMode: () => roomMode.current,
+    room: () => {
+      const r = roomFromRef.current;
+      return r ? { name: r.entry.name, address: r.entry.udpAddress ?? r.entry.direct?.key ?? r.url } : null;
+    }
+  });
   // the Fortress line: there while GET /v1/live counts the fortress mode (livePlayers below);
   // out without Quick Play through a platform
-  const fortressLine = useCallback((on: boolean) => {
-
+  // keep false: not remembered (the platform gave no answer: the next start shows the line as the platform said last)
+  const fortressLine = useCallback((on: boolean, keep = true) => {
     const was = MODES[focusedRef.current]?.mode;
-    if (setFortress(on) < 0) return;
+    if (setFortress(on, keep) < 0) return;
     setModesVersion((v) => v + 1);
     if (was) setFocused(Math.max(0, modeIndex(was)));
   }, []);
   useEffect(() => {
-    if (platform.mode === "community" || (platform.mode === "platform" && platform.config.features.quickplay !== true)) fortressLine(false);
+    if (platform.mode === "community" || (platform.mode === "platform" && platform.config.features.quickplay !== true)) fortressLine(false, !platformUnreachable());
   }, [platform, fortressLine]);
 
   // a private room's invite link: into that room once the page and the platform are ready
@@ -1106,6 +1428,72 @@ export function App() {
     window.setTimeout(() => select("custom", { duel: code }), 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [joinPrivate, phase, aa, platform]);
+
+  // the Tournaments line: there while GET /v1/tournaments lists a live or upcoming event;
+  // out without the platform's tournaments
+  const toursLine = useCallback((on: boolean, keep = true) => {
+    const was = MODES[focusedRef.current]?.mode;
+    if (setTournaments(on, keep) < 0) return;
+    setModesVersion((v) => v + 1);
+    if (was) setFocused(Math.max(0, modeIndex(was)));
+  }, []);
+  useEffect(() => {
+    if (platform.mode === "community" || (platform.mode === "platform" && !toursLive)) toursLine(false, !platformUnreachable());
+    else if (laneEvent !== undefined) toursLine(!!laneEvent);
+  }, [platform, toursLive, laneEvent, toursLine]);
+  // a Tournaments path (/tournaments, /tournaments/<slug>, /tournaments/team/<token>) or a ?tournament=
+  // or ?team= link: the Tournaments page on that view, once the page is ready
+  useEffect(() => {
+    if (!tourLink || phase !== "ready" || !aa || mode || platform.mode === "loading") return;
+    if (!toursLive) {
+      syncTourPath(null, true);
+      setTourLink(null);
+      return;
+    }
+    toursLine(true);
+    window.setTimeout(() => select("tours"), 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tourLink, phase, aa, platform]);
+  // the address follows the page (platform/tournaments.ts): the Tournaments page's view while it is
+  // up (onTourView), the home path once the page left it (not while a link still waits to open it)
+  useEffect(() => {
+    if (mode !== "tours" && !tourLink && tourViewOfPath(location.pathname)) syncTourPath(null);
+  }, [mode, tourLink]);
+  // back and forward: another view of the open Tournaments page, home, or (from home) the page again
+  useEffect(() => {
+    if (EMBED) return;
+    const moved = () => {
+      const v = tourViewOfPath(location.pathname, location.hash);
+      if (mode === "tours") {
+        if (v) toursRef.current?.show(v);
+        else {
+          setTourLink(null);
+          collapse();
+        }
+      } else if (!mode && v) setTourLink(v);
+    };
+    window.addEventListener("popstate", moved);
+    return () => window.removeEventListener("popstate", moved);
+  }, [mode, collapse]);
+
+  // the desktop client: a site link pasted outside a text field, or a retrocycles:// link, opens here (desktopLinks.ts)
+  useEffect(() => listenForDesktopLinks(), []);
+
+  // a replay share link: the Recent games page on the link's game once the page is ready (no sign-in
+  // needed); leaving it goes home and the address back to the page's own
+  useEffect(() => {
+    if (!(sharedReplay || sharedClip) || sharedOpened.current || phase !== "ready" || !aa || mode || platform.mode === "loading") return;
+    sharedOpened.current = true;
+    if (setRecentGames(true) >= 0) setModesVersion((v) => v + 1);
+    window.setTimeout(() => select("games"), 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sharedReplay, sharedClip, phase, aa, platform, mode]);
+  const leaveShared = useCallback(() => {
+    setSharedReplay(null);
+    setSharedClip(null);
+    if (sharedTokenOf(location.pathname) || clipTokenOf(location.pathname)) history.replaceState(history.state, "", pageRoot() + location.search + location.hash);
+    collapse();
+  }, [collapse]);
 
   // a ?connect= link: the Server Browser, its Direct Connect pane with the address
   // and the warning; the player joins from there or not at all
@@ -1131,16 +1519,18 @@ export function App() {
   useEffect(() => {
     if (!launchHold) return;
     if (mode || phase === "failed") return setLaunchHold(false);
-    if (playNow || joinRoom) return;
+    if (playNow || joinRoom || sharedReplay || sharedClip) return;
     const timer = window.setTimeout(() => setLaunchHold(false), 500);
     return () => window.clearTimeout(timer);
-  }, [launchHold, mode, phase, playNow, joinRoom]);
+  }, [launchHold, mode, phase, playNow, joinRoom, sharedReplay, sharedClip]);
 
   // the old default keys (keys_cursor.cfg) become the browser's template once (keys.ts)
   useEffect(() => {
     if (phase === "ready" && aa) {
       moveOffOldDefaults(aa);
       dropMouseCamera(aa); // mouse motion no longer swings the camera (keys.ts)
+      if (dropStockF8(aa)) settingsStore.touch(); // F8 is the clip key, not instant chat 8 (keys.ts)
+      if (raiseSoundSources(aa)) settingsStore.touch(); // the stock 10 sound sources become 32 (keys.ts)
       embedKeys(aa); // the embed: the arrows turn and brake, as its hints say
       embedSoundOff(aa); // the embed starts silent unless sound was turned on in it
     }
@@ -1174,6 +1564,17 @@ export function App() {
   // the client's transitions (API.md state machine)
   useEffect(() => {
     if (!aa || !state) return;
+    // the replay viewer holds the client: the replay's states are its own, and the end of
+    // a replay (replayClose: disconnected, "requested") only brings the attract scene back
+    if (state.state === "replay") return;
+    if (replayOwned.current && state.state === "disconnected") {
+      replayOwned.current = false;
+      const at = mode ? modeIndex(mode) : focused;
+      window.setTimeout(() => {
+        if (canScene(aa.getState().state)) aa.scene(MODES[at]?.scene ?? MODES[0].scene);
+      }, 60);
+      return;
+    }
     // logged in: the room counts us now, the seat has done its job
     if (state.state === "syncing" || state.state === "playing") seat.current = null;
     // the connect attempt's stages: the login was accepted (syncing), in the game (playing)
@@ -1194,7 +1595,8 @@ export function App() {
       // a network game: its ping, sampled below, goes out as play_stats when it ends
       if (state.state === "playing" && attempt.current) startGame(attempt.current.attempt, playRegion.current);
       // Training: its screen names the keys over the paused game (Training.tsx), every time
-      if (state.state === "local") setTrainingUp(true);
+      // (the desktop client's classic Esc menu: no page sheet in the game)
+      if (state.state === "local" && partIsPage(aa, "menu")) setTrainingUp(true);
       // the keys, the first few games in this browser (not in Training: its screen names them)
       else if (keysLineWanted()) {
         const items = hintItems(aa);
@@ -1244,6 +1646,13 @@ export function App() {
     if (state.state === "disconnected") directStalled.current = null;
     const directWhy = directStage === "ice" ? t("connect.fail.directBlocked") : directStage === "signalling" && direct?.gateway ? t("connect.fail.directClosed") : null;
     if (state.state === "disconnected") {
+      const was = roomFromRef.current;
+      if (was && roomNames.current.length) {
+        leftRoom.current = { url: was.url, names: roomNames.current, at: Date.now() };
+        setLeftTick((n) => n + 1);
+        window.setTimeout(() => setLeftTick((n) => n + 1), LEFT_FRESH_MS + 100);
+      }
+      roomNames.current = [];
       setRoomFrom(null);
       setMoveAsk(null);
     }
@@ -1284,6 +1693,11 @@ export function App() {
       setGameCode(null);
       if (a && !a.done) a.fail(wasStalled ? "signalling" : directStage === "ice" ? "ice" : directStage === "signalling" ? "signalling" : state.reason === "requested" && leaving.current ? "cancelled" : reasonOf(state.reason, a.current ?? "signalling"));
       const from = mode ? modeIndex(mode) : focused;
+      // a game joined from the Server Browser ends back in it (the player's leave, or the server's end of the game; a
+      // failure keeps its note on the home screen). What the game printed stays in the Console's log, put away
+      const backToBrowser = mode === "browser" && !wasStalled && !directWhy && (!state.reason || state.reason === "requested");
+      if (sessionCameUp.current) chatRef.current?.close();
+      sessionCameUp.current = false;
       dropSeat(unreached); // the connection failed before the login: the seat goes back
       reroute.current = null;
       closeStage();
@@ -1293,6 +1707,16 @@ export function App() {
       else if (directWhy) showNote(directWhy, false, from);
       // a duel's room closing without a rematch (gPlatformRematch) says so in the page's words
       else if (state.reason && REMATCH_CLOSED.test(state.reason)) showNote(t("game.duelRoom.closed"), false, from);
+      // a room that needs a newer release: the desktop client offers the update at once (DesktopTooOldNotice)
+      else if (isDesktop() && isTooOldReason(state.reason)) {
+        // a tournament match asks the platform for a new ticket, a room of ours for a new seat; any other server is
+        // the UDP address the game connected to last (an empty rejoin)
+        const entry = roomFromRef.current?.entry;
+        const tj = entry?.tourJoin;
+        tooOldRejoin.current = tj ? `match:${tj.slug}/${tj.matchId}/${tj.room}` : entry?.serverId && entry.platformLogin ? `room:${entry.serverId}` : "";
+        setNote(null);
+        setTooOld(true);
+      }
       else if (state.reason && state.reason !== "requested") showNote(failedMove ? t("home.note.moving", { why: state.reason }) : state.reason, false, from);
       else setNote(null);
       setFocused(from);
@@ -1304,14 +1728,30 @@ export function App() {
         if (chatOpenRef.current) consoleReturn.current = tile ?? null;
         else tile?.focus({ preventScroll: true });
         if (aa.getState().state === "disconnected") aa.scene(MODES[from].scene);
+        if (backToBrowser && !pendingJoinRef.current) selectNowRef.current("browser");
       }, 60);
     }
+    if (state.state === "playing") sessionCameUp.current = true;
     if (state.state === "playing" || state.state === "local") {
       setMenuOpen(false);
       canvas?.focus({ preventScroll: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
+  // whatever ended the game (a kick, the server gone, a lost connection, the player's leave): the home screen gets its
+  // backdrop back. The handler above starts it; this catches a way out it missed (an idle kick left
+  // the desktop client's backdrop black). Not while the page goes on to another room
+  useEffect(() => {
+    if (real !== "disconnected" || loading || inGame || finding || pendingJoin || !aa) return;
+    // again until it runs (the client refuses it while a session still ends)
+    const late = window.setInterval(() => {
+      if (aa.getState().state !== "disconnected" || moving.current || seat.current) return;
+      console.info("scene: started again after the game ended");
+      aa.scene(MODES[focusedRef.current]?.scene ?? MODES[0].scene);
+    }, 1500);
+    return () => window.clearInterval(late);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [real, loading, inGame, finding, pendingJoin, aa]);
 
   // the handshake's steps (API.md `handshake`): the signalling answered, the data channel opened
   useEffect(() => {
@@ -1469,6 +1909,49 @@ export function App() {
   // round started while playing counts for session_end (the joined round included), its
   // end triggers the XP poll (platform/useRewards.ts)
   const playingNow = real === "playing" || real === "local";
+
+  // the clip key in a game: a draft of the last seconds where the game is
+  // recorded (one of our rooms for a signed-in player, else this device's recording), one quiet line over the game
+  const [clipSay, setClipSay] = useState<{ key: number; text: string } | null>(null);
+  const clipSayTimer = useRef(0);
+  const clipRoomRecords = !!roomServerId && platform.mode === "platform" && !!platform.user;
+  useEffect(() => {
+    if (!aa || !inGame) {
+      setLiveClipHandler(null);
+      return;
+    }
+    setLiveClipHandler(() => {
+      const st = aa.getState();
+      const room = st.state === "playing" && clipRoomRecords;
+      const device = st.state === "playing" && recordOn();
+      const gt = st.gametime;
+      const seconds = clipBefore();
+      let text: string;
+      if ((room || device) && gt !== null && gt > 0) {
+        addDraft({
+          id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          at: Date.now(),
+          gameTime: gt,
+          seconds,
+          kind: room ? "room" : "device",
+          serverId: roomServerId ?? gameServerId,
+          server: stripColors(roomFrom?.entry.name || sessionName),
+          address: st.url,
+          self: (() => {
+            const me = st.players.find((p) => p.local);
+            return me ? stripColors(me.name) : null;
+          })()
+        });
+        text = t("game.clip.kept", { n: Math.round(Math.min(seconds, gt)) });
+      } else text = t(room || device ? "game.clip.notYet" : "game.clip.notRecorded");
+      setClipSay({ key: Date.now(), text });
+      window.clearTimeout(clipSayTimer.current);
+      clipSayTimer.current = window.setTimeout(() => setClipSay(null), 2600);
+      return true;
+    });
+    return () => setLiveClipHandler(null);
+  }, [aa, inGame, clipRoomRecords, roomServerId, gameServerId, roomFrom, sessionName]);
+  useEffect(() => () => window.clearTimeout(clipSayTimer.current), []);
 
   // ---- inside a Discord Activity (discord.ts) ----
   // the game name is the one played under, else the handle, as a sign-in in the Profile makes
@@ -1631,6 +2114,338 @@ export function App() {
   // server's address and the chat lines this page saw there (chatLines: set once `chat` is made)
   const chatLines = useRef<ChatEntry[]>([]);
   const foreignReport = !!roomFrom && !roomFrom.official && session === "playing" && directReportsOffered();
+
+  // the team choice (TeamBar.tsx): a server that is not ours, a network game, the player on no team now or next round.
+  // The server's own words say when only logged-in players play, and when this player's login went through
+  // (communitySession: the same before the game shows, while the desktop client logs in on the connecting screen)
+  const communitySession = !!roomFrom && !roomFrom.official && real === "playing";
+  const communityGame = communitySession && inGame;
+  const meNow = players.find((p) => p.local) ?? null;
+  const meNowRef = useRef(meNow);
+  meNowRef.current = meNow;
+  const teamless = communityGame && !!meNow && meNow.teamId === null && meNow.nextTeamId === null;
+  const [teamNeedsLogin, setTeamNeedsLogin] = useState(false);
+  const [teamList, setTeamList] = useState<AaTeam[]>([]);
+  const [teamWatch, setTeamWatch] = useState<ReadonlySet<string>>(loadTeamWatch);
+  const [teamBarDue, setTeamBarDue] = useState(false);
+  // the team change asked for last (teamPick.ts): the pressed team marked and the server's answer, in the panel and the menu
+  const [teamPick, setTeamPick] = useState<TeamPick | null>(null);
+  const teamPickRef = useRef(teamPick);
+  teamPickRef.current = teamPick;
+  // the panel stays up with the answer to a choice made from it (on the team now or next round, refused), then goes
+  const teamPanelHold = communityGame && !!teamPick && teamPick.from.teamId === null && teamPick.from.nextTeamId === null;
+  // the desktop client's own login on such a server: it runs, it went through, or it failed or took too long
+  const [loginRun, setLoginRun] = useState<"running" | "done" | "failed" | null>(null);
+  const loginRunRef = useRef(loginRun);
+  loginRunRef.current = loginRun;
+  const loginTried = useRef(false); // once in a stay in a room
+  const teamLogin = useRef(loadTeamLogin());
+  // the team the player chose when the server said "log in first": chosen again once the login went through
+  const teamWanted = useRef<{ join: number } | { create: true } | null>(null);
+  useEffect(() => {
+    const url = roomFrom?.url ?? "";
+    // a server that said so before: the login comes at once (the effect below)
+    setTeamNeedsLogin(teamLogin.current.has(url));
+    setLoginRun(null);
+    setJoinHold(false);
+    loginTried.current = false;
+    teamWanted.current = null;
+    if (!communitySession || !aa) return;
+    return aa.on("console", (e: AaConsoleEvent) => {
+      if (NO_PLAY_ACCESS.test(e.text)) {
+        setTeamNeedsLogin(true);
+        if (url && !teamLogin.current.has(url)) {
+          teamLogin.current.add(url);
+          storeTeamWatch(teamLogin.current, TEAM_LOGIN_KEY);
+        }
+      } else if (LOGGED_IN.test(e.text)) {
+        const me = meNowRef.current;
+        if (me && stripColors(e.text).includes(stripColors(me.name))) {
+          setTeamNeedsLogin(false);
+          setLoginRun((r) => (r === "running" ? "done" : r));
+        }
+      } else if (LOGIN_FAILED.test(e.text)) setLoginRun((r) => (r === "running" ? "failed" : r));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [communitySession, aa, roomFrom?.url]);
+  useEffect(() => {
+    setTeamBarDue(false);
+    if (!communityGame) return;
+    // a moment in the room first: the server puts most players on a team itself. After a login, a short one: the server
+    // may team the player now
+    const after = loginRunRef.current === "done" || loginRunRef.current === "failed" ? 1000 : TEAM_BAR_AFTER_MS;
+    const due = window.setTimeout(() => setTeamBarDue(true), after);
+    return () => window.clearTimeout(due);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [communityGame, roomFrom?.url]);
+  // the answer: the player's teams (now, next round), the server's lines, no answer for a while, then the pick goes
+  useEffect(() => setTeamPick(null), [roomFrom?.url]);
+  useEffect(() => {
+    const p = teamPick;
+    if (!p || !meNow || p.state === "refused" || p.state === "now") return;
+    const s = pickByTeams(p, meNow);
+    if (s && s !== p.state) setTeamPick({ ...p, state: s });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meNow?.teamId, meNow?.nextTeamId, teamPick]);
+  const pickOpen = !!teamPick && !pickDone(teamPick.state);
+  useEffect(() => {
+    if (!aa || !pickOpen) return;
+    return aa.on("console", (e: AaConsoleEvent) => {
+      const p = teamPickRef.current;
+      const me = meNowRef.current;
+      if (!p || !me || pickDone(p.state)) return;
+      const r = pickByLine(p, e.text, me.name);
+      if (r) setTeamPick((x) => (x && x.at === p.at ? { ...x, state: r.state, reason: r.reason } : x));
+    });
+  }, [aa, pickOpen]);
+  useEffect(() => {
+    const p = teamPick;
+    if (!p) return;
+    const at = p.at;
+    const state = p.state;
+    const ms = state === "pending" ? PICK_SLOW_MS : state === "now" ? 3000 : state === "next" ? 6000 : state === "refused" ? 9000 : 0;
+    if (!ms) return;
+    const timer = window.setTimeout(
+      () => setTeamPick((x) => (!x || x.at !== at || x.state !== state ? x : state === "pending" ? { ...x, state: "slow" } : null)),
+      ms
+    );
+    return () => window.clearTimeout(timer);
+  }, [teamPick]);
+  // the teams, read each second while the choice can show: no team, the answer awaited, or the menu open in a network game
+  const teamsWanted = teamless || teamPanelHold || !!teamPick || (menuOpen && inGame && session === "playing");
+  useEffect(() => {
+    if (!teamsWanted || !aa?.getTeams) return;
+    const read = () => setTeamList(aa.getTeams?.() ?? []);
+    read();
+    const again = window.setInterval(read, 1000);
+    return () => window.clearInterval(again);
+  }, [teamsWanted, aa]);
+  // communityLogin.ts: a community server's request for the account's own login is answered with a one-time
+  // password (the desktop client and the browser; never a guest). LOG IN (the team bar, the menu) fetches it and sends /login itself; a request the
+  // player did not start asks first (AuthPrompt's account step), then this server is answered at once for the run
+  const communityLogin = platform.mode === "platform" ? communityLoginOf(platform.user, platform.config) : null;
+  const communityOn = () => settingsStore.page(COMMUNITY_LOGIN_KEY) !== "off";
+  // the account's linked old IDs (name@forums): LOG IN uses one by default, so the player keeps the rights server admins
+  // gave it. Read at sign-in and each time Settings opens (a link made meanwhile)
+  const [linkedIds, setLinkedIds] = useState<LinkedIdInfo[] | null>(null);
+  const linkingOn = platform.mode === "platform" && platform.config.features.linking === true;
+  useEffect(() => {
+    if (!communityLogin || !linkingOn || platform.mode !== "platform") return setLinkedIds(null);
+    let live = true;
+    getLinkedIds(platform.apiUrl)
+      .then((ids) => live && setLinkedIds(ids))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [communityLogin, linkingOn, settingsOpen]);
+  const communityChoice = () => communityChoiceOf(settingsStore.page(COMMUNITY_LOGIN_KEY), communityLogin, linkedIds);
+  // LOG IN with a linked old ID: /login name@forums. A password the OS store keeps answers at once (keptAnswerFor: the
+  // player started it); else the prompt asks for it, with "remember on this computer"
+  const startLinkedLogin = (gid: string) => {
+    loginTypedAt.current = Date.now();
+    loginWanted.current = loginNameOf("/login " + gid);
+    if (!aa?.chat("/login " + gid)) window.setTimeout(() => chatRef.current?.open("/login " + gid), 0);
+  };
+  const pendingLogin = useRef<PendingLogin | null>(null);
+  const approvedLogins = useRef(new Set<string>());
+  const loginServer = () => roomFromRef.current?.url ?? sessionName;
+  const answerWithAccount = async (request: NonNullable<typeof auth>) => {
+    if (platform.mode !== "platform" || !communityLogin) return;
+    setAutoAuth(request);
+    try {
+      let pending = pendingLogin.current;
+      pendingLogin.current = null;
+      const sentByPage = !!pending && Date.now() - pending.at <= PENDING_MS;
+      if (!pending || !sentByPage) {
+        const otp = await getCommunityOtp(platform.apiUrl);
+        pending = { login: otp.login, password: otp.password, at: Date.now() };
+      }
+      // the platform's login and the one the page knows are the same, and the server asks for it
+      if (pending.login.toLowerCase() !== communityLogin.toLowerCase() || !asksFor(request, pending.login, sentByPage))
+        throw new Error("the server asks for " + request.username);
+      approvedLogins.current.add(loginServer());
+      const password = pending.password;
+      answerAuth(() => aa?.auth(request.username, password), request);
+    } catch (e) {
+      console.info("community login: no automatic answer (" + String(e instanceof Error ? e.message : e) + ")");
+      setAutoAuth(null); // the prompt shows
+      setLoginRun((r) => (r === "running" ? "failed" : r));
+      setJoinHold(false);
+    }
+  };
+  // auto: the page's own login (joinLogin, below): a failure ends it and the team step shows LOG IN, no chat line
+  const startCommunityLogin = async (auto = false) => {
+    if (platform.mode !== "platform" || !aa) return;
+    try {
+      const otp = await getCommunityOtp(platform.apiUrl);
+      pendingLogin.current = { login: otp.login, password: otp.password, at: Date.now() };
+      loginTypedAt.current = Date.now();
+      loginWanted.current = loginNameOf("/login " + otp.login);
+      if (!aa.chat("/login " + otp.login)) throw new Error("not in a game");
+    } catch (e) {
+      pendingLogin.current = null;
+      if (auto) {
+        console.info("community login: no automatic login (" + String(e instanceof Error ? e.message : e) + ")");
+        setLoginRun((r) => (r === "running" ? "failed" : r));
+        return;
+      }
+      console.info("community login: LOG IN by hand (" + String(e instanceof Error ? e.message : e) + ")");
+      window.setTimeout(() => chatRef.current?.open("/login "), 0);
+    }
+  };
+  // a login the OS password store keeps (W5, name@forums): the game asks the page first; the same rule as the account
+  const keptTried = useRef(new Set<string>());
+  const keptKey = (request: NonNullable<typeof auth>) => loginServer() + "|" + request.username.toLowerCase();
+  const answerKept = (request: NonNullable<typeof auth>) => {
+    if (!aa?.authStored) return;
+    approvedLogins.current.add(loginServer());
+    keptTried.current.add(keptKey(request));
+    answerAuth(() => aa.authStored?.(), request);
+  };
+  const sentByPage = !!pendingLogin.current && Date.now() - pendingLogin.current.at <= PENDING_MS;
+  const authApproved = approvedLogins.current.has(loginServer());
+  const authAnswer = auth ? answerFor(auth, communityLogin, communityOn(), sentByPage, authAsked || sentByPage, authApproved) : "prompt";
+  const keptAnswer = auth && authAnswer === "prompt" && aa?.authStored ? keptAnswerFor(auth, authAsked, authApproved, keptTried.current.has(keptKey(auth)), authAsked ? loginWanted.current : null) : "prompt";
+  useEffect(() => {
+    if (!auth || auth === answered || auth === autoAuth || session !== "playing") return;
+    if (authAnswer === "auto") void answerWithAccount(auth);
+    else if (keptAnswer === "auto") answerKept(auth);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth, session]);
+  useEffect(() => {
+    // a new room: its own question
+    pendingLogin.current = null;
+  }, [roomFrom?.url]);
+  // the login LOG IN sends: the linked old ID or the account (Settings' choice), else /login by hand
+  const loginAsChosen = (auto: boolean) => {
+    const choice = communityChoice();
+    if (choice.kind === "account") void startCommunityLogin(auto);
+    else if (choice.kind === "linked") startLinkedLogin(choice.login);
+    else window.setTimeout(() => chatRef.current?.open("/login "), 0);
+  };
+  // joinLogin: on a server that lets only logged-in players play, a
+  // player with an account logs in without a question (the page starts the /login: the player's own act, as LOG IN).
+  // At a join when the server said so before (rc.teams.login), with the connecting screen on its login step; else when
+  // the server keeps the player off a team. The team step comes when the server's "logged in" line comes, on a failure,
+  // or after JOIN_LOGIN_MS; a team chosen meanwhile is chosen again
+  const autoLoginOn = !!communityLogin && communityOn() && communityChoice().kind !== "off";
+  useEffect(() => {
+    if (!communitySession || !teamNeedsLogin || loginTried.current || !autoLoginOn || !aa) return;
+    const me = meNowRef.current;
+    if (me && (me.teamId !== null || me.nextTeamId !== null)) return;
+    loginTried.current = true;
+    setLoginRun("running");
+    if (!gameShown) setJoinHold(true);
+    loginAsChosen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [communitySession, teamNeedsLogin, autoLoginOn, aa]);
+  useEffect(() => {
+    if (loginRun !== "running") {
+      setJoinHold(false);
+      if (loginRun === "done") {
+        const wanted = teamWanted.current;
+        teamWanted.current = null;
+        const me = meNowRef.current;
+        if (wanted && me && me.teamId === null && me.nextTeamId === null) {
+          if ("join" in wanted) aa?.joinTeam?.(wanted.join);
+          else aa?.createTeam?.();
+        }
+      }
+      return;
+    }
+    const late = window.setTimeout(() => {
+      console.info("community login: no answer in " + JOIN_LOGIN_MS / 1000 + " s");
+      setLoginRun((r) => (r === "running" ? "failed" : r));
+    }, JOIN_LOGIN_MS);
+    return () => window.clearTimeout(late);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loginRun]);
+  // a server's question that needs the player (a linked ID's password, a refused answer): the game shows, with the prompt
+  useEffect(() => {
+    if (joinHold && auth && auth !== answered && authAnswer !== "auto" && keptAnswer !== "auto") setJoinHold(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth, joinHold]);
+  // the team step (TeamBar.tsx). A server that lets only logged-in players play: the account's login runs by itself
+  // (logging); with no account (a guest, nobody signed in), one act opens the Profile's sign-in, where an account is
+  // also made, and the login runs by itself once it is there (account); an account whose login did not go through gets
+  // one LOG IN (login). Without a platform that has accounts, LOG IN opens the chat's /login line
+  const accountLogin = !!communityLogin;
+  const accountsOffered = platform.mode === "platform" && platform.config.features.accounts === true;
+  const teamStep: TeamStep = teamStepOf({ loginRunning: loginRun === "running", needsLogin: teamNeedsLogin, accountLogin, accountsOffered });
+  const spectateHere = () => {
+    const url = roomFrom?.url;
+    if (spectatorBefore.current === null && aa) spectatorBefore.current = aa.getConfig("SPECTATOR_MODE_1")?.value ?? "0";
+    aa?.setSpectating?.(true);
+    setMenuOpen(false);
+    if (!url) return;
+    setTeamWatch((old) => {
+      const next = new Set(old).add(url);
+      storeTeamWatch(next);
+      return next;
+    });
+  };
+  // a JOIN (the panel, the menu): the game's own team wish; the menu stays open with the answer
+  const joinPick = (team: AaTeam) => {
+    const me = meNowRef.current;
+    if (!me || !aa?.joinTeam) return;
+    teamWanted.current = { join: team.id };
+    setTeamPick(pickOf(team, me, performance.now()));
+    aa.joinTeam(team.id);
+  };
+  const teamChoice: TeamChoice | null =
+    (teamless || teamPanelHold) && (teamNeedsLogin || loginRun === "running" || !!aa?.getTeams)
+      ? {
+          step: teamStep,
+          server: stripColors(roomFrom?.entry.name || sessionName),
+          teams: teamList,
+          pick: teamPick,
+          onJoin: joinPick,
+          onNew: () => {
+            const me = meNowRef.current;
+            teamWanted.current = { create: true };
+            if (me) setTeamPick(pickOf("new", me, performance.now()));
+            aa?.createTeam?.();
+          },
+          onSpectate: spectateHere,
+          onLogin: () => {
+            setMenuOpen(false);
+            if (!accountLogin) {
+              window.setTimeout(() => chatRef.current?.open("/login "), 0);
+              return;
+            }
+            // the player's own press: the login as Settings chose it, the account where Settings turned it off
+            const choice = communityChoice();
+            loginTried.current = true;
+            setLoginRun("running");
+            if (choice.kind === "linked") startLinkedLogin(choice.login);
+            else void startCommunityLogin(true);
+          },
+          onAccount: () => {
+            setMenuOpen(false);
+            openProfile("signin");
+          }
+        }
+      : null;
+  // the in-game menu's TEAMS: a player on a team in any team game, ours or not (not a tournament match,
+  // where the room seats the teams, nor watching one)
+  const teamSwitch: TeamChoice | null =
+    !teamChoice && inGame && session === "playing" && !tourGame && !tourWatch && !!meNow && meNow.teamId !== null && !!aa?.joinTeam && teamGame(teamList)
+      ? {
+          step: "teams",
+          server: stripColors(roomFrom?.entry.name || sessionName),
+          teams: teamList,
+          current: meNow.teamId,
+          pick: teamPick,
+          onJoin: joinPick,
+          onNew: null,
+          onSpectate: spectateHere,
+          onLogin: () => {},
+          onAccount: () => {}
+        }
+      : null;
+  const teamBarUp = !!teamChoice && teamBarDue && !(roomFrom && teamWatch.has(roomFrom.url));
   const canReport = foreignReport || (!!roomServerId && session === "playing" && platform.mode === "platform" && reportsOffered());
   const report = useCallback(
     async (target: ReportTarget, reason: ReasonId, note: string): Promise<ReportResult> => {
@@ -1671,6 +2486,15 @@ export function App() {
     setConductLine(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatPresses]);
+
+  // the game's console scroll keys (PageUp/PageDown/End, the `chatScroll` event) page through the
+  // chat lines at rest; the open panel has its own keys
+  useEffect(() => {
+    if (!aa) return;
+    return aa.on("chatScroll", (e: { dir?: string }) => {
+      if (e?.dir === "up" || e?.dir === "down" || e?.dir === "end") chatRef.current?.page(e.dir);
+    });
+  }, [aa]);
 
   // the Console: the chat panel on its raw log, from the game's CONSOLE_INPUT key
   // (consoleOpen), or ` on the home screen (not in the Esc menu). In a game not while the
@@ -1955,6 +2779,350 @@ export function App() {
     }
     setPendingJoin({ quick: true });
   }, [aa, real]);
+
+  // ---- match day: "Your match", for a player on a tournament roster ----
+  // the events I play in, followed only while the lane's event is in check-in, about to start or
+  // live (a visitor on an ordinary day asks nothing)
+  const matchDayOn = toursLive && !!laneEvent && (laneEvent.state === "check_in" || laneEvent.state === "ready" || laneEvent.state === "live");
+  const matchDay = useMatchDay(matchDayOn, matchDayOn ? tourSource : null, platform.mode === "platform" ? platform.user?.id ?? null : null);
+  matchDayRefresh.current = matchDay.refresh;
+  // the matches this page played in (this load): leaving one turns its panel to REJOIN
+  const playedMatches = useRef(new Set<string>());
+  const where: Where = { inGame, serverId: real === "playing" ? gameServerId : null, viaMatch: real === "playing" ? tourGame : null, wasIn: (id) => playedMatches.current.has(id) };
+  const matchPanel = pickPanel(matchDay.events.map((e) => panelOf(e, where)));
+  // the next match in the room this game plays in (the same room's next round): the board and the panel follow it
+  useEffect(() => {
+    if (!tourGame || real !== "playing") return;
+    for (const e of matchDay.events) {
+      const next = nextMatchHere(e, tourGame, gameServerId);
+      if (next) return setTourGame(next);
+    }
+  }, [matchDay.events, tourGame, real, gameServerId]);
+  const readyK = matchPanel ? readyKey(matchPanel) : null;
+  useEffect(() => {
+    if (real !== "playing") return;
+    for (const e of matchDay.events) for (const st of e.stages) for (const m of st.matches) if (inMatchRoom(m, where)) playedMatches.current.add(m.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchDay.events, real, gameServerId, tourGame, inGame]);
+  const [matchError, setMatchError] = useState<string | null>(null);
+  const [matchBusy, setMatchBusy] = useState(false);
+  const [helping, setHelping] = useState(false);
+  const [adding, setAdding] = useState(false); // ADD A PLAYER's sheet in the panel
+  // ALERT ME: the browser's notification permission ("unsupported" where there is none; a frame may not ask)
+  const [alertPerm, setAlertPerm] = useState<NotificationPermission | "unsupported">(() => (typeof Notification === "undefined" || EMBED ? "unsupported" : Notification.permission));
+  const [addressCopied, setAddressCopied] = useState(0);
+  useEffect(() => {
+    setMatchError(null);
+    setHelping(false);
+  }, [matchPanel?.kind, readyK]);
+  useEffect(() => setAdding(false), [matchPanel?.slug]);
+  useEffect(() => {
+    if (!addressCopied) return;
+    const timer = window.setTimeout(() => setAddressCopied(0), 2000);
+    return () => window.clearTimeout(timer);
+  }, [addressCopied]);
+
+  // into the match's room (GO TO MATCH, GO NOW, REJOIN; `other`: BACKUP ROOM or MAIN ROOM): as a
+  // duel's, this game is left first, then the Quick Play line's connecting screen names the match
+  const goToMatch = useCallback(
+    (other: boolean) => {
+      const p = matchPanel;
+      if (!p || !p.match || (p.kind !== "ready" && p.kind !== "elsewhere" && p.kind !== "disconnected")) return;
+      if (p.desktopOnly && !onDesktop()) return; // the desktop client only: the panel offers its download
+      setMatchError(null);
+      setMenuOpen(false);
+      if (aa && (real === "playing" || real === "local" || real === "connecting" || real === "syncing" || real === "fetching")) {
+        leaving.current = true;
+        if (real === "local") aa.stopLocal();
+        else aa.disconnect();
+      }
+      if (!inGame) {
+        if (profile) closeProfile();
+        if (friendsUp) closeFriends();
+        if (settingsUp) closeSettings();
+        if (mode) collapse();
+      }
+      setPendingJoin({ match: { slug: p.slug, matchId: p.match.id, room: other ? p.otherIs : "active", sub: matchSub(p) } });
+    },
+    [matchPanel, aa, real, inGame, profile, friendsUp, settingsUp, mode, closeProfile, closeFriends, closeSettings, collapse]
+  );
+
+  // from the menu (the home screen or the Tournaments page, nothing else up), a match that turns
+  // ready is joined at once; once for each match and active room (a REJOIN is the player's own)
+  // A join that did not get in (the room was not up within the join's minute) is asked again a minute later,
+  // three times at most (joinRetryIn), unless the player folded the panel (NOT NOW)
+  const autoJoined = useRef(new Map<string, { tries: number; at: number }>());
+  // the folds of the floating panel (declared here: the retry reads them)
+  const [matchFolds, setMatchFolds] = useState<Folds>(readMatchFolds);
+  const [joinTick, setJoinTick] = useState(0);
+  const folded = isFolded(matchFolds, matchPanel);
+  useEffect(() => {
+    if (!readyK || matchPanel?.kind !== "ready" || !matchPanel.canJoin || !matchPanel.active || (matchPanel.desktopOnly && !onDesktop())) return;
+    const was = autoJoined.current.get(readyK);
+    if (was && folded) return;
+    if (loading || inGame || profile || settingsUp || friendsUp || finding || pendingJoin || (mode && mode !== "tours") || !canScene(real)) return;
+    const wait = joinRetryIn(was, Date.now());
+    if (wait < 0) return;
+    if (wait > 0) {
+      const timer = window.setTimeout(() => setJoinTick((n) => n + 1), wait + 50);
+      return () => window.clearTimeout(timer);
+    }
+    autoJoined.current.set(readyK, { tries: (was?.tries ?? 0) + 1, at: Date.now() });
+    goToMatch(false);
+  }, [readyK, matchPanel, folded, loading, inGame, profile, settingsUp, friendsUp, finding, pendingJoin, mode, real, goToMatch, joinTick]);
+
+  // over another game: an offer with 30 s on its clock, then the move at the round's end (never
+  // mid-round); NOT YET asks again once the round is over
+  const [moveDue, setMoveDue] = useState<{ key: string; until: number; after: boolean } | null>(null);
+  const notYet = useRef<{ key: string; ended: number } | null>(null);
+  const held = matchPanel?.kind === "elsewhere" && !!notYet.current && notYet.current.key === readyK && rounds.ended <= notYet.current.ended;
+  useEffect(() => {
+    if (matchPanel?.kind !== "elsewhere" || !readyK || held || (matchPanel.desktopOnly && !onDesktop())) {
+      setMoveDue(null);
+      return;
+    }
+    setMoveDue((d) => (d && d.key === readyK ? d : { key: readyK, until: Date.now() + 30000, after: false }));
+  }, [matchPanel?.kind, readyK, held]);
+  useEffect(() => {
+    if (!moveDue || moveDue.after) return;
+    const timer = window.setTimeout(() => {
+      if (rounds.started > rounds.ended) setMoveDue({ ...moveDue, after: true });
+      else goToMatch(false);
+    }, Math.max(0, moveDue.until - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [moveDue, rounds.started, rounds.ended, goToMatch]);
+  const roundsEndedAt = useRef(rounds.ended);
+  useEffect(() => {
+    const was = roundsEndedAt.current;
+    roundsEndedAt.current = rounds.ended;
+    if (moveDue?.after && rounds.ended > was) goToMatch(false);
+  }, [rounds.ended, moveDue, goToMatch]);
+
+  // a match that turns ready is said outside the tab too: the duel's chirp, the title alternating
+  // MATCH READY while the tab is hidden, and a notification where the player allowed them already
+  // (the page never asks). The chirp needs an audio context made on a press: any press while an
+  // event is followed makes it
+  const noticed = useRef(new Set<string>());
+  const flashing = useRef(false);
+  useEffect(() => {
+    if (!readyK || matchPanel?.kind === "disconnected" || noticed.current.has(readyK)) return;
+    noticed.current.add(readyK);
+    arrivalChirp();
+    flashTitle(t("tour.ym.titleReady"));
+    flashing.current = true;
+    if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted" && matchPanel)
+      try {
+        new Notification(t("tour.ym.titleReady"), { body: t("tour.ym.notify", { event: matchPanel.event, team: matchPanel.opponentName }), tag: "rc-match" });
+      } catch {
+        /* a browser that wants a service worker for it */
+      }
+  }, [readyK, matchPanel]);
+  useEffect(() => {
+    if (readyK || !flashing.current) return;
+    flashing.current = false;
+    stopFlash();
+  }, [readyK]);
+  const following = matchDay.events.length > 0;
+  useEffect(() => {
+    if (!following) return;
+    const prime = () => primeAlerts();
+    window.addEventListener("pointerdown", prime, { capture: true, once: true });
+    window.addEventListener("keydown", prime, { capture: true, once: true });
+    return () => {
+      window.removeEventListener("pointerdown", prime, { capture: true });
+      window.removeEventListener("keydown", prime, { capture: true });
+    };
+  }, [following]);
+
+  // WATCH LIVE (a live match's card, the hub's LIVE NOW, a match's page): this game is left, the page
+  // closes, and the connecting screen names the match; the connect watches (SPECTATOR_MODE_1 for it)
+  const watchLive = useCallback(
+    (slug: string, matchId: string, sub: string) => {
+      setMenuOpen(false);
+      if (aa && (real === "playing" || real === "local" || real === "connecting" || real === "syncing" || real === "fetching")) {
+        leaving.current = true;
+        if (real === "local") aa.stopLocal();
+        else aa.disconnect();
+      }
+      setTourLink(null);
+      if (mode) collapse();
+      setPendingJoin({ watch: { slug, matchId, sub } });
+    },
+    [aa, real, mode, collapse]
+  );
+
+  // STANDINGS, WATCH THE FINAL: the event page on that stage
+  const openTourView = useCallback(
+    (v: TourView) => {
+      if (mode === "tours") {
+        toursRef.current?.show(v);
+        return;
+      }
+      if (mode) collapse();
+      setTourLink(v);
+    },
+    [mode, collapse]
+  );
+
+  // a match-day act refused (USE BACKUP, CALL ORGANISER, CANCEL), in plain words
+  const matchErrorWords = (code: string): string => {
+    if (code === "help_open") return t("tour.ym.err.helpOpen");
+    if (code === "help_limit") return t("tour.ym.err.helpLimit");
+    if (code === "not_in_event") return t("tour.ym.err.notInEvent");
+    if (code === "not_captain") return t("tour.ym.err.notCaptain");
+    if (code === "no_room") return t("tour.ym.err.noBackup");
+    if (code === "closed") return t("tour.ym.err.closed");
+    if (code === "help_closed") return t("tour.ym.err.helpClosed");
+    if (code === "desktop_required") return t("tour.ym.err.desktopRequired");
+    if (code === "not_signed_in") return t("tour.err.notSignedIn");
+    if (code === "bad_text") return t("tour.ym.err.badText");
+    if (code === "not_found") return t("tour.ym.err.notFound");
+    if (code === "room_unavailable") return t("tour.ym.err.unavailable");
+    if (code === "network") return t("tour.err.network");
+    return t("tour.ym.err.failed");
+  };
+  // ADD A PLAYER's find (returning players): one function while the match's event stays (the find waits 300 ms
+  // after the last key, and a new function would start the wait again)
+  const findSlug = matchPanel?.slug ?? null;
+  const findPlayer = useCallback((q: string, signal: AbortSignal) => tourSource.searchPlayers(q, findSlug, signal), [tourSource, findSlug]);
+  const matchProps = (home: boolean) => {
+    const p = matchPanel;
+    if (!p) return null;
+    const slug = p.slug;
+    const matchId = p.match?.id ?? null;
+    const stageOf = (kind: "round_robin" | "bracket") => matchDay.events.find((e) => e.slug === slug)?.stages.find((st) => st.kind === kind)?.id ?? "overview";
+    const act = async (run: () => Promise<unknown>) => {
+      setMatchBusy(true);
+      setMatchError(null);
+      try {
+        await run();
+        matchDay.refresh();
+      } catch (e) {
+        setMatchError(matchErrorWords(tourErrorOf(e)));
+      } finally {
+        setMatchBusy(false);
+      }
+    };
+    return {
+      panel: p,
+      home,
+      busy: matchBusy,
+      error: matchError,
+      until: moveDue?.until ?? null,
+      afterRound: !!moveDue?.after,
+      desktop: onDesktop(),
+      copied: !!addressCopied,
+      helping,
+      onGo: goToMatch,
+      onNotYet: () => {
+        notYet.current = { key: readyK ?? "", ended: rounds.ended };
+        setMoveDue(null);
+      },
+      onCall: () => setHelping(true),
+      adding,
+      onAdd: p.canAddPlayers ? () => setAdding(true) : undefined,
+      onFindPlayer: findPlayer,
+      onCloseAdd: () => setAdding(false),
+      onAddPlayer: async (input: PlayerInput) => {
+        if (!p.teamId) return { error: "not_captain" };
+        try {
+          const r = await tourSource.addPlayer(slug, p.teamId, input);
+          matchDay.refresh();
+          return r;
+        } catch (e) {
+          return { error: tourErrorOf(e) };
+        }
+      },
+      onCloseHelp: () => setHelping(false),
+      onSendHelp: async (text: string, about: boolean) => {
+        try {
+          await tourSource.help(slug, about ? matchId : null, text);
+          setHelping(false);
+          matchDay.refresh();
+          return null;
+        } catch (e) {
+          return matchErrorWords(tourErrorOf(e));
+        }
+      },
+      onCancelHelp: () => void act(() => (p.helpId ? tourSource.cancelHelp(slug, p.helpId) : Promise.resolve())),
+      onVote: (on: boolean) => void act(() => (matchId ? tourSource.useBackup(slug, matchId, on) : Promise.resolve())),
+      onCopy: () => {
+        const r = p.kind === "ready" || p.kind === "elsewhere" || p.kind === "disconnected" ? p.active : null;
+        if (r?.address) void copyText("connect " + r.address).then((ok) => ok && setAddressCopied(Date.now()));
+      },
+      alert: alertPerm === "default" ? ("ask" as const) : alertPerm === "granted" ? ("on" as const) : null,
+      onAlert: () => {
+        if (typeof Notification === "undefined") return;
+        void Notification.requestPermission().then((r) => setAlertPerm(r), () => setAlertPerm(Notification.permission));
+      },
+      onStandings: () => openTourView({ kind: "event", slug, tab: stageOf("round_robin") }),
+      onWatchFinal: () => openTourView({ kind: "event", slug, tab: stageOf("bracket") })
+    };
+  };
+  // over a game only what asks for an answer now: the offer to move (not after NOT YET until the round ends)
+  const matchInGame = !!matchPanel && matchPanel.kind === "elsewhere" && !held && inGame;
+  // on the home screen and over the pages (not the connecting screen: it names the match itself)
+  const matchHomeProps = !loading && !inGame && matchPanel && matchPanel.kind !== "elsewhere" ? matchProps(true) : null;
+  // on the Tournaments page it stands in the page's flow (Stage: tourTop); over the other pages it floats
+  const matchInTours = !!matchHomeProps && stageOpen && mode === "tours";
+  const matchOverStage = !!matchHomeProps && stageOpen && !!mode && mode !== "tours" && !isQuick(mode) && mode !== "custom" && mode !== "local";
+  const matchAtHome = !!matchHomeProps && (!stageOpen || matchOverStage || matchInTours);
+  // floating, it folds to a chip; the folds are kept per match and state for the tab's session
+  const matchFolded = isFolded(matchFolds, matchPanel);
+  const foldMatch = useCallback(
+    (on: boolean) => {
+      if (!matchPanel) return;
+      setMatchFolds((was) => {
+        const next = fold(was, matchPanel, on);
+        saveMatchFolds(next);
+        return next;
+      });
+    },
+    [matchPanel]
+  );
+  // the match ready (or left) takes the screen (MatchReady) until NOT NOW or Esc folds it to the chip;
+  // on the Tournaments page it stays in the page's flow
+  const matchTake = !!matchHomeProps && matchAtHome && !matchFolded && !matchInTours && (matchHomeProps.panel.kind === "ready" || matchHomeProps.panel.kind === "disconnected");
+  const floatingMatch = (props: NonNullable<typeof matchHomeProps>) =>
+    matchTake ? null : matchFolded ? (
+      <YourMatchChip panel={props.panel} home busy={props.busy} onUnfold={() => foldMatch(false)} onGo={() => props.onGo(false)} />
+    ) : (
+      <YourMatch {...props} onFold={() => foldMatch(true)} />
+    );
+
+  // the organiser's announcement: a follower's notice on the home screen and over
+  // the pages (not the Tournaments page, whose band has it; never over a game or the connecting
+  // screen), once per announcement: CLOSE keeps its time per event (rc.announceSeen)
+  const [announceSeen, setAnnounceSeen] = useState<Dismissed>(readDismissed);
+  const notice = noticeOf(matchDay.events, announceSeen);
+  const noticeOverStage = !!notice && stageOpen && !!mode && mode !== "tours" && !isQuick(mode) && mode !== "custom" && mode !== "local";
+  const noticeUp = !!notice && !loading && !inGame && !profile && !settingsUp && !friendsUp && (!stageOpen || noticeOverStage);
+  const closeNotice = useCallback(() => {
+    if (!notice) return;
+    setAnnounceSeen((was) => {
+      const next = dismiss(was, notice.slug, notice.announcement.at);
+      saveDismissed(next);
+      return next;
+    });
+  }, [notice]);
+  const noticeEl = notice && noticeUp ? <AnnounceNotice n={notice} home onClose={closeNotice} onOpen={() => openTourView({ kind: "event", slug: notice.slug, tab: "overview" })} /> : null;
+  // while the notice says it, the panel above it does not say it again (CLOSE gives the panel its line)
+  const quietLine = (props: NonNullable<typeof matchHomeProps>) =>
+    noticeEl && notice && props.panel.slug === notice.slug ? { ...props, panel: { ...props.panel, announcement: null } } : props;
+
+  // the home screen's score bar: while the lane's event is live, its featured
+  // match (the final while it is on, else a live match), from the event's public stream, or match
+  // day's copy of it. Only the platform's stream: the bar never opens a game connection
+  const homeBarSlug = laneEvent?.state === "live" && !loading && !inGame && !mode && !stageOpen ? laneEvent.slug : null;
+  const homeBarDay = homeBarSlug ? matchDay.events.find((e) => e.slug === homeBarSlug) : undefined;
+  const homeBarWatched = useTourEvent(homeBarSlug && !homeBarDay ? homeBarSlug : null, homeBarSlug && !homeBarDay ? tourSource : null);
+  const homeBarEvent = homeBarSlug ? homeBarDay ?? homeBarWatched : null;
+  const homeFeatured = homeBarEvent ? featuredMatch(homeBarEvent, matchPanel?.slug === homeBarEvent.slug ? matchPanel.match?.id : null) : null;
+
+  // the winners message: for 72 hours after an event's final, once per visitor,
+  // in the "Your match" corner on the home screen; it gives way to "Your match" and to a duel
+  // (homeCorner), and waits while a sheet or the cookie banner is up
+  const winnersState = useWinners(tourList, toursLive ? tourSource : null);
 
   // my challenge answered: accepted, both go; declined or unanswered, a line says so
   useEffect(() => {
@@ -2250,6 +3418,13 @@ export function App() {
   // round already running waits for its end): an arrival, a challenge or my open invite stands over
   // it at the same corner (on the way to the duel itself the screen says it already)
   const duelOverStage = !!homeDuel && stageOpen && (isQuick(mode) || mode === "custom") && duelLine?.kind !== "moving";
+  // the winners message's turn in the corner: the bare home screen, nothing more urgent in it
+  const winnersFree = !loading && !inGame && !mode && !stageOpen && !profile && !settingsUp && !friendsUp && !newsUp && !cookieBanner;
+  const homeWinners = winnersState.winners && homeCorner(!!matchHomeProps, !!homeDuel, winnersFree) === "winners" ? winnersState.winners : null;
+  const markWinnersSeen = winnersState.seen;
+  useEffect(() => {
+    if (homeWinners) markWinnersSeen();
+  }, [homeWinners, markWinnersSeen]);
   const menuDuel = incomingDuel
     ? {
         from: incomingDuel.from.name,
@@ -2314,9 +3489,48 @@ export function App() {
   // the rail's brake bar only where there is a brake to press: a touch layout without a brake key,
   // or Discord on a phone (whatever its pointer says), shows the speed alone
   const hudBrakes = touchKeys || !(touchPrimary() || DISCORD_PLATFORM === "mobile");
+  // the game feed (GameFeed.tsx): the room's events at the top right, apart from the chat, with the
+  // page's HUD (MODERN) in a game; not in the embed's small frame, where they stay in the chat
+  const gameFeed = pageMeters && playingNow && !EMBED;
+  // the feed the desktop client draws (INTERFACE_HUD 2) shows the events too
+  const feedUp = gameFeed || (playingNow && gameDrawsFeed(aa));
   // a sheet over the game (Settings, Friends): the HUD, the touch buttons and the resting chat
   // lines step aside, so nothing of the game is drawn over the sheet (the menu cell on its X)
   const sheetUp = settingsUp || friendsUp;
+
+  // the tournament scoreboard: in the match this page joined through GO TO MATCH (the event is one
+  // match day follows), or the match a spectator watches (tourWatch: WATCH LIVE's connect sets it).
+  // Its event, when match day does not follow it, from the event's own stream
+  const boardWant: { slug: string | null; matchId: string; view: BoardView } | null =
+    tourWatch && real === "playing"
+      ? { ...tourWatch, view: "spectator" }
+      : tourGame && real === "playing"
+        ? { slug: null, matchId: tourGame, view: "player" }
+        : null;
+  // the room's ready check: read from its lines while this page plays in a tournament
+  // match's room; READY (or R) sends /ready
+  const [readyLive, setReadyLive] = useState<ReadyState>(READY_OFF);
+  const tourRoom = inGame && real === "playing" && !!tourGame;
+  const myNameRef = useRef(myGameName);
+  myNameRef.current = myGameName;
+  useEffect(() => {
+    setReadyLive(READY_OFF);
+    if (!tourRoom || !aa) return;
+    return aa.on("console", (e: AaConsoleEvent) => setReadyLive((s) => readyStep(s, e.text, myNameRef.current)));
+  }, [tourRoom, aa]);
+  const readyState = tourRoom ? readyLive : READY_OFF;
+  const readyUp = inGame && readyState.phase !== "off" && !menuOpen && !profile && !authUp;
+  const pressReady = useCallback(() => {
+    if (aa?.chat("/ready")) setReadyLive(readyPressed);
+  }, [aa]);
+  const boardDayEvent = boardWant ? matchDay.events.find((e) => e.stages.some((st) => st.matches.some((m) => m.id === boardWant.matchId))) : undefined;
+  const boardWatched = useTourEvent(boardWant && !boardDayEvent ? boardWant.slug : null, boardWant && !boardDayEvent ? tourSource : null);
+  const boardEvent = boardDayEvent ?? boardWatched;
+  const boardPlayers = playersNow;
+  const tourModel = useMemo(
+    () => (boardWant && boardEvent ? tourBoard(boardEvent, boardWant.matchId, boardPlayers, boardWant.view, boardEvent.me?.teamId ?? null) : null),
+    [boardWant?.matchId, boardWant?.view, boardEvent, boardPlayers]
+  );
 
   // the scoreboard: the game's SCORE key shows and hides it (the `scores` event), each
   // show on MATCH; with the platform's leaderboards, TODAY, THIS WEEK and ALL TIME after it
@@ -2351,18 +3565,30 @@ export function App() {
   const placesBoard = roomBoard && leaderboardList.some((b) => b.id === roomBoard) ? roomBoard : undefined;
   const placesSort = placesBoard ? boardSorts(leaderboardList.find((b) => b.id === placesBoard))[0] : undefined;
   const tally = useMatchTally(roomServerId, scoresUp && scoreTab === "match");
+  // the teams while MATCH shows, read each second: each team's head and names take the team's own colour
+  const [scoreTeams, setScoreTeams] = useState<AaTeam[]>([]);
+  const scoreTeamsWanted = scoresUp && scoreTab === "match";
+  useEffect(() => {
+    if (!scoreTeamsWanted || !aa?.getTeams) return;
+    const read = () => setScoreTeams(aa.getTeams?.() ?? []);
+    read();
+    const again = window.setInterval(read, 1000);
+    return () => window.clearInterval(again);
+  }, [scoreTeamsWanted, aa]);
   // the places the first death note compares with: read when an official game starts
   useLeaderboardBaseline(boardsLive && real === "playing" && !!roomServerId, placesBoard, placesSort);
-  // Shift with the SCORE key: the next tab (scoreKeys.ts keeps that press from the game)
+  // Shift with the SCORE key: the next tab (scoreKeys.ts keeps that press from the game); on the
+  // tournament board, which has no tabs, it does nothing
+  const tourBoardUp = !!tourModel;
   useEffect(() => {
-    if (!scoresUp || !scoreBoards.length) return onScoreKey(null);
+    if (!scoresUp || (!scoreBoards.length && !tourBoardUp)) return onScoreKey(null);
     onScoreKey((e) => {
       if (!e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || !boundKey("SCORE", e.code, ["Tab"])) return false;
-      if (!e.repeat) setScoreTab((tab) => SCORE_TABS[(SCORE_TABS.indexOf(tab) + 1) % SCORE_TABS.length]);
+      if (!e.repeat && !tourBoardUp) setScoreTab((tab) => SCORE_TABS[(SCORE_TABS.indexOf(tab) + 1) % SCORE_TABS.length]);
       return true;
     });
     return () => onScoreKey(null);
-  }, [scoresUp, scoreBoards.length, aa]);
+  }, [scoresUp, scoreBoards.length, tourBoardUp, aa]);
   // the SCORE key's name, for the window's SHIFT TAB NEXT
   const scoreKeyLabel = useMemo(() => {
     try {
@@ -2380,8 +3606,14 @@ export function App() {
     if (playingNow) nudgeScroll();
   }, [playingNow]);
 
+  // the desktop client's classic chat: the page's overlay steps aside
   useEffect(() => {
-    if (!aa || !playingNow) return;
+    document.body.classList.toggle("is-classic-chat", !partIsPage(aa, "chat"));
+  });
+
+  useEffect(() => {
+    // the desktop client's classic chat keeps the game's own lines
+    if (!aa || !playingNow || !partIsPage(aa, "chat")) return;
     const before = aa.getConfig("TEXT_OUT")?.value ?? "1";
     aa.setConfig("TEXT_OUT", "0");
     return () => {
@@ -2497,7 +3729,9 @@ export function App() {
     if (!pageState || !aa || platform.mode !== "platform") return;
     const url = platform.apiUrl;
     const send = () => {
-      if (document.visibilityState !== "visible") return;
+      // a browser tab in the background is not there; the desktop client's page is hidden in every game while the
+      // player plays (friends saw desktop players go offline after 3 minutes of a game)
+      if (document.visibilityState !== "visible" && !isDesktop()) return;
       void reportPresence(url, pageState, playerColor(aa)).catch((e) => console.info("presence not sent: " + String(e)));
     };
     send();
@@ -2615,6 +3849,30 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [profile]);
 
+  // the desktop client: a reloaded page finds its room again, and only then may events and keys that waited arrive
+  useEffect(() => {
+    if (!aa || !isDesktop()) return;
+    const saved = resumeHostContext();
+    const s = aa.getState().state;
+    if (saved && (s === "playing" || s === "syncing" || s === "fetching")) {
+      const server = JSON.parse(saved) as ServerEntry;
+      noteRoom(server);
+      const utf8 = !!server.platformLogin && !!server.serverId;
+      setChatUtf8(utf8);
+      setRoomFrom({ url: server.url, official: utf8 && !server.direct, entry: server });
+    }
+    const ready = window.setTimeout(hostAppReady, 0);
+    return () => window.clearTimeout(ready);
+  }, [aa, noteRoom]);
+
+  // the desktop client's sign-in, in the player's browser: the Profile's forms, once
+  const desktopAsked = useRef(false);
+  useEffect(() => {
+    if ((!DESKTOP_RETURN && !DESKTOP_DEVICE_PAGE) || desktopAsked.current || phase === "loading" || platform.mode !== "platform") return;
+    desktopAsked.current = true;
+    if (!platform.user || platform.user.isGuest) openProfile("signin");
+  }, [phase, platform, openProfile]);
+
   // an emailed account link opens the Profile stage once the page is ready (the scene
   // runs behind it as always); without a platform it is dropped
   useEffect(() => {
@@ -2673,6 +3931,8 @@ export function App() {
     body.classList.toggle("is-stage", !!mode && !inGame);
     // the Server Browser's own page: the wordmark and the status bar stay over it
     body.classList.toggle("is-servers", serversPage);
+    // the Tournaments page in that frame: the wordmark at the left of its own top band (tournaments.css)
+    body.classList.toggle("is-tours", serversPage && mode === "tours");
     // the Profile sheet over the home screen: the queue stays, dimmed, the chip lit
     body.classList.toggle("is-profile", profile && !inGame);
     body.classList.toggle("is-game", inGame);
@@ -2989,7 +4249,8 @@ export function App() {
       return;
     }
 
-    if (isTextField(e.target)) return;
+    // a tournament sheet's fields: Esc closes the sheet from them too (it opens with the focus in one)
+    if (isTextField(e.target) && !(e.key === "Escape" && !inGame && mode === "tours" && toursRef.current?.region())) return;
 
     // the Console over the home screen: the game's CONSOLE_INPUT key (` by default) when no
     // text field has the focus (in a game the client raises consoleOpen itself)
@@ -3004,7 +4265,10 @@ export function App() {
     // never a key the page itself uses
     if (!inGame && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && !PAGE_KEYS.has(e.key) && boundKey("TOGGLE_FULLSCREEN", e.code, [])) {
       e.preventDefault();
-      toggleFullscreen();
+      // the desktop client: the game's window, as Settings' switch does (the Fullscreen API only fills the window with
+      // the page; in a game the client toggles it itself)
+      if (isDesktop() && aa) aa.setConfig("FULLSCREEN", aa.getConfig("FULLSCREEN")?.value === "1" ? "0" : "1");
+      else toggleFullscreen();
       return;
     }
 
@@ -3046,12 +4310,18 @@ export function App() {
       e.preventDefault();
       // the Server Browser's Tab runs through the page and the status bar over it (the chat dock
       // too); on the home screen past either end of the menu into the dock when it shows
-      const region = serversPage ? null : mode ? document.getElementById("stage") : frameRef.current;
+      const region = serversPage ? (mode === "tours" ? toursRef.current?.region() ?? null : null) : mode ? document.getElementById("stage") : frameRef.current;
       moveFocus(e.shiftKey, !serversPage && !mode && wouldWrap(e.shiftKey, region) && focusableIn(dock) ? dock : region);
       return;
     }
 
     if (inGame) {
+      // the room's ready check: R says ready, outside the chat line
+      if (readyUp && readyState.phase === "check" && !readyState.mine && e.code === "KeyR" && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey && !isTextField(e.target)) {
+        pressReady();
+        return;
+      }
+
       // Escape is the game's INGAME_MENU key: the menuOpen event opens the menu; inside
       // it the keys are the page's (data-aa-keys) and GameMenu handles them
       return;
@@ -3059,7 +4329,7 @@ export function App() {
 
     if (mode) {
       // the Server Browser's page takes its keys first (ServerBrowser.tsx); Esc it leaves goes home
-      if (serversPage && (mode === "boards" ? boardsRef : browserRef).current?.key(e)) return;
+      if (serversPage && (mode === "boards" ? boardsRef : mode === "tours" ? toursRef : mode === "games" ? gamesRef : browserRef).current?.key(e)) return;
       const onStage = e.target as HTMLElement | null;
       if ((e.key === "Enter" || e.key === " ") && onStage?.tagName === "BUTTON" && onStage.closest("#stage")) {
         e.preventDefault();
@@ -3114,10 +4384,18 @@ export function App() {
   return (
     <>
       <main className="frame" id="frame" ref={frameRef}>
-        <h1 className="mark">
-          Retrocycles
-          <i className="mark-load" id="mark-load" aria-hidden="true" style={{ "--load": loadFraction } as React.CSSProperties} />
-        </h1>
+        {/* the page's one h1: the wordmark, or on the Tournaments page its event (the hero's title) */}
+        {stageOpen && mode === "tours" ? (
+          <div className="mark">
+            Retrocycles
+            <i className="mark-load" id="mark-load" aria-hidden="true" style={{ "--load": loadFraction } as React.CSSProperties} />
+          </div>
+        ) : (
+          <h1 className="mark">
+            Retrocycles
+            <i className="mark-load" id="mark-load" aria-hidden="true" style={{ "--load": loadFraction } as React.CSSProperties} />
+          </h1>
+        )}
 
         <div className="status" id="status">
         <Chip
@@ -3159,14 +4437,48 @@ export function App() {
         {newsUp && news.status !== "off" && !inGame && <NewsPanel news={news} cell={newsCellRef.current} onClose={closeNews} />}
         </div>
 
-        <Strip ref={stripRef} focused={focused} note={note} live={live} onFocusTile={focusTile} onSelect={(m) => select(m)} />
+        <Strip ref={stripRef} focused={focused} note={note} offline={offline} onUnavailable={checkConnection} live={live} says={laneEvent ? { tours: laneLine(laneEvent) } : undefined} onFocusTile={focusTile} onSelect={(m) => select(m)} />
 
-        {/* what the game is, in words a reader (and a search engine) sees on the home screen */}
-        <p className="home-say" id="home-say">{t("home.say")}</p>
+        {/* what the game is, in words a reader (and a search engine) sees on the home screen; the desktop client's
+            players have the game already, so there is no line */}
+        {!isDesktop() && <p className="home-say" id="home-say">{t("home.say")}</p>}
         <DocsLine />
 
         {cookieBanner && !loading && !mode && !inGame && <CookieBanner />}
-        {homeDuel && !duelOverStage && (
+        {homeBarEvent && homeFeatured && !profile && !settingsUp && !friendsUp && (
+          <HomeScoreBar
+            event={homeBarEvent}
+            featured={homeFeatured}
+            onOpen={() => openTourView({ kind: "event", slug: homeBarEvent.slug, tab: homeFeatured.match.stageId })}
+            // a press watches the match, not the visitor's own match: "Your match" calls them to that one
+            onWatch={
+              platform.mode === "platform" && watchable(homeFeatured.match) && homeFeatured.match.id !== matchPanel?.match?.id
+                ? () =>
+                    watchLive(homeBarEvent.slug, homeFeatured.match.id, t("tour.watch.sub", { event: homeBarEvent.name, a: homeFeatured.match.a?.name ?? "?", b: homeFeatured.match.b?.name ?? "?" }))
+                : null
+            }
+          />
+        )}
+        {((matchHomeProps && !matchOverStage && !matchTake) || noticeEl) && !stageOpen && (
+          // a tournament match: the duel's corner, before any duel; the organiser's notice under it
+          <div className="rewards-duel-home is-match" id="match-home-slot">
+            {matchHomeProps && floatingMatch(quietLine(matchHomeProps))}
+            {noticeEl}
+          </div>
+        )}
+        {homeWinners && (
+          // the winners of an event that just ended: the "Your match" corner
+          <div className="rewards-duel-home is-match is-winners" id="winners-home-slot">
+            <WinnersPanel
+              w={homeWinners}
+              // the final's recording (recordId) has no player on the page yet: the final's tab
+              onWatch={() => openTourView({ kind: "event", slug: homeWinners.slug, tab: homeWinners.finalTab })}
+              onBracket={() => openTourView({ kind: "event", slug: homeWinners.slug, tab: homeWinners.bracketTab })}
+              onClose={winnersState.close}
+            />
+          </div>
+        )}
+        {homeDuel && !duelOverStage && !matchAtHome && (
           // a friend's challenge, or mine to one, on the home screen: the lower left, clear of the
           // sheets at the right edge; its acts take the focus here (no game holds the keys)
           <div className="rewards-duel-home" id="duel-home-slot">
@@ -3178,7 +4490,7 @@ export function App() {
         {DISCORD && !loading && !mode && !inGame && discord.participants.length > 1 && (
           <DiscordTogether names={discord.participants.filter((p) => p.id !== discord.self).map((p) => p.name)} />
         )}
-        {EMBED && !DISCORD && (
+        {EMBED && !DISCORD && !(CLIP_EMBED && sharedClip) && (
           <EmbedPlay
             ready={!loading}
             waiting={playNow}
@@ -3204,7 +4516,8 @@ export function App() {
         finding={finding}
         ban={ban}
         keys={stageKeys}
-        servers={discordJoinable(boardList ?? servers)}
+        loggingIn={joinHold}
+        servers={discordJoinable(withoutLeft(boardList ?? servers, leftRoom.current, Date.now()))}
         serversLoaded={serversLoaded}
         serversOk={boardList ? true : serversOk}
         serversAt={serversAt}
@@ -3214,9 +4527,42 @@ export function App() {
         onConnectLink={clearConnectLink}
         directGateway={platform.mode === "platform" && platform.config.features.directConnect === true}
         boardsRef={boardsRef}
+        gamesRef={gamesRef}
+        gamesShared={sharedReplay}
+        gamesClip={sharedClip}
+        onGamesLeave={leaveShared}
+        onGamesSettings={() => {
+          setSettingsStart("replays");
+          openSettings();
+        }}
+        onGamesSignIn={() => openProfile()}
         youColor={aa ? playerColor(aa) : null}
         boardsStart={lastBoard}
         onBoardsBoard={keepBoard}
+        toursRef={toursRef}
+        tourSource={pageTourSource}
+        tourTop={matchInTours && matchHomeProps ? <YourMatch {...matchHomeProps} inline /> : null}
+        tourStart={tourStart}
+        tourPlayer={{
+          name: player.name,
+          guest: platform.mode !== "platform" || !platform.user || platform.user.isGuest,
+          organizer: platform.mode === "platform" && !!platform.user && !platform.user.isGuest && platform.user.canOrganise === true
+        }}
+        onTourGo={(m) => {
+          setTourLink(null);
+          collapse();
+          setQuickNext(m);
+        }}
+        onToursBack={() => {
+          setTourLink(null);
+          collapse();
+        }}
+        onTourSave={() => openProfile("signup")}
+        onTourSignIn={() => openProfile("signin")}
+        onTourView={(v) => syncTourPath(v)}
+        onTourWatch={watchLive}
+        tourEngine={tourEngine}
+        tourGraphics={tourGraphics}
         onSaveProgress={() => {
           claimOpened("leaderboard");
           openProfile("signup");
@@ -3249,11 +4595,25 @@ export function App() {
           setPendingJoin({ quick: true });
         }}
       />
-      {duelOverStage && (
+      {matchTake && matchHomeProps && <MatchReady {...quietLine(matchHomeProps)} onNotNow={() => foldMatch(true)} />}
+      {((matchOverStage && matchHomeProps && !matchTake) || (noticeOverStage && noticeEl)) && (
+        <div className="rewards-duel-home is-match is-over-stage" id="match-stage-slot">
+          {matchOverStage && matchHomeProps && floatingMatch(quietLine(matchHomeProps))}
+          {noticeOverStage && noticeEl}
+        </div>
+      )}
+      {duelOverStage && !matchAtHome && (
         <div className="rewards-duel-home is-over-stage" id="duel-stage-slot">
           {homeDuel}
         </div>
       )}
+
+      {isDesktop() && !inGame && tooOld && <DesktopTooOldNotice rejoin={tooOldRejoin.current} onClose={() => setTooOld(false)} />}
+      {/* one notice at a time: the room's demand wins over "desktop.N is ready" */}
+      {isDesktop() && !inGame && !tooOld && !settingsUp && !friendsUp && !profile && <DesktopUpdateNotice />}
+      {isDesktop() && !inGame && !settingsUp && !friendsUp && !profile && <DesktopCrashNotice />}
+      {DESKTOP_RETURN && <DesktopReturn ret={DESKTOP_RETURN} platform={platform} />}
+      {DESKTOP_DEVICE_PAGE && <DesktopDevice platform={platform} />}
 
       <Profile
         ref={profileRef}
@@ -3322,10 +4682,19 @@ export function App() {
           closeSettings();
           if (!inGame) window.setTimeout(() => openProfile(platform.mode === "platform" && platform.user && !platform.user.isGuest ? "account" : undefined), 0);
         }}
+        onRecentGames={() => {
+          closeSettings();
+          if (mode === "games") return;
+          if (setRecentGames(true) >= 0) setModesVersion((v) => v + 1);
+          if (mode) collapse();
+          window.setTimeout(() => selectNow("games"), mode ? 400 : 0);
+        }}
         onPrivacy={() => {
           closeSettings();
           if (!inGame) window.setTimeout(() => (friendsLive ? openFriends() : openProfile()), 0);
         }}
+        communityIds={communityLogin ? { account: communityLogin, linked: (linkedIds ?? []).map((l) => l.gid), choice: communityChoice() } : null}
+        onForgetLogins={aa?.forgetLogins ? () => aa.forgetLogins?.() ?? false : undefined}
         onClose={() => closeSettings(inGame)}
       />
 
@@ -3341,6 +4710,16 @@ export function App() {
           invite={privateCode && session === "playing" ? privateRoomLink(privateCode) : gameCode && session === "playing" ? inviteLink(gameCode, myInvite, roomFrom?.entry.direct?.key ?? null) : null}
           onInvite={DISCORD && session === "playing" && !privateCode ? () => void discordInvite(gameCode) : null}
           onLeave={leaveGame}
+          // a tournament match watched (WATCH LIVE): its event page, one step away (the game is left; the page opens on the event)
+          onEventPage={
+            tourWatch && session === "playing"
+              ? () => {
+                  const v: TourView = { kind: "event", slug: tourWatch.slug, tab: "overview" };
+                  leaveGame();
+                  openTourView(v);
+                }
+              : null
+          }
           fullGame={EMBED ? fullPageLink("embed-menu") : null}
           onFullGame={leaveForFullGame}
           onCloseMenu={() => setMenuOpen(false)}
@@ -3354,16 +4733,35 @@ export function App() {
           }
           duel={menuDuel}
           moveAsk={moveAskLine?.kind === "ask" ? { name: moveAskLine.name, address: moveAskLine.address, onMove: () => void answerMove(true), onStay: () => void answerMove(false) } : null}
+          teams={teamChoice}
+          teamSwitch={teamSwitch}
         >
-          {pageMeters && aa && playingNow && !menuOpen && !profile && !authUp && !sheetUp && <CycleHud aa={aa} brakes={hudBrakes} />}
+          {pageMeters && aa && playingNow && !menuOpen && !profile && !authUp && !sheetUp && <CycleHud aa={aa} brakes={hudBrakes} players={playersNow} touch={touch} />}
+          {gameFeed && aa && !menuOpen && !profile && !authUp && !sheetUp && <GameFeed aa={aa} entries={heard} players={playersNow} compact={compact} touch={touch} />}
           {aa && playingNow && !menuOpen && !profile && !authUp && !sheetUp && <RespawnCountdown aa={aa} />}
+          {clipSay && inGame && !menuOpen && (
+            <p className="clip-line" id="clip-line" role="status" key={clipSay.key}>
+              {clipSay.text}
+            </p>
+          )}
           {aa && boardsLive && real === "playing" && !!roomServerId && !menuOpen && !profile && !authUp && !sheetUp && <DeathNote aa={aa} board={placesBoard} sort={placesSort} />}
 
-          {scoresUp && (
+          {scoresUp && tourModel && boardWant && (
+            <TourScoreboard
+              model={tourModel}
+              view={boardWant.view}
+              tally={tally}
+              roomName={stripColors(sessionName)}
+            />
+          )}
+          {/* the spectators' score bug; the Tab window, which says the same, takes its place while up */}
+          {tourModel && boardWant?.view === "spectator" && inGame && !scoresUp && !menuOpen && !profile && !authUp && !sheetUp && <TourScoreBug model={tourModel} />}
+          {scoresUp && !tourModel && (
             <Scoreboard
               tab={scoreTab}
               onTab={setScoreTab}
               players={players.length ? players : state?.players ?? []}
+              teams={scoreTeams}
               tally={tally}
               roomName={stripColors(sessionName)}
               unverified={foreignRoom}
@@ -3391,8 +4789,10 @@ export function App() {
             <FullGameCell aa={aa} href={fullPageLink("embed-dead")} onOpen={leaveForFullGame} />
           )}
           {EMBED && fullscreenOffered() && !touch && playingNow && !menuOpen && !profile && !authUp && !chatOpen && !sheetUp && <FullscreenCell />}
-          {/* a mouse's way to the Esc menu, where the touch controls have their menu cell */}
-          {!touch && playingNow && !menuOpen && !profile && !authUp && !chatOpen && !sheetUp && <MenuCell onOpen={() => setMenuOpen(true)} />}
+          {/* a mouse's way to the Esc menu, where the touch controls have their menu cell; not in the
+              desktop client, where Esc is always at hand */}
+          {/* not over Training's keys screen: the menu opened under it (the Esc key already waits for it, openMenu) */}
+          {!touch && !isDesktop() && playingNow && !menuOpen && !profile && !authUp && !chatOpen && !sheetUp && !trainingUp && <MenuCell onOpen={() => setMenuOpen(true)} />}
           {touch && aa && playingNow && !menuOpen && !profile && !authUp && !chatOpen && !sheetUp && (
             <TouchControls aa={aa} layout={touchLayout} unread={chatUnread} onMenu={() => setMenuOpen(true)} onChat={() => chatRef.current?.open(null)}
               onTurn={() => noteFirstTurn.current("touch")} />
@@ -3402,7 +4802,12 @@ export function App() {
               request={auth}
               asked={authAsked}
               serverName={sessionName}
-              onAnswer={(user, password) => answerAuth(() => aa?.auth(user, password))}
+              account={authAnswer === "ask" ? communityLogin : keptAnswer === "ask" ? auth.username : null}
+              kept={authAnswer !== "ask" && keptAnswer === "ask"}
+              onAccount={() => (authAnswer === "ask" ? void answerWithAccount(auth) : answerKept(auth))}
+              onAnswer={(user, password, remember) =>
+                answerAuth(() => (auth.canRemember && aa?.authRemember ? aa.authRemember(user, password, remember) : aa?.auth(user, password)))
+              }
               onCancel={() => answerAuth(() => aa?.authCancel())}
             />
           )}
@@ -3410,12 +4815,27 @@ export function App() {
           {!profile && !menuOpen && !authUp && !summary && !offer && !conductLine && keysLine && (
             <KeysLine items={keysLine ?? (aa ? hintItems(aa) : HINT_ACTIONS.map((h) => ({ keys: ["?"], words: h.words })))} />
           )}
-          {!profile && !menuOpen && !duelLine && moveAskLine && (
+          {readyUp && !matchInGame && (
+            <div className="rewards rewards-duel" id="ready-slot">
+              <ReadyCheck state={readyState} touch={touchKeys} onReady={pressReady} />
+            </div>
+          )}
+          {!profile && !menuOpen && matchInGame && (
+            <div className="rewards rewards-duel" id="match-slot">
+              <YourMatch {...matchProps(false)!} />
+            </div>
+          )}
+          {!profile && !menuOpen && !duelLine && !matchInGame && moveAskLine && (
             <div className="rewards rewards-duel" id="move-ask-slot">
               <MoveAsk line={moveAskLine} onMove={() => void answerMove(true)} onStay={() => void answerMove(false)} />
             </div>
           )}
-          {!profile && !menuOpen && duelLine && (
+          {!profile && !menuOpen && !authUp && !duelLine && !matchInGame && !moveAskLine && teamBarUp && teamChoice && (
+            <div className="rewards rewards-duel" id="team-bar-slot">
+              <TeamBar choice={teamChoice} />
+            </div>
+          )}
+          {!profile && !menuOpen && duelLine && !matchInGame && (
             <div className="rewards rewards-duel" id="duel-slot">
               <DuelPanel
                 line={duelLine}
@@ -3438,7 +4858,7 @@ export function App() {
               />
             </div>
           )}
-          {!profile && !menuOpen && !duelLine && (xpLine || summary || offer) && (
+          {!profile && !menuOpen && !duelLine && !matchInGame && (xpLine || summary || offer) && (
             <div className="rewards" id="rewards">
               {xpLine && !summary && <XpLine line={xpLine} />}
               {offer && <OfferPanel
@@ -3472,6 +4892,7 @@ export function App() {
           tab={chatTab}
           inGame={inGame}
           settings={settings}
+          restEvents={!feedUp}
           compact={compact}
           touch={touchPrimary()}
           onTab={setChatTab}

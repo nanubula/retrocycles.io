@@ -8,6 +8,7 @@ export const home = {
   "home.mode.ranked": "Ranked",
   "home.mode.browser": "Server Browser",
   "home.mode.leaderboards": "Leaderboards",
+  "home.mode.tournaments": "Tournaments",
   "home.mode.local": "Training",
   "home.mode.custom": "Custom Game",
   "home.mode.private": "Challenge a Friend",
@@ -15,9 +16,19 @@ export const home = {
   "home.livePlaying": "{live} playing",
   "home.aria.modes": "Play modes",
 
+  // the desktop client with no network connection (offline.ts): the one line under the menu, while the rows that need a server are
+  // quieter. Also where an open page would say a server cannot be read.
+  "home.offline.line": "No internet connection. You can play offline.",
+  // a row that needs the network, offline: its hint on hover and focus (a click checks), then the check's state and result
+  "home.offline.check": "Check the internet connection",
+  "home.offline.checking": "Checking...",
+  "home.offline.still": "Still no internet connection.",
+
   // the note under the queue (lower case, terse; the client's own reasons stay as the game says them)
   "home.note.noServer": "no server to connect to: servers.json is empty",
   "home.note.notLoaded": "the client is not loaded",
+  "home.note.desktopPrivate": "private rooms work only in the browser for now. open this one at retrocycles.io",
+  "home.note.desktopNoUdp": "the desktop client has no address for this room. open it at retrocycles.io",
   "home.note.inviteNotHere": "This site cannot open the game you were invited to.",
   // {why}: why finding a room failed (the platform's words, or the page's)
   "home.note.finding": "finding: {why}",

@@ -1,0 +1,350 @@
+#include "doctest.h"
+
+#include "cockpit/cCockpit.h"
+#include "cockpit/cCockpitFiles.h"
+#include "cockpit/cValue.h"
+#include "cockpit/cXml.h"
+#include "tConfiguration.h"
+#include "tSettingsImport.h"
+
+#include <algorithm>
+#include <cstring>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+tSettingsImport::Kind RealLookup( std::string const & name )
+{
+    return tSettingsImport::ConfigKind( name );
+}
+
+bool Has( std::vector< std::string > const & list, std::string const & entry )
+{
+    return std::find( list.begin(), list.end(), entry ) != list.end();
+}
+
+std::string Value( char const * name )
+{
+    tConfItemBase::tConfItemMap const & items = tConfItemBase::GetConfItemMap();
+    auto const found = items.find( tString( name ) );
+    if ( found == items.end() )
+        return "<none>";
+    std::ostringstream value;
+    found->second->WriteVal( value );
+    return value.str();
+}
+
+void Run( std::string const & line )
+{
+    tCurrentAccessLevel level( tAccessLevel_Owner, true );
+    std::stringstream in( line );
+    tConfItemBase::LoadLine( in );
+}
+
+// the attribute values of one kind in a file's text
+std::set< std::string > Attributes( std::string const & text, std::string const & attribute )
+{
+    std::set< std::string > values;
+    std::string const key = " " + attribute + "=\"";
+    for ( size_t at = text.find( key ); at != std::string::npos; at = text.find( key, at + 1 ) )
+    {
+        size_t const start = at + key.size();
+        values.insert( text.substr( start, text.find( '"', start ) - start ) );
+    }
+    return values;
+}
+
+// part of a 0.4 config/user_3_1_utf8.cfg: what 0.4 writes for these settings, with some changed
+char const * const sc_user04 =
+    "PLAYER_1 Tester\n"
+    "START_CAM_1 5\n"
+    "ALLOW_CAM_1_5 1\n"
+    "ALLOW_CAM_1_6 0\n"
+    "ALLOW_CAM_1_7 1\n"
+    "CAMERA_EYE_DISTANCE 0\n"
+    "CAMERA_FREE_START_PITCH 0.5\n"
+    "CAMERA_FREE_START_ROTATE 30\n"
+    "CAMERA_GLANCE_ANGULAR_VELOCITY 20\n"
+    "CAMERA_GLANCE_ANGULAR_VELOCITY_BONUS 12\n"
+    "CAMERA_GLANCE_MODE 1\n"
+    "CAMERA_GLANCE_RETURN 1\n"
+    "CAMERA_GLANCE_RETURN_STOP 0.99\n"
+    "CAMERA_GLANCE_RETURN_STOP_SMART 0\n"
+    "CAMERA_GLANCE_SNAP -0.5\n"
+    "CAMERA_GLANCE_STACKING 1\n"
+    "CAMERA_MER_XYDIST 25\n"
+    "CAMERA_MER_Z 12\n"
+    "CAMERA_SMART_GLANCING_BACK 20\n"
+    "CAMERA_SMART_GLANCING_HEIGHT 10\n"
+    "COCKPIT_FILE Lucifer/sick/playroom-0.0.3.aacockpit.xml\n"
+    "EXPLOSION_HUD 0\n"
+    "SAVED_IN_VERSION 0.4.0\n";
+
+}
+
+TEST_SUITE("cCockpit")
+{
+    TEST_CASE("the new settings change nothing by default")
+    {
+        CHECK( Value( "COCKPIT_FILE" ) == "" );
+        CHECK( Value( "CAMERA_GLANCE_MODE" ) == "-1" );
+        CHECK( Value( "CAMERA_EYE_DISTANCE" ) == "0" );
+        CHECK( Value( "CAMERA_FREE_START_PITCH" ) == "0" );
+        CHECK( Value( "CAMERA_FREE_START_ROTATE" ) == "0" );
+        CHECK( Value( "EXPLOSION_HUD" ) == "1" );
+        CHECK( Value( "FORBID_COCKPIT_DATA" ) == "" );
+        CHECK( Value( "COCKPIT_SHOW_CLOCK" ) == "1" );
+        CHECK( Value( "COCKPIT_SHOW_FPS_BAR" ) == "1" );
+        CHECK( Value( "COCKPIT_SHOW_MAP" ) == "1" );
+        CHECK( Value( "SHOW_MAP" ) == "0" );
+        CHECK_FALSE( cCockpitActive() );
+    }
+
+    TEST_CASE("the HUD files that come with the game are valid cockpit files")
+    {
+        int count = 0;
+        cCockpitFile const * files = cCockpitFiles( count );
+        REQUIRE( count == 2 );
+        CHECK( std::string( files[0].name ) == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        for ( int i = 0; i < count; ++i )
+        {
+            CAPTURE( files[i].name );
+            cXmlDocument doc;
+            CHECK( doc.ReadValid( files[i].text, files[i].name ) );
+            CHECK( doc.Root().IsOfType( "Resource" ) );
+            CHECK( doc.Root().GetProp( "type" ) == "aacockpit" );
+        }
+    }
+
+    TEST_CASE("the DTD gives the default attributes")
+    {
+        cXmlDocument doc;
+        REQUIRE( doc.Read( "<?xml version=\"1.0\"?>\n<!DOCTYPE Resource SYSTEM \"cockpit.dtd\">\n"
+                           "<Resource name=\"t\" version=\"1\"><Cockpit version=\"0.0.1\"><Label><DataSet id=\"a\">"
+                           "<AtomicData source=\"player_speed\"/></DataSet></Label></Cockpit></Resource>", "test" ) );
+        cXmlNode cockpit = doc.Root().GetFirstChild();
+        REQUIRE( cockpit.IsOfType( "Cockpit" ) );
+        cXmlNode label = cockpit.GetFirstChild();
+        CHECK( label.GetProp( "camera" ) == "*" );
+        CHECK( label.GetProp( "viewport" ) == "all" );
+        CHECK( label.GetProp( "toggleDefault" ) == "on" );
+        cXmlNode data = label.GetFirstChild().GetFirstChild();
+        REQUIRE( data.IsOfType( "AtomicData" ) );
+        CHECK( data.GetProp( "field" ) == "source" );
+        CHECK( data.GetProp( "precision" ) == "1" );
+        CHECK( data.GetProp( "fill" ) == "0" );
+        int width = -1;
+        data.GetProp( "minwidth", width );
+        CHECK( width == 0 );
+    }
+
+    TEST_CASE("COCKPIT_FILE takes the names of the HUD files that come with the game")
+    {
+        CHECK( cCockpitFileName( tString( "AATeam/classic.aacockpit.xml" ) ) == "AATeam/classic.aacockpit.xml" );
+        // the names of files the game no longer has give the default
+        for ( char const * gone : { "AATeam/lucifer-0.0.1.aacockpit.xml", "AATeam/wrtlprnft-0.0.1.aacockpit.xml", "AATeam/tutorials/spartanic.aacockpit.xml" } )
+            CHECK( cCockpitFileName( tString( gone ) ) == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        CHECK( cCockpitFileName( tString( "Someone/mine-1.aacockpit.xml" ) ) == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        CHECK( cCockpitFileName( tString( "../../etc/passwd" ) ) == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        CHECK( cCockpitFileName( tString() ) == "" );
+        CHECK( cCockpitFileNames().size() == 2 );
+
+        tString const before = cCockpitCurrentFile();
+        Run( "COCKPIT_FILE AATeam/classic.aacockpit.xml" );
+        CHECK( cCockpitCurrentFile() == "AATeam/classic.aacockpit.xml" );
+        Run( "COCKPIT_FILE Lucifer/other.aacockpit.xml" );
+        CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        Run( "COCKPIT_FILE" );
+        CHECK( cCockpitCurrentFile() == "" );
+        cCockpitSetFile( before );
+        CHECK( cCockpitCurrentFile() == before );
+    }
+
+    TEST_CASE("values format and compare as in 0.4")
+    {
+        cValue::Int minutes( 5 );
+        minutes.SetMinsize( 2 );
+        CHECK( minutes.GetString() == "05" );
+        cValue::Float speed( 23.456f );
+        CHECK( speed.GetString() == "23.5" );
+        speed.SetPrecision( 0 );
+        CHECK( speed.GetString() == "23" );
+        CHECK( cValue::String( tString( "Me:" ) ).GetString() == "Me:" );
+        CHECK( cValue::Base().GetString() == "" );
+        CHECK( cValue::Base().GetFloat() == 0 );
+
+        cValue::BasePtr three( new cValue::Int( 3 ) ), four( new cValue::Int( 4 ) ), half( new cValue::Float( .5f ) );
+        CHECK( cValue::Arithmetic( cValue::Arithmetic::Sum, three, four ).GetValue().i == 7 );
+        CHECK( cValue::Arithmetic( cValue::Arithmetic::Sum, three, half ).GetFloat() == doctest::Approx( 3.5 ) );
+        CHECK( cValue::Arithmetic( cValue::Arithmetic::Quotient, three, four ).GetFloat() == doctest::Approx( .75 ) );
+
+        cValue::BasePtr greater( new cValue::Comparison( cValue::GT, four, three ) );
+        cValue::BasePtr green( new cValue::String( tString( "0x11ff11" ) ) ), blue( new cValue::String( tString( "0x11ffff" ) ) );
+        CHECK( cValue::Condition( greater, green, blue ).GetString() == "0x11ff11" );
+        cValue::BasePtr notEqual( new cValue::Comparison( cValue::NE, four, four ) );
+        CHECK( cValue::Condition( notEqual, green, blue ).GetString() == "0x11ffff" );
+
+        int i = 0;
+        float f = 0;
+        CHECK( cValue::ParseInt( tString( "12" ), i ) );
+        CHECK( i == 12 );
+        CHECK_FALSE( cValue::ParseInt( tString( "0." ), i ) );
+        CHECK( cValue::ParseFloat( tString( ".2" ), f ) );
+        CHECK_FALSE( cValue::ParseFloat( tString( "player_speed" ), f ) );
+    }
+
+    TEST_CASE("a 0.4 user.cfg brings its camera settings, EXPLOSION_HUD and COCKPIT_FILE")
+    {
+        std::istringstream in( sc_user04 );
+        tSettingsImport::Result result;
+        tSettingsImport::ReadLines( in, true, RealLookup, result );
+
+        // the camera settings are settings user.cfg does not keep, in 0.4 too: they go to the game's own autoexec.cfg
+        for ( char const * name : { "CAMERA_EYE_DISTANCE", "CAMERA_FREE_START_PITCH", "CAMERA_FREE_START_ROTATE",
+                                    "CAMERA_GLANCE_ANGULAR_VELOCITY", "CAMERA_GLANCE_ANGULAR_VELOCITY_BONUS", "CAMERA_GLANCE_MODE",
+                                    "CAMERA_GLANCE_RETURN", "CAMERA_GLANCE_RETURN_STOP", "CAMERA_GLANCE_RETURN_STOP_SMART",
+                                    "CAMERA_GLANCE_STACKING", "CAMERA_MER_XYDIST", "CAMERA_MER_Z", "CAMERA_SMART_GLANCING_BACK",
+                                    "CAMERA_SMART_GLANCING_HEIGHT", "COCKPIT_FILE", "EXPLOSION_HUD" } )
+        {
+            CAPTURE( name );
+            bool const user = std::string( name ) == "COCKPIT_FILE" || std::string( name ) == "EXPLOSION_HUD";
+            CHECK( RealLookup( name ) == ( user ? tSettingsImport::Kind_Saved : tSettingsImport::Kind_Unsaved ) );
+            bool found = false;
+            for ( std::string const & line : user ? result.saved : result.unsaved )
+                if ( line.compare( 0, std::strlen( name ) + 1, std::string( name ) + " " ) == 0 )
+                    found = true;
+            CHECK( found );
+        }
+#ifndef DEDICATED
+        // the cameras in this game's numbers: 0.4's mer camera (5) is 7 here, its server custom camera (6) is 5
+        CHECK( Has( result.saved, "START_CAM_1 7" ) );
+        CHECK( Has( result.saved, "ALLOW_CAM_1_7 1" ) );
+        CHECK( Has( result.saved, "ALLOW_CAM_1_5 0" ) );
+        CHECK( Has( result.saved, "ALLOW_CAM_1_6 1" ) );
+        // PLAYER_1, the four camera lines, COCKPIT_FILE and EXPLOSION_HUD
+        size_t const saved = 7;
+#else
+        // the player settings are the client's
+        size_t const saved = 2;
+#endif
+        CHECK( Has( result.unknown, "CAMERA_GLANCE_SNAP" ) );
+        CHECK( Has( result.machine, "SAVED_IN_VERSION" ) );
+        CHECK( result.saved.size() == saved );
+        CHECK( result.unsaved.size() == 14 );
+        CHECK( result.keys == 0 );
+
+        tSettingsImport::Install install;
+        install.root = "/old";
+        install.file = "/old/config/user_3_1_utf8.cfg";
+        install.version = "0.4.0";
+        std::string const report = tSettingsImport::Report( install, result );
+        std::ostringstream imported;
+        imported << "Imported: " << saved + 14 << " settings, 0 key binds";
+        CHECK( report.find( imported.str() ) != std::string::npos );
+
+        // run them: the cockpit file that is not one of the game's gives the default
+        std::string const before = Value( "COCKPIT_FILE" ), glance = Value( "CAMERA_GLANCE_MODE" ), hud = Value( "EXPLOSION_HUD" );
+        std::vector< std::string > lines( result.saved );
+        lines.insert( lines.end(), result.unsaved.begin(), result.unsaved.end() );
+        for ( std::string const & line : lines )
+            if ( line.compare( 0, 7, "CAMERA_" ) == 0 || line.compare( 0, 8, "COCKPIT_" ) == 0 || line.compare( 0, 10, "EXPLOSION_" ) == 0 )
+                Run( line );
+        CHECK( Value( "COCKPIT_FILE" ) == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        CHECK( Value( "CAMERA_GLANCE_MODE" ) == "1" );
+        CHECK( Value( "CAMERA_MER_XYDIST" ) == "25" );
+        CHECK( Value( "EXPLOSION_HUD" ) == "0" );
+        cCockpitSetFile( tString( before.c_str() ) );
+        Run( "CAMERA_GLANCE_MODE " + glance );
+        Run( "EXPLOSION_HUD " + hud );
+        Run( "CAMERA_MER_XYDIST 20" );
+        Run( "CAMERA_MER_Z 16" );
+        Run( "CAMERA_FREE_START_PITCH 0" );
+        Run( "CAMERA_FREE_START_ROTATE 0" );
+        Run( "CAMERA_GLANCE_ANGULAR_VELOCITY 12.5664" );
+        Run( "CAMERA_GLANCE_STACKING 0" );
+    }
+
+#ifndef DEDICATED
+    TEST_CASE("every HUD file reads into widgets with data sources this game has")
+    {
+        int count = 0;
+        cCockpitFile const * files = cCockpitFiles( count );
+        cCockpit cockpit( cCockpit::VIEWPORT_ALL );
+        cCockpit top( cCockpit::VIEWPORT_TOP );
+        for ( int i = 0; i < count; ++i )
+        {
+            CAPTURE( files[i].name );
+            CHECK( cockpit.ProcessCockpit( tString( files[i].name ) ) );
+            CHECK( top.ProcessCockpit( tString( files[i].name ) ) );
+            CHECK( cockpit.WidgetCount() + top.WidgetCount() > 0 );
+
+            std::string const text( files[i].text );
+            std::set< std::string > sources = Attributes( text, "source" );
+            for ( char const * attribute : { "lvalue", "rvalue" } )
+                for ( std::string const & value : Attributes( text, attribute ) )
+                    sources.insert( value );
+            for ( std::string const & source : sources )
+            {
+                int n = 0;
+                float f = 0;
+                tString const name( source.c_str() );
+                if ( source.compare( 0, 2, "0x" ) == 0 || cValue::ParseInt( name, n ) || cValue::ParseFloat( name, f ) || source == "AM" || source == "PM" )
+                    continue;
+                CAPTURE( source );
+                cValue::Callback::Source callback;
+                CHECK( cockpit.Source( name, callback ) );
+            }
+        }
+        CHECK_FALSE( cockpit.ProcessCockpit( tString( "Someone/mine-1.aacockpit.xml" ) ) );
+        CHECK( cockpit.WidgetCount() == 0 );
+    }
+
+    TEST_CASE("every widget of the HUD files is a part with a HUD switch")
+    {
+        int count = 0;
+        cCockpitFile const * files = cCockpitFiles( count );
+        std::set< std::string > const known = { "speed", "rubber", "brakes", "ping", "score", "alive", "fastest", "clock", "fpsbar", "map" };
+        for ( int i = 0; i < count; ++i )
+        {
+            CAPTURE( files[i].name );
+            std::string const text( files[i].text );
+            for ( char const * kind : { "<NeedleGauge", "<BarGauge", "<VerticalBarGauge", "<Label", "<Map", "<Rectangle" } )
+                for ( size_t at = text.find( kind ); at != std::string::npos; at = text.find( kind, at + 1 ) )
+                {
+                    std::string const tag = text.substr( at, text.find( '>', at ) - at );
+                    CAPTURE( tag );
+                    std::set< std::string > const part = Attributes( tag, "part" );
+                    REQUIRE( part.size() == 1 );
+                    CHECK( known.count( *part.begin() ) == 1 );
+                }
+        }
+
+        cCockpit map( cCockpit::VIEWPORT_ALL );
+        CHECK( map.ProcessCockpit( tString( cCockpitMinimap().name ) ) );
+        CHECK( map.WidgetCount() == 1 );
+        Run( "COCKPIT_FILE minimap" );
+        CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        Run( "COCKPIT_FILE" );
+    }
+
+    TEST_CASE("FORBID_COCKPIT_DATA takes a source away")
+    {
+        cCockpit cockpit( cCockpit::VIEWPORT_ALL );
+        cValue::Callback::Source source;
+        REQUIRE( cockpit.Source( tString( "player_speed" ), source ) );
+        CHECK( bool( source ) );
+        Run( "FORBID_COCKPIT_DATA current_ping:player_speed" );
+        REQUIRE( cockpit.Source( tString( "player_speed" ), source ) );
+        CHECK_FALSE( bool( source ) );
+        REQUIRE( cockpit.Source( tString( "player_rubber" ), source ) );
+        CHECK( bool( source ) );
+        Run( "FORBID_COCKPIT_DATA" );
+        Run( "FORBID_COCKPIT_DATA :" );
+        CHECK_FALSE( cockpit.Source( tString( "no_such_source" ), source ) );
+    }
+#endif
+}

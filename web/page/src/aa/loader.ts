@@ -7,11 +7,12 @@
 //   4. resolve on the API's `ready` event
 //
 // `data-build` and `data-resource-proxy` on <html> carry the production values
-// (index.html: "opt" and "/resource/", the deploy's caching CORS proxy). In
-// development the proxy is dropped (direct fetches, like the dev client.html),
-// because the Vite dev server has no /resource/ route.
+// (index.html: "opt" and "/resource/", the deploy's caching CORS proxy). The
+// Vite dev server has a /resource/ route of its own (vite.config.ts
+// devResourceProxy), so development fetches maps the same way.
 import type { Aa, AaStatic, EmscriptenModule } from "./types";
 import { clientError } from "../platform/analytics";
+import { isDesktop } from "./host/interface";
 
 export interface LoadHooks {
   // fraction 0..1 of the preloaded data package, null while unknown
@@ -35,7 +36,6 @@ function loadScript(src: string): Promise<void> {
 
 // the resource proxy base in effect: "" means direct fetches (API.md "fetching")
 export function resourceProxy(): string {
-  if (import.meta.env.DEV) return "";
   return document.documentElement.getAttribute("data-resource-proxy") || "";
 }
 
@@ -86,7 +86,7 @@ export async function loadClient(canvas: HTMLCanvasElement, hooks: LoadHooks): P
   const AA = window.AA as AaStatic | undefined;
   if (!AA) throw new Error("aa_api.js did not define AA");
 
-  const aa = AA.prepare(Module, { resourceProxy: resourceProxy() });
+  const aa = AA.prepare(Module, { resourceProxy: isDesktop() ? "" : resourceProxy(), persist: !isDesktop() });
   hooks.onPrepared?.(aa);
   log("PAGE: resource proxy: " + (resourceProxyOf(aa) || "(none, direct fetch)"));
 
@@ -94,6 +94,13 @@ export async function loadClient(canvas: HTMLCanvasElement, hooks: LoadHooks): P
     aa.on("ready", () => resolve(aa));
     aa.on("exit", (data: { code: number }) => reject(new Error("runtime exited with " + data.code)));
   });
+
+  // the desktop client: no wasm, the native game behind the webview's messages
+  if (isDesktop()) {
+    const { startDesktop } = await import("./host/desktop");
+    startDesktop(Module);
+    return ready;
+  }
 
   const src = buildName() === "debug" ? "./client.js" : "./client_opt.js";
   log("BROWSER: loading " + src);

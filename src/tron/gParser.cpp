@@ -17,6 +17,7 @@
 #include "gWall.h"
 #include "gArena.h"
 #include "gWinZone.h"
+#include "ePlayer.h"
 #include "tMemManager.h"
 #include "tResourceManager.h"
 #include "tRecorder.h"
@@ -478,6 +479,9 @@ gParser::parseShapeCircle(eGrid *grid, xmlNodePtr cur, float &x, float &y, float
 void
 gParser::parseZone(eGrid * grid, xmlNodePtr cur, const xmlChar * keyword)
 {
+    // a replay's zones come from the record
+    if ( se_replayMode )
+        return;
     float x = 0, y = 0, radius = 0, growth = 0;
     bool shapeFound = false;
     xmlNodePtr shape = cur->xmlChildrenNode;
@@ -962,11 +966,7 @@ myxmlParserInputBufferCreateFilenameFunc (const char *URI, xmlCharEncoding enc) 
     FILE *f = tResourceManager::openResource(NULL, URI);
     if (f == NULL)
         return NULL;
-    xmlParserInputBufferPtr ret = xmlAllocParserInputBuffer(enc);
-    ret->context = f;
-    ret->readcallback = myxmlInputReadFILE;
-    ret->closecallback = myxmlInputCloseFILE;
-    return ret;
+    return xmlParserInputBufferCreateIO(myxmlInputReadFILE, myxmlInputCloseFILE, f, enc);
 }
 #endif
 

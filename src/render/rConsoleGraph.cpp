@@ -171,6 +171,11 @@ void rConsole::Render(){
         }
 
         if (sr_textOut || rForceTextCallback::ForceText()){
+            // at rest the lines something else shows (rConsole::s_quietLine) are left out: one at the top goes at once
+            bool const rest = AtRest();
+            if (rest)
+                while (currentTop<currentIn && Quiet(currentTop))
+                    currentTop++;
             if (lastCustomTimeout<Time-5 &&
                     lastTimeout+timeout<Time && currentTop<currentIn){
                 currentTop++;
@@ -182,12 +187,17 @@ void rConsole::Render(){
 
             static int lastTop = currentTop;
             static int lastIn  = currentIn;
-            REAL predictBottom = lastBottom - ( lastTop - currentTop + currentIn - lastIn ) * out.GetCHeight();
+            static bool lastRest = rest;
+            int const shown = Shown(currentTop, currentIn);
+            static int lastShown = shown;
+            REAL predictBottom = lastBottom - ( shown - lastShown ) * out.GetCHeight();
 
-            if ( lastTop != currentTop || lastIn != currentIn )
+            if ( lastTop != currentTop || lastIn != currentIn || lastRest != rest )
             {
                 lastTop = currentTop;
                 lastIn  = currentIn;
+                lastRest = rest;
+                lastShown = shown;
                 sr_consoleDisplayList.Clear();
             }
 
@@ -210,7 +220,7 @@ void rConsole::Render(){
 
             int i;
             for (i=currentTop;i<=currentIn && i<=currentTop+MaxHeight();i++)
-                if (lines[i].Len()>1){
+                if (lines[i].Len()>1 && !(rest && Quiet(i))){
                     rTextField::SetDefaultColor( tColor(1,1,1) );
                     out << lines[i];
                     out.ResetColor();

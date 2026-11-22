@@ -61,6 +61,17 @@ void gArena::RemoveAllSpawn() {
     }
 }
 
+int gArena::SpawnPointCount()
+{
+    return spawnPoints.Len();
+}
+
+void gArena::SpawnPointAt( int i, eCoord & location, eCoord & direction )
+{
+    location = spawnPoints( i )->location;
+    direction = spawnPoints( i )->direction;
+}
+
 gArena::~gArena()
 {
     // usually, we would write this:

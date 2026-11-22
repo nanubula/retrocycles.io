@@ -1007,6 +1007,7 @@ Payload (a flat object: every member is a string or an integer, no nesting):
 | `exp` | integer | expiry, `iat + 60` |
 | `jti` | string | random, 128 bits, base64url |
 | `roles` | string | comma-separated platform roles, `""` for none (e.g. `"moderator"`); see below |
+| `play_as` | string, optional | "Play as": the old global id linked to the account that the player shows on this server, e.g. `cycler@forums`. Only when the account chose one. The platform checked the link, so it vouches for the id. A server that knows the member authenticates the player as this id (`gid` keeps naming the account and rule 7 still applies to it); a server that does not know it ignores it and uses `gid`. `name` is the handle for a server that is not official |
 
 A server accepts a token only if **all** hold:
 1. total length ≤ 2048 bytes; exactly three base64url parts (strict: no padding, no
@@ -1805,3 +1806,61 @@ page  <========= WebRTC data channel, UDP, straight to the host's ICE port =====
   servers: the platform's TURN relays only to its own rooms.
 - Platform login tokens are not issued for servers the platform does not know (section 2),
   so players appear unverified there.
+
+## 8. Client integrity (optional; `features.clientIntegrity`)
+
+A platform may offer this for rooms that admit only official client builds. While it is off, these endpoints answer 404. A server or client with no platform configured never uses it. The formats of the signed bytes are in `test-vectors/integrity.json`.
+
+A client answers a hello only if all of these are true: the platform's challenge key signed the hello, the address the client connected to is in the hello, and the hello has not expired. Otherwise the client stays silent. It signs nothing, makes no install key and registers nothing.
+
+### Release list
+
+`GET /v1/integrity/releases` (no credentials):
+
+```json
+{ "releases": [ { "releaseId": "desktop.7", "publicKey": "<base64url, 32 bytes>", "allowedUntil": 1800000000, "revoked": false,
+                  "images": [ { "os": "windows-x64", "hash": "<hex BLAKE2b-256 of the image view>", "size": 15000000 } ] } ] }
+```
+
+`allowedUntil` is null if no end is set. A newer release sets the end of older ones. A desktop release built with a shuffle seed also has
+`"shuffleSeed": "<64 lowercase hex digits>"`; the field is left out when it has none. The room computes the release's answers from it
+(`gIntegrityMixFromSeed` in `gIntegrityProtocol.cpp`); a room that cannot read the seed treats the release as unknown.
+
+### Registering an install
+
+1. `POST /v1/integrity/installs/nonce`: `{ "nonce": "<base64url>", "expiresAt": 1 }`. The nonce is good once.
+2. `POST /v1/integrity/installs`, with a session bearer if the player has signed in:
+
+   ```json
+   { "releaseId": "desktop.7", "os": "windows-x64", "publicKey": "<base64url>", "nonce": "<base64url>", "releaseSignature": "<base64url>", "installSignature": "<base64url>" }
+   ```
+
+   Both signatures cover the `register` bytes. The answer is `{ "installId": "..." }`. Refusals: 400 `invalid_request`, `bad_nonce`, `unknown_release`, `bad_signature`; 403 `release_retired`, `release_revoked`, `install_revoked`; 429 `too_many_installs`, and 429 from the limit per address.
+
+### From a game server (server key)
+
+- `POST /v1/servers/{serverId}/integrity/hello`, `{}`: `{ "flags": 1, "expiresAt": 1, "addresses": [ "203.0.113.7:4534" ], "signature": "<base64url>" }`. The platform signs the `hello` bytes for this room and its addresses, for 24 hours by default. It takes the addresses from the room's `udpAddress`, and it resolves a host name to its IPv4 addresses, at most 4. The room asks ahead of time, about once an hour, and uses one answer for all its players, with a new nonce and session for each connection. Refusals: 403 `not_a_challenge_room`; 409 `no_room_address`; 429 `too_many_hellos`; 503 `no_challenge_key`, `no_room_address` (a host name that does not resolve now).
+- `POST /v1/servers/{serverId}/integrity/challenges`, `{ "session": "<16 bytes>", "nonce": "<16 bytes>", "parameters": "<at most 146 bytes>" }`: `{ "expiresAt": 1, "signature": "<base64url>" }`. The platform signs the `challenge` bytes for this server and 60 seconds. Refusals: 400 `invalid_request`, `parameters_too_long`; 403 `not_a_challenge_room`; 429 `too_many_challenges`; 503 `no_challenge_key`.
+- `POST /v1/servers/{serverId}/integrity/installs/check`, `{ "installId": "..." }`: `{ "status": "ok", "publicKey": "..." }`, or `unknown`, or `revoked`.
+
+### Game messages
+
+Each message is one 16 bit length, then the bytes in 16 bit little endian words. A client that does not know these numbers ignores them.
+
+| Number | Name | Direction |
+|---|---|---|
+| 384 | `integrity_hello` | server to client: the room's nonce and session, and the part that the platform signed |
+| 385 | `integrity_answer` | client to server: the signatures cover the address that the client connected to, `a.b.c.d:port` |
+| 386 | `integrity_challenge` | server to client |
+| 387 | `integrity_result` | client to server |
+| 388 | `integrity_input` | client to server: input counts, only to a room whose signed hello has flag 2, signed with the install key |
+
+A room checks that the address in an answer is one of its signed addresses, and that the signatures cover it. A client compares text: the address it connected to, as `a.b.c.d:port`, with each address in the hello. So the platform must hold the address that players use. A room's own LAN address, or a forwarder of any kind, gets no answer.
+
+The fields of each message are in `src/tron/gIntegrityProtocol.cpp`. A challenge holds data only: a nonce, at most 16 ranges of the image view (`gIntegrityImage.h`, at most 16 MiB in all), and indices into the state list (`gIntegrityState.h`). The parameters are the count of ranges (one byte), each range's offset and length (four bytes little endian each), the count of indices (one byte), and the indices. The platform signs them as they are, and it does not read them. The client's one fixed function, `gIntegrityRunCheck` in `gIntegrityProtocol.cpp`, hashes the ranges with the challenge's seed and reads the values. Nothing that comes over the network runs.
+
+The hello's `flags`: 1, the room wants an install id; 2, the room wants input reports (388). The platform signs the flags with the rest.
+
+With a release's shuffle seed, the hash is keyed, a range's place may go after its bytes, an index names another value of the state list,
+and each value goes out under a mask. A release with no seed answers as above. The derivation and a known answer for a fixed seed are in
+`src/test/gIntegrity_test.cpp` ("gIntegrityShuffle").

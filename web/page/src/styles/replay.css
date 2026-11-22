@@ -1,0 +1,950 @@
+/* The replay viewer, the broadcast view (components/tournaments/history/Replay.tsx). The
+   game takes the whole screen and the page lays its layers on it, the way a tournament broadcast
+   does: the score bug flush with the top, the feed at the top right, the team lists on the edges, the
+   chat at the lower left, the dock at the bottom (a video player's bar) that folds away when nothing moves. Every layer
+   is the Arena Rim's panel idiom (a near-black ground, square, flat, no glow); a side's saved team
+   colour is its identity (its edge on the bug, its lit games, its marks); cyan only for the focus. */
+
+body.is-replay { --scene-a: 1; }
+body.is-replay .scene { inset: 0; width: 100%; height: 100%; }
+body.is-replay .frame::before,
+body.is-replay .mark,
+body.is-replay .status { display: none; }
+.tn.is-replay { background: transparent; }
+.tn.is-replay .tn-scroll { display: none; }
+/* the lists are strips, never numbered: no markers, no indent */
+.rp ol,
+.rp ul { margin: 0; padding: 0; list-style: none; }
+
+.rp {
+  --rp-ground: rgba(5, 7, 10, 0.86);
+  --rp-strip: rgba(4, 6, 9, 0.78);
+  --rp-panel: rgba(7, 9, 12, 0.94);
+  --rp-edge: 1.9vw;
+  --rp-dock: calc(96 * var(--u));
+  /* the Settings panel's size of the layers scales the page's unit */
+  --u: calc(clamp(0.8px, min(0.0651vw, 0.0977vh), 1.25px) * var(--rp-scale, 1));
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  outline: none;
+  pointer-events: none;
+  font-family: var(--font-label);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.rp > * { pointer-events: auto; }
+.rp.is-resting { cursor: none; }
+.rp.is-fly .rp-stage { cursor: grab; }
+.rp.is-fly .rp-stage:active { cursor: grabbing; }
+.rp-stage { position: absolute; inset: 0; }
+.rp button { font-family: inherit; }
+.rp button:focus-visible,
+.rp [role="slider"]:focus-visible,
+.rp input:focus-visible + .rp-check-box { outline: 2px solid var(--trail); outline-offset: 2px; }
+.rp ::selection { background: rgba(47, 211, 255, 0.35); color: #fff; }
+
+.rp-glyph { width: calc(22 * var(--u)); height: calc(22 * var(--u)); flex: none; }
+.rp-swatch { flex: none; width: calc(12 * var(--u)); height: calc(12 * var(--u)); }
+.rp-swatch.is-small { width: calc(9 * var(--u)); height: calc(9 * var(--u)); }
+.rp-kc {
+  display: inline-grid;
+  place-items: center;
+  min-width: calc(20 * var(--u));
+  height: calc(20 * var(--u));
+  padding: 0 calc(4 * var(--u));
+  border: 1px solid var(--cell-line);
+  color: var(--ink-rest);
+  font-size: calc(12 * var(--u));
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: pre;
+}
+
+.rp-wait {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 80%;
+  padding: calc(14 * var(--u)) calc(22 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: var(--rp-panel);
+  color: var(--ink-rest);
+  font-family: var(--font-ui);
+  font-size: calc(17 * var(--u));
+  text-align: center;
+}
+.rv-wait.is-page {
+  position: fixed;
+  z-index: 4;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: calc(14 * var(--u)) calc(22 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: var(--rp-panel, rgba(7, 9, 12, 0.94));
+  color: var(--ink-rest);
+  font-family: var(--font-ui);
+  font-size: calc(17 * var(--u));
+}
+
+/* ---- the way back (with the dock) ---------------------------------------------------------- */
+
+.rp-top { position: absolute; top: calc(18 * var(--u)); left: var(--rp-edge); display: flex; align-items: center; gap: calc(14 * var(--u)); transition: opacity 240ms ease-out; }
+.rp-back {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  height: calc(40 * var(--u));
+  padding: 0 calc(16 * var(--u)) 0 calc(12 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: var(--rp-ground);
+  color: var(--ink-rest);
+  font-size: calc(15 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.rp-back:hover { color: var(--ink); border-color: var(--ink-quiet); }
+.rp-back .rp-glyph { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+/* a link's address in the desktop client: quiet, beside BACK, gone with it at rest */
+.rp-app {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  height: calc(40 * var(--u));
+  padding: 0 calc(12 * var(--u));
+  background: var(--rp-ground);
+  color: var(--ink-rest);
+  font-family: var(--font-label);
+  font-size: calc(13 * var(--u));
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: color 120ms ease-out;
+}
+.rp-app .rp-glyph { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+.rp-app:hover { color: var(--ink); }
+.rp-app:hover span { text-decoration: underline; text-underline-offset: 0.3em; text-decoration-thickness: 1px; }
+.rp-app:focus-visible { outline: 2px solid var(--trail); outline-offset: 2px; color: var(--ink); }
+.rp.is-resting .rp-top { opacity: 0; pointer-events: none; }
+
+/* ---- the score bar ------------------------------------------------------------------------- */
+
+/* two halves that meet at the screen's center, each as wide as its team needs: the colour at the outer
+   edge, the mark, the name, the games won, the points next to the center */
+.rp-bug {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+.rp-bug-row { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+.rp-bug-side {
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--u));
+  min-width: 0;
+  max-width: 46vw;
+  height: calc(56 * var(--u));
+  padding-right: calc(18 * var(--u));
+  background: var(--rp-ground);
+  border-bottom: 1px solid var(--hairline);
+}
+.rp-bug-side.is-a { justify-self: end; border-right: 1px solid var(--hairline); }
+.rp-bug-side.is-b { justify-self: start; flex-direction: row-reverse; padding: 0 0 0 calc(18 * var(--u)); }
+.rp-bug-edge { align-self: stretch; flex: none; width: calc(7 * var(--u)); background: var(--side); }
+.rp-bug-side .tn-mark { flex: none; }
+.rp-bug-name {
+  min-width: 0;
+  max-width: calc(300 * var(--u));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  font-size: calc(23 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.rp-bug-tag { display: none; }
+.rp-pips { display: flex; gap: calc(4 * var(--u)); flex: none; }
+.rp-pip { width: calc(7 * var(--u)); height: calc(22 * var(--u)); border: 1px solid var(--cell-line); }
+.rp-pip.is-won { border-color: var(--side); background: var(--side); }
+.rp-bug-score {
+  flex: none;
+  min-width: 2ch;
+  color: #fff;
+  font-size: calc(36 * var(--u));
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+}
+.rp-bug-sub {
+  padding: calc(4 * var(--u)) calc(16 * var(--u)) calc(5 * var(--u));
+  background: var(--rp-strip);
+  color: var(--ink-quiet);
+  font-size: calc(12 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: pre;
+}
+
+/* three teams or more (team sumo, sumobar): a cell a team in the record's order, the colour at its left
+   edge, the name, the points; five to eight teams in two rows */
+.rp-tb-grid { display: grid; grid-template-columns: repeat(var(--per), minmax(0, auto)); max-width: 96vw; }
+.rp-tb {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  min-width: 0;
+  height: calc(46 * var(--u));
+  padding-right: calc(14 * var(--u));
+  background: var(--rp-ground);
+  box-shadow: inset -1px -1px 0 var(--hairline);
+}
+.rp-tb-name { flex: 1 1 auto; }
+.rp-tb-short { display: none; }
+.rp-tb .rp-bug-edge { width: calc(6 * var(--u)); }
+.rp-tb-name {
+  min-width: 0;
+  max-width: calc(150 * var(--u));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  font-size: calc(18 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.rp-tb-score { flex: none; min-width: 4ch; color: #fff; font-size: calc(26 * var(--u)); font-weight: 700; line-height: 1; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---- the feed ------------------------------------------------------------------------------- */
+
+/* under the bug's height, so a long line never runs into the bug's side */
+.rp-feed {
+  position: absolute;
+  top: calc(100 * var(--u));
+  right: var(--rp-edge);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(4 * var(--u));
+  pointer-events: none;
+}
+.rp-fd {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  height: calc(36 * var(--u));
+  padding: 0 calc(14 * var(--u));
+  background: var(--rp-strip);
+  opacity: calc(1 - var(--age, 0));
+  animation: rp-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  white-space: nowrap;
+}
+@keyframes rp-in {
+  from { transform: translateX(calc(14 * var(--u))); opacity: 0; }
+}
+.rp-fd-name { max-width: calc(170 * var(--u)); overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-size: calc(18 * var(--u)); font-weight: 600; }
+.rp-fd.is-miss .rp-fd-verb { color: var(--ink-rest); }
+/* many teams' names wrap in the strip (sumobar: up to eight at one moment), never off the screen */
+.rp-fd.is-base { flex-wrap: wrap; justify-content: flex-end; row-gap: calc(4 * var(--u)); max-width: 100%; white-space: normal; height: auto; min-height: calc(44 * var(--u)); gap: calc(12 * var(--u)); background: var(--rp-ground); }
+.rp-fd-team { color: #fff; font-size: calc(20 * var(--u)); font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.rp-fd-verb { color: #dde3eb; font-size: calc(16 * var(--u)); font-weight: 500; }
+.rp-fd-pts.is-kill { color: #fff; font-weight: 700; }
+.rp-fd-pts { color: var(--ink-rest); font-size: calc(15 * var(--u)); font-weight: 500; font-variant-numeric: tabular-nums; }
+.rp-fd.is-base .rp-fd-team, .rp-fd.is-win .rp-fd-team { font-size: calc(17 * var(--u)); letter-spacing: 0.04em; }
+.rp-fd.is-win { height: calc(44 * var(--u)); gap: calc(12 * var(--u)); background: var(--rp-ground); }
+
+/* the split view: a hairline between the halves */
+.rp-split { position: absolute; inset: 0; pointer-events: none; }
+.rp-split::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; background: rgba(5, 7, 10, 0.9); }
+/* ---- the team lists ------------------------------------------------------------------------- */
+
+.rp-roster {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  /* as wide as the longest name, within a narrow band */
+  width: max-content;
+  min-width: calc(136 * var(--u));
+  /* the names their room; only a really long one is cut */
+  max-width: calc(270 * var(--u));
+  border-top: calc(3 * var(--u)) solid var(--side);
+  transition: top 220ms cubic-bezier(0.2, 0.7, 0.2, 1), transform 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.rp-roster.is-a { left: var(--rp-edge); }
+/* the open chat takes the lower left: side a's list goes up under the way back */
+.rp.is-chatting .rp-roster.is-a { top: calc(74 * var(--u)); transform: none; }
+.rp-roster.is-b { right: var(--rp-edge); }
+/* three teams or more: an edge's teams stacked, each list under its own colour with the team's name and
+   points (the colour alone does not tell the teams apart); the feed under a bug of two rows */
+.rp-rs-team {
+  display: flex;
+  justify-content: space-between;
+  gap: calc(10 * var(--u));
+  margin: 0;
+  padding: calc(4 * var(--u)) calc(10 * var(--u)) calc(5 * var(--u));
+  background: var(--rp-strip);
+  color: var(--ink-quiet);
+  font-size: calc(12 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.rp-rs-team-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rp-rs-team-score { color: var(--ink-rest); font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
+.rp-rosters.is-b .rp-rs-team { flex-direction: row-reverse; }
+/* under the rule: how many of the list ride now, the number at the list's outer edge as the scores are */
+.rp-rs-alive {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(10 * var(--u));
+  margin: 0;
+  padding: calc(5 * var(--u)) calc(10 * var(--u)) calc(4 * var(--u));
+  background: var(--rp-strip);
+  white-space: nowrap;
+}
+.rp-roster.is-a .rp-rs-alive { flex-direction: row-reverse; }
+.rp-rs-alive-word { color: var(--ink-quiet); font-size: calc(12 * var(--u)); font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
+.rp-rs-alive-n { color: var(--ink); font-size: calc(16 * var(--u)); font-weight: 700; font-variant-numeric: tabular-nums; }
+.rp-rs-alive-all { color: var(--ink-quiet); font-weight: 500; }
+.rp-rs-alive.is-none .rp-rs-alive-n { color: var(--ink-quiet); }
+.rp:has(.rp-tb-grid > :nth-child(5)) .rp-feed { top: calc(126 * var(--u)); }
+.rp-rosters {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: calc(12 * var(--u));
+  transition: top 220ms cubic-bezier(0.2, 0.7, 0.2, 1), transform 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.rp-rosters.is-a { left: var(--rp-edge); align-items: flex-start; }
+.rp-rosters.is-b { right: var(--rp-edge); align-items: flex-end; }
+.rp.is-chatting .rp-rosters.is-a { top: calc(74 * var(--u)); transform: none; }
+.rp-rosters .rp-roster { position: static; transform: none; }
+.rp-roster ol { display: flex; flex-direction: column; gap: calc(2 * var(--u)); padding-top: calc(2 * var(--u)); }
+.rp-rs {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) calc(16 * var(--u));
+  grid-template-areas: "score sw name cam";
+  align-items: center;
+  gap: calc(8 * var(--u));
+  width: 100%;
+  height: calc(34 * var(--u));
+  padding: 0 calc(10 * var(--u));
+  border: 0;
+  background: var(--rp-strip);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.rp-roster.is-b .rp-rs { grid-template-columns: calc(16 * var(--u)) minmax(0, 1fr) auto auto; grid-template-areas: "cam name sw score"; text-align: right; }
+.rp-rs .rp-swatch { grid-area: sw; }
+.rp-rs-name { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(17 * var(--u)); }
+.rp-rs-cam { grid-area: cam; width: calc(16 * var(--u)); height: calc(16 * var(--u)); color: var(--ink); }
+.rp-rs-score { grid-area: score; min-width: 2ch; color: var(--ink); font-size: calc(16 * var(--u)); font-weight: 700; text-align: left; }
+.rp-roster.is-b .rp-rs-score { text-align: right; }
+.rp-rs:hover:not(:disabled) { background: rgba(14, 18, 24, 0.9); }
+.rp-rs.is-cam { background: rgba(242, 244, 247, 0.1); }
+.rp-rs.is-cam .rp-rs-name { font-weight: 600; }
+.rp-rs.is-out { cursor: default; }
+.rp-rs.is-out .rp-swatch { opacity: 0.3; }
+.rp-rs.is-out .rp-rs-name,
+.rp-rs.is-out .rp-rs-score { color: var(--ink-quiet); }
+
+/* ---- the chat ------------------------------------------------------------------------------- */
+
+.rp-chat {
+  position: absolute;
+  left: var(--rp-edge);
+  bottom: calc(var(--rp-dock) + 14 * var(--u));
+  width: min(calc(480 * var(--u)), 34vw);
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.rp-chat > * { pointer-events: auto; }
+.rp-chat .rp-lines { display: flex; flex-direction: column; align-items: flex-start; gap: calc(3 * var(--u)); }
+.rp-chat:not(.is-open) .rp-lines { pointer-events: none; }
+.rp-ln {
+  max-width: 100%;
+  padding: calc(3 * var(--u)) calc(10 * var(--u));
+  background: rgba(4, 6, 9, 0.74);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  color: #ffff7f;
+  font-family: var(--font-ui);
+  font-size: calc(17 * var(--u));
+  line-height: 1.35;
+  opacity: calc(1 - var(--fade, 0));
+  animation: rp-up 160ms ease-out;
+}
+@keyframes rp-up {
+  from { opacity: 0; }
+}
+.rp-ln.is-team { color: #8fe9ff; }
+.rp-ln.is-console { color: var(--ink-rest); font-family: var(--font-label); font-size: calc(15 * var(--u)); }
+.rp-ln-t { margin-right: calc(10 * var(--u)); color: var(--ink-quiet); font-family: var(--font-label); font-size: calc(13 * var(--u)); }
+.rp-ln-name { margin-right: calc(6 * var(--u)); color: #fff; font-weight: 600; }
+.rp-ln-name::after { content: ":"; }
+.rp-ln-team { margin-right: calc(6 * var(--u)); color: #8fe9ff; font-family: var(--font-label); font-size: calc(13 * var(--u)); letter-spacing: 0.1em; text-transform: uppercase; }
+.rp-ln-round { padding: calc(10 * var(--u)) 0 calc(2 * var(--u)); color: var(--ink-quiet); font-size: calc(12 * var(--u)); letter-spacing: 0.16em; text-transform: uppercase; }
+.rp-chat-open {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  height: calc(32 * var(--u));
+  margin-top: calc(6 * var(--u));
+  padding: 0 calc(8 * var(--u)) 0 calc(10 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: var(--rp-strip);
+  color: var(--ink-rest);
+  font-size: calc(13 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: opacity 240ms ease-out;
+}
+.rp-chat-open .rp-glyph { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+.rp-chat-open:hover { color: var(--ink); }
+.rp.is-resting .rp-chat-open { opacity: 0; pointer-events: none; }
+.rp-chat.is-open {
+  border: 1px solid var(--cell-line);
+  background: var(--rp-panel);
+  pointer-events: auto;
+}
+.rp-chat.is-open .rp-lines {
+  max-height: min(40vh, calc(100vh - var(--rp-dock) - 380 * var(--u)));
+  overflow-y: auto;
+  padding: calc(8 * var(--u)) calc(14 * var(--u)) calc(12 * var(--u));
+  scrollbar-width: thin;
+  scrollbar-color: var(--cell-line) transparent;
+  user-select: text;
+}
+.rp-chat.is-open .rp-ln { padding: calc(2 * var(--u)) 0; background: none; opacity: 1; animation: none; }
+.rp-chat-head { display: flex; align-items: center; justify-content: space-between; padding: calc(6 * var(--u)) calc(6 * var(--u)) calc(6 * var(--u)) calc(14 * var(--u)); border-bottom: 1px solid var(--hairline); }
+.rp-chat-title { margin: 0; color: var(--ink); font-size: calc(14 * var(--u)); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
+.rp-quiet { padding: calc(10 * var(--u)) calc(14 * var(--u)); color: var(--ink-quiet); font-family: var(--font-ui); font-size: calc(15 * var(--u)); }
+
+.rp-clean-say {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--rp-dock) + 14 * var(--u));
+  transform: translateX(-50%);
+  padding: calc(6 * var(--u)) calc(14 * var(--u));
+  background: var(--rp-strip);
+  color: var(--ink-rest);
+  font-family: var(--font-ui);
+  font-size: calc(15 * var(--u));
+  transition: opacity 240ms ease-out;
+  pointer-events: none;
+}
+.rp.is-resting .rp-clean-say { opacity: 0; }
+.rp-clean-say.is-note { color: var(--ink); }
+.rp.is-resting .rp-clean-say.is-note { opacity: 1; }
+
+/* ---- the dock ------------------------------------------------------------------------------- */
+
+/* a video player's bar: the timeline over one row of small controls, each group on a plate of
+   its own, and only a faint shade at the picture's foot; it folds away when nothing moves, paused or not */
+.rp-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--u));
+  padding: calc(34 * var(--u)) var(--rp-edge) calc(12 * var(--u));
+  background: linear-gradient(to top, rgba(2, 3, 5, 0.52) 0%, rgba(2, 3, 5, 0.22) 55%, rgba(2, 3, 5, 0) 100%);
+  transition: opacity 220ms ease-out, transform 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.rp.is-resting .rp-dock { opacity: 0; transform: translateY(calc(10 * var(--u))); pointer-events: none; }
+
+/* three columns: the strip stays in the middle whatever the side groups do (the speed tag comes and goes) */
+.rp-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: calc(10 * var(--u)); min-width: 0; }
+.rp-transport { justify-self: start; }
+.rp-tools { justify-self: end; }
+.rp-plate { display: flex; align-items: center; gap: calc(2 * var(--u)); padding: calc(3 * var(--u)); background: rgba(6, 8, 11, 0.66); }
+.rp-transport, .rp-tools { flex: none; }
+
+.rp-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: calc(34 * var(--u));
+  height: calc(34 * var(--u));
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #e6ebf1;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.rp-icon-btn .rp-glyph { width: calc(19 * var(--u)); height: calc(19 * var(--u)); }
+.rp-icon-btn:hover:not(:disabled) { background: rgba(242, 244, 247, 0.12); color: #fff; }
+.rp-icon-btn.is-on { background: rgba(242, 244, 247, 0.16); color: #fff; }
+.rp-icon-btn:disabled { opacity: 0.35; cursor: default; }
+/* while a video is drawn the game's canvas is at the video's size, larger than the screen for 1440p: a veil over it */
+.rp-render-veil { position: absolute; inset: 0; background: rgb(6, 8, 11); }
+/* and the play's layers go with it: only the dock and the panel with its progress stay */
+.rp.is-rendering :is(.rp-bug, .rp-tb, .rp-feed, .rp-roster, .rp-rosters, .rp-chat, .rp-cliptag, .rp-split) { visibility: hidden; }
+
+/* CLIP in the tools: its word and its key, as the chat's CHAT (the key is a setting) */
+.rp-clip-open {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  height: calc(34 * var(--u));
+  margin-right: calc(4 * var(--u));
+  padding: 0 calc(7 * var(--u)) 0 calc(9 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: none;
+  color: #e6ebf1;
+  font-size: calc(13 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
+}
+.rp-clip-open .rp-glyph { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+.rp-clip-open:hover:not(:disabled) { border-color: var(--ink-quiet); background: rgba(242, 244, 247, 0.12); color: #fff; }
+.rp-clip-open.is-on { border-color: #f2f4f7; background: rgba(242, 244, 247, 0.16); color: #fff; }
+.rp-clip-open:disabled { opacity: 0.35; cursor: default; }
+.rp-icon-btn.is-play .rp-glyph { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
+.rp-icon-btn.is-small { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
+.rp-icon-btn.is-small .rp-glyph { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
+/* the clock keeps its width as the digits change */
+.rp-clock { display: inline-flex; align-items: baseline; gap: calc(6 * var(--u)); margin: 0 calc(10 * var(--u)) 0 calc(8 * var(--u)); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rp-clock-now { display: inline-block; min-width: 4.4ch; color: #f2f4f7; font-size: calc(15 * var(--u)); font-weight: 600; text-align: right; }
+.rp-clock-len { display: inline-block; min-width: 5.6ch; color: var(--ink-quiet); font-size: calc(13 * var(--u)); }
+.rp-clock-len::before { content: "/ "; }
+/* the speed only when it is not normal; Settings sets it */
+.rp-speed-tag { height: calc(22 * var(--u)); margin-right: calc(6 * var(--u)); padding: 0 calc(7 * var(--u)); border: 1px solid var(--cell-line); background: none; color: #f2f4f7; font-size: calc(13 * var(--u)); font-weight: 600; cursor: pointer; }
+.rp-speed-tag:hover { border-color: var(--ink-quiet); }
+
+/* the matches and their rounds, in the middle of the row */
+.rp .rp-strip { max-width: 100%; min-width: 0; margin: 0; gap: calc(14 * var(--u)); padding: calc(5 * var(--u)) calc(10 * var(--u)); overflow-x: auto; scrollbar-width: none; list-style: none; }
+.rp-strip::-webkit-scrollbar { display: none; }
+.rp-game { display: flex; align-items: center; gap: calc(8 * var(--u)); flex: none; }
+.rp-game.is-aside { opacity: 0.55; }
+.rp-game-h { display: inline-flex; gap: calc(6 * var(--u)); color: var(--ink-quiet); font-size: calc(11 * var(--u)); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; }
+.rp-game.is-now .rp-game-h { color: #f2f4f7; }
+.rp-cells { display: flex; gap: calc(2 * var(--u)); }
+.rp-cell {
+  position: relative;
+  width: calc(24 * var(--u));
+  height: calc(22 * var(--u));
+  padding: 0 0 calc(2 * var(--u));
+  border: 1px solid rgba(142, 156, 176, 0.28);
+  background: none;
+  color: var(--ink-rest);
+  font-size: calc(12 * var(--u));
+  font-weight: 600;
+  cursor: pointer;
+}
+/* who won it: the team's colour along the foot, on a dark cell in every state (gold on white did not read) */
+.rp-cell.is-won::after { content: ""; position: absolute; left: -1px; right: -1px; bottom: -1px; height: calc(3 * var(--u)); background: var(--side); }
+.rp-cell:hover:not(:disabled) { border-color: var(--ink-quiet); color: #f2f4f7; }
+.rp-cell.is-on { border-color: #f2f4f7; background: rgba(242, 244, 247, 0.14); color: #fff; box-shadow: inset 0 0 0 1px #f2f4f7; }
+.rp-cell.is-part { background: repeating-linear-gradient(135deg, rgba(142, 156, 176, 0.18) 0 2px, transparent 2px 6px); }
+.rp-cell:disabled { opacity: 0.35; cursor: default; }
+
+/* the timeline: the marks' lane over a thin track; the thumb shows on the track */
+.rp-line { position: relative; height: calc(32 * var(--u)); }
+.rp-marks { position: absolute; left: 0; right: 0; top: 0; height: calc(19 * var(--u)); }
+.rp-mark { position: absolute; bottom: 0; transform: translateX(-50%); }
+.rp-mark button { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
+/* bright enough over the play: a dark edge round each mark, a kill a 3u tick, a past mark only a little dimmer */
+/* a dark edge round each mark: it reads on the played (white) part of the bar and on the unplayed one */
+.rp-mark button { filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px rgba(0, 0, 0, 0.9)); }
+.rp-mark.is-kill button { width: calc(9 * var(--u)); height: calc(15 * var(--u)); background: linear-gradient(var(--side), var(--side)) center / calc(3 * var(--u)) 100% no-repeat; }
+.rp-mark.is-death button { width: calc(8 * var(--u)); height: calc(8 * var(--u)); background: linear-gradient(var(--ink-rest), var(--ink-rest)) center / calc(2 * var(--u)) 100% no-repeat; }
+.rp-mark.is-base { z-index: 1; }
+.rp-mark.is-base button { display: grid; place-items: center; width: calc(18 * var(--u)); height: calc(18 * var(--u)); background: var(--side); color: #000; }
+.rp-mark.is-base.is-bands button { background: var(--bands); }
+.rp-mark.is-base .rp-glyph { width: calc(13 * var(--u)); height: calc(13 * var(--u)); stroke-width: 2.25; }
+.rp-mark.is-play button { display: grid; place-items: center; width: calc(16 * var(--u)); height: calc(16 * var(--u)); border: calc(1.5 * var(--u)) solid var(--side); background: rgba(4, 6, 9, 0.9); color: var(--side); }
+.rp-mark.is-play .rp-glyph { width: calc(11 * var(--u)); height: calc(11 * var(--u)); stroke-width: 2.5; }
+.rp-mark.is-play.is-miss button { border-color: var(--ink-quiet); color: var(--ink-quiet); }
+.rp-mark.is-past { opacity: 0.9; }
+.rp-mark button:hover { filter: brightness(1.3); }
+.rp-track-hit { position: absolute; left: 0; right: 0; bottom: 0; height: calc(12 * var(--u)); cursor: pointer; touch-action: none; }
+.rp-track, .rp-track-done, .rp-track-hover { position: absolute; left: 0; top: 50%; height: calc(3 * var(--u)); transform: translateY(-50%); transition: height 120ms ease-out; }
+.rp-track { right: 0; background: rgba(142, 156, 176, 0.34); }
+.rp-track-done { background: #f2f4f7; }
+.rp-track-hover { width: calc(var(--hover, 0) * 100%); background: rgba(242, 244, 247, 0.22); opacity: 0; }
+.rp-track-hit:hover .rp-track,
+.rp-track-hit:hover .rp-track-done,
+.rp-track-hit:hover .rp-track-hover { height: calc(5 * var(--u)); }
+.rp-track-hit:hover .rp-track-hover { opacity: 1; }
+.rp-thumb { position: absolute; top: 50%; width: calc(12 * var(--u)); height: calc(12 * var(--u)); background: #f2f4f7; transform: translate(-50%, -50%) scale(0); transition: transform 120ms ease-out; }
+.rp-track-hit:hover .rp-thumb, .rp-track-hit:focus-visible .rp-thumb, .rp-track-hit:active .rp-thumb { transform: translate(-50%, -50%) scale(1); }
+.rp-line.is-part .rp-track { background: repeating-linear-gradient(135deg, rgba(142, 156, 176, 0.4) 0 3px, transparent 3px 7px); }
+
+.rp-share { position: relative; display: inline-flex; }
+.rp-share-say {
+  position: absolute; bottom: calc(100% + 48 * var(--u)); right: 0; z-index: 5; white-space: nowrap; pointer-events: none;
+  padding: calc(7 * var(--u)) calc(12 * var(--u)); background: rgba(8, 11, 15, .92); border: 1px solid var(--hairline);
+  color: #dde3eb; font-family: var(--font-label); font-size: calc(15 * var(--u)); font-weight: 500; letter-spacing: .02em;
+}
+
+/* ---- Settings: a menu of rows with their values, a page each, over the dock at its right ---------------- */
+
+.rp-menu {
+  position: absolute;
+  right: var(--rp-edge);
+  bottom: calc(100% - 22 * var(--u));
+  width: calc(310 * var(--u));
+  max-height: calc(100vh - var(--rp-dock) - 120 * var(--u));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(142, 156, 176, 0.4) transparent;
+  padding: calc(6 * var(--u)) 0;
+  border: 1px solid var(--hairline);
+  background: rgba(9, 12, 16, 0.95);
+  box-shadow: 0 calc(12 * var(--u)) calc(32 * var(--u)) rgba(0, 0, 0, 0.45);
+  animation: rp-rise 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.rp-menu.is-keys { width: calc(400 * var(--u)); }
+@keyframes rp-rise {
+  from { opacity: 0; transform: translateY(calc(6 * var(--u))); }
+}
+.rp-mrow, .rp-mopt, .rp-mhead, .rp-mtog {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  width: 100%;
+  min-height: calc(40 * var(--u));
+  padding: 0 calc(16 * var(--u));
+  border: 0;
+  background: none;
+  color: #e6ebf1;
+  font-family: var(--font-ui);
+  font-size: calc(15 * var(--u));
+  text-align: left;
+  cursor: pointer;
+}
+.rp-mrow:hover, .rp-mopt:hover, .rp-mhead:hover, .rp-mtog:hover { background: rgba(242, 244, 247, 0.07); color: #fff; }
+.rp-mrow-l, .rp-mtog-l { flex: 1; min-width: 0; }
+.rp-mrow-v { color: var(--ink-quiet); font-size: calc(14 * var(--u)); white-space: nowrap; }
+.rp-mrow .rp-mrow-go { width: calc(14 * var(--u)); height: calc(14 * var(--u)); color: var(--ink-quiet); }
+.rp-mrow.is-link { margin-top: calc(4 * var(--u)); }
+.rp-mhead { margin-bottom: calc(4 * var(--u)); border-bottom: 1px solid var(--hairline); font-weight: 600; color: #fff; }
+.rp-mhead .rp-glyph { width: calc(16 * var(--u)); height: calc(16 * var(--u)); margin-left: calc(-4 * var(--u)); }
+.rp-mopt-mark { display: inline-grid; place-items: center; width: calc(18 * var(--u)); flex: none; }
+.rp-mopt-mark .rp-glyph { width: calc(16 * var(--u)); height: calc(16 * var(--u)); stroke-width: 2.25; }
+.rp-mopt.is-on { color: #fff; font-weight: 600; }
+.rp-msub { margin: calc(12 * var(--u)) 0 calc(4 * var(--u)); padding: 0 calc(16 * var(--u)); color: var(--ink-quiet); font-size: calc(12 * var(--u)); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
+.rp-mbody { padding: calc(2 * var(--u)) calc(16 * var(--u)) calc(8 * var(--u)); }
+.rp-msay { margin: calc(8 * var(--u)) 0 calc(2 * var(--u)); padding: 0 calc(16 * var(--u)); color: var(--ink-quiet); font-family: var(--font-ui); font-size: calc(13 * var(--u)); line-height: 1.45; }
+/* a switch: a square track and a square knob, the page's own; on is the ink */
+.rp-mtog input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.rp-switch { position: relative; flex: none; width: calc(30 * var(--u)); height: calc(16 * var(--u)); border: 1px solid rgba(142, 156, 176, 0.55); transition: background-color 140ms ease-out, border-color 140ms ease-out; }
+.rp-switch::after { content: ""; position: absolute; top: calc(2 * var(--u)); left: calc(2 * var(--u)); width: calc(10 * var(--u)); height: calc(10 * var(--u)); background: var(--ink-rest); transition: transform 140ms ease-out, background-color 140ms ease-out; }
+.rp-mtog input:checked + .rp-switch { border-color: #f2f4f7; background: #f2f4f7; }
+.rp-mtog input:checked + .rp-switch::after { background: #05070a; transform: translateX(calc(14 * var(--u))); }
+.rp-mtog input:focus-visible + .rp-switch { outline: 2px solid var(--trail); outline-offset: 2px; }
+.rp-seg { display: flex; }
+.rp-seg.is-grid { display: grid; grid-template-columns: repeat(2, 1fr); }
+.rp-seg.is-grid .rp-seg-btn { margin: -1px 0 0 -1px; border-left-width: 1px; }
+.rp-seg-btn { flex: 1; min-height: calc(32 * var(--u)); padding: 0 calc(8 * var(--u)); border: 1px solid var(--cell-line); border-left-width: 0; background: none; color: var(--ink-rest); font-size: calc(13 * var(--u)); letter-spacing: 0.08em; text-transform: uppercase; white-space: pre; cursor: pointer; }
+.rp-seg-btn:first-child { border-left-width: 1px; }
+.rp-seg-btn:hover { color: #fff; }
+.rp-seg-btn.is-on { border-color: #f2f4f7; background: #f2f4f7; color: #000; font-weight: 600; }
+.rp-seg-btn:focus-visible { outline: 2px solid var(--trail); outline-offset: 2px; }
+.rp-keys { display: grid; grid-template-columns: 1fr; gap: calc(6 * var(--u)); margin: 0; padding: calc(4 * var(--u)) calc(16 * var(--u)) calc(8 * var(--u)); }
+.rp-keys > div { display: flex; align-items: center; gap: calc(12 * var(--u)); }
+.rp-keys dt { display: flex; gap: calc(4 * var(--u)); min-width: calc(120 * var(--u)); justify-content: flex-end; }
+.rp-keys dd { margin: 0; color: var(--ink-rest); font-family: var(--font-ui); font-size: calc(14 * var(--u)); }
+
+/* ---- CLIP: the window on the track, the panel over the dock, a clip's title over the play ---- */
+
+/* the window: a lit band over the track; while the panel is open, a post at each end to drag */
+.rp-clipwin { position: absolute; bottom: 0; height: calc(12 * var(--u)); pointer-events: none; }
+.rp-clipwin::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: calc(7 * var(--u));
+  transform: translateY(-50%);
+  background: rgba(242, 244, 247, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(242, 244, 247, 0.5);
+}
+.rp-clipwin.is-edit::before { background: rgba(242, 244, 247, 0.24); box-shadow: inset 0 0 0 1px #f2f4f7; }
+.rp-clipwin-h {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(-6 * var(--u));
+  width: calc(16 * var(--u));
+  height: calc(28 * var(--u));
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: ew-resize;
+  pointer-events: auto;
+  touch-action: none;
+}
+.rp-clipwin-h::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: calc(4 * var(--u));
+  transform: translateX(-50%);
+  background: #f2f4f7;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.75);
+  transition: width 120ms ease-out;
+}
+.rp-clipwin-h.is-from { left: calc(-8 * var(--u)); }
+.rp-clipwin-h.is-to { right: calc(-8 * var(--u)); }
+.rp-clipwin-h:hover::after,
+.rp-clipwin-h:active::after { width: calc(6 * var(--u)); }
+.rp-clipwin-h:focus-visible { outline: 2px solid var(--trail); outline-offset: 1px; }
+
+/* the panel: Settings' place and idiom; its length large, the range a way back to the window's start */
+.rp-clip {
+  position: absolute;
+  right: var(--rp-edge);
+  bottom: calc(100% - 22 * var(--u));
+  width: calc(384 * var(--u));
+  max-height: calc(100vh - var(--rp-dock) - 120 * var(--u));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(142, 156, 176, 0.4) transparent;
+  padding-bottom: calc(16 * var(--u));
+  border: 1px solid var(--hairline);
+  background: rgba(9, 12, 16, 0.95);
+  box-shadow: 0 calc(12 * var(--u)) calc(32 * var(--u)) rgba(0, 0, 0, 0.45);
+  font-family: var(--font-ui);
+  animation: rp-rise 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.rp-clip-head { display: flex; align-items: baseline; gap: calc(14 * var(--u)); padding: calc(10 * var(--u)) calc(8 * var(--u)) calc(10 * var(--u)) calc(16 * var(--u)); border-bottom: 1px solid var(--hairline); }
+.rp-clip-h { margin: 0; color: #fff; font-family: var(--font-label); font-size: calc(15 * var(--u)); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; }
+.rp-clip-len { color: #f2f4f7; font-family: var(--font-label); font-size: calc(24 * var(--u)); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.rp-clip-range { padding: 0; border: 0; background: none; color: var(--ink-quiet); font-family: var(--font-label); font-size: calc(14 * var(--u)); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 0.25em; transition: color 120ms ease-out, text-decoration-color 120ms ease-out; }
+.rp-clip-range:hover { color: var(--ink); text-decoration-color: var(--ink-quiet); }
+.rp-clip-range:focus-visible { outline: 2px solid var(--trail); outline-offset: 2px; }
+.rp-clip-x { align-self: center; margin-left: auto; }
+.rp-clip-say { margin: calc(12 * var(--u)) calc(16 * var(--u)) 0; color: var(--ink-quiet); font-size: calc(13 * var(--u)); line-height: 1.45; }
+.rp-clip-group { display: block; margin-top: calc(14 * var(--u)); padding: 0 calc(16 * var(--u)); }
+.rp-clip-group > .rp-msub { display: block; margin: 0 0 calc(6 * var(--u)); padding: 0; }
+.rp-clip-note { margin: calc(8 * var(--u)) 0 0; color: var(--ink-quiet); font-size: calc(13 * var(--u)); line-height: 1.45; }
+.rp-clip-fail { margin: 0 0 calc(10 * var(--u)); padding: calc(6 * var(--u)) calc(10 * var(--u)); background: var(--failed); color: #000; font-family: var(--font-label); font-size: calc(14 * var(--u)); font-weight: 600; line-height: 1.35; }
+
+.rp-clip-cams.rp-seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); }
+/* FOLLOW's players: by team under a 2u rule in the team's colour, each a row with the cycle's swatch; the one followed solid */
+.rp-clip-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(150 * var(--u)), 1fr)); gap: calc(10 * var(--u)) calc(12 * var(--u)); margin-top: calc(10 * var(--u)); max-height: calc(220 * var(--u)); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(142, 156, 176, 0.4) transparent; }
+.rp-clip-team { display: flex; flex-direction: column; min-width: 0; border-top: 2px solid var(--side, var(--cell-line)); }
+.rp-clip-team-h { padding: calc(5 * var(--u)) 0 calc(3 * var(--u)); color: var(--ink-quiet); font-family: var(--font-label); font-size: calc(12 * var(--u)); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-clip-player { display: flex; align-items: center; gap: calc(8 * var(--u)); min-width: 0; height: calc(28 * var(--u)); padding: 0 calc(8 * var(--u)); border: 0; background: none; color: #e6ebf1; font-family: var(--font-label); font-size: calc(15 * var(--u)); font-weight: 500; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background-color 120ms ease-out; }
+.rp-clip-player .rp-swatch { background: var(--who); }
+.rp-clip-player:hover { background: rgba(242, 244, 247, 0.1); }
+.rp-clip-player.is-on { background: #f2f4f7; color: #000; font-weight: 600; }
+.rp-clip-player:focus-visible { outline: 2px solid var(--trail); outline-offset: -2px; }
+/* FIXED VIEW: the free camera's keys, in one line */
+.rp-clip-fly { display: flex; flex-wrap: wrap; align-items: center; gap: calc(6 * var(--u)); margin: calc(10 * var(--u)) 0 0; color: var(--ink-rest); font-size: calc(13 * var(--u)); }
+.rp-clip-fly .rp-kc:not(:first-child) { margin-left: calc(8 * var(--u)); }
+
+/* a field: the title, the link */
+.rp-clip-title input,
+.rp-clip-link input {
+  display: block;
+  width: 100%;
+  height: calc(40 * var(--u));
+  padding: 0 calc(12 * var(--u));
+  border: 1px solid var(--cell-line);
+  border-radius: 0;
+  background: rgba(0, 0, 0, 0.35);
+  color: #f2f4f7;
+  font-family: var(--font-ui);
+  font-size: calc(15 * var(--u));
+  caret-color: var(--trail);
+  outline: none;
+}
+.rp-clip-title input::placeholder { color: var(--ink-quiet); }
+.rp-clip-title input:focus,
+.rp-clip-link input:focus { border-color: #f2f4f7; }
+.rp-clip-title input::selection,
+.rp-clip-link input::selection { background: #f2f4f7; color: #000; }
+.rp-clip-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: calc(6 * var(--u)); margin-top: calc(12 * var(--u)); }
+.rp-clip-link input { color: var(--ink-rest); text-overflow: ellipsis; }
+/* SHARE TO DISCORD under the link (replay/DiscordShare.tsx): quiet, the copy is the main act */
+.rp-clip-share { margin-top: calc(6 * var(--u)); }
+.rp-clip-discord.is-done { color: var(--ink); }
+.rp-clip-done { margin: 0; color: #fff; font-family: var(--font-label); font-size: calc(18 * var(--u)); font-weight: 600; letter-spacing: 0.02em; }
+
+/* the panel's buttons: square, outlined; the one act that matters is the ivory one */
+.rp-clip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(8 * var(--u));
+  height: calc(40 * var(--u));
+  padding: 0 calc(14 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: none;
+  color: #e6ebf1;
+  font-family: var(--font-label);
+  font-size: calc(13 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
+}
+.rp-clip-btn .rp-glyph { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+.rp-clip-btn:hover:not(:disabled) { border-color: var(--ink-quiet); color: #fff; }
+.rp-clip-btn.is-main { border-color: #f2f4f7; background: #f2f4f7; color: #000; }
+.rp-clip-btn.is-main:hover:not(:disabled) { background: #fff; color: #000; }
+.rp-clip-btn.is-wide { width: 100%; height: calc(46 * var(--u)); font-size: calc(15 * var(--u)); }
+.rp-clip-btn.is-quiet { border-color: transparent; color: var(--ink-quiet); }
+.rp-clip-btn.is-quiet:hover:not(:disabled) { border-color: var(--cell-line); }
+.rp-clip-btn.is-done { border-color: #f2f4f7; background: none; color: #f2f4f7; }
+.rp-clip-btn:disabled { opacity: 0.45; cursor: default; }
+.rp-clip-btn:focus-visible { outline: 2px solid var(--trail); outline-offset: 2px; }
+.rp-clip-sign { display: flex; align-items: center; justify-content: space-between; gap: calc(12 * var(--u)); }
+.rp-clip-sign .rp-clip-note { margin: 0; color: var(--ink-rest); font-size: calc(14 * var(--u)); }
+.rp-clip-foot { margin-top: calc(14 * var(--u)); padding: calc(10 * var(--u)) calc(16 * var(--u)) 0; border-top: 1px solid var(--hairline); }
+
+/* the video: DOWNLOAD VIDEO, then a line of the seconds recorded over a thin bar, CANCEL */
+/* the video: its own part of the panel under a hairline, after the save */
+.rp-video { margin-top: calc(16 * var(--u)); padding-top: calc(14 * var(--u)); border-top: 1px solid var(--hairline); }
+.rp-video .rp-clip-btn { width: 100%; }
+.rp-video-row { display: flex; align-items: center; justify-content: space-between; gap: calc(10 * var(--u)); }
+.rp-video-say { color: #f2f4f7; font-family: var(--font-label); font-size: calc(14 * var(--u)); font-variant-numeric: tabular-nums; }
+.rp-video-row .rp-clip-btn { width: auto; height: calc(32 * var(--u)); }
+.rp-video-pick { display: grid; gap: calc(8 * var(--u)); }
+/* DOWNLOAD VIDEO with the file the choice makes, about, quiet after its word */
+.rp-video-about { margin-left: calc(6 * var(--u)); color: var(--ink-quiet); font-weight: 400; letter-spacing: 0.04em; text-transform: none; font-variant-numeric: tabular-nums; }
+/* a lower resolution looks better at this size: one line and its switch */
+.rp-video-better { display: flex; align-items: center; justify-content: space-between; gap: calc(10 * var(--u)); margin: 0; color: var(--ink-rest); font-size: calc(13 * var(--u)); line-height: 1.35; }
+.rp-video-better .rp-clip-btn { flex: none; width: auto; height: calc(30 * var(--u)); }
+.rp-video-bar { display: block; height: calc(3 * var(--u)); margin-top: calc(8 * var(--u)); background: rgba(142, 156, 176, 0.34); }
+.rp-video-bar i { display: block; height: 100%; background: #f2f4f7; transition: width 100ms linear; }
+
+/* a clip's link: its title and maker at the upper left, under the way back, on the play's ground */
+.rp-cliptag {
+  position: absolute;
+  top: calc(72 * var(--u));
+  left: var(--rp-edge);
+  width: max-content;
+  min-width: calc(260 * var(--u));
+  max-width: min(calc(460 * var(--u)), 40vw);
+  padding: calc(14 * var(--u)) calc(16 * var(--u)) calc(16 * var(--u));
+  border-top: calc(3 * var(--u)) solid #f2f4f7;
+  background: var(--rp-ground);
+}
+.rp-cliptag-title { margin: 0; color: #fff; font-family: var(--font-label); font-size: calc(26 * var(--u)); font-weight: 600; line-height: 1.15; letter-spacing: 0.01em; overflow-wrap: anywhere; text-wrap: balance; }
+.rp-cliptag-by { margin: calc(6 * var(--u)) 0 0; color: var(--ink-rest); font-family: var(--font-ui); font-size: calc(15 * var(--u)); }
+.rp-cliptag-acts { display: flex; flex-wrap: wrap; gap: calc(6 * var(--u)); margin-top: calc(14 * var(--u)); }
+.rp-cliptag-acts:empty { display: none; }
+.rp-cliptag-acts .rp-clip-btn { width: 100%; }
+.rp-cliptag .rp-clip-group { padding: 0; }
+.rp.is-chatting .rp-cliptag { display: none; }
+
+/* ---- narrower desktops ---------------------------------------------------------------------- */
+
+@media (max-width: 1280px) {
+  .rp-bug-name { max-width: calc(220 * var(--u)); }
+}
+
+/* ---- a phone: the tags on the bug, no team lists, the dock always out, 44px targets --------- */
+
+@media (max-width: 760px) {
+  .rp { --rp-edge: 8px; --rp-dock: 132px; }
+  .rp.is-resting .rp-dock { opacity: 1; transform: none; pointer-events: auto; }
+  .rp.is-resting .rp-top { opacity: 1; pointer-events: auto; }
+  .rp-top { top: 76px; }
+  .rp-back { width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .rp-back-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rp-bug-side { height: 44px; gap: 8px; padding-right: 10px; }
+  .rp-bug-side.is-b { padding-left: 10px; }
+  .rp-bug-side .tn-mark { display: none; }
+  .rp-bug-full { display: none; }
+  .rp-bug-tag { display: inline; }
+  .rp-bug-name { font-size: 16px; max-width: 90px; }
+  .rp-bug-score { font-size: 26px; }
+  .rp-pip { width: 5px; height: 16px; }
+  .rp-bug-sub { font-size: 10px; padding: 3px 10px; }
+  .rp-feed { top: 76px; }
+  .rp-fd { height: 28px; padding: 0 8px; gap: 6px; }
+  /* clear of the way back at the left */
+  .rp-fd.is-base { max-width: calc(100vw - 76px); min-height: 32px; }
+  .rp-fd:nth-child(n + 4) { display: none; }
+  .rp-fd-name { font-size: 13px; max-width: 90px; }
+  .rp-fd-team { font-size: 14px; }
+  .rp-fd.is-base { height: auto; min-height: 32px; }
+  .rp-roster, .rp-rosters { display: none; }
+  .rp-tb { height: 34px; gap: 6px; padding-right: 8px; }
+  .rp-tb .rp-bug-edge { width: 4px; }
+  .rp-tb-grid { width: calc(100vw - 16px); grid-template-columns: repeat(var(--per), minmax(0, 1fr)); }
+  .rp-tb-name { font-size: 12px; max-width: none; letter-spacing: 0; }
+  .rp-tb-full { display: none; }
+  .rp-tb-short { display: inline; }
+  /* two rows of teams: the way back and the feed under them */
+  .rp:has(.rp-tb-grid > :nth-child(5)) .rp-top,
+  .rp:has(.rp-tb-grid > :nth-child(5)) .rp-feed { top: 100px; }
+  .rp-tb-score { font-size: 15px; min-width: 0; }
+  .rp-chat { width: calc(100% - 16px); bottom: calc(var(--rp-dock) + 60px); }
+  .rp-ln { font-size: 14px; }
+  .rp-dock { padding: 20px 8px 8px; gap: 4px; }
+  .rp-cell { width: 36px; height: 32px; font-size: 12px; }
+  .rp-line { height: 40px; }
+  .rp-track-hit { height: 28px; }
+  .rp-thumb { transform: translate(-50%, -50%) scale(1); }
+  .rp-bar { display: flex; flex-wrap: wrap; gap: 6px; }
+  .rp-tools { margin-left: auto; }
+  .rp-icon-btn { width: 44px; height: 44px; }
+  .rp-clip-open { height: 44px; font-size: 13px; }
+  .rp-clip-open .rp-kc { display: none; }
+  .rp-icon-btn .rp-glyph { width: 20px; height: 20px; }
+  .rp-clock { margin: 0 4px; }
+  .rp-clock-now { font-size: 15px; }
+  .rp-clock-len { font-size: 12px; }
+  .rp .rp-strip { order: 3; flex: 1 1 100%; margin: 0; }
+  .rp-menu { left: 8px; right: 8px; width: auto; bottom: 100%; }
+  .rp-mrow, .rp-mopt, .rp-mhead, .rp-mtog { min-height: 44px; }
+  .rp-clip { left: 8px; right: 8px; width: auto; bottom: 100%; max-height: calc(100vh - var(--rp-dock) - 90px); }
+  .rp-clip-btn { min-height: 44px; }
+  .rp-clip-player { height: 40px; font-size: 15px; }
+  .rp-clip-title input, .rp-clip-link input { height: 44px; font-size: 16px; }
+  .rp-clipwin-h { width: 28px; height: 40px; bottom: -6px; }
+  .rp-clipwin-h.is-from { left: -14px; }
+  .rp-clipwin-h.is-to { right: -14px; }
+  .rp-cliptag { top: 128px; left: 8px; right: 8px; width: auto; min-width: 0; max-width: none; padding: 10px 12px 12px; }
+  .rp-cliptag-title { font-size: 20px; }
+  .rp-cliptag-by { font-size: 14px; }
+}
+
+@media (hover: none) {
+  .rp-tools [aria-keyshortcuts="?"] { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-fd, .rp-ln, .rp-menu, .rp-clip { animation: none; }
+  .rp-rosters { transition: none; }
+  .rp-dock, .rp-top, .rp-chat-open, .rp-clean-say, .rp-track, .rp-track-done, .rp-track-hover { transition: none; }
+}

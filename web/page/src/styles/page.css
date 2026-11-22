@@ -52,6 +52,22 @@ html, body {
   opacity: var(--scene-a, 1);
 }
 
+/* The desktop client: the game is behind the webview, nothing is drawn on the canvas. It stays in the
+   page, focusable: the focus on it means the keys are the game's. */
+html.is-desktop, html.is-desktop body { background: transparent; }
+/* the desktop client's sign-in, in the player's own browser (DesktopReturn.tsx) */
+.desktop-return { position: fixed; z-index: 1000; left: 50%; top: 16px; transform: translateX(-50%); width: min(460px, calc(100vw - 32px)); padding: 12px 16px; background: #000; color: #f2efe6; border: 1px solid #666; }
+.desktop-return p { margin: 0 0 8px; }
+.desktop-return p:last-child { margin-bottom: 0; }
+.desktop-return-title { font-weight: 700; }
+.desktop-return input { display: block; width: 100%; box-sizing: border-box; margin: 0 0 8px; letter-spacing: 0.2em; }
+.pf-device-code { font-size: 2em; font-weight: 700; letter-spacing: 0.25em; margin: 12px 0; user-select: all; }
+.desktop-return-acts { display: flex; gap: 12px; }
+.desktop-return-acts button { font: inherit; color: inherit; background: #111; border: 1px solid #666; padding: 4px 14px; cursor: pointer; }
+.desktop-return-acts button:first-child { background: #f2efe6; color: #000; }
+html.is-desktop .scene { background: transparent; opacity: 0; }
+body.is-classic-chat #chat { display: none; }
+
 /* ---- the layer the page draws ------------------------------------------- */
 
 .frame {
@@ -265,6 +281,17 @@ html, body {
   text-transform: none;
   color: var(--ink-quiet);
 }
+/* a tournament live now: its line in red words, the one place the menu shows red (the
+   home bar above carries the screen's LIVE tag) */
+.tile-count.is-live {
+  color: #ff6b6f;
+  font-weight: 600;
+}
+/* with the home bar up, its LIVE tag is the screen's one live signal: the line says it in ink */
+body:has(#tour-scorebar) .tile-count.is-live {
+  color: var(--ink-rest);
+  font-weight: 500;
+}
 
 /* the trail: a lightcycle seen from above lapping the focused row, its wall fading out
    behind it, the one lit thing on the page (menuCycle.ts draws it on this canvas, sized to
@@ -298,6 +325,46 @@ html, body {
 
 .tile-note.is-quiet { color: var(--ink-quiet); }
 .tile-note[hidden] { display: none; }
+
+/* offline (the desktop client with no network connection): the rows that need a server stay in place, quieter; one plain line
+   under the menu, in the note's place, says why. No badge and no colour of failure: nothing failed. */
+.tile.is-unavailable .tile-label { opacity: 0.38; transition: opacity 140ms ease-out; }
+.tile.is-unavailable { cursor: default; }
+/* on hover and focus such a row can be used to check the connection: the label comes up a step (never to a working row's look),
+   the trail round it is quieter, and the hint stands where a working row has its count */
+.tile.is-unavailable.is-focus .tile-label { opacity: 0.6; }
+body:not(.is-loading) .home-menu.is-away-focus .trail { opacity: 0.45; }
+/* under the label, inside the row: beside it the longer words would run past the trail (SERVER BROWSER fills its row). The label
+   does not move. */
+.tile-check,
+.tile-line {
+  position: absolute;
+  left: calc(32 * var(--u));
+  bottom: calc(5 * var(--u));
+  line-height: 1;
+  white-space: nowrap;
+}
+/* a lane's own line (the Tournaments lane's event: "Ladle 193 live now", "Ladle 194 in 5 hours") in the same place: beside the
+   label it ran out of the row, and the trail's wall crossed it while the row had the focus. Cut at the row's end, inside the trail */
+.tile-line { bottom: calc(10 * var(--u)); max-width: calc(100% - 64 * var(--u)); overflow: hidden; text-overflow: ellipsis; }
+/* the label a step up, so the line has room under it */
+.tile.has-line .tile-label { transform: translateY(calc(-8 * var(--u))); }
+/* "Checking..." and "Still no internet connection.": the answer to the player's own click, a step brighter than the hint */
+.tile-check.is-result { color: var(--ink-rest); }
+.tile-offline {
+  position: absolute;
+  margin: 0;
+  left: calc(36 * var(--u));
+  top: calc(100% + 18 * var(--u));
+  max-width: 44ch;
+  font-family: var(--font-label);
+  font-size: calc(17 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.tile-offline[hidden] { display: none; }
 
 /* what the game is, one quiet sentence at the bottom left, across from the documents line and
    in its face (App.tsx; the page's description for a reader and for a search engine that runs
@@ -1257,9 +1324,12 @@ body.is-loading .scene { opacity: var(--scene-a, 1); }
   .home-menu { top: calc(12vh + 70px); width: 100%; }
   .strip { margin-left: 6%; width: 88%; }
   .tile { height: 58px; font-size: 30px; gap: 16px; padding-left: 18px; }
+  .tile-check, .tile-line { left: 18px; bottom: 3px; }
+  .tile-line { bottom: 6px; max-width: calc(100% - 40px); }
+  .tile.has-line .tile-label { transform: translateY(-6px); }
   .tile[data-mode="quick"] { height: 70px; font-size: 38px; }
 
-  .tile-note { max-width: 100%; font-size: 15px; }
+  .tile-note, .tile-offline { max-width: 100%; font-size: 15px; }
   /* from the small viewport's foot (svh: the browser's bars shown), so a phone's toolbar
      never covers it (94vh sat under iPhone Safari's bar) */
   /* the foot is the screen's quiet bottom, one centred line (The Grid inline
@@ -1354,6 +1424,21 @@ body.is-loading .scene { opacity: var(--scene-a, 1); }
   line-height: 1;
   text-transform: uppercase;
   color: var(--grey);
+  animation: rewards-in 220ms ease-out both;
+}
+
+/* the clip key's answer (Clips v2): one quiet line in the same idiom, above where the XP line stands */
+.clip-line {
+  position: absolute;
+  left: 7.73%;
+  bottom: calc(10.5vh + 40 * var(--u));
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--size-small);
+  line-height: 1;
+  text-transform: uppercase;
+  color: var(--grey);
+  pointer-events: none;
   animation: rewards-in 220ms ease-out both;
 }
 

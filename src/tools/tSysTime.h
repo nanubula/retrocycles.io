@@ -35,5 +35,10 @@ void tAdvanceFrame( int usecdelay = 0);       //! andvances one frame: updates t
 void tDelay( int usecdelay );                 //! delays for the specified number of microseconds
 void tDelayForce( int usecdelay );            //! delays for the specified number of microseconds, even when playing back
 void tMockAdvanceFrame(double seconds);       //! for automated tests: pretend the given number of seconds passed
+//! the clock held (a clip's video, drawn frame by frame): tSysTimeFloat and tRealSysTimeFloat move only by
+//! tSysTimeHoldStep. Let go, it goes on from where it stood, whatever time passed meanwhile
+void tSysTimeHold( bool hold );
+void tSysTimeHoldStep( double seconds );
+bool tSysTimeHeld();
 
 #endif

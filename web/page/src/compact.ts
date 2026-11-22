@@ -17,6 +17,7 @@
 // page's ones).
 import { useEffect, useState } from "react";
 import type { Aa } from "./aa/types";
+import { isDesktop } from "./aa/host/interface";
 import { DISCORD_PLATFORM } from "./discord";
 import { DISCORD, EMBED } from "./links";
 import { applyFrameRate, type HudStyle } from "./settings/hudStyle";
@@ -122,7 +123,16 @@ function hudValues(width: number, height: number, keepAspect: boolean, pageMeter
 
 // the client can tell the page its cycle's meters (aa.getCycle, a newer bundle)
 export function pageMetersAvailable(aa: Aa | null): boolean {
-  return !!aa && typeof aa.getCycle === "function";
+  if (!aa || typeof aa.getCycle !== "function") return false;
+  // the desktop client: only when the page's meters are the chosen HUD (INTERFACE_HUD 1). With 2 the game draws MODERN
+  // itself (src/tron/gHudModern.cpp), with 0 its classic HUD
+  return !isDesktop() || aa.getConfig("INTERFACE_HUD")?.value === "1";
+}
+
+// the desktop client draws the game feed itself with its MODERN HUD (INTERFACE_HUD 2, src/tron/gHudFeed.cpp): the chat
+// lines at rest leave its events out then, as they do for the page's own feed
+export function gameDrawsFeed(aa: Aa | null): boolean {
+  return !!aa && isDesktop() && aa.getConfig("INTERFACE_HUD")?.value === "2";
 }
 
 // a config value as the game writes it back ("0.175000" for "0.175")

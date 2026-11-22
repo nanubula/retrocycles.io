@@ -1,0 +1,25 @@
+#!/bin/sh
+# See build_appimage.sh. The root is a normal install in the player's own folder.
+here=$(dirname "$(readlink -f "$0")")
+root="${XDG_DATA_HOME:-$HOME/.local/share}/@ID@-appimage"
+seed="$here/usr/share/retrocycles/app"
+
+number() {
+    sed -n '1s/^desktop\.\([0-9]*\).*/\1/p' "$1" 2>/dev/null
+}
+
+have=$(number "$root/app/release.txt")
+new=$(number "$seed/release.txt")
+if [ -z "$have" ] || [ "$new" -gt "$have" ]; then
+    mkdir -p "$root"
+    tmp="$root/app.new"
+    rm -rf "$tmp"
+    cp -a "$seed" "$tmp" || exit 1
+    rm -rf "$root/app" "$root/versions"
+    mkdir -p "$root/update"
+    rm -f "$root/update/state.txt" "$root/update/started.txt"
+    mv "$tmp" "$root/app"
+fi
+RETROCYCLES_ROOT="$root"
+export RETROCYCLES_ROOT
+exec "$root/app/launcher" "$@"

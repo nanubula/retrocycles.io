@@ -7,14 +7,18 @@
 // An invite link (?join=<room>) asks for a seat in that one room: full, the page asks again
 // the same way; closed (404), it gives up at once.
 import type { ServerEntry } from "../aa/types";
-import { PlatformError, acceptDuel, cancelDuel, createDuel, getLive, getRegions, getServers, goDuel, joinPrivateRoom, quickPlay, releaseSeat } from "./client";
+import { PlatformError, acceptDuel, cancelDuel, createDuel, getLive, getRegions, getServers, goDuel, joinMatch, joinPrivateRoom, quickPlay, releaseSeat, watchMatch } from "./client";
+import type { RoomPick } from "./tournamentTypes";
 import { duelName, duelRoomText, duelSub, duelsNow, msOf, nudgeDuels, onDuels, watchDuels } from "./duels";
 import { platformSession, platformState, sessionUser } from "./session";
 import { track } from "./analytics";
 import { webRtcBlocked } from "./webrtcFallback";
+import { directEntry } from "./direct";
+import { parseAddress } from "../directAddress";
 import { DISCORD_INSTANCE, throughProxy } from "../discord";
 import type { DuelView, PrivateRoomAnswer, QuickPlayAnswer } from "./types";
 import { t } from "../i18n";
+import { isDesktop } from "../aa/host/interface";
 import { alertArrival } from "../alerts";
 
 // how long the page keeps asking while every room is full, and the pause bounds
@@ -29,17 +33,35 @@ const DISCORD_LAG_RETRY_S = 2;
 // one room rather than any: an invite link's, or a friend's (the platform finds
 // their room; `spectate`: the page connects with the spectator switch on)
 // A duel: `duel`, a link's code (null: make a new link and wait for someone to open it);
-// `duelRoom`, the room of a duel accepted in a game (its claim code) and who it is with
+// `duelRoom`, the room of a duel accepted in a game (its claim code) and who it is with.
+// A tournament match: `match`, its event, its id, which of its rooms, and the connecting
+// screen's line for it ("Ladle 184  Round 2  vs Blue Team")
+export interface MatchTarget {
+  slug: string;
+  matchId: string;
+  room: RoomPick;
+  sub: string;
+}
+
+// a match to watch (WATCH LIVE): the connecting screen's line
+export interface WatchTarget {
+  slug: string;
+  matchId: string;
+  sub: string;
+}
+
 export type JoinTarget =
+  | { watch: WatchTarget }
   | { room: string }
   | { friend: string; name: string; spectate: boolean }
   | { duel: string | null }
-  | { duelRoom: string; opponent: string | null };
+  | { duelRoom: string; opponent: string | null }
+  | { match: MatchTarget };
 
 // what the finding step shows; `friend`: the name of the friend being joined
 export type FindingPhase =
-  | { phase: "asking"; invite?: boolean; friend?: string; reroute?: boolean; duel?: "create" | "accept" | "room" } // the request is out (for the invited room; `reroute`: the last room did not answer; a duel's step)
-  | { phase: "waiting"; until: number; full: boolean; invite?: boolean; friend?: string; duel?: boolean } // every room (the invited one) full, or the platform failed: asking again at `until` (ms)
+  | { phase: "asking"; invite?: boolean; friend?: string; reroute?: boolean; duel?: "create" | "accept" | "room"; match?: boolean } // the request is out (for the invited room; `reroute`: the last room did not answer; a duel's step; my tournament match's room)
+  | { phase: "waiting"; until: number; full: boolean; invite?: boolean; friend?: string; duel?: boolean; match?: boolean } // every room (the invited one) full, or the platform failed: asking again at `until` (ms)
   | { phase: "found"; room: string } // the room's name; connecting next
   | { phase: "signing" } // a Discord launch: Discord is still signing the player in (before any asking)
   // a new duel link (on the clipboard when `copied`), until someone opens it or `until` (ms) passes
@@ -215,7 +237,8 @@ function asServer(answer: QuickPlayAnswer): ServerEntry {
     url: answer.signalUrl,
     description: "",
     serverId: answer.serverId,
-    platformLogin: answer.platformLogin === true ? true : undefined
+    platformLogin: answer.platformLogin === true ? true : undefined,
+    udpAddress: answer.udpAddress
   };
 }
 
@@ -231,6 +254,8 @@ export async function findRoom(
   mode: string | null = null
 ): Promise<FoundRoom | null> {
   if (target && ("duel" in target || "duelRoom" in target)) return findDuel(signal, onPhase, target);
+  if (target && "match" in target) return findMatch(signal, onPhase, target.match);
+  if (target && "watch" in target) return findWatch(signal, onPhase, target.watch);
   const invite = target !== null;
   const room = target && "room" in target ? target.room : null;
   const friend = target && "friend" in target ? target : null;
@@ -287,7 +312,8 @@ export async function findRoom(
 
 export function privateRoomsEnabled(): boolean {
   const state = platformState();
-  return state.mode === "platform" && state.config.features.privateRooms === true;
+  // a room ticket rides on the signalling URL: the desktop client, on UDP, has no way in
+  return !isDesktop() && state.mode === "platform" && state.config.features.privateRooms === true;
 }
 
 // what one duel step asks the platform, asked again while every private room is taken (as a
@@ -553,9 +579,125 @@ async function findDuel(
   return { server, reservationId: "", roomId: answer.serverId, region: answer.region, sub, opponent };
 }
 
+// a tournament match's room: a ticket for the room asked for, as a private
+// room's. A room that is not up yet (503 room_unavailable) is asked again for about a
+// minute; not being in the match (403) and no room set (409) end it at once, in plain words
+async function findMatch(signal: AbortSignal, onPhase: (phase: FindingPhase) => void, target: MatchTarget): Promise<FoundRoom | null> {
+  await sessionUser(); // the ticket is the session's
+  const latencies = await regionLatencies(QUICK_PLAY_MEASURE_WAIT_MS);
+  const deadline = Date.now() + FIND_TIMEOUT_MS;
+  while (!signal.aborted) {
+    const state = platformState();
+    if (state.mode !== "platform") throw new FindFailure(t("connect.fail.platformGone"));
+    onPhase({ phase: "asking", match: true });
+    let wait: number;
+    try {
+      const answer = await joinMatch(state.apiUrl, target.slug, target.matchId, target.room, latencies);
+      if (signal.aborted) return null;
+      const tourJoin = { slug: target.slug, matchId: target.matchId, room: target.room };
+      // a bare address the organiser gave (no listed server): Direct Connect through the gateway
+      if (answer && answer.serverId == null && typeof answer.address === "string") {
+        const addr = parseAddress(answer.address);
+        const entry = "error" in addr ? null : directEntry(addr, null, null);
+        if (!entry) throw new FindFailure(t("tour.ym.err.noDirect"), false, false, true);
+        entry.name = answer.name || answer.address;
+        entry.tourJoin = tourJoin;
+        onPhase({ phase: "found", room: entry.name });
+        return { server: entry, reservationId: "", roomId: answer.address, region: answer.region ?? "", sub: target.sub };
+      }
+      if (typeof answer?.signalUrl !== "string" || typeof answer.serverId !== "string") throw new FindFailure(t("connect.fail.malformed"));
+      onPhase({ phase: "found", room: answer.name });
+      const server: ServerEntry = {
+        name: answer.name,
+        url: answer.signalUrl,
+        description: "",
+        serverId: answer.serverId,
+        platformLogin: answer.platformLogin === true ? true : undefined,
+        ticket: answer.ticket ?? undefined,
+        // the desktop client plays the room by UDP: the join answer is the only place that names its address
+        udpAddress: typeof answer.address === "string" && answer.address ? answer.address : undefined,
+        tourJoin
+      };
+      return { server, reservationId: "", roomId: answer.serverId, region: answer.region ?? "", sub: target.sub };
+    } catch (e) {
+      if (e instanceof FindFailure) throw e;
+      if (!(e instanceof PlatformError)) throw new FindFailure(String(e));
+      const code = matchRefusal(e);
+      if (code === "not_in_match") throw new FindFailure(t("tour.ym.err.notInMatch"), false, false, true);
+      if (code === "desktop_required") throw new FindFailure(t("tour.ym.err.desktopRequired"), false, false, true);
+      if (code === "no_room") throw new FindFailure(t("tour.ym.err.noRoom"), false, false, true);
+      if (code === "closed") throw new FindFailure(t("tour.ym.err.closed"), false, false, true);
+      if (code === "bad_room") throw new FindFailure(t("tour.ym.err.badRoom"), false, false, true);
+      if (e.status >= 400 && e.status < 500) throw new FindFailure(e.message);
+      wait = Math.min(MAX_RETRY_S, Math.max(MIN_RETRY_S, e.retryAfter ?? ERROR_RETRY_S)) * 1000;
+      console.info("platform: the match room is not ready (" + e.message + "), asking again in " + wait / 1000 + " s");
+    }
+    if (Date.now() + wait > deadline) throw new FindFailure(t("tour.ym.err.unavailable"), true, true, true);
+    onPhase({ phase: "waiting", until: Date.now() + wait, full: true, match: true });
+    await sleep(wait, signal);
+  }
+  return null;
+}
+
+// a match watched (WATCH LIVE): the room's way in for a spectator; the connect then watches (App: SPECTATOR_MODE_1)
+async function findWatch(signal: AbortSignal, onPhase: (phase: FindingPhase) => void, target: WatchTarget): Promise<FoundRoom | null> {
+  await sessionUser();
+  const state = platformState();
+  if (state.mode !== "platform") throw new FindFailure(t("connect.fail.platformGone"));
+  onPhase({ phase: "asking", match: true });
+  let answer;
+  try {
+    answer = await watchMatch(state.apiUrl, target.slug, target.matchId);
+  } catch (e) {
+    if (!(e instanceof PlatformError)) throw new FindFailure(String(e));
+    const raw = e.problem.error;
+    const code = typeof raw === "string" && raw ? raw : e.code;
+    if (code === "no_room" || e.status === 409) throw new FindFailure(t("tour.watch.noRoom"), false, false, true);
+    if (code === "not_found" || e.status === 404) throw new FindFailure(t("tour.ym.err.notFound"), false, false, true);
+    throw new FindFailure(e.message);
+  }
+  if (signal.aborted) return null;
+  if (typeof answer?.signalUrl !== "string" || typeof answer.serverId !== "string") throw new FindFailure(t("connect.fail.malformed"));
+  onPhase({ phase: "found", room: answer.name });
+  const server: ServerEntry = {
+    name: answer.name,
+    url: answer.signalUrl,
+    description: "",
+    serverId: answer.serverId,
+    platformLogin: answer.platformLogin === true ? true : undefined,
+    tourWatch: { slug: target.slug, matchId: target.matchId }
+  };
+  return { server, reservationId: "", roomId: answer.serverId, region: answer.region ?? "", sub: target.sub };
+}
+
+// a match join's refusal by the contract's code (its `error`, else the problem's code, else the status)
+export function matchRefusal(e: PlatformError): "not_in_match" | "no_room" | "closed" | "bad_room" | "room_unavailable" | "desktop_required" | null {
+  const raw = e.problem.error;
+  const code = typeof raw === "string" && raw ? raw : e.code;
+  if (code === "desktop_required") return code;
+  if (code === "not_in_match" || code === "no_room" || code === "closed" || code === "bad_room" || code === "room_unavailable") return code;
+  if (e.status === 403) return "not_in_match";
+  if (e.status === 409) return "no_room";
+  if (e.status === 503) return "room_unavailable";
+  return null;
+}
+
 // the ticket for one connect to a private room: the answer's own the first time, a fresh one
-// after (a ticket is single use on the room); null when the room has ended
+// after (a ticket is single use on the room); null when the room has ended. A tournament match's
+// room the same way, its fresh ticket from the match's join
 export async function privateRoomTicket(server: ServerEntry): Promise<string | null> {
+  if (server.tourJoin) {
+    if (server.direct) return null; // an address room: no ticket, its own login
+    if (server.ticket) {
+      const ticket = server.ticket;
+      server.ticket = undefined;
+      return ticket;
+    }
+    const p = platformState();
+    if (p.mode !== "platform") return null;
+    const j = server.tourJoin;
+    return (await joinMatch(p.apiUrl, j.slug, j.matchId, j.room)).ticket;
+  }
   if (!server.privateCode) return null;
   if (server.ticket) {
     const ticket = server.ticket;

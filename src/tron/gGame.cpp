@@ -31,9 +31,20 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "eTeam.h"
 #include "tSysTime.h"
 #include "gGame.h"
+#ifdef AA_SDL3
+#include "gDesktopUpdate.h"
+#include "gCrashReport.h"
+#include "gSettingsImport.h"
+#endif
 #include <deque>
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 #include "gBrowser.h"
+#ifndef __EMSCRIPTEN__
+bool gDesktopTakeKey( SDL_Event const & event ); // gBrowserDesktop.cpp
+#ifdef __linux__
+#include "gPageHostLinux.h"
+#endif
+#endif
 #endif
 #include "rTexture.h"
 #include "gWall.h"
@@ -69,6 +80,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tDirectories.h"
 #include "gTeam.h"
 #include "gWinZone.h"
+#include "gReplay.h"
+#include "gRecordLocal.h"
 #include "eVoter.h"
 #include "tRecorder.h"
 #include "rScreen.h"
@@ -142,14 +155,22 @@ static tSettingItem<REAL> sg_waitForExternalScriptTimeoutConf( "WAIT_FOR_EXTERNA
 
 static nSettingItemWatched<tString> conf_mapfile("MAP_FILE",mapfile, nConfItemVersionWatcher::Group_Breaking, 8 );
 
-// enable/disable sound, supporting two different pause reasons:
+// enable/disable sound, supporting three different pause reasons:
 // if fromActivity is set, the pause comes from losing input focus.
 // otherwise, it's from game state changes.
+// the third is the attract scene behind the page's menus (sg_SoundPauseScene).
+static bool sg_soundPauseFlags[3]={true, false, false};
 static void sg_SoundPause( bool pause, bool fromActivity )
 {
-    static bool flags[2]={true, false};
-    flags[ fromActivity ] = pause;
-    se_SoundPause( flags[0] || flags[1] );
+    sg_soundPauseFlags[ fromActivity ] = pause;
+    se_SoundPause( sg_soundPauseFlags[0] || sg_soundPauseFlags[1] || sg_soundPauseFlags[2] );
+}
+
+// the menus are silent: the attract scene's cycles make no sound while it runs
+void sg_SoundPauseScene( bool pause )
+{
+    sg_soundPauseFlags[2] = pause;
+    se_SoundPause( sg_soundPauseFlags[0] || sg_soundPauseFlags[1] || sg_soundPauseFlags[2] );
 }
 
 // bool globalingame=false;
@@ -1225,6 +1246,11 @@ void check_hs(){
 
 static tCONTROLLED_PTR(gGame) sg_currentGame;
 
+bool gGameRunning()
+{
+    return bool( sg_currentGame );
+}
+
 
 
 /*
@@ -1448,7 +1474,8 @@ void update_settings( bool const * goon )
 
         bool newsg_singlePlayer = (humans<=1);
 #else
-        bool newsg_singlePlayer = (sn_GetNetState() == nSTANDALONE);
+        // a replay: the settings of the room that recorded it
+        bool newsg_singlePlayer = gReplay::On() ? gReplay::SinglePlayer() : (sn_GetNetState() == nSTANDALONE);
 #endif
         if (sg_singlePlayer != newsg_singlePlayer && bool( sg_currentGame ) )
         {
@@ -1462,6 +1489,10 @@ void update_settings( bool const * goon )
             sg_currentSettings = &multiPlayer;
 
         sg_copySettings();
+
+        // the round a replay plays now, and its settings over the ones just copied
+        if ( gReplay::On() )
+            gReplay::BeginRound();
     }
 
     // update team properties
@@ -1481,7 +1512,9 @@ void init_game_objects(eGrid *grid){
       static REAL b[MAX_PLAYERS]={.2,.2,1,.2};
     */
 
-    if (sn_GetNetState()!=nCLIENT)
+    if ( gReplay::On() )
+        gReplay::SetupRound( grid );
+    else if (sn_GetNetState()!=nCLIENT)
     {
         // update team settings
         gAIPlayer::SetNumberOfAIs(sg_currentSettings->numAIs,
@@ -1821,6 +1854,8 @@ void RenderAllViewports(eGrid *grid){
 
         const tList<eCamera>& cameras = grid->Cameras();
 
+        // a replay's split view draws the viewer's camera into both halves itself
+        if ( !gReplay::RenderViews() )
         for(int i=cameras.Len()-1;i>=0;i--){
             int p=sr_viewportBelongsToPlayer[i];
             conf->Select(i);
@@ -1943,6 +1978,36 @@ void sg_SinglePlayerGame(){
     own_game( nSTANDALONE );
 }
 
+void sg_ReplayGame()
+{
+    if ( !gReplay::StartWanted() )
+        return;
+
+    sn_SetNetState( nSTANDALONE );
+    gReplay::GameStarted();
+
+    try
+    {
+        update_settings();
+        ePlayerNetID::CompleteRebuild();
+
+        own_game( nSTANDALONE );
+    }
+    catch ( ... )
+    {
+        gReplay::GameEnded();
+        throw;
+    }
+    gReplay::GameEnded();
+    ePlayerNetID::CompleteRebuild();
+}
+
+void sg_ReplayLeave()
+{
+    if ( sg_currentGame )
+        sg_currentGame->NoLongerGoOn();
+}
+
 void sg_HostGame(){
     {
         // create a game to check map once
@@ -2030,7 +2095,7 @@ static tString sg_roundConsoleMessage("");
 static tConfItemLine sn_roundCcM1_ci("ROUND_CONSOLE_MESSAGE",sg_roundConsoleMessage);
 
 static bool sg_RequestedDisconnection = false;
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 // the round rhythm for the page (sg_BrowserTakeRoundEvent): true = a round came into play
 static std::deque< bool > sg_browserRoundEvents;
 #endif
@@ -2053,7 +2118,17 @@ static bool sg_NetworkError( const tOutput& title, const tOutput& message, REAL 
         message2.Append( tOutput( "$network_redirect", redirect->GetConnectionName(), (int)redirect->GetPort() ) );
     }
 
-    return tConsole::Message( title, message2, timeout );
+    bool const shown = tConsole::Message( title, message2, timeout );
+#ifdef AA_SDL3
+    // the room needs a newer release: the classic menus offer the update at once (the page shows its own notice)
+    if ( sn_DenyReason.Len() > 2 && gDesktopUpdateTooOldReason( static_cast< char const * >( sn_DenyReason ) )
+#ifdef AA_PAGE_HOST
+         && !gInterfaceIsPage( gInterface_Menu )
+#endif
+       )
+        gDesktopUpdateTooOldMenu();
+#endif
+    return shown;
 }
 
 // revert settings to defaults in the current scope
@@ -2102,6 +2177,10 @@ static void sg_StopQuickExit()
 bool ConnectToServerCore(nServerInfoBase *server)
 {
     tASSERT( server );
+#ifdef AA_SDL3
+    // "update and restart" after a refusal comes back here
+    gDesktopUpdateNoteServer( static_cast< char const * >( server->GetConnectionName() ), server->GetPort() );
+#endif
 
     ePlayerNetID::ClearAll();
 
@@ -2331,6 +2410,14 @@ void net_options(){
     (&net_menu,"$network_opts_minport_text",
      "$network_opts_minport_help",
      gServerBrowser::lowPort,1024,65536);
+
+#ifdef AA_SDL3
+    // the desktop client's logins in the OS password store
+    uMenuItemFunction deleteLogins
+    (&net_menu,"$network_opts_deletepw_text",
+     "$network_opts_deletepw_help",
+     &se_DeletePasswords);
+#endif
 
     /*
     	uMenuItemFunction delpw(&net_menu,
@@ -2562,6 +2649,14 @@ void sg_DisplayVersionInfo() {
 void MainMenu(bool ingame){
     //	update_settings();
 
+#ifdef AA_SDL3
+    if ( !ingame )
+    {
+        gDesktopUpdateClassicNotice();
+        gCrashReportClassicAsk();
+    }
+#endif
+
     if (ingame)
     {
         sr_con.SetHeight(2);
@@ -2755,6 +2850,21 @@ void MainMenu(bool ingame){
             (&Settings,"$sound_menu_text",
              "$sound_menu_help",&se_SoundMenu);
 
+#ifdef AA_SDL3
+    uMenuItemFunction importSettings
+    (&Settings,"$settings_import_menu_text",
+     "$settings_import_menu_help",&gSettingsImportMenu);
+    uMenuItemFunction updateMenu
+    (&Settings,"$desktop_update_title",
+     "$desktop_update_menu_help",&gDesktopUpdateClassicMenu);
+    uMenuItemSelection< int > crashReports
+    (&Settings,"$crash_reports_setting_text",
+     "$crash_reports_setting_help",gCrashReportSetting());
+    crashReports.NewChoice( "$crash_reports_never_text", "$crash_reports_never_help", 2 );
+    crashReports.NewChoice( "$crash_reports_always_text", "$crash_reports_always_help", 1 );
+    crashReports.NewChoice( "$crash_reports_ask_text", "$crash_reports_ask_help", 0 );
+#endif
+
     uMenuItemSubmenu subm
     (&Settings,&sg_screenMenu,
      "$display_settings_menu_help");
@@ -2780,7 +2890,16 @@ void MainMenu(bool ingame){
         // ePlayerNetID::Update();
     }
 
+#if defined( AA_PAGE_HOST ) && defined( __linux__ ) && !defined( __EMSCRIPTEN__ )
+    // WebKitGTK is missing: the install screen, and the page if it is there now (gPageInstallLinux.cpp)
+    uMenuItem * pageInstall = ingame ? NULL : gPageHostLinuxMenuItem( &MainMenu );
+#endif
+
     MainMenu.Enter();
+
+#if defined( AA_PAGE_HOST ) && defined( __linux__ ) && !defined( __EMSCRIPTEN__ )
+    delete pageInstall;
+#endif
 
     if (settings1)
         delete settings1;
@@ -3010,6 +3129,8 @@ gGame::gGame(){
 gGame::gGame(nMessage &m):nNetObject(m){
     synced_ = false;
     Init();
+    // a new game: nothing a recording of the last one had open goes on
+    gRecordLocal::Reset();
 }
 
 
@@ -3022,6 +3143,7 @@ gGame::~gGame(){
 
     tASSERT( sg_currentGame != this );
 
+    gRecordLocal::Reset();
     exit_game_objects(grid);
     grid->Clear();
     ePlayerNetID::ThrowOutDisconnected();
@@ -3139,13 +3261,22 @@ void gGame::SyncState(unsigned short state){
 
 
 void gGame::SetState(unsigned short act,unsigned short next){
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
     // the page's `round` event (gBrowserApi.cpp): every entry into and exit from play, in
     // order. Queued, not sampled: a standalone game walks from GS_PLAY through the next
     // round's setup back into GS_PLAY within one frame. Nothing while the game is being left.
     if ( !sg_RequestedDisconnection && ( act == GS_PLAY ) != ( state == GS_PLAY ) )
         sg_browserRoundEvents.push_back( act == GS_PLAY );
 #endif
+    // the client's own recording (gRecordLocal.h): a round's setup is complete when it comes into play, and it ends
+    // when it leaves play
+    if ( gRecordLocal::On() && sn_GetNetState() == nCLIENT && ( act == GS_PLAY ) != ( state == GS_PLAY ) )
+    {
+        if ( act == GS_PLAY )
+            gRecordLocal::PlayEntered();
+        else
+            gRecordLocal::PlayLeft( sg_RequestedDisconnection );
+    }
     state=act;
 #ifdef DEBUG
     //con << "Entering gamestate " << state
@@ -3192,13 +3323,44 @@ static eLadderLogWriter sg_newRoundWriter("NEW_ROUND", true);
 static eLadderLogWriter sg_newMatchWriter("NEW_MATCH", true);
 static eLadderLogWriter sg_waitForExternalScriptWriter("WAIT_FOR_EXTERNAL_SCRIPT", true);
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 // the two post-connect syncs of GS_CREATE_OBJECTS, run from the frame callback
 static int sg_browserSyncsPending = 0;
 // the asynchronous map fetch of GS_CREATE_GRID (tResourceManager::BrowserPrefetch*)
 static bool sg_browserFetchPending = false;
 static bool sg_browserFetchTried = false;
 #endif
+
+void gGame::ReplayRebuild( REAL startTime )
+{
+    // what GS_DELETE_OBJECTS to GS_CAMERA do, at once, with the map already parsed (the parser keeps its document)
+    exit_game_objects( grid );
+    nNetObject::ClearAllDeleted();
+    init_game_grid( grid, aParser );
+    lastdeath = -100;
+    roundOver = false;
+    init_game_objects( grid );
+    {
+        const tList<eGameObject>& gameObjects = grid->GameObjects();
+        for (int i=gameObjects.Len()-1;i>=0;i--)
+        {
+            eGameObject * e = gameObjects(i);
+            if ( e )
+                e->OnRoundBegin();
+        }
+    }
+    init_game_camera( grid );
+    se_PauseGameTimer( false, eTIMER_PAUSE_GAME );
+    se_ResetGameTimer( startTime );
+    lastTime_gameloop = lastTimeTimestep = startTime;
+    s_Timestep( grid, startTime, false );
+}
+
+void gGame::ReplaySetTime( REAL time )
+{
+    se_ResetGameTimer( time );
+    lastTime_gameloop = lastTimeTimestep = time;
+}
 
 void gGame::StateUpdate(){
 
@@ -3207,7 +3369,7 @@ void gGame::StateUpdate(){
 
     while ( sg_AbeforeB( state, stateNext ) && goon )
     {
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
         // a sync started by a previous state is still running: resume next frame
         if ( sg_browserSyncsPending > 0 )
         {
@@ -3219,6 +3381,7 @@ void gGame::StateUpdate(){
                 return;
             }
         }
+#ifdef __EMSCRIPTEN__
         // the map is being fetched: GS_CREATE_GRID resumes when it is in the cache
         if ( sg_browserFetchPending )
         {
@@ -3226,6 +3389,7 @@ void gGame::StateUpdate(){
                 return;
             sg_browserFetchPending = false;
         }
+#endif
 #endif
 	#ifdef CONNECTION_STRESS
         if ( sg_ConnectionStress )
@@ -3302,7 +3466,7 @@ void gGame::StateUpdate(){
 
             // if the map has changed on the server side, verify it
             static tString lastMapfile( DEFAULT_MAP );
-            if ( nCLIENT != sn_GetNetState() && mapfile != lastMapfile )
+            if ( nCLIENT != sn_GetNetState() && mapfile != lastMapfile && !gReplay::On() )
             {
                 try
                 {
@@ -3326,13 +3490,18 @@ void gGame::StateUpdate(){
 
             // wait extra long for the clients to delete the grid; they really need to be
             // synced this time
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
+            if ( sn_pollSyncs )
+            {
             // finished from the next frames on, see the top of the loop
             sn_SyncBegin( sg_Timeout*.4, true );
             sg_browserSyncsPending = 1;
-#else
-            sn_Sync( sg_Timeout*.4, true );
+            }
+            else
 #endif
+            {
+            sn_Sync( sg_Timeout*.4, true );
+            }
 
             SetState(GS_CREATE_GRID,GS_CAMERA);
             break;
@@ -3402,14 +3571,19 @@ void gGame::StateUpdate(){
             SetState(GS_TRANSFER_OBJECTS,GS_CAMERA);
 
             if (sn_GetNetState() == nCLIENT && just_connected){
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
+                if ( sn_pollSyncs )
+                {
                 // polled at the top of the loop, see sg_browserSyncsPending
                 sn_SyncBegin(sg_Timeout*.1,true);
                 sg_browserSyncsPending = 2;
-#else
-                sn_Sync(sg_Timeout*.1,true);
-                sn_Sync(sg_Timeout*.1,true);
+                }
+                else
 #endif
+                {
+                sn_Sync(sg_Timeout*.1,true);
+                sn_Sync(sg_Timeout*.1,true);
+                }
             }
             just_connected=false;
 
@@ -3480,7 +3654,7 @@ void gGame::StateUpdate(){
             // con << "Syncing timer...\n";
             rITexture::LoadAll();
             SetState(GS_PLAY,GS_PLAY);
-            if (sn_GetNetState()!=nCLIENT){
+            if (sn_GetNetState()!=nCLIENT && !gReplay::On()){
                 if (rounds<=0){
                     sn_ConsoleOut("$gamestate_resetnow_console");
                     StartNewMatchNow();
@@ -3780,6 +3954,10 @@ static eLadderLogWriter sg_matchWinnerWriter("MATCH_WINNER", true);
 
 void gGame::Analysis(REAL time){
     if ( nCLIENT == sn_GetNetState() )
+        return;
+
+    // a replay's rounds end when the record says so
+    if ( gReplay::On() )
         return;
 
     static REAL wintimer=0;
@@ -4352,9 +4530,20 @@ static uActionGlobal ingamemenu( "INGAME_MENU" );
 static bool ingamemenu_func(REAL x){
     if (x>0){
 #ifdef __EMSCRIPTEN__
-        // the page owns the menu (API.md, event "menuOpen")
+        // the page owns the menu (API.md, event "menuOpen"); the score table goes away with it,
+        // so it is not up again when the menu closes
+        se_UserShowScores( false );
         gBrowserApiRequest( "menuOpen" );
 #else
+#ifdef AA_PAGE_HOST
+        // the desktop client: the player's choice (INTERFACE_MENU)
+        if ( gInterfaceIsPage( gInterface_Menu ) )
+        {
+            se_UserShowScores( false );
+            gBrowserApiRequest( "menuOpen" );
+        }
+        else
+#endif
         st_ToDo(&ingame_menu);
 #endif
     }
@@ -4387,6 +4576,26 @@ static int sg_GridSimplifyCount( eGrid const * grid )
     return count > sg_gridSimplifyMin ? count : sg_gridSimplifyMin;
 }
 
+#ifndef DEDICATED
+// the replay's test keys (gReplay.h)
+static gReplay::Key sg_ReplayKey( int sym )
+{
+    switch ( sym )
+    {
+    case SDLK_SPACE: return gReplay::Key_Toggle;
+    case SDLK_LEFTBRACKET: return gReplay::Key_Back;
+    case SDLK_RIGHTBRACKET: return gReplay::Key_Forward;
+    case SDLK_COMMA: return gReplay::Key_StepBack;
+    case SDLK_PERIOD: return gReplay::Key_StepForward;
+    case SDLK_MINUS: return gReplay::Key_Slower;
+    case SDLK_EQUALS: return gReplay::Key_Faster;
+    case SDLK_HOME: return gReplay::Key_Start;
+    case SDLK_END: return gReplay::Key_End;
+    default: return gReplay::Key_None;
+    }
+}
+#endif
+
 bool gGame::GameLoop(bool input){
     nNetState netstate = sn_GetNetState();
 
@@ -4402,6 +4611,9 @@ bool gGame::GameLoop(bool input){
 
     //if (std::cin.good() && !std::cin.underflow())
     //tConfItemBase::LoadAll(std::cin);
+    // the client's own recording (gRecordLocal.h): on or off, and the players and teams as they are
+    gRecordLocal::Frame();
+
     // network syncing
     REAL gtime=0;
     REAL time=0;
@@ -4419,7 +4631,7 @@ bool gGame::GameLoop(bool input){
 
         static int lastcountdown=0;
         int cd=int(floor(-time))+1;
-        if (cd>=0 && cd<PREPARE_TIME && cd!=lastcountdown && se_mainGameTimer && se_mainGameTimer->IsSynced() ){
+        if (cd>=0 && cd<PREPARE_TIME && cd!=lastcountdown && se_mainGameTimer && se_mainGameTimer->IsSynced() && !gReplay::On() ){
             lastcountdown=cd;
             tString s;
             s << cd;
@@ -4442,6 +4654,15 @@ bool gGame::GameLoop(bool input){
                 lastTime_gameloop=time;
             }
 
+            // the replay's test keys come before the bindings
+            if ( gReplay::On() && tEvent.type == SDL_KEYDOWN && gReplay::HandleKey( sg_ReplayKey( tEvent.key.keysym.sym ) ) )
+                continue;
+
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+            // the keys are the page's, the focus is still on its way
+            if ( gDesktopTakeKey( tEvent ) )
+                continue;
+#endif
 
             if (!su_HandleEvent(tEvent, false))
                 switch (tEvent.type){
@@ -4543,6 +4764,14 @@ bool gGame::GameLoop(bool input){
         sg_gameTimeWriter << gtime;
         sg_gameTimeWriter.write();
         lastTime = gtime;
+    }
+
+    // a replay drives the clock and applies the record's events
+    if ( state == GS_PLAY && gReplay::On() )
+    {
+        if ( gReplay::PlayFrame( this ) )
+            SetState( GS_PLAY, GS_DELETE_OBJECTS );
+        gtime = se_GameTime();
     }
 
     if (state==GS_PLAY){
@@ -4872,7 +5101,7 @@ void sg_EnterGame( nNetState enter_state )
     }
 }
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 // *******************************************************************************************
 // browser build: ConnectToServerCore and sg_EnterGame as a state polled once per animation
 // frame by gBrowser.cpp. Same steps in the same order, no nested loop, no delay.
@@ -5224,9 +5453,11 @@ gBrowserLocalPhase sg_browserLocalPhase = Local_Idle;
 tString sg_browserLocalReason;
 }
 
-bool sg_BrowserLocalBegin()
+bool sg_BrowserLocalBegin( bool replay )
 {
     if ( sg_browserLocalPhase != Local_Idle || sg_browser.phase != Browser_Idle )
+        return false;
+    if ( replay && !gReplay::StartWanted() )
         return false;
 
     sg_browserLocalReason = tString();
@@ -5234,11 +5465,15 @@ bool sg_BrowserLocalBegin()
 
     // sg_SinglePlayerGame() head
     sn_SetNetState( nSTANDALONE );
+    // a replay (sg_ReplayGame): the record's world, its settings and the local players watching
+    if ( replay )
+        gReplay::GameStarted();
     update_settings();
     ePlayerNetID::CompleteRebuild();
 
     // the local game's own physics: the value a server last synced would
     // otherwise stay (nSettingItems are not reset on disconnect)
+    if ( !replay )
     {
         tCurrentAccessLevel level( tAccessLevel_Owner, true );
         std::stringstream s( "CYCLE_RUBBER 5\n" );
@@ -5297,6 +5532,12 @@ bool sg_BrowserLocalPoll( tString & reason )
     sr_con.autoDisplayAtNewline = false;
     sr_con.fullscreen = false;
 
+    if ( gReplay::On() )
+    {
+        gReplay::GameEnded();
+        ePlayerNetID::CompleteRebuild();
+    }
+
     if ( sg_browserLocalReason.Len() <= 1 )
         sg_browserLocalReason = "requested";
 
@@ -5323,9 +5564,12 @@ void sg_BrowserLocalStop()
     uMenu::SetIdle( NULL );
 }
 
+#endif // AA_PAGE_HOST
+
+#ifdef AA_GLES2
 // *******************************************************************************************
-// browser build: the attract scene (gScene.cpp) runs without a gGame, on a bare grid built
-// from the default map. Same calls the game makes in GS_CREATE_GRID.
+// the attract scene (gScene.cpp; browser, and native with --enable-gles) runs without a gGame,
+// on a bare grid built from the default map. Same calls the game makes in GS_CREATE_GRID.
 // *******************************************************************************************
 
 void sg_BrowserSceneGridInit( eGrid * grid )
@@ -5344,7 +5588,7 @@ void sg_BrowserSceneGridExit( eGrid * grid )
 
     exit_game_objects( grid );
 }
-#endif // __EMSCRIPTEN__
+#endif // AA_GLES2
 
 bool GridIsReady(int c){
     return bool(sg_currentGame) && sg_currentGame->GridIsReady(c);
@@ -5427,6 +5671,9 @@ void sg_ClientFullscreenMessage( tOutput const & title, tOutput const & message,
     se_UserShowScores( false );
 
     // show message
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+    gDesktopModalMessage();
+#endif
     uMenu::Message( title, message, timeout );
 
     // and print it to the console

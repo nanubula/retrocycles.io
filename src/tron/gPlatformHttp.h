@@ -500,6 +500,7 @@ private:
         bool refreshRequested{};
         bool verified{};
         std::string gid{};
+        std::string playAs{}; // the linked old id the platform vouches for
         std::string sub{};
         std::string roles{};
     };

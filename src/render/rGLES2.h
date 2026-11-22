@@ -75,6 +75,10 @@ typedef double GLclampd;
 #define GL_POLYGON_OFFSET_POINT      0x2A01
 #define GL_POLYGON_OFFSET_LINE       0x2A02
 #define GL_FRAGMENT_PROGRAM_ARB      0x8804
+#define GL_CLIP_PLANE0               0x3000 // GL_CLIP_PLANE0 + i, i < 8
+#define GL_CLIP_PLANE1               0x3001
+#define GL_CLIP_PLANE2               0x3002
+#define GL_CLIP_PLANE3               0x3003
 
 // fog
 #define GL_FOG_MODE                  0x0B65
@@ -172,6 +176,7 @@ void glFrustum(GLdouble l, GLdouble r, GLdouble b, GLdouble t, GLdouble n, GLdou
 // --- fixed function state -------------------------------------------------
 void glShadeModel(GLenum mode);
 void glAlphaFunc(GLenum func, GLclampf ref);
+void glClipPlane(GLenum plane, GLdouble const* equation);
 void glFogi(GLenum pname, GLint param);
 void glFogf(GLenum pname, GLfloat param);
 void glFogfv(GLenum pname, GLfloat const* params);
@@ -299,6 +304,16 @@ bool sr_GLES2BloomPending();
 //! after any multisample resolve and before the frame is presented; restores
 //! the layer's GL state. Forgets the remembered geometry either way.
 void sr_GLES2Bloom(GLuint target, GLuint depth, int width, int height);
+
+//! a picture over the finished frame, drawn by the layer (the desktop page on Linux, src/tron/gPageHostLinux.cpp).
+//! Upload: BGRA bytes with premultiplied alpha, top row first, width * height * 4; with texture 0 or resized it makes
+//! the texture anew, else it replaces rows firstRow .. firstRow + rows - 1 at full width. Returns the texture.
+GLuint sr_GLES2OverlayUpload(GLuint texture, void const* bgra, int width, int height, int firstRow, int rows, bool resized);
+//! blends the texture over all of framebuffer window (width x height pixels) and restores the layer's GL state
+void sr_GLES2OverlayDraw(GLuint texture, GLuint window, int width, int height);
+//! a clip video's frame (texture: width x height RGBA, bottom row first) as NV12 into framebuffer target, an RGBA8 one of
+//! width / 4 x height * 3 / 2 (src/tron/gVideoExport.cpp); false if the layer cannot (width not a multiple of 4, no program)
+bool sr_GLES2Nv12(GLuint texture, GLuint target, int width, int height);
 #endif
 
 #endif

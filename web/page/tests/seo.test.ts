@@ -93,7 +93,8 @@ test("the home screen says what the game is in words a reader sees", async () =>
   const { home } = await import("../src/i18n/en/home.ts");
   assert.match((home as Record<string, string>)["home.say"], /free multiplayer light cycle game in your browser/);
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /className="home-say"[^>]*>\{t\("home\.say"\)\}/);
+  // the browser's line (the desktop client shows none)
+  assert.match(app, /\{!isDesktop\(\) && <p className="home-say"[^>]*>\{t\("home\.say"\)\}<\/p>\}/);
 });
 
 test("the page in words shows at once with no script, and stays hidden once the app starts", () => {

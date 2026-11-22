@@ -3,18 +3,24 @@
 // server's CYCLE_RUBBER in cells (rubberCells: one a unit up to ten, then bigger cells with ticks
 // inside, like a health bar) and the units left in figures, full and green at the start, draining as it is used, amber from
 // half, red near the end (a blend between the state colours where the browser mixes colours, the
-// tiers otherwise); the brakes under it (bright while braking, amber and EMPTY when nearly out), the
-// speed last and quietest; from half the rubber used on, the screen's edges warm, amber and then red,
+// tiers otherwise); the brakes under it, a bar with its figure (bright while braking, amber and EMPTY
+// when nearly out); the speed in a column of its own at the rail's right. The rail grows with the
+// window (hud.css --hu). From half the rubber
+// used on, the screen's edges warm, amber and then red,
 // so a player grinding a wall sees it without looking down, unless the player
 // turned that glow off (Settings > HUD, settings/hudStyle.ts useRubberGlow). The brake bar only
 // where there is a brake to press: not with touch buttons that have no brake key, nor in Discord on a
 // phone; the speed stays. Read from
 // aa.getCycle() (the cycle the camera follows) on animation frames, drawn at most every 50 ms;
-// nothing while that cycle is dead. Takes no pointer, no focus.
-import { useEffect, useState, type CSSProperties } from "react";
-import type { Aa, AaCycle } from "../aa/types";
+// nothing but the alive count while that cycle is dead. Takes no pointer, no focus. When the player turned it on
+// (Settings > HUD, useAliveCount): the player's team and the enemies still riding, in a box of its
+// own at the bottom right (on a touch device at the top), the team's figure in blue and the enemies' in red
+// (hud.css), from the "players" event (alive, teamId; it comes at most every half second).
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import type { Aa, AaCycle, AaPlayer } from "../aa/types";
 import { num, t } from "../i18n";
-import { useRubberGlow } from "../settings/hudStyle";
+import { useAliveCount, useRubberGlow } from "../settings/hudStyle";
+import { localPlayer, teamKey } from "./hudSides";
 
 const DRAW_MS = 50;
 
@@ -52,9 +58,26 @@ function units(v: number): string {
   return Math.abs(v - Math.round(v)) < 0.05 ? num(Math.round(v)) : num(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 
-export function CycleHud({ aa, brakes = true }: { aa: Aa; brakes?: boolean }) {
+// the riders still alive on the local player's team (the player too) and on the other teams; null
+// while the local player has no team (spectating). A team is its id and its name: in a local game
+// every team's id is 0 (the ids are network ids)
+export function aliveCounts(players: AaPlayer[]): { team: number; enemies: number } | null {
+  const me = localPlayer(players);
+  if (!me) return null;
+  let team = 0;
+  let enemies = 0;
+  for (const p of players) {
+    if (p.alive !== true || p.spectating) continue;
+    if (teamKey(p) === teamKey(me)) team++;
+    else enemies++;
+  }
+  return { team, enemies };
+}
+
+export function CycleHud({ aa, brakes = true, players = [], touch = false }: { aa: Aa; brakes?: boolean; players?: AaPlayer[]; touch?: boolean }) {
   const [cycle, setCycle] = useState<AaCycle | null>(null);
   const glowOn = useRubberGlow();
+  const aliveOn = useAliveCount();
 
   useEffect(() => {
     let frame = 0;
@@ -73,7 +96,46 @@ export function CycleHud({ aa, brakes = true }: { aa: Aa; brakes?: boolean }) {
     return () => cancelAnimationFrame(frame);
   }, [aa]);
 
-  if (!cycle || !cycle.alive) return null;
+  const alive = aliveOn ? aliveCounts(players) : null;
+
+  // the two tracks stand in the screen's middle: the rail is centred as a whole by its CSS, and the
+  // labels left of the tracks are narrower than the figures right of them, so the rail moves right by the difference
+  // (--rail-shift, used by the desktop window's rule in hud.css; the game's own drawing does the same, gHudModern.cpp)
+  const rail = useRef<HTMLDivElement | null>(null);
+  const cellsBox = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const r = rail.current;
+    const c = cellsBox.current;
+    if (!r || !c) return;
+    const shift = r.offsetWidth / 2 - (c.offsetLeft + c.offsetWidth / 2);
+    const now = parseFloat(r.style.getPropertyValue("--rail-shift")) || 0;
+    if (Math.abs(shift - now) >= 0.5) r.style.setProperty("--rail-shift", shift.toFixed(1) + "px");
+  });
+  const aliveBox = alive && (
+    <div className="hud-alive" id="hud-alive">
+      <span className="hud-side">
+        <span className="hud-count" id="hud-team">
+          {num(alive.team)}
+        </span>
+        <span className="hud-key">{t("game.hud.team")}</span>
+      </span>
+      <span className="hud-side">
+        <span className="hud-count" id="hud-enemies">
+          {num(alive.enemies)}
+        </span>
+        <span className="hud-key">{t("game.hud.enemies")}</span>
+      </span>
+    </div>
+  );
+
+  // the cycle is dead: the alive count stays (who is left to watch), the meters go
+  if (!cycle || !cycle.alive) {
+    return aliveBox ? (
+      <div className="cyclehud" id="cycle-hud" data-touch={touch ? "1" : undefined} aria-hidden="true">
+        {aliveBox}
+      </div>
+    ) : null;
+  }
 
   const used = cycle.rubberMax > 0 ? clamp01(cycle.rubber / cycle.rubberMax) : 0;
   const left = 1 - used;
@@ -88,7 +150,7 @@ export function CycleHud({ aa, brakes = true }: { aa: Aa; brakes?: boolean }) {
   const glow = tier === "danger" ? "255, 90, 95" : "255, 181, 71";
 
   return (
-    <div className="cyclehud" id="cycle-hud" data-tier={tier} data-brake={brakeState} data-brakes={brakes ? undefined : "none"} aria-hidden="true"
+    <div className="cyclehud" id="cycle-hud" data-tier={tier} data-brake={brakeState} data-brakes={brakes ? undefined : "none"} data-touch={touch ? "1" : undefined} aria-hidden="true"
       style={{ "--meter-mix": meterMix(left) } as CSSProperties}>
       {glowOn && heat > 0 && (
         <div
@@ -96,7 +158,8 @@ export function CycleHud({ aa, brakes = true }: { aa: Aa; brakes?: boolean }) {
           style={{ boxShadow: `inset 0 0 ${Math.round(40 + 60 * heat)}px ${Math.round(4 + 20 * heat)}px rgba(${glow}, ${(0.15 + 0.4 * heat).toFixed(2)})` }}
         />
       )}
-      <div className="hud-rail">
+      {aliveBox}
+      <div className="hud-rail" ref={rail}>
         <div className="hud-row">
           <span className="hud-key">{t("game.hud.rubber")}</span>
           <span className="hud-pct" id="hud-rubber">
@@ -104,7 +167,7 @@ export function CycleHud({ aa, brakes = true }: { aa: Aa; brakes?: boolean }) {
             <small>{max > 0 ? "/ " + units(max) : "%"}</small>
           </span>
         </div>
-        <div className="hud-cells" data-cells={cells.length}>
+        <div className="hud-cells" data-cells={cells.length} ref={cellsBox}>
           {cells.map((c, i) => {
             const ticks = minor > 0 ? Math.ceil(c.size / minor - 1e-6) - 1 : 0;
             return (
@@ -121,6 +184,10 @@ export function CycleHud({ aa, brakes = true }: { aa: Aa; brakes?: boolean }) {
           <span className="hud-key">{brakeState === "on" ? t("game.hud.braking") : brakeState === "low" ? t("game.hud.empty") : t("game.hud.brake")}</span>
           <span className="hud-bar">
             <b style={{ width: (brake * 100).toFixed(1) + "%" }} />
+          </span>
+          <span className="hud-brake-pct" id="hud-brake">
+            {Math.round(brake * 100)}
+            <small>%</small>
           </span>
           <span className="hud-speed" id="hud-speed">
             {Math.round(cycle.speed)}

@@ -28,7 +28,8 @@ export const SYNC_STATE_KEY = "rc.configSync";
 const ENGINE_NAMES: ReadonlySet<string> = new Set([
   "COLOR_R_1", "COLOR_G_1", "COLOR_B_1",
   "SHOW_HUD", "SHOW_SPEED", "SHOW_RUBBER", "SHOW_BRAKE", "SHOW_PING", "SHOW_SCORE", "SHOW_ALIVE",
-  "SHOW_FASTEST", "SHOW_TIME", "SHOW_TIME_24", "LAG_O_METER", "AXES_INDICATOR",
+  "SHOW_FASTEST", "SHOW_TIME", "SHOW_TIME_24", "SHOW_MAP", "COCKPIT_SHOW_CLOCK", "COCKPIT_SHOW_FPS_BAR",
+  "COCKPIT_SHOW_MAP", "LAG_O_METER", "AXES_INDICATOR", "FONT_SHARP",
   "NAME_TEAM_AFTER_PLAYER_1", "FAV_NUM_PER_TEAM_PLAYER_1",
   "FILTER_COLOR_STRINGS"
 ]);
@@ -50,6 +51,8 @@ const PAGE_KEYS: Readonly<Record<string, RegExp>> = {
   "rc.showFps": /^1$/,
   // MODERN's rubber warning glow (hudStyle.ts): "off" while it is off, else not set
   "rc.rubberGlow": /^off$/,
+  // MODERN's alive count (hudStyle.ts): "1" while it is on, else not set
+  "rc.aliveCount": /^1$/,
   "rc.lang": /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/
 };
 

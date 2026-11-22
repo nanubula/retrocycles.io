@@ -46,6 +46,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "ePlayer.h"
 #include "eTess2.h"
 #include "nConfig.h"
+#include "gRecordLocal.h"
 
 #include <fstream>
 
@@ -2072,6 +2073,10 @@ gNetPlayerWall::gNetPlayerWall(nMessage &m)
     obsoleted_=-100;
 
     this->InitArray();
+
+    // a wall of the server starts at its cycle's corner
+    if ( gRecordLocal::On() )
+        gRecordLocal::WallCreated( *this );
 }
 
 eCoord gNetPlayerWall::Vec()

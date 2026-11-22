@@ -18,9 +18,10 @@ GNU General Public License for more details.
 #define ArmageTron_GBROWSERQUALITY_H
 
 /* Graphics quality tiers and the Auto controller of the browser client
-   (BROWSER_QUALITY, BROWSER_RENDER_SCALE; gBrowserQuality.cpp). */
+   (BROWSER_QUALITY, BROWSER_RENDER_SCALE; gBrowserQuality.cpp). The native client built with
+   --enable-gles uses the same tiers (gNative.cpp drives them). */
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_GLES2
 
 #include <string>
 
@@ -34,6 +35,9 @@ void gBrowserQualityFrame( bool rendering, gBrowserFrameKind kind );
 
 //! the status line's part: " quality=auto/3:medium slow=0.02 density=1.00"
 std::string gBrowserQualityStatus();
+
+//! the tier that draws, for a crash report: "auto:medium", "low", "auto" before Auto chose
+std::string gBrowserQualityName();
 
 #endif
 

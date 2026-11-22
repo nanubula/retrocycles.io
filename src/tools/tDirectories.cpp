@@ -152,6 +152,18 @@ static tString st_DataDir(".");    // directory for game data
 
 // #define USER_DATA_DIR  "${APPDATA}/Armagetron"
 
+// the desktop client has its own folder: an old install's folder stays that install's, and the import only reads it
+//. Not "Retrocycles" on Windows and macOS: old clients of that name (upstream's Steam build) have used it.
+#if defined(AA_SDL3) && !defined(DEDICATED) && !defined(USER_DATA_DIR)
+#if defined(WIN32)
+#define USER_DATA_DIR "${APPDATA}/Retrocycles Desktop"
+#elif defined(__APPLE__)
+#define USER_DATA_DIR "~/Library/Application Support/Retrocycles Desktop"
+#else
+#define USER_DATA_DIR "~/.retrocycles"
+#endif
+#endif
+
 #ifdef USER_DATA_DIR
 static tString st_UserDataDir(expand_home_c(USER_DATA_DIR));    // directory for game data
 #else
@@ -837,6 +849,12 @@ void tDirectories::SetUserData( const tString& dir )
     st_UserDataDir = dir;
 }
 
+// location of the user data directory, empty if there is none
+const tString& tDirectories::UserData()
+{
+    return st_UserDataDir;
+}
+
 // set location of config directory
 void tDirectories::SetConfig( const tString& dir )
 {
@@ -1440,6 +1458,10 @@ static void FindDataPath()
     // look for data in the same directory as the executable
     if ( TestDataPath(GetParent(st_pathToExecutable.Get(), 1) ) ) return;
 #else
+#if defined(__APPLE__) && defined(AA_SDL3)
+    // the desktop client's app bundle (desktop/mac): Contents/MacOS/<exe>, Contents/Resources/data
+    if ( TestDataPath( GetParent( st_pathToExecutable.Get(), 2 ) + "/Resources/data" ) ) return;
+#endif
     // try to use path substitution
     if ( TestDataPath( st_RelocatePath( tString(AA_DATADIR ) ) ) ) return;
     // if ( TestDataPath( AddPrefix( DATASUFFIX ) ) ) return;
@@ -1458,6 +1480,10 @@ static void FindDataPath()
 // tries to find the path to the configuration files, given the location of the executable
 static void FindConfigurationPath()
 {
+#if defined(__APPLE__) && defined(AA_SDL3)
+    // the desktop client's app bundle: Contents/Resources/config
+    if ( TestConfigurationPath( GetParent( st_pathToExecutable.Get(), 2 ) + "/Resources/config" ) ) return;
+#endif
 #ifndef MACOSX_XCODE
 #ifndef WIN32
     if ( TestConfigurationPath( st_RelocatePath( tString( AA_SYSCONFDIR ) ) ) ) return;

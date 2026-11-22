@@ -26,7 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "gMenus.h"
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 #include "gBrowser.h"
 #endif
 #include "ePlayer.h"
@@ -42,6 +42,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gGame.h"
 #include "gCycle.h"
 #include "gHud.h"
+#include "gHudChat.h"
+#include "gHudSuggest.h"
+#include "cockpit/cCockpit.h"
 #include "tRecorder.h"
 #include "rSysdep.h"
 
@@ -526,6 +529,7 @@ static tConfItem<bool> wsp("WHITE_SPARKS",white_sparks);
 
 extern bool sg_crashExplosion;   // from gExplosion.cpp
 static tConfItem<bool> crexp("EXPLOSION",sg_crashExplosion);
+extern bool sg_crashExplosionHud;   // from gExplosion.cpp (EXPLOSION_HUD)
 
 #ifndef DEDICATED
 //extern bool png_screenshot;		// from rSysdep.cpp
@@ -586,6 +590,11 @@ static uMenuItemToggle ws2
 (&screen_menu_prefs,"$pref_skymove_text",
  "$pref_skymove_help",
  sr_skyWobble);
+
+static uMenuItemToggle crexph2
+(&screen_menu_prefs,"$pref_explosion_hud_text",
+ "$pref_explosion_hud_help",
+ sg_crashExplosionHud);
 
 static uMenuItemToggle crexp2
 (&screen_menu_prefs,"$pref_explosion_text",
@@ -715,18 +724,155 @@ uMenuItemToggle hud2
 (&hud_prefs,"$pref_showhud_text",
  "$pref_showhud_help",subby_ShowHUD);
 
+#ifndef DEDICATED
+// the HUD to show: the page's (desktop client, INTERFACE_HUD 1), the classic one (gHud.cpp) or a 0.4 HUD (COCKPIT_FILE)
+class gHudStyleMenuItem : public uMenuItemSelection<int>
+{
+    int choice_;
+
+    static tConfItemBase * InterfaceHud()
+    {
+        tConfItemBase::tConfItemMap const & items = tConfItemBase::GetConfItemMap();
+        auto const found = items.find( tString( "INTERFACE_HUD" ) );
+        return found == items.end() ? NULL : found->second;
+    }
+
+    static int Current()
+    {
+        if ( tConfItemBase * hud = InterfaceHud() )
+        {
+            std::ostringstream value;
+            hud->WriteVal( value );
+            if ( value.str() != "0" )
+                return -1;
+        }
+        std::vector< tString > const names = cCockpitFileNames();
+        for ( size_t i = 0; i < names.size(); ++i )
+            if ( names[i] == cCockpitCurrentFile() )
+                return int( i ) + 1;
+        return 0;
+    }
+
+    static void Apply( int choice )
+    {
+        if ( InterfaceHud() )
+        {
+            std::stringstream line( choice < 0 ? "INTERFACE_HUD 1" : "INTERFACE_HUD 0" );
+            tConfItemBase::LoadLine( line );
+        }
+        if ( choice < 0 )
+            return;
+        std::vector< tString > const names = cCockpitFileNames();
+        cCockpitSetFile( choice > 0 && choice <= int( names.size() ) ? names[ choice - 1 ] : tString() );
+    }
+public:
+    explicit gHudStyleMenuItem( uMenu * menu )
+    : uMenuItemSelection<int>( menu, "$pref_hud_style_text", "$pref_hud_style_help", choice_ ), choice_( 0 )
+    {
+#ifdef AA_PAGE_HOST
+        NewChoice( "$pref_hud_style_modern_text", "$pref_hud_style_modern_help", -1 );
+#endif
+        NewChoice( "$pref_hud_style_classic_text", "$pref_hud_style_classic_help", 0 );
+#ifndef __EMSCRIPTEN__
+        std::vector< tString > const names = cCockpitFileNames();
+        for ( size_t i = 0; i < names.size(); ++i )
+            NewChoice( tOutput( static_cast< char const * >( cCockpitFileTitle( names[i] ) ) ), "$pref_hud_style_04_help", int( i ) + 1 );
+#endif
+    }
+
+    virtual void LeftRight( int lr )
+    {
+        choice_ = Current();
+        uMenuItemSelection<int>::LeftRight( lr );
+        Apply( choice_ );
+    }
+
+    virtual void Render( REAL x, REAL y, REAL alpha = 1, bool selected = 0 )
+    {
+        choice_ = Current();
+        uMenuItemSelection<int>::Render( x, y, alpha, selected );
+    }
+};
+
+static gHudStyleMenuItem sg_hudStyleMenuItem( &hud_prefs );
+#endif
+
 static tConfItem<bool> WRAP("WRAP_MENU",uMenu::wrap);
 
+#if defined( AA_PAGE_HOST ) && defined( AA_DESKTOP_TEST_BUILD )
+// sg_TestConsoleLine: the next console line's text and cursor (-1: none asked for), and when it closes (-1: never)
+static tString sg_testConsoleText;
+static int sg_testConsoleCursor = -1;
+static double sg_testConsoleUntil = -1;
+#endif
+
 class gMemuItemConsole: uMenuItemStringWithHistory{
+    // the game draws the line in the page's look (se_typedLineHook)
+    bool drawn_;
 public:
     gMemuItemConsole(uMenu *M,tString &c):
-    uMenuItemStringWithHistory(M,"Con:","", c, 1024, sg_consoleHistory, sg_consoleHistoryMaxSize) {}
+    uMenuItemStringWithHistory(M,"Con:","", c, 1024, sg_consoleHistory, sg_consoleHistoryMaxSize), drawn_(false) {
+#if defined( AA_PAGE_HOST ) && defined( AA_DESKTOP_TEST_BUILD )
+        if ( sg_testConsoleCursor >= 0 )
+        {
+            *content = sg_testConsoleText;
+            int const len = content->Len();
+            if ( len == 0 || (*content)( len - 1 ) != 0 )
+                (*content)[len] = 0;
+            cursorPos = sg_testConsoleCursor < content->Len() - 1 ? sg_testConsoleCursor : content->Len() - 1;
+        }
+        sg_testConsoleCursor = -1;
+#endif
+#ifdef AA_PAGE_HOST
+        drawn_ = se_typedLineHook && (*se_typedLineHook)( content, &cursorPos, true );
+#endif
+    }
 
-    virtual ~gMemuItemConsole(){}
+    virtual ~gMemuItemConsole(){
+#ifdef AA_PAGE_HOST
+        if ( drawn_ && se_typedLineHook )
+            (*se_typedLineHook)( NULL, NULL, true );
+#endif
+    }
 
-    //virtual void Render(REAL x,REAL y,REAL alpha=1,bool selected=0);
+    // drawn by the game: the game's frame behind it, no dark band
+    virtual void RenderBackground(){
+        if ( drawn_ )
+            uMenu::GenericBackground( -1 );
+        else
+            uMenuItemStringWithHistory::RenderBackground();
+    }
+
+    virtual void Render(REAL x,REAL y,REAL alpha=1,bool selected=0){
+#if defined( AA_PAGE_HOST ) && defined( AA_DESKTOP_TEST_BUILD )
+        if ( sg_testConsoleUntil >= 0 && tSysTimeFloat() > sg_testConsoleUntil )
+        {
+            sg_testConsoleUntil = -1;
+            MyMenu()->Exit();
+        }
+#endif
+        if ( !drawn_ )
+            uMenuItemStringWithHistory::Render( x, y, alpha, selected );
+    }
 
     virtual bool Event(SDL_Event &e){
+#ifdef AA_PAGE_HOST
+        // drawn by the game: while the settings that fit the first word show, Tab and Shift+Tab complete them and Up and
+        // Down select (not while the line is from the history: they stay the history's); any other key is classic
+        if ( drawn_ && e.type == SDL_KEYDOWN )
+        {
+            int key = -1;
+            bool const plain = !( e.key.keysym.mod & ( KMOD_CTRL | KMOD_ALT ) );
+            if ( e.key.keysym.sym == SDLK_TAB && plain )
+                key = ( e.key.keysym.mod & KMOD_SHIFT ) ? gSuggest::Back : gSuggest::Next;
+            else if ( e.key.keysym.sym == SDLK_UP && plain )
+                key = gSuggest::Up;
+            else if ( e.key.keysym.sym == SDLK_DOWN && plain )
+                key = gSuggest::Down;
+            if ( key >= 0 && gHudChatSuggestKey( key, m_HistoryPos > 0, *content, cursorPos, maxLength_ ) )
+                return true;
+        }
+#endif
         if (e.type==SDL_KEYDOWN &&
                 (e.key.keysym.sym==SDLK_KP_ENTER || e.key.keysym.sym==SDLK_RETURN)){
 
@@ -777,6 +923,16 @@ void sg_ConsoleInput(){
     st_ToDoOnce(&do_con);
 #endif
 }
+
+#if defined( AA_PAGE_HOST ) && defined( AA_DESKTOP_TEST_BUILD ) && !defined( DEDICATED )
+void sg_TestConsoleLine( tString const & text, int cursor, double seconds )
+{
+    sg_testConsoleText = text;
+    sg_testConsoleCursor = cursor < 0 ? 0 : cursor;
+    sg_testConsoleUntil = tSysTimeFloat() + seconds;
+    sg_ConsoleInput();
+}
+#endif
 
 
 
@@ -1087,6 +1243,12 @@ void sg_PlayerMenu(int Player){
      "$player_camera_incam_help",
      p->allowCam[CAMERA_IN]);
 
+    uMenuItemToggle al_mer
+    (&camera_menu,
+     "$player_camera_mer_text",
+     "$player_camera_mer_help",
+     p->allowCam[CAMERA_MER]);
+
 
     uMenuItemInt cam_fov
     (&camera_menu,
@@ -1106,6 +1268,7 @@ void sg_PlayerMenu(int Player){
     cam_s.NewChoice("$player_camera_initial_smrt_text","$player_camera_initial_smrt_help",CAMERA_SMART);
     cam_s.NewChoice("$player_camera_initial_ext_text","$player_camera_initial_ext_help",CAMERA_FOLLOW);
     cam_s.NewChoice("$player_camera_initial_free_text","$player_camera_initial_free_help",CAMERA_FREE);
+    cam_s.NewChoice("$player_camera_initial_mer_text","$player_camera_initial_mer_help",CAMERA_MER);
 
     uMenuItemString n(&playerMenu,
                       "$player_name_text",
@@ -1235,6 +1398,12 @@ static bool con_func(REAL x){
         // the page owns the console input (API.md, event "consoleOpen")
         gBrowserApiRequest( "consoleOpen" );
 #else
+#ifdef AA_PAGE_HOST
+        // the desktop client: it goes with the chat line (INTERFACE_CHAT)
+        if ( gInterfaceIsPage( gInterface_Chat ) )
+            gBrowserApiRequest( "consoleOpen" );
+        else
+#endif
         sg_ConsoleInput();
 #endif
     }

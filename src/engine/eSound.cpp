@@ -50,7 +50,18 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifndef DEDICATED
 #ifdef  HAVE_LIBSDL_MIXER
 #include <SDL_mixer.h>
+#if SDL_VERSION_ATLEAST(3,0,0)
+// SDL3_mixer (MIX_* API) plays the music on its own logical audio device
+static MIX_Mixer * se_mixer = NULL;
+static MIX_Track * se_musicTrack = NULL;
+static MIX_Audio * music = NULL;
+#else
 static Mix_Music* music = NULL;
+#endif
+#endif
+
+#if SDL_VERSION_ATLEAST(3,0,0)
+#include <vector>
 #endif
 
 static SDL_AudioSpec audio;
@@ -81,7 +92,9 @@ static tConfItem<int> sq("SOUND_QUALITY",sound_quality);
 static int sound_channels=SOUND_STEREO;
 static tConfItem<int> sc("SOUND_CHANNELS",sound_channels);
 
-static int sound_sources=10;
+// 32: with fewer the loudness threshold below drops whole groups of equally quiet sources at once (all the cycles far
+// from the camera), and the sound breaks up
+static int sound_sources=32;
 static tConfItem<int> ss("SOUND_SOURCES",sound_sources);
 static REAL loudness_thresh=0;
 static int real_sound_sources=0;
@@ -117,6 +130,107 @@ void fill_audio(void *udata, Uint8 *stream, int len)
         loudness_thresh=0;
 #endif
 }
+
+#if !defined(DEDICATED) && SDL_VERSION_ATLEAST(3,0,0)
+// SDL3 has no callback audio device. The game's own 16 bit mixer
+// (fill_audio) fills an audio stream when it runs low; SDL converts that for the
+// device and mixes in the music of SDL3_mixer's logical device.
+static SDL_AudioStream * se_stream = NULL;
+static SDL_AudioStream * se_lockedStream = NULL; // the stream se_SoundLock locked
+static std::vector< Uint8 > se_mixBuffer;
+
+// runs with the stream locked (SDL3 locks it around the callback)
+static void SDLCALL se_StreamCallback( void *, SDL_AudioStream * stream, int additional, int )
+{
+    // whole sample frames of silence; the game mixes into them
+    int const frame = 2 * audio.channels;
+    int const len = ( additional + frame - 1 ) / frame * frame;
+    if ( len <= 0 )
+        return;
+
+    se_mixBuffer.assign( len, 0 );
+    fill_audio( NULL, &se_mixBuffer[0], len );
+    SDL_PutAudioStreamData( stream, &se_mixBuffer[0], len );
+}
+
+// opens the effects stream in the format of audio (paused) and starts the music
+static bool se_OpenStream( int samples )
+{
+    // the device buffer size the SDL 1.2 code asked for, for the same latency
+    char frames[16];
+    snprintf( frames, sizeof( frames ), "%d", samples );
+    SDL_SetHint( SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, frames );
+
+    se_stream = SDL_OpenAudioDeviceStream( SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &audio, &se_StreamCallback, NULL );
+    if ( !se_stream )
+        return false;
+
+#ifdef HAVE_LIBSDL_MIXER
+    if ( MIX_Init() )
+    {
+        se_mixer = MIX_CreateMixerDevice( SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL );
+        if ( se_mixer )
+        {
+            const tPath& vpath = tDirectories::Data();
+            tString musFile = vpath.GetReadPath( "music/fire.xm" );
+
+            music = MIX_LoadAudio( se_mixer, musFile, false );
+            se_musicTrack = music ? MIX_CreateTrack( se_mixer ) : NULL;
+            if ( se_musicTrack && MIX_SetTrackAudio( se_musicTrack, music ) )
+            {
+                // loop forever, fade in over 2 s
+                SDL_PropertiesID options = SDL_CreateProperties();
+                SDL_SetNumberProperty( options, MIX_PROP_PLAY_LOOPS_NUMBER, -1 );
+                SDL_SetNumberProperty( options, MIX_PROP_PLAY_FADE_IN_MILLISECONDS_NUMBER, 2000 );
+                MIX_PlayTrack( se_musicTrack, options );
+                SDL_DestroyProperties( options );
+            }
+        }
+    }
+#endif
+
+    return true;
+}
+
+static void se_CloseStream()
+{
+#ifdef HAVE_LIBSDL_MIXER
+    if ( se_musicTrack )
+    {
+        if ( MIX_TrackPlaying( se_musicTrack ) )
+        {
+            MIX_StopTrack( se_musicTrack, MIX_TrackMSToFrames( se_musicTrack, 100 ) );
+            SDL_Delay(100);
+        }
+        MIX_DestroyTrack( se_musicTrack );
+        se_musicTrack = NULL;
+    }
+    if ( music )
+    {
+        MIX_DestroyAudio( music );
+        music = NULL;
+    }
+    if ( se_mixer )
+    {
+        MIX_DestroyMixer( se_mixer );
+        se_mixer = NULL;
+        MIX_Quit();
+    }
+#endif
+
+    if ( se_stream )
+    {
+        // never destroy the stream while se_SoundLock holds its lock
+        if ( se_lockedStream == se_stream )
+        {
+            SDL_UnlockAudioStream( se_stream );
+            se_lockedStream = NULL;
+        }
+        SDL_DestroyAudioStream( se_stream );
+        se_stream = NULL;
+    }
+}
+#endif
 
 #ifndef DEDICATED
 #ifdef DEFAULT_SDL_AUDIODRIVER
@@ -202,13 +316,26 @@ void se_SoundInit()
         }
 
         desired.format=AUDIO_S16SYS;
+#if SDL_VERSION_ATLEAST(3,0,0)
+        // SDL3's audio spec has no buffer size and no callback (se_OpenStream)
+        int samples=128;
+        while (samples <= desired.freq >> (6-buffer_shift))
+            samples <<= 1;
+
+        uses_sdl_mixer=false;
+        audio = desired;
+        sound_is_there=se_OpenStream(samples);
+#else
         desired.samples=128;
         while (desired.samples <= desired.freq >> (6-buffer_shift))
             desired.samples <<= 1;
         desired.callback = fill_audio;
         desired.userdata = NULL;
+#endif
 
-#ifdef HAVE_LIBSDL_MIXER
+#if SDL_VERSION_ATLEAST(3,0,0)
+        // the stream converts from 16 bit itself, so the fallback below never applies
+#elif defined(HAVE_LIBSDL_MIXER)
         uses_sdl_mixer=true;
 
         // init using SDL_Mixer
@@ -240,6 +367,7 @@ void se_SoundInit()
         uses_sdl_mixer=false;
         sound_is_there=(SDL_OpenAudio(&desired,&audio)>=0);
 #endif
+#if !SDL_VERSION_ATLEAST(3,0,0)
         if (sound_is_there && (audio.format!=AUDIO_S16SYS))
         {
             uses_sdl_mixer=false;
@@ -249,6 +377,7 @@ void se_SoundInit()
             sound_is_there=(SDL_OpenAudio(&audio,NULL)>=0);
             con << tOutput("$sound_error_no16bit");
         }
+#endif
         if (!sound_is_there)
             con << tOutput("$sound_error_initfailed");
         else
@@ -258,7 +387,11 @@ void se_SoundInit()
 #ifdef DEBUG
             tOutput o;
             o.SetTemplateParameter(1,audio.freq);
+#if SDL_VERSION_ATLEAST(3,0,0)
+            o.SetTemplateParameter(2,samples);
+#else
             o.SetTemplateParameter(2,audio.samples);
+#endif
             o << "$sound_inited";
             con << o;
 #endif
@@ -289,6 +422,9 @@ void se_SoundExit(){
         //    for(int i=wavs.Len()-1;i>=0;i--)
         //wavs(i)->Exit();
 
+#if SDL_VERSION_ATLEAST(3,0,0)
+        se_CloseStream();
+#else
 #ifdef HAVE_LIBSDL_MIXER
         if ( music )
         {
@@ -308,6 +444,7 @@ void se_SoundExit(){
         else
 #endif
             SDL_CloseAudio();
+#endif
 
 #ifdef DEBUG
         con << tOutput("$sound_disabling_done");
@@ -324,7 +461,15 @@ static unsigned int locks;
 void se_SoundLock(){
 #ifndef DEDICATED
     if (!locks)
+    {
+#if SDL_VERSION_ATLEAST(3,0,0)
+        se_lockedStream = se_stream;
+        if ( se_lockedStream )
+            SDL_LockAudioStream( se_lockedStream );
+#else
         SDL_LockAudio();
+#endif
+    }
     locks++;
 #endif
 }
@@ -333,13 +478,46 @@ void se_SoundUnlock(){
 #ifndef DEDICATED
     locks--;
     if (!locks)
+    {
+#if SDL_VERSION_ATLEAST(3,0,0)
+        if ( se_lockedStream )
+            SDL_UnlockAudioStream( se_lockedStream );
+        se_lockedStream = NULL;
+#else
         SDL_UnlockAudio();
+#endif
+    }
 #endif
 }
 
 void se_SoundPause(bool p){
 #ifndef DEDICATED
+#if SDL_VERSION_ATLEAST(3,0,0)
+    if ( se_stream )
+    {
+        if ( p )
+            SDL_PauseAudioStreamDevice( se_stream );
+        else
+            SDL_ResumeAudioStreamDevice( se_stream );
+    }
+#ifdef HAVE_LIBSDL_MIXER
+    // the music plays on the mixer's own logical device: it pauses and goes on with the effects (focus lost, the game's
+    // pauses, the silent menus), as SDL_mixer 1.2 mixed it into the one device that paused
+    if ( se_mixer )
+    {
+        SDL_AudioDeviceID const device = SDL_AudioDeviceID( SDL_GetNumberProperty( MIX_GetMixerProperties( se_mixer ), MIX_PROP_MIXER_DEVICE_NUMBER, 0 ) );
+        if ( device )
+        {
+            if ( p )
+                SDL_PauseAudioDevice( device );
+            else
+                SDL_ResumeAudioDevice( device );
+        }
+    }
+#endif
+#else
     SDL_PauseAudio(p);
+#endif
 #endif
 }
 
@@ -357,6 +535,14 @@ eWavData::eWavData(const char * fileName,const char *alternative)
 
 #ifndef DEDICATED
 
+#if SDL_VERSION_ATLEAST(3,0,0)
+// SDL3's SDL_LoadWAV returns a bool; Load() wants SDL2's pointer to the spec
+static SDL_AudioSpec * se_LoadWAV(char const *file, SDL_AudioSpec *spec, Uint8 **audio_buf, Uint32 *audio_len)
+{
+    return SDL_LoadWAV(file, spec, audio_buf, audio_len) ? spec : NULL;
+}
+#define SDL_LoadWAV se_LoadWAV
+#else
 #ifdef SDL_LoadWAV
 #undef SDL_LoadWAV
 #endif
@@ -369,6 +555,7 @@ static SDL_AudioSpec * SDLCALL SDL_LoadWAV(char const *file, SDL_AudioSpec *spec
 
     return SDL_LoadWAV_RW(rw,1, spec,audio_buf,audio_len);
 }
+#endif
 
 #endif
 
@@ -436,6 +623,22 @@ void eWavData::Load(){
         err << "$sound_error_unsupported";
 
         // convert to 16 bit system format
+#if SDL_VERSION_ATLEAST(3,0,0)
+        SDL_AudioSpec target = spec;
+        target.format = AUDIO_S16SYS;
+        Uint8 * converted = NULL;
+        int convertedLen = 0;
+        if ( !SDL_ConvertAudioSamples( &spec, data, len, &target, &converted, &convertedLen ) )
+        {
+            throw tGenericException(err, errorName);
+        }
+
+        // SDL allocated both buffers; freeData stays false, SDL_FreeWAV is SDL_free
+        SDL_FreeWAV( data );
+        data = converted;
+        spec.format = AUDIO_S16SYS;
+        len = convertedLen;
+#else
         SDL_AudioCVT cvt;
         if ( -1 == SDL_BuildAudioCVT( &cvt, spec.format, spec.channels, spec.freq, AUDIO_S16SYS, spec.channels, spec.freq ) )
         {
@@ -457,6 +660,7 @@ void eWavData::Load(){
         data = cvt.buf;
         spec.format = AUDIO_S16SYS;
         len    = len * cvt.len_ratio;
+#endif
 
         samples = len >> 1;
     }
@@ -858,7 +1062,7 @@ uMenu Sound_menu("$sound_menu_text");
 static uMenuItemInt sources_men
 (&Sound_menu,"$sound_menu_sources_text",
  "$sound_menu_sources_help",
- sound_sources,2,20,2);
+ sound_sources,2,40,2);
 
 
 static uMenuItemSelection<int> sc_men

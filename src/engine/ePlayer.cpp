@@ -116,6 +116,7 @@ void eAccessLevelHolder::SetAccessLevel( tAccessLevel level )
 tCONFIG_ENUM( eCamMode );
 
 tList<ePlayerNetID> se_PlayerNetIDs;
+bool se_replayMode = false;
 static ePlayer* se_Players = NULL;
 
 // tracking play time (in minutes). These times are tracked on the client and yes, you can "cheat" and increase them to get access to servers you are not ready for.
@@ -184,6 +185,72 @@ static bool operator == ( PasswordStorage const & a, PasswordStorage const & b )
 }
 
 static tArray<PasswordStorage> S_passwords;
+
+#if defined(AA_SDL3) && !defined(DEDICATED)
+// The desktop client keeps classic logins in the OS password store, not in user.cfg. An entry holds the
+// scrambled password (the method's hash of it for that authority, like user.cfg's), never the password. Its key is the
+// user name and the method with its salts. var/login_store.txt lists our keys for "Delete Passwords" (no secret in it),
+// so the store itself is never listed.
+#define SE_OS_PASSWORDS
+#include "tCredentialStore.h"
+#include "tDirectories.h"
+#include <fstream>
+#include <sstream>
+#include <vector>
+
+static char const * const se_loginStoreIndex = "login_store.txt";
+
+static std::string se_LoginStoreKey( tString const & username, tString const & methodCongested )
+{
+    return "Retrocycles classic login/" + std::string( static_cast< char const * >( username ) ) + "/" + static_cast< char const * >( methodCongested );
+}
+
+static std::vector< std::string > se_LoginStoreKeys()
+{
+    std::vector< std::string > keys;
+    std::ifstream in( static_cast< char const * >( tDirectories::Var().GetWritePath( se_loginStoreIndex ) ) );
+    std::string line;
+    while ( std::getline( in, line ) )
+        if ( !line.empty() )
+            keys.push_back( line );
+    return keys;
+}
+
+static void se_LoginStoreSave( tString const & username, tString const & methodCongested, nKrawall::nScrambledPassword const & scrambled )
+{
+    std::string const key = se_LoginStoreKey( username, methodCongested );
+    std::ostringstream hex;
+    nKrawall::WriteScrambledPassword( scrambled, hex );
+    if ( !tCredentialStore::Save( key, static_cast< char const * >( username ), hex.str() ) )
+    {
+        con << tOutput( "$login_storepw_os_failed" );
+        return;
+    }
+    std::vector< std::string > const keys = se_LoginStoreKeys();
+    if ( std::find( keys.begin(), keys.end(), key ) == keys.end() )
+    {
+        std::ofstream out( static_cast< char const * >( tDirectories::Var().GetWritePath( se_loginStoreIndex ) ), std::ios::out | std::ios::app );
+        out << key << "\n";
+    }
+}
+
+static bool se_LoginStoreLoad( tString const & username, tString const & methodCongested, nKrawall::nScrambledPassword & scrambled )
+{
+    std::string secret;
+    if ( !tCredentialStore::Load( se_LoginStoreKey( username, methodCongested ), secret ) )
+        return false;
+    std::istringstream hex( secret );
+    nKrawall::ReadScrambledPassword( hex, scrambled );
+    return true;
+}
+
+static void se_LoginStoreDeleteAll()
+{
+    for ( std::string const & key : se_LoginStoreKeys() )
+        tCredentialStore::Remove( key );
+    std::remove( static_cast< char const * >( tDirectories::Var().GetWritePath( se_loginStoreIndex ) ) );
+}
+#endif
 
 // if set, user names of non-authenticated players are left as they are,
 // and usernames of authenticated players get a 0: prepended.
@@ -325,6 +392,10 @@ static tString se_UnauthenticatedUserName( tString const & name )
 
 void se_DeletePasswords(){
     S_passwords.SetLen(0);
+
+#ifdef SE_OS_PASSWORDS
+    se_LoginStoreDeleteAll();
+#endif
 
     st_SaveConfig();
 
@@ -543,6 +614,28 @@ static void PasswordCallback( nKrawall::nPasswordRequest const & request,
             storage = &candidate;
     }
 
+#ifdef SE_OS_PASSWORDS
+    // a login the OS store keeps from an earlier run. Not with a page: the page decides (a server that asks on its
+    // own is asked about first) and answers with ePlayer::BrowserAuthAnswerStored()
+    nKrawall::nScrambledPassword kept;
+    bool storeHere = true;
+#ifdef AA_PAGE_HOST
+    storeHere = !se_browserAuthHook;
+#endif
+    if ( !storage && storeHere && se_LoginStoreLoad( answer.username, methodCongested, kept ) )
+    {
+        for (i = S_passwords.Len()-1; i>=0; i--)
+            if (S_passwords(i).username.Len() < 1)
+                storage = &S_passwords(i);
+        if (!storage)
+            storage = &S_passwords[S_passwords.Len()];
+        storage->username = answer.username;
+        storage->methodCongested = methodCongested;
+        storage->password = kept;
+        storage->save = false;
+    }
+#endif
+
     if (!storage)
     {
         // find an empty slot
@@ -575,15 +668,18 @@ static void PasswordCallback( nKrawall::nPasswordRequest const & request,
     else
         storage->username.Clear();
 
-#ifdef __EMSCRIPTEN__
-    // no modal menu in the browser build: the page asks for the password
-    // ("authRequest" event) and answers through BrowserAuthAnswer() later
+#ifdef AA_PAGE_HOST
+    // no modal menu with a page: the page asks for the password ("authRequest" event) and
+    // answers through BrowserAuthAnswer() later. The desktop client's CLASSIC Esc menu has no
+    // hook set: the menu below asks.
     if ( se_browserAuthHook )
     {
         nAuthentication::DeferPasswordAnswer();
         (*se_browserAuthHook)( username, message, request.method, request.failureOnLastTry );
         return;
     }
+#endif
+#ifdef __EMSCRIPTEN__
     answer.aborted = true;
     return;
 #endif
@@ -611,9 +707,20 @@ static void PasswordCallback( nKrawall::nPasswordRequest const & request,
     storepw.NewChoice("$login_storepw_mem_text",
                       "$login_storepw_mem_help",
                       0);
+#ifdef SE_OS_PASSWORDS
+    // no store on this system: no saving at all, and never user.cfg
+    bool const osStore = tCredentialStore::Available();
+    if ( !osStore && se_PasswordStorageMode > 0 )
+        se_PasswordStorageMode = 0;
+    if ( osStore )
+        storepw.NewChoice("$login_storepw_os_text",
+                          "$login_storepw_os_help",
+                          1);
+#else
     storepw.NewChoice("$login_storepw_disk_text",
                       "$login_storepw_disk_help",
                       1);
+#endif
 
     uMenuItemExit cl(&login, "$login_cancel", "$login_cancel_help" );
 
@@ -665,6 +772,18 @@ static void PasswordCallback( nKrawall::nPasswordRequest const & request,
             storage->password = scrambled;
             storage->save = (se_PasswordStorageMode > 0);
         }
+#ifdef SE_OS_PASSWORDS
+        // the store instead of user.cfg; a choice not to keep it also ends an older entry
+        if ( storage )
+            storage->save = false;
+        if ( !answer.aborted )
+        {
+            if ( se_PasswordStorageMode > 0 )
+                se_LoginStoreSave( username, methodCongested, scrambled );
+            else
+                tCredentialStore::Remove( se_LoginStoreKey( username, methodCongested ) );
+        }
+#endif
     }
 
     se_ChatState( ePlayerNetID::ChatFlags_Menu, false );
@@ -1234,7 +1353,7 @@ ePlayer::ePlayer(){
         StoreConfitem(tNEW(tConfItem<bool>) (confname,
                                              "$allow_cam_help",
                                              allowCam[i]));
-        allowCam[i]=true;
+        allowCam[i]=( i != CAMERA_MER ); // the mer camera is new here: a player chooses it
         confname.Clear();
     }
 
@@ -1340,9 +1459,9 @@ ePlayer::~ePlayer(){
 void ePlayer::Render(){
     if (cam) cam->Render();
 
-    // present tooltip help
+    // present tooltip help (never over a replay: the hints are for the player's own games)
     double now = tSysTimeFloat();
-    if( se_GameTime() > 1 && now-lastTooltip_ > 1 && !rConsole::CenterDisplayActive() )
+    if( !se_replayMode && se_GameTime() > 1 && now-lastTooltip_ > 1 && !rConsole::CenterDisplayActive() )
     {
         if( uActionTooltip::Help( ID()+1 ) || uActionTooltip::Help( 0 ) || VetoActiveTooltip(ID()+1) )
             lastTooltip_ = now;
@@ -1496,14 +1615,77 @@ void ePlayer::LogIn()
     }
 }
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 bool se_chatWritesUtf8 = false;
 se_BrowserChatHook * se_browserChatHook = NULL;
 se_BrowserChatOpenHook * se_browserChatOpenHook = NULL;
 se_BrowserAuthHook * se_browserAuthHook = NULL;
+double se_loginTypedAt = -1;
 se_BrowserScoresHook * se_browserScoresHook = NULL;
+se_ScoresDrawnHook * se_scoresDrawnHook = NULL;
+se_TypedLineHook * se_typedLineHook = NULL;
 
-// the tail of PasswordCallback, run when the page answers
+#ifdef SE_OS_PASSWORDS
+static tString se_PendingMethodCongested()
+{
+    nKrawall::nPasswordRequest const & request = nAuthentication::PendingPasswordRequest();
+    return request.method + '|' + request.prefix + '|' + request.suffix;
+}
+#endif
+
+// the tail of PasswordCallback, run when the page answers. keep (the desktop client's OS store, the
+// page's "Remember on this computer"): 1 saves the scrambled password there, 0 removes an older entry, -1 leaves it
+bool ePlayer::BrowserAuthAnswer( tString const & username, tString const & password, bool aborted, int keep )
+{
+#ifdef SE_OS_PASSWORDS
+    if ( !aborted && keep >= 0 && nAuthentication::PasswordRequestPending() )
+    {
+        nKrawall::nPasswordRequest const & request = nAuthentication::PendingPasswordRequest();
+        if ( keep > 0 && tCredentialStore::Available() )
+        {
+            nKrawall::nScrambledPassword scrambled;
+            request.ScramblePassword( nKrawall::nScrambleInfo( username ), password, scrambled );
+            se_LoginStoreSave( username, se_PendingMethodCongested(), scrambled );
+        }
+        else
+            tCredentialStore::Remove( se_LoginStoreKey( username, se_PendingMethodCongested() ) );
+    }
+#else
+    (void)keep;
+#endif
+    return BrowserAuthAnswer( username, password, aborted );
+}
+
+// the OS store for the pending request: -1 no store on this system (or no request), 0 nothing kept, 1 a password kept
+int ePlayer::BrowserAuthStore()
+{
+#ifdef SE_OS_PASSWORDS
+    if ( !nAuthentication::PasswordRequestPending() || !tCredentialStore::Available() )
+        return -1;
+    nKrawall::nScrambledPassword kept;
+    return se_LoginStoreLoad( nAuthentication::PendingPasswordUsername(), se_PendingMethodCongested(), kept ) ? 1 : 0;
+#else
+    return -1;
+#endif
+}
+
+// answers the pending request with the password the OS store keeps for it; false when there is none
+bool ePlayer::BrowserAuthAnswerStored()
+{
+#ifdef SE_OS_PASSWORDS
+    if ( !nAuthentication::PasswordRequestPending() )
+        return false;
+    tString const username = nAuthentication::PendingPasswordUsername();
+    nKrawall::nScrambledPassword kept;
+    if ( !se_LoginStoreLoad( username, se_PendingMethodCongested(), kept ) )
+        return false;
+    nAuthentication::AnswerPasswordRequest( username, kept, false );
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool ePlayer::BrowserAuthAnswer( tString const & username, tString const & password, bool aborted )
 {
     if ( !nAuthentication::PasswordRequestPending() )
@@ -1565,7 +1747,7 @@ static void se_DisplayChatLocally( ePlayerNetID* p, const tString& say )
         message << tColoredString::ColorString(1,1,.5);
         message << ": " << say << '\n';
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
         if ( se_browserChatHook )
             (*se_browserChatHook)( p, message );
 #endif
@@ -1577,7 +1759,7 @@ static void se_DisplayChatLocallyClient( ePlayerNetID* p, const tString& message
 {
     if ( p && !p->IsSilenced() && se_enableChat )
     {
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
         if ( se_browserChatHook )
             (*se_browserChatHook)( p, message );
 #endif
@@ -1799,7 +1981,7 @@ static tSettingItem< bool > se_chatUtf8Conf( "CHAT_UTF8", se_chatUtf8 );
 // the same reading leaves as it is)
 static bool se_Utf8Client( int client )
 {
-    return client > 0 && sn_IsVirtualPeer( client );
+    return client > 0 && ( sn_IsVirtualPeer( client ) || ePlatform::ClientHasCapability( client, ePLATFORM_CAPABILITY_UTF8 ) );
 }
 
 // whether a client gets chat with UTF-8 in it as written
@@ -3946,7 +4128,7 @@ static bool IsLegalPlayerName( tString const & name )
 void ePlayerNetID::Chat(const tString &s_orig)
 {
     tColoredString s( s_orig );
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
     // the browser client in an official room writes UTF-8: the filter keeps it whole
     if ( se_chatWritesUtf8 && sn_GetNetState() == nCLIENT )
         s = tColoredString( tUtf8NetFilter( static_cast< char const * >( s_orig ) ).c_str() );
@@ -3959,6 +4141,14 @@ void ePlayerNetID::Chat(const tString &s_orig)
     tString command("");
     if(s_orig.StartsWith("/"))
         command = s_orig.SubStr(0,s_orig.StrPos(" "));
+#ifdef AA_PAGE_HOST
+    {
+        tString lower( command );
+        tToLower( lower );
+        if ( lower == "/login" )
+            se_loginTypedAt = tSysTimeFloat();
+    }
+#endif
 
     if(command == "/console")
     {
@@ -4093,16 +4283,56 @@ static std::deque<tString> se_chatHistory; // global since the class doesn't liv
 static int se_chatHistoryMaxSize=10; // maximal size of chat history
 static tSettingItem< int > se_chatHistoryMaxSizeConf("HISTORY_SIZE_CHAT",se_chatHistoryMaxSize);
 
+#ifdef AA_DESKTOP_TEST_BUILD
+// se_TestChatLine: where the next chat line puts its cursor (-1: at the end), and when it closes (-1: never)
+static int se_testChatCursor = -1;
+static double se_testChatUntil = -1;
+#endif
+
 class eMenuItemChat : uMenuItemStringWithHistory{
     ePlayer *me;
+    // the game draws the line in the page's look (se_typedLineHook)
+    bool drawn_;
 public:
     eMenuItemChat(uMenu *M,tString &c,ePlayer *Me):
-    uMenuItemStringWithHistory(M,"$chat_title_text","",c, se_SpamMaxLen, se_chatHistory, se_chatHistoryMaxSize),me(Me) {}
+    uMenuItemStringWithHistory(M,"$chat_title_text","",c, se_SpamMaxLen, se_chatHistory, se_chatHistoryMaxSize),me(Me),drawn_(false) {
+#ifdef AA_DESKTOP_TEST_BUILD
+        if ( se_testChatCursor >= 0 )
+            cursorPos = se_testChatCursor < content->Len() - 1 ? se_testChatCursor : content->Len() - 1;
+        se_testChatCursor = -1;
+#endif
+#ifdef AA_PAGE_HOST
+        drawn_ = se_typedLineHook && (*se_typedLineHook)( content, &cursorPos, false );
+#endif
+    }
 
 
-    virtual ~eMenuItemChat(){ }
+    virtual ~eMenuItemChat(){
+#ifdef AA_PAGE_HOST
+        if ( drawn_ && se_typedLineHook )
+            (*se_typedLineHook)( NULL, NULL, false );
+#endif
+    }
 
-    //virtual void Render(REAL x,REAL y,REAL alpha=1,bool selected=0);
+    // drawn by the game: the game's frame behind it, no dark band
+    virtual void RenderBackground(){
+        if ( drawn_ )
+            uMenu::GenericBackground( -1 );
+        else
+            uMenuItemStringWithHistory::RenderBackground();
+    }
+
+    virtual void Render(REAL x,REAL y,REAL alpha=1,bool selected=0){
+#ifdef AA_DESKTOP_TEST_BUILD
+        if ( se_testChatUntil >= 0 && tSysTimeFloat() > se_testChatUntil )
+        {
+            se_testChatUntil = -1;
+            MyMenu()->Exit();
+        }
+#endif
+        if ( !drawn_ )
+            uMenuItemStringWithHistory::Render( x, y, alpha, selected );
+    }
 
     virtual bool Event(SDL_Event &e){
 #ifndef DEDICATED
@@ -4203,7 +4433,7 @@ static void do_chat(){
 
 static void chat( ePlayer * chatter, tString const & say )
 {
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
     if ( se_browserChatOpenHook )
     {
         (*se_browserChatOpenHook)( say );
@@ -4219,6 +4449,20 @@ static void chat( ePlayer * chatter )
 {
     chat( chatter, tString() );
 }
+
+#if defined( AA_PAGE_HOST ) && defined( AA_DESKTOP_TEST_BUILD )
+void se_TestChatLine( tString const & text, int cursor, double seconds )
+{
+    ePlayer * const chatter = ePlayer::PlayerConfig( 0 );
+    if ( !chatter || se_chatter )
+        return;
+    // the page's line takes the text alone
+    bool const page = se_browserChatOpenHook != NULL;
+    se_testChatCursor = page ? -1 : cursor;
+    se_testChatUntil = page ? -1 : tSysTimeFloat() + seconds;
+    chat( chatter, text );
+}
+#endif
 
 static bool se_allowControlDuringChat = false;
 static nSettingItem<bool> se_allowControlDuringChatConf("ALLOW_CONTROL_DURING_CHAT",se_allowControlDuringChat);
@@ -6072,7 +6316,9 @@ static bool se_IsNameTaken( tString const & name, ePlayerNetID const * exception
     if ( name.Len() <= 1 )
         return false;
 
-    if ( !se_allowImposters )
+    // a replay (se_replayMode) shows the names the server gave: they were free there, and the player at this
+    // keyboard, who may have the same name, only watches
+    if ( !se_allowImposters && !se_replayMode )
     {
         // check for other players with the same name
         for (int i = se_PlayerNetIDs.Len()-1; i >= 0; --i )
@@ -6545,6 +6791,9 @@ void ePlayerNetID::AddScore(int points,
                             const tOutput& reasonwin,
                             const tOutput& reasonlose)
 {
+    // a replay's scores come from the record
+    if ( se_replayMode )
+        return;
     if (points==0)
         return;
 
@@ -6659,10 +6908,14 @@ static bool show_scores=false;
 
 void ePlayerNetID::DisplayScores()
 {
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
     if ( se_browserScoresHook )
     {
         return; // the page draws the table
+    }
+    if ( se_scoresDrawnHook && se_scoresDrawnHook() )
+    {
+        return; // the game draws it in the page's look
     }
 #endif
     if( !show_scores || !se_mainGameTimer || se_alreadyDisplayedScores )
@@ -7044,7 +7297,8 @@ void ePlayerNetID::Update(){
                 p->pingCharity=::pingCharity;
 
                 // update spectator status
-                bool spectate = local_p->spectate;
+                // watching a replay, everybody here watches
+                bool spectate = local_p->spectate || se_replayMode;
 
                 // force to spectator mode if the player lacks experience
                 if ( !spectate )
@@ -7560,12 +7814,18 @@ static bool ass=true;
 
 // every change of the table's visibility goes through here, so the page hears of each one
 static void se_SetShowScores(bool show){
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
     if ( show != show_scores && se_browserScoresHook )
         (*se_browserScoresHook)( show );
 #endif
     show_scores=show;
 }
+
+#ifdef AA_PAGE_HOST
+bool se_ScoresShown(){
+    return show_scores;
+}
+#endif
 
 void se_AutoShowScores(){
     if (ass)
@@ -7724,6 +7984,10 @@ void ePlayerNetID::FindDefaultTeam( )
 {
     // only the server should do this, the client does not have the full information on how to do do it right.
     if ( sn_GetNetState() == nCLIENT || !se_assignTeamAutomatically || spectating_ || !TeamChangeAllowed() )
+        return;
+
+    // watching a replay, nobody here joins a team
+    if ( se_replayMode && IsHuman() )
         return;
 
     static bool recursion = false;

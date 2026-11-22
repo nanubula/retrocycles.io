@@ -58,6 +58,7 @@ libtools_a_SOURCES=	${tools_extra} tools/tArray.cpp tools/tArray.h tools/tCallba
 	tools/tRecorder.cpp tools/tRecorder.h\
 	tools/tRecorderInternal.cpp tools/tRecorderInternal.h\
 	tools/tCommandLine.cpp tools/tCommandLine.h\
+	tools/tSettingsImport.cpp tools/tSettingsImport.h tools/tCredentialStore.cpp tools/tCredentialStore.h\
 	tools/tRandom.cpp tools/tRandom.h\
 	tools/tZThread.h tools/pthread-binding.h\
 	defs.h\
@@ -106,22 +107,50 @@ else
 render_extra=
 endif
 
-librender_a_SOURCES=${render_extra} render/rConsole.cpp render/rConsoleGraph.cpp render/rConsole.h render/rFont.cpp\
+if ENABLE_GLES
+render_gles=render/rGLES2.cpp render/rGLES2.h render/rGLES2Native.h render/rGLES2Frame.cpp
+tron_gles=tron/gScene.cpp tron/gScene.h tron/gLook.cpp tron/gLook.h tron/gBrowserQuality.cpp tron/gBrowserQuality.h tron/gNative.cpp tron/gBrowser.cpp tron/gBrowser.h tron/gBrowserApi.cpp tron/gBrowserDesktop.cpp tron/gPageHost.h tron/gPageHostWin32.cpp tron/gPageHostLinux.h tron/gPageHostLinux.cpp tron/gPageHostLinuxWire.cpp tron/gPageInstallLinux.cpp tron/gDesktopSignIn.cpp tron/gDesktopSignIn.h tron/gVideoExport.cpp tron/gVideoExport.h tron/gVideoEncoder.h tron/gVideoEncoderMF.cpp tron/gVideoEncoderPipe.cpp tron/gDesktopLink.c tron/gDesktopLink.h tron/gDesktopLinkWin32.cpp
+else
+render_gles=
+tron_gles=
+endif
+
+if ENABLE_SDL3
+render_sdl3=render/rSDL3.cpp render/rKeyOrigin.cpp render/rKeyOrigin.h render/sdl3/sdl3compat.h render/sdl3/SDL.h render/sdl3/SDL_events.h\
+	render/sdl3/SDL_image.h render/sdl3/SDL_mixer.h render/sdl3/SDL_mutex.h render/sdl3/SDL_opengl.h\
+	render/sdl3/SDL_thread.h render/sdl3/SDL_version.h
+else
+render_sdl3=
+endif
+
+librender_a_SOURCES=${render_extra} ${render_gles} ${render_sdl3} render/rConsole.cpp render/rConsoleGraph.cpp render/rConsole.h render/rFont.cpp\
 	render/rFont.h render/rGL.h render/rGL.cpp render/rGLRender.cpp render/rModel.cpp render/rModel.h render/rRender.cpp\
     render/rDisplayList.h render/rDisplayList.cpp \
 	render/rRender.h render/rScreen.cpp render/rScreen.h render/rSDL.h render/rSysdep.cpp render/rSysdep.h\
 	render/rTexture.cpp render/rTexture.h render/rViewport.cpp render/rViewport.h
 
-libtron_a_SOURCES=tron/gAIBase.cpp tron/gAIBase.h tron/gAICharacter.cpp tron/gAICharacter.h tron/gArena.cpp tron/gArena.h\
+libtron_a_SOURCES=${tron_gles} tron/gAIBase.cpp tron/gAIBase.h tron/gAICharacter.cpp tron/gAICharacter.h tron/gArena.cpp tron/gArena.h\
 	tron/gCamera.cpp tron/gCamera.h tron/gCycle.cpp tron/gCycle.h tron/gCycleMovement.cpp\
 	tron/gCycleMovement.h tron/gExplosion.cpp tron/gExplosion.h tron/gGame.cpp tron/gGame.h\
-	tron/gHud.cpp tron/gHud.h tron/gLanguageMenu.cpp tron/gLanguageMenu.h tron/gLogo.cpp tron/gLogo.h\
+	tron/gHud.cpp tron/gHud.h tron/gHudModern.cpp tron/gHudModern.h tron/gHudFont.inc\
+	tron/gHudDraw.cpp tron/gHudDraw.h tron/gHudFeed.cpp tron/gHudFeed.h tron/gHudFeedSort.cpp tron/gHudFeedSort.h\
+	tron/gHudChat.cpp tron/gHudChat.h tron/gHudChatSort.cpp tron/gHudChatSort.h tron/gHudChatLine.cpp tron/gHudChatLine.h tron/gHudSuggest.cpp tron/gHudSuggest.h tron/gHudFontChat.inc\
+	tron/gHudScores.cpp tron/gHudScores.h tron/gHudScoresSort.cpp tron/gHudScoresSort.h tron/gLanguageMenu.cpp tron/gLanguageMenu.h tron/gLogo.cpp tron/gLogo.h\
+	tron/gSettingsImport.cpp tron/gSettingsImport.h\
 	tron/gMenus.cpp tron/gMenus.h tron/gParser.cpp tron/gParser.h tron/gParticles.cpp tron/gParticles.h\
 	tron/gSensor.cpp tron/gSensor.h tron/gServerBrowser.cpp tron/gServerBrowser.h tron/gSparks.cpp tron/gSparks.h\
 	tron/gSpawn.cpp tron/gSpawn.h tron/gStuff.cpp tron/gStuff.h tron/gTeam.cpp tron/gTeam.h tron/gWall.cpp\
 	tron/gWall.h tron/gWinZone.cpp tron/gWinZone.h tron/gRouteGuide.cpp tron/gRouteGuide.h\
 	tron/gFriends.h tron/gFriends.cpp\
-	tron/gServerFavorites.h tron/gServerFavorites.cpp
+	tron/gServerFavorites.h tron/gServerFavorites.cpp\
+  tron/cockpit/cCockpit.cpp tron/cockpit/cCockpit.h tron/cockpit/cCockpitFiles.cpp tron/cockpit/cCockpitFiles.h\
+  tron/cockpit/cGauges.cpp tron/cockpit/cGauges.h tron/cockpit/cGradient.cpp tron/cockpit/cGradient.h\
+  tron/cockpit/cLabel.cpp tron/cockpit/cLabel.h tron/cockpit/cMap.cpp tron/cockpit/cMap.h\
+  tron/cockpit/cRectangle.cpp tron/cockpit/cRectangle.h tron/cockpit/cValue.cpp tron/cockpit/cValue.h\
+  tron/cockpit/cWidgetBase.cpp tron/cockpit/cWidgetBase.h tron/cockpit/cXml.cpp tron/cockpit/cXml.h\
+	tron/gRecordFormat.cpp tron/gRecordFormat.h tron/gReplayRound.cpp tron/gReplayRound.h tron/gReplay.cpp tron/gReplay.h\
+	tron/gArenaNames.cpp tron/gArenaNames.h tron/gText.cpp tron/gText.h tron/gTextBanner.inc\
+	tron/gRecordLocal.cpp tron/gRecordLocal.h tron/gRecordLocalRound.cpp tron/gRecordLocalRound.h tron/gRecordLocalText.cpp tron/gRecordLocalText.h
 
 libui_a_SOURCES=ui/uInput.cpp ui/uInput.h ui/uInputQueue.cpp ui/uInputQueue.h ui/uMenu.cpp ui/uMenu.h
 endif
@@ -155,6 +184,17 @@ games_PROGRAMS = $(buildmain) $(buildthemaster)
 
 if BUILDTESTS
 noinst_PROGRAMS = unit_tests chat_prefix_test
+# the game record's format and the replay's round reader: no game code, so these link alone
+noinst_PROGRAMS += record_test record_fuzz record_dump record_local_test
+record_common = tron/gRecordFormat.cpp tron/gRecordFormat.h tron/gReplayRound.cpp tron/gReplayRound.h
+record_test_SOURCES = test/record_test.cpp $(record_common)
+record_test_LDADD = -lz
+record_local_test_SOURCES = test/record_local_test.cpp tron/gRecordLocalRound.cpp tron/gRecordLocalRound.h tron/gRecordLocalText.cpp tron/gRecordLocalText.h $(record_common)
+record_local_test_LDADD = -lz
+record_fuzz_SOURCES = test/record_fuzz.cpp $(record_common)
+record_fuzz_LDADD = -lz
+record_dump_SOURCES = tools/record_dump.cpp tron/gRecordFormat.cpp tron/gRecordFormat.h
+record_dump_LDADD = -lz
 endif
 
 if BUILDFAKERELEASE
@@ -173,7 +213,7 @@ endif
 
 armagetronad_main_SOURCES = tron/gFloor.cpp tron/gArmagetron.cpp tron/gStadium.cpp tron/gStadium.h
 armagetronad_main_CXXFLAGS =$(libtron_a_CXXFLAGS)
-armagetronad_main_LDADD=libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a
+armagetronad_main_LDADD=libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a -lz
 
 armagetronad_main_master_SOURCES = network/master.cpp
 armagetronad_main_master_CXXFLAGS =$(libtron_a_CXXFLAGS)
@@ -192,12 +232,17 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/tMath_test.cpp test/tSysTime_test.cpp test/tCommandLine_test.cpp \
 	test/tEventQueue_test.cpp test/tDirectories_test.cpp test/md5_test.cpp test/memtest_adhoc_test.cpp \
 	test/eTimer_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp \
-	test/ePath_test.cpp test/gRouteGuide_test.cpp \
+	test/ePath_test.cpp test/gRouteGuide_test.cpp test/gHudFeedSort_test.cpp test/gHudChatSort_test.cpp test/gHudChatLine_test.cpp test/gHudSuggest_test.cpp test/gHudScoresSort_test.cpp \
 	test/ePlayer_test.cpp test/ePlayerNetID_test.cpp test/eTeam_test.cpp \
 	test/nSocket_test.cpp test/nNetwork_test.cpp test/nMessage_test.cpp \
 	test/nTransport_test.cpp test/nTransportRtc_test.cpp \
 	test/nNetObject_test.cpp test/nServerInfo_test.cpp test/tCrypt_test.cpp \
 	test/tConfiguration_test.cpp \
+	test/tSettingsImport_test.cpp test/cCockpit_test.cpp \
+	test/tCredentialStore_test.cpp \
+	test/gDesktopSignIn_test.cpp tron/gDesktopSignIn.cpp \
+	test/gDesktopLink_test.cpp tron/gDesktopLink.c tron/gDesktopLink.h \
+	test/gPageHostLinux_test.cpp tron/gPageHostLinuxWire.cpp tron/gPageHostLinux.h \
 	test/tConsole_test.cpp \
 	test/tLocale_test.cpp \
 	test/tResourceManager_test.cpp \
@@ -207,13 +252,19 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/performance_test.cpp \
 	test/CodingStyle.h test/CodingStyle.cpp test/CodingStyle_test.cpp \
 	test/unit_tests_main.cpp
-unit_tests_CXXFLAGS =$(libtron_a_CXXFLAGS) -iquote @srcdir@/thirdparty/doctest
-unit_tests_LDADD=libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a
-unit_tests_SOURCES+=$(platform_test_sources)
-
+unit_tests_CXXFLAGS =$(libtron_a_CXXFLAGS) -iquote @srcdir@/thirdparty/doctest $(update_includes)
+unit_tests_CFLAGS =$(AM_CFLAGS) $(update_includes)
+# twice: the engine reaches back into tron on this line, and a test does not pull all of tron in by itself
+unit_tests_LDADD=libtron.a libengine.a libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a -lz
+unit_tests_SOURCES+=$(platform_test_sources) $(update_test_sources) $(integrity_test_sources) $(crash_test_sources)
 chat_prefix_test_SOURCES = test/chat_prefix_test.cpp
 chat_prefix_test_CXXFLAGS = $(libtron_a_CXXFLAGS)
-chat_prefix_test_LDADD=libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a
+chat_prefix_test_LDADD=libtron.a libengine.a libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a -lz
+if ENABLE_GLES
+# the page's session code (libtron) reaches the attract scene, and that the stadium
+unit_tests_SOURCES+=tron/gStadium.cpp
+chat_prefix_test_SOURCES+=tron/gStadium.cpp
+endif
 
 # At least my AI seems to be stubborn about adding these nonsense patterns
 all-local:
@@ -255,6 +306,77 @@ platform_test_sources=test/ePlatform_test.cpp
 if ENABLE_PLATFORM
 platform_test_sources+=test/gPlatformToken_test.cpp test/gPlatformHttp_test.cpp test/gPlatformModeration_test.cpp test/gPlatformMoves_test.cpp\
 	test/gPlatformLink_test.cpp test/gPlatformSocial_test.cpp test/gPlatformRematch_test.cpp
+endif
+
+# the desktop client's updater (desktop/release/README.md). The core is what the unit tests run, in every test build.
+update_core=tron/gDesktopUpdateCore.cpp tron/gDesktopUpdateCore.h tron/gDesktopNet.cpp tron/gDesktopNet.h tron/gDesktopUpdateState.c tron/gDesktopUpdateState.h tron/gDesktopUpdateDisk.c tron/gDesktopUpdateDisk.h tron/gDesktopUpdateKeys.inc
+update_crypto=thirdparty/monocypher/monocypher.c thirdparty/monocypher/monocypher.h	thirdparty/monocypher/optional/monocypher-ed25519.c thirdparty/monocypher/optional/monocypher-ed25519.h
+update_includes=-isystem @srcdir@/thirdparty -isystem @srcdir@/thirdparty/monocypher -isystem @srcdir@/thirdparty/monocypher/optional
+if BUILDMAIN
+if ENABLE_SDL3
+libtron_a_SOURCES+=$(update_core) tron/gDesktopUpdate.cpp tron/gDesktopUpdate.h tron/gDesktopUpdateFetch.cpp tron/gDesktopUpdateFetch.h tron/gDesktopUpdateWindow.cpp tron/gDesktopUpdateWindow.h
+if !ENABLE_PLATFORM
+libtron_a_SOURCES+=$(update_crypto) thirdparty/nlohmann/json.hpp
+libtron_a_CXXFLAGS+=$(update_includes)
+libtron_a_CFLAGS=$(AM_CFLAGS) $(update_includes)
+endif
+endif
+endif
+
+# the desktop client's crash reports (tron/gCrashReport.h). The core and the capture are what the unit tests run, in every test build.
+crash_core=tron/gCrashReportCore.cpp tron/gCrashReportCore.h tron/gCrashCapture.cpp tron/gCrashCapture.h
+if BUILDMAIN
+if ENABLE_SDL3
+libtron_a_SOURCES+=$(crash_core) tron/gCrashReport.cpp tron/gCrashReport.h
+endif
+endif
+crash_test_sources=test/gCrashReport_test.cpp
+if !ENABLE_SDL3
+crash_test_sources+=$(crash_core)
+endif
+
+# client integrity, the client's part (desktop/integrity/README.md)
+integrity_core=tron/gIntegrityImage.cpp tron/gIntegrityImage.h tron/gIntegrityProtocol.cpp tron/gIntegrityProtocol.h tron/gIntegrityShuffle.inc
+integrity_game=tron/gIntegrityNet.cpp tron/gIntegrityNet.h tron/gIntegrityState.cpp tron/gIntegrityState.h
+integrity_client=tron/gIntegrityClient.cpp tron/gIntegrityClient.h tron/gIntegrityInput.cpp tron/gIntegrityInput.h tron/gIntegrityClientKey.h tron/gIntegrityReleaseKey.cpp tron/gIntegrityReleaseKey.inc tron/gIntegrityKeys.inc
+if BUILDMAIN
+if ENABLE_SDL3
+libtron_a_SOURCES+=$(integrity_core) $(integrity_game) $(integrity_client)
+endif
+if ENABLE_PLATFORM
+if !ENABLE_SDL3
+libtron_a_SOURCES+=$(integrity_core) $(integrity_game)
+endif
+endif
+endif
+integrity_test_sources=test/gIntegrity_test.cpp
+if !ENABLE_SDL3
+if !ENABLE_PLATFORM
+integrity_test_sources+=tron/gIntegrityImage.cpp tron/gIntegrityProtocol.cpp
+endif
+endif
+EXTRA_DIST+=tron/gIntegrityReleaseKey.inc tron/gIntegrityKeys.inc tron/gIntegrityShuffle.inc
+
+# added to unit_tests_SOURCES in the BUILDTESTS block above
+update_test_sources=test/gDesktopUpdate_test.cpp test/gDesktopNet_test.cpp
+if !ENABLE_SDL3
+update_test_sources+=$(update_core)
+if !ENABLE_PLATFORM
+update_test_sources+=$(update_crypto)
+endif
+endif
+
+# the page host on macOS (gPageHostMac.mm) is Objective-C++ with ARC. Its own rule: automake's Objective-C++
+# support would need AC_PROG_OBJCXX, and with it an Objective-C++ compiler, on every system.
+EXTRA_DIST+=tron/gPageHostMac.mm
+if MACOSX
+if ENABLE_GLES
+if BUILDMAIN
+libtron_a_LIBADD=gPageHostMac.$(OBJEXT)
+gPageHostMac.$(OBJEXT): $(srcdir)/tron/gPageHostMac.mm $(srcdir)/tron/gPageHost.h
+	$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(CPPFLAGS) $(libtron_a_CXXFLAGS) $(CXXFLAGS) -x objective-c++ -fobjc-arc -c -o $@ $(srcdir)/tron/gPageHostMac.mm
+endif
+endif
 endif
 
 EXTRA_DIST+=thirdparty/monocypher/LICENCE.md thirdparty/nlohmann/LICENSE.MIT

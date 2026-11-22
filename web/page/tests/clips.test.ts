@@ -1,0 +1,245 @@
+// Clips: the clip window, the camera, the requests and the platform's answers
+// (src/platform/clipsModel.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { LIMIT_BYTES, RES_SPEC, VIDEO_RES, VIDEO_USE, betterRes, offeredRes, videoBytes, legacyVideo, clipBody, draftWindow, readDrafts, roundAtPress, clipCameraOf, clipSeconds, cleanTitle, defaultWindow, fileStem, fitWindow, loopSeek, moveEdge, readClipInfo, readClips, readTronstats, shiftWindow, videoBitrate } from "../src/platform/clipsModel.ts";
+
+test("defaultWindow is the last 12 s up to now, inside the round", () => {
+  assert.deepEqual(defaultWindow(40, 100), { from: 28, to: 40 });
+  assert.deepEqual(defaultWindow(5, 100), { from: 0, to: 5 });
+  // at the very start: at least 1 s
+  assert.deepEqual(defaultWindow(0, 100), { from: 0, to: 1 });
+  // past the end (a clock that ran on): the round's end
+  assert.deepEqual(defaultWindow(130, 100), { from: 88, to: 100 });
+  // a round of half a second: the whole round
+  assert.deepEqual(defaultWindow(0.2, 0.5), { from: 0, to: 0.5 });
+});
+
+test("fitWindow keeps 1 to 60 s and the round's bounds", () => {
+  assert.deepEqual(fitWindow({ from: 10, to: 90 }, 200), { from: 10, to: 70 });
+  assert.deepEqual(fitWindow({ from: 50, to: 50.2 }, 200), { from: 50, to: 51 });
+  assert.deepEqual(fitWindow({ from: 199.5, to: 199.8 }, 200), { from: 199, to: 200 });
+  assert.deepEqual(fitWindow({ from: 30, to: 20 }, 200), { from: 20, to: 30 });
+  assert.deepEqual(fitWindow({ from: -4, to: 3.04 }, 200), { from: 0, to: 3 });
+});
+
+test("moveEdge moves one handle and stops it at 1 s and at 60 s", () => {
+  const w = { from: 20, to: 32 };
+  assert.deepEqual(moveEdge(w, "from", 25, 100), { from: 25, to: 32 });
+  assert.deepEqual(moveEdge(w, "from", 31.8, 100), { from: 31, to: 32 });
+  assert.deepEqual(moveEdge(w, "from", -10, 100), { from: 0, to: 32 });
+  assert.deepEqual(moveEdge({ from: 70, to: 90 }, "from", 5, 100), { from: 30, to: 90 });
+  assert.deepEqual(moveEdge(w, "to", 50, 100), { from: 20, to: 50 });
+  assert.deepEqual(moveEdge(w, "to", 10, 100), { from: 20, to: 21 });
+  assert.deepEqual(moveEdge(w, "to", 95, 100), { from: 20, to: 80 });
+  assert.deepEqual(moveEdge({ from: 90, to: 95 }, "to", 120, 100), { from: 90, to: 100 });
+});
+
+test("shiftWindow keeps the length inside the round", () => {
+  assert.deepEqual(shiftWindow({ from: 20, to: 32 }, 5, 100), { from: 25, to: 37 });
+  assert.deepEqual(shiftWindow({ from: 20, to: 32 }, -30, 100), { from: 0, to: 12 });
+  assert.deepEqual(shiftWindow({ from: 80, to: 92 }, 30, 100), { from: 88, to: 100 });
+});
+
+test("clipSeconds is the window's length to a tenth", () => {
+  assert.equal(clipSeconds({ from: 42, to: 53 }), 11);
+  assert.equal(clipSeconds({ from: 1.04, to: 3.1 }), 2.1);
+});
+
+test("loopSeek sends the preview back to the window's start when it leaves it", () => {
+  const w = { from: 10, to: 20 };
+  assert.equal(loopSeek(15, w, false), null);
+  assert.equal(loopSeek(20, w, false), 10);
+  assert.equal(loopSeek(4, w, false), 10);
+  assert.equal(loopSeek(9.9, w, false), null);
+  assert.equal(loopSeek(19.97, w, true), 10);
+});
+
+test("clipCameraOf keeps FOLLOW, AUTO and FREE (a spot), and plays the views of the whole arena as AUTO", () => {
+  assert.deepEqual(clipCameraOf("follow", { player: 1003, name: "  Nova " }), { cam: "follow", player: 1003, name: "Nova" });
+  assert.deepEqual(clipCameraOf("follow", { player: -1, name: "x".repeat(90) }), { cam: "follow", name: "x".repeat(64) });
+  assert.deepEqual(clipCameraOf("follow"), { cam: "follow" });
+  assert.deepEqual(clipCameraOf("auto", { player: 4 }), { cam: "auto" });
+  assert.deepEqual(clipCameraOf("spot", { eye: [250, 40, 60], target: [250, 250, 0], fov: 72.04 }), { cam: "spot", eye: [250, 40, 60], target: [250, 250, 0], fov: 72 });
+  // a FREE view with no place, a bad place or no direction is AUTO
+  assert.deepEqual(clipCameraOf("spot", { eye: [250, 40, 60] }), { cam: "auto" });
+  assert.deepEqual(clipCameraOf("spot", { eye: [250, 40, Infinity], target: [1, 2, 3] }), { cam: "auto" });
+  assert.deepEqual(clipCameraOf("spot", { eye: [1, 2, 3], target: [1, 2, 3] }), { cam: "auto" });
+  assert.deepEqual(clipCameraOf("spot", { eye: [1, 2, 3], target: [1, 2, 4], fov: 400 }), { cam: "spot", eye: [1, 2, 3], target: [1, 2, 4] });
+  // clips saved before, and anything else
+  assert.deepEqual(clipCameraOf("arena"), { cam: "auto" });
+  assert.deepEqual(clipCameraOf("orbit"), { cam: "auto" });
+  assert.deepEqual(clipCameraOf("wide"), { cam: "auto" });
+  assert.deepEqual(clipCameraOf("split"), { cam: "auto" });
+});
+
+test("clipBody follows POST /v1/clips for each kind of round", () => {
+  const w = { from: 12.5, to: 24.5 };
+  const cam = { cam: "follow" as const, player: 7 };
+  assert.deepEqual(clipBody({ kind: "room", roundId: 901 }, w, cam, "  my   cut "), { room: { roundId: 901 }, from: 12.5, to: 24.5, camera: cam, title: "my cut" });
+  assert.deepEqual(clipBody({ kind: "pickup", matchId: "789", round: 4 }, w, cam, "x"), { pickup: { matchId: 789, round: 4 }, from: 12.5, to: 24.5, camera: cam, title: "x" });
+  assert.deepEqual(clipBody({ kind: "pickup", matchId: "pm-a1", round: 4 }, w, cam, "x").pickup, { matchId: "pm-a1", round: 4 });
+  const device = clipBody({ kind: "device", mode: "fortress", server: "Snake Survival", startedAt: 1790000000, bytes: async () => null }, w, cam, "");
+  assert.deepEqual(device, { device: { mode: "fortress", server: "Snake Survival", startedAt: 1790000000 }, from: 12.5, to: 24.5, camera: cam, title: "" });
+  assert.equal(cleanTitle("a".repeat(100)).length, 80);
+});
+
+test("readClips reads GET /v1/me/clips and drops broken clips", () => {
+  const clips = readClips({
+    clips: [
+      { id: 12, token: "tok1", url: "/clip/tok1", kind: "pickup", title: "Hole", from: 3, to: 15, camera: { cam: "follow", player: 2 }, createdAt: 1790000000, mode: "fort", startedAt: 1789990000, place: "Pickup Fort", players: ["Nova", 4, "Hex"], pickupMatchId: 789 },
+      { id: "c2", token: "tok2", kind: "device", from: 1, to: 2, camera: { cam: "sideways" } },
+      { id: "c3", token: "tok3", from: 5, to: 5 },
+      { token: "tok4", from: 1, to: 3 },
+      "junk"
+    ]
+  });
+  assert.equal(clips.length, 2);
+  assert.deepEqual(clips[0], { id: "12", token: "tok1", url: "/clip/tok1", kind: "pickup", title: "Hole", from: 3, to: 15, camera: { cam: "follow", player: 2 }, createdAt: 1790000000, mode: "fort", startedAt: 1789990000, place: "Pickup Fort", players: ["Nova", "Hex"], pickupMatchId: "789" });
+  assert.equal(clips[1].url, "/clip/tok2");
+  assert.deepEqual(clips[1].camera, { cam: "auto" });
+  assert.deepEqual(readClips(null), []);
+  assert.deepEqual(readClips({ clips: "no" }), []);
+});
+
+test("readClipInfo reads GET /v1/clips/by-token/{token}", () => {
+  const pickup = readClipInfo({ title: "Cut", kind: "pickup", from: 40, to: 52, camera: { cam: "orbit" }, createdAt: 1, by: "Nova", mode: "fort", startedAt: 2, place: "Pickup Fort", pack: "v3", round: { pickup: { matchId: 789, round: 6 } } });
+  assert.ok(pickup);
+  assert.deepEqual(pickup.round, { pickup: { matchId: "789", round: 6 } });
+  assert.equal(pickup.participant, false);
+  assert.equal(pickup.pack, "v3");
+  assert.deepEqual(pickup.camera, { cam: "auto" });
+  assert.deepEqual(readClipInfo({ kind: "room", from: 0, to: 9, camera: { cam: "spot", eye: [1, 2, 30], target: [5, 6, 0], fov: 60 } })?.camera, { cam: "spot", eye: [1, 2, 30], target: [5, 6, 0], fov: 60 });
+  assert.deepEqual(readClipInfo({ kind: "room", from: 0, to: 9, camera: { cam: "follow", player: 12, name: "Okapi" } })?.camera, { cam: "follow", player: 12, name: "Okapi" });
+  const room = readClipInfo({ kind: "room", from: 0, to: 9, round: { roundId: 55 }, participant: true });
+  assert.ok(room);
+  assert.deepEqual(room.round, { roundId: 55 });
+  assert.equal(room.participant, true);
+  assert.equal(room.by, null);
+  assert.equal(readClipInfo({ from: 9, to: 3 }), null);
+  assert.equal(readClipInfo(null), null);
+});
+
+test("readTronstats shows clips only when linked, and only links to tronstats", () => {
+  const off = readTronstats({ linked: false, clips: [{ id: 1, tronstatsUrl: "https://tronstats.gg/clips?c=1" }] });
+  assert.deepEqual(off, { linked: false, nickname: null, clips: [] });
+  const on = readTronstats({
+    linked: true,
+    nickname: "nova",
+    clips: [
+      { id: 7, title: "Triple", mode: "fort", kills: 3, createdAt: 10, seconds: 14, focus: "nova@forums", tronstatsUrl: "https://tronstats.gg/clips?c=7", pickup: { matchId: 789, round: 2, from: 30, to: 44 } },
+      { id: 8, title: "Cut", tronstatsUrl: "https://tronstats.gg/clips?c=8" },
+      { id: 9, tronstatsUrl: "https://evil.example/clips?c=9" },
+      { id: 10, tronstatsUrl: "https://tronstats.gg/clips?c=10", pickup: { matchId: 1, round: 2 } }
+    ]
+  });
+  assert.equal(on.nickname, "nova");
+  assert.deepEqual(on.clips.map((c) => c.id), ["7", "8", "10"]);
+  assert.deepEqual(on.clips[0].pickup, { matchId: "789", round: 2, from: 30, to: 44 });
+  assert.equal(on.clips[1].pickup, null);
+  assert.equal(on.clips[2].pickup, null);
+});
+
+test("fileStem makes a plain file name", () => {
+  assert.equal(fileStem("Nova's  triple — cut!", "clip"), "nova-s-triple-cut");
+  assert.equal(fileStem("   ", "clip"), "clip");
+});
+
+test("videoBitrate keeps a clip under its limit and under the resolution's ceiling", () => {
+  const bytes = (c: Parameters<typeof videoBitrate>[0], s: number) => (videoBitrate(c, s) * s) / 8;
+  for (const res of ["720p", "1080p", "1440p", "2160p"] as const)
+    for (const s of [1, 5, 12, 15, 30, 45, 60]) {
+      assert.ok(bytes({ res, limit: "10" }, s) <= VIDEO_USE * LIMIT_BYTES["10"] + 1, res + " 10 MB " + s);
+      assert.ok(bytes({ res, limit: "100" }, s) <= VIDEO_USE * LIMIT_BYTES["100"] + 1, res + " 100 MB " + s);
+      assert.ok(videoBitrate({ res, limit: "100" }, s) <= RES_SPEC[res].ceiling);
+    }
+  // a short clip: the ceiling; no limit: its own higher ceiling, for a video edit
+  assert.equal(videoBitrate({ res: "1440p", limit: "100" }, 15), 38_000_000);
+  assert.equal(videoBitrate({ res: "720p", limit: "100" }, 60), 10_666_666);
+  assert.equal(videoBitrate({ res: "1080p", limit: "none" }, 60), 50_000_000);
+  assert.equal(videoBitrate({ res: "1440p", limit: "none" }, 5), 80_000_000);
+  assert.equal(videoBitrate({ res: "540p", limit: "none" }, 5), 15_000_000);
+  // a long one: the limit's share over its length
+  assert.equal(videoBitrate({ res: "720p", limit: "10" }, 60), Math.floor((10_000_000 * 8 * 0.8) / 60));
+  assert.equal(videoBitrate({ res: "1440p", limit: "100" }, 60), Math.floor((100_000_000 * 8 * 0.8) / 60));
+  // past the bounds of a clip: as 1 s and 60 s
+  assert.equal(videoBitrate({ res: "720p", limit: "10" }, 0), videoBitrate({ res: "720p", limit: "10" }, 1));
+  assert.equal(videoBitrate({ res: "720p", limit: "10" }, 600), videoBitrate({ res: "720p", limit: "10" }, 60));
+});
+
+test("videoBytes says the file about: the bitrate over the length, a little over", () => {
+  // 1440p, no limit, 60 s: 80 Mbit/s -> 600 MB, 630 MB with the 5%
+  assert.equal(Math.round(videoBytes({ res: "1440p", limit: "none" }, 60) / 1e6), 630);
+  // under 10 MB stays under 10 MB said
+  assert.ok(videoBytes({ res: "720p", limit: "10" }, 60) < 10_000_000);
+  assert.equal(videoBytes({ res: "720p", limit: "10" }, 0), 0);
+});
+
+test("legacyVideo reads the old BEST and SMALL setting", () => {
+  assert.deepEqual(legacyVideo("best"), { res: "1440p", limit: "100" });
+  assert.deepEqual(legacyVideo("small"), { res: "720p", limit: "10" });
+  assert.equal(legacyVideo(null), null);
+  assert.equal(legacyVideo("huge"), null);
+});
+
+test("readDrafts keeps good drafts of the last 8 days, newest first", () => {
+  const now = 1_800_000_000_000;
+  const d = (id: string, at: number, extra: Record<string, unknown> = {}) => ({ id, at, gameTime: 40, seconds: 20, kind: "room", serverId: "ab-qp1", server: "Quick Play", address: "wss://x", ...extra });
+  const list = readDrafts([d("a", now - 5000), d("b", now - 1000, { kind: "device" }), d("old", now - 9 * 86_400_000), { id: "bad", at: now }, d("zero", now, { seconds: 0 }), null], now);
+  assert.deepEqual(list.map((x) => x.id), ["b", "a"]);
+  assert.equal(list[0].kind, "device");
+  assert.deepEqual(readDrafts("nonsense", now), []);
+  assert.equal(readDrafts(Array.from({ length: 60 }, (_, i) => d("n" + i, now - i)), now).length, 40);
+});
+
+test("roundAtPress finds the round that ran at the press", () => {
+  const rounds = [
+    { startedAt: 1000, endedAt: 60_000 },
+    { startedAt: 62_000, endedAt: 120_000 },
+    { startedAt: 125_000, endedAt: 200_000 }
+  ];
+  assert.equal(roundAtPress(rounds, 30_000), 0);
+  assert.equal(roundAtPress(rounds, 60_500), 0); // the end a little late
+  assert.equal(roundAtPress(rounds, 61_500), 1); // the next start a little early
+  assert.equal(roundAtPress(rounds, 90_000), 1);
+  assert.equal(roundAtPress(rounds, 300_000), -1);
+  assert.equal(roundAtPress([], 5), -1);
+});
+
+test("draftWindow ends at the press on the round's clock", () => {
+  // game time 40 in a record that starts at -3: 43 s on its clock
+  assert.deepEqual(draftWindow({ gameTime: 40, seconds: 20 }, -3, 100), { from: 23, to: 43 });
+  // early in the round: from its start
+  assert.deepEqual(draftWindow({ gameTime: 5, seconds: 20 }, 0, 100), { from: 0, to: 5 });
+  // past the round's end: its end; more than 60 s: 60
+  assert.deepEqual(draftWindow({ gameTime: 150, seconds: 90 }, 0, 120), { from: 60, to: 120 });
+});
+
+test("betterRes suggests a lower resolution where the limit leaves too few bits, never one the browser cannot make", () => {
+  // 60 s under 100 MB: 10.7 Mbit/s, below 1440p's floor, at 1080p's
+  assert.equal(betterRes({ res: "1440p", limit: "100" }, 60), "1080p");
+  assert.equal(betterRes({ res: "1440p", limit: "100" }, 15), null);
+  // 60 s under 10 MB: 1.07 Mbit/s, only 540p (no floor)
+  assert.equal(betterRes({ res: "720p", limit: "10" }, 60), "540p");
+  assert.equal(betterRes({ res: "1440p", limit: "10" }, 60), "540p");
+  // 15 s under 10 MB: 4.3 Mbit/s, enough for 720p
+  assert.equal(betterRes({ res: "720p", limit: "10" }, 15), null);
+  assert.equal(betterRes({ res: "1080p", limit: "10" }, 15), "720p");
+  assert.equal(betterRes({ res: "540p", limit: "10" }, 60), null);
+  assert.equal(betterRes({ res: "1080p", limit: "none" }, 60), null);
+  assert.equal(betterRes({ res: "1080p", limit: "10" }, 15, (r) => r !== "720p"), "540p");
+});
+
+test("2160p is the desktop client's: offered only where the encoder said yes, its numbers scaled from 1440p's", () => {
+  const all = Object.fromEntries(VIDEO_RES.map((r) => [r, true])) as Record<(typeof VIDEO_RES)[number], boolean>;
+  assert.deepEqual(offeredRes(null), ["540p", "720p", "1080p", "1440p"]);
+  assert.deepEqual(offeredRes({ ...all, "2160p": false }), ["540p", "720p", "1080p", "1440p"]);
+  assert.deepEqual(offeredRes(all), ["540p", "720p", "1080p", "1440p", "2160p"]);
+  // no limit: about 150 Mbit/s; a 15 s clip under 100 MB: its ceiling; 60 s under 100 MB: the limit's share
+  assert.equal(videoBitrate({ res: "2160p", limit: "none" }, 60), 150_000_000);
+  assert.equal(videoBitrate({ res: "2160p", limit: "100" }, 5), 72_000_000);
+  assert.equal(videoBitrate({ res: "2160p", limit: "100" }, 60), Math.floor((100_000_000 * 8 * 0.8) / 60));
+  // that is below 2160p's floor: 1080p looks better
+  assert.equal(betterRes({ res: "2160p", limit: "100" }, 60), "1080p");
+  assert.equal(betterRes({ res: "2160p", limit: "100" }, 15), null);
+});

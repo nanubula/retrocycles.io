@@ -165,6 +165,8 @@ class gCycle: public gCycleMovement
     friend class gNetPlayerWall;
     friend class gDestination;
     friend class gCycleWallRenderer;
+    friend struct gReplayAccess;
+    friend struct gRecordLocalAccess;
 
     eSoundPlayer *engine;
     eSoundPlayer *turning;
@@ -256,6 +258,7 @@ protected:
     // virtual REAL            DoGetDistanceSinceLastTurn  (                               ) const     ;   //!< returns the distance since the last turn
 public:
     virtual void Die ( REAL time )  ;  //!< dies at the specified time
+    void AnimateDisplay( REAL currentTime ); //!< wheels, heading and lean up to this time, without a timestep (replays)
     void KillAt( const eCoord& pos );  //!< kill this cycle at the given position and take care of scoring
 
     int WindingNumber() const {return windingNumber_;}
@@ -317,7 +320,7 @@ public:
 
     virtual bool DoTurn(int dir);
     void DropWall( bool buildNew=true );                                    //!< Drops the current wall and builds a new one
-#ifdef __EMSCRIPTEN__
+#ifdef AA_GLES2
     //! the browser attract scene's replay (gScene.cpp) places its cycles itself:
     //! runs the current wall up to the cycle's position, starting one if there is none
     void BrowserSceneExtendWall();
@@ -333,6 +336,7 @@ public:
 
 #ifndef DEDICATED
     virtual void Render(const eCamera *cam);
+    virtual void Render2D(eCoord scale) const; //!< the cycle on the 0.4 HUD's map
 
     virtual void RenderName( const eCamera *cam );
 
@@ -369,7 +373,7 @@ protected:
     virtual 	bool 			DoIsDestinationUsed		( const gDestination *	dest		) const		;	//!< returns whether the given destination is in active use
 };
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_GLES2
 /* Browser attract scene (gScene.cpp): the colour the next cycle created
    without a player is given. A cycle tints its body texture with its colour at
    construction time, so the colour cannot be changed afterwards; player-less

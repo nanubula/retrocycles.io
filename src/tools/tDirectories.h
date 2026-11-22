@@ -79,6 +79,7 @@ public:
 
     static void SetData( const tString& dir );       // set location of data directory
     static void SetUserData( const tString& dir );   // set location of user data directory
+    static const tString& UserData();                // location of the user data directory (the desktop client's crashes/ is in it)
     static void SetConfig( const tString& dir );     // set location of config directory
     static void SetUserConfig( const tString& dir ); // set location of user config directory
     static void SetVar( const tString& dir );        // set location of var directory

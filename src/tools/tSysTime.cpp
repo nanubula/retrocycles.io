@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tConsole.h"
 #include "tConfiguration.h"
 #include "tLocale.h"
+#include <cmath>
 
 //! time structure
 struct tTime
@@ -263,12 +264,29 @@ static struct tTime timeStart;        // the time at the start of the program
 static struct tTime timeRelative;     // the time since the system start ( eventually from a playback )
 static bool timeInitialized{};        // flag indicating we initialized the start time
 
+// the held clock (tSysTimeHold): the OS time when it was taken, and the seconds stepped since
+static bool st_held = false;
+static tTime st_heldBase;
+static double st_heldSteps = 0;
+
+static tTime st_HeldNow()
+{
+    tTime time = st_heldBase;
+    double const whole = floor( st_heldSteps );
+    time.seconds += int( whole );
+    time.microseconds += int( floor( ( st_heldSteps - whole ) * 1E6 + .5 ) );
+    time.Normalize();
+    return time;
+}
+
 void tAdvanceFrameSys( tTime & start, tTime & relative )
 {
     struct tTime time;
 
     // get time from OS
     GetTime( time );
+    if ( st_held )
+        time = st_HeldNow();
 
     // test hiccupery
     // time.seconds -= time.seconds/10;
@@ -349,6 +367,35 @@ void tDelayForce( int usecdelay )
     }
 
     s_delayedInPlayback = false;
+}
+
+void tSysTimeHold( bool hold )
+{
+    if ( hold == st_held )
+        return;
+    if ( hold )
+    {
+        GetTime( st_heldBase );
+        st_heldSteps = 0;
+        st_held = true;
+        return;
+    }
+    // the clock goes on from where it stood: the start moves by what the held clock is behind the OS (or ahead of it)
+    tTime real;
+    GetTime( real );
+    timeStart = timeStart + ( real - st_HeldNow() );
+    st_held = false;
+}
+
+void tSysTimeHoldStep( double seconds )
+{
+    if ( st_held && seconds > 0 )
+        st_heldSteps += seconds;
+}
+
+bool tSysTimeHeld()
+{
+    return st_held;
 }
 
 void tMockAdvanceFrame(double seconds)
@@ -453,10 +500,29 @@ double tSysTimeFloat ()
 }
 
 static struct tTime timeRealRelative; // the time since the system start
+// the real clock's own start. With timeStart shared, a hiccup that one clock saw (one of them not read
+// for more than 10 s, as in the wait for players) moved the start for both; the other then saw the
+// opposite hiccup and moved it back, and so on every frame: neither clock moved again.
+static struct tTime timeRealStart;
+static bool timeRealInitialized{};
 
 double tRealSysTimeFloat ()
 {
+    if ( !timeRealInitialized )
+    {
+        timeRealInitialized = true;
+        if ( !timeInitialized )
+        {
+            tTime first;
+            tAdvanceFrameSys( timeStart, first );
+        }
+        timeRealStart = timeStart;
+        tTime now;
+        GetTime( now );
+        timeRealRelative = now - timeRealStart;
+    }
+
     // get real time from real OS
-    tAdvanceFrameSys(timeStart, timeRealRelative);
+    tAdvanceFrameSys(timeRealStart, timeRealRelative);
     return ( timeRealRelative.seconds + timeRealRelative.microseconds*1E-6 ) * st_timeFactor;
 }

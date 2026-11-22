@@ -1,0 +1,50 @@
+/* The page's tooltips (components/Tips.tsx): a small near-black panel with a hairline, square and flat as every
+   panel here, the label in Overpass ink, a shortcut as key cells at the tip's size; it fades in, nothing moves. */
+
+.page-tip {
+  position: fixed;
+  z-index: 10000;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--u));
+  max-width: min(calc(320 * var(--u)), calc(100vw - 16px));
+  padding: calc(6 * var(--u)) calc(10 * var(--u));
+  border: 1px solid var(--hairline);
+  background: rgba(8, 11, 15, 0.96);
+  box-shadow: 0 calc(6 * var(--u)) calc(18 * var(--u)) rgba(0, 0, 0, 0.45);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: calc(13.5 * var(--u));
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+.page-tip.is-placed { visibility: visible; animation: page-tip-in 120ms ease-out forwards; }
+@keyframes page-tip-in {
+  to { opacity: 1; }
+}
+.page-tip-line { display: flex; align-items: center; flex-wrap: wrap; gap: calc(8 * var(--u)); }
+.page-tip-key {
+  display: inline-grid;
+  place-items: center;
+  min-width: calc(20 * var(--u));
+  height: calc(20 * var(--u));
+  padding: 0 calc(5 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: rgba(4, 6, 9, 0.9);
+  color: var(--ink);
+  font-family: var(--font-label);
+  font-size: calc(12 * var(--u));
+  font-weight: 500;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-tip.is-placed { animation: none; opacity: 1; }
+}

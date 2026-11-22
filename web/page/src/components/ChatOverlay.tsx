@@ -15,12 +15,17 @@
 // ghost after it), Shift+Tab goes to the next view, Up/Down go through what you sent (chat
 // and commands apart), PageUp/PageDown scroll, Ctrl+F filters the lines. Leaving the panel
 // any other way (a click on the game) closes it too. Out of a game it is CONSOLE alone.
+// At rest the game's console scroll keys (MESS_UP/MESS_DOWN/MESS_END, PageUp/PageDown/End; the API's
+// `chatScroll`) page through the older lines, held on screen for PAGED_MS after the last key
+// (then they fade as the other lines do); PageDown at the newest page puts the lines away, and End
+// goes back to the newest lines as they come.
 // On a touch device (the touch controls' chat cell opens it, the keyboard already
 // up: softKeyboard.ts) the panel stands in what the phone's keyboard leaves of the screen
 // (visualViewport), ALL and EVENTS only (no Console), a close cell in its head, and the keyboard's
 // own key says send.
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import type { AaPlayer } from "../aa/types";
+import { isDesktop } from "../aa/host/interface";
 import { isEvent, isMe, stripCodes, toRuns, type ChatEntry, type Run } from "../chat/sort";
 import { cjkLang, linkCjkFaces } from "../chat/text";
 import { logText, type LogLine } from "../chat/log";
@@ -36,6 +41,10 @@ const VIEW_WORDS: Record<PanelView, PlainKey> = { all: "social.chat.tab.all", ev
 
 // how long a line stays on screen while the overlay is closed, and how many show at once
 export const LINE_MS = 12000;
+// a team line longer (it was gone before it was read in a fight); the game's chat the same (gHudChat.cpp)
+export const TEAM_LINE_MS = 20000;
+// how long paged lines stay after the last PageUp/PageDown
+export const PAGED_MS = 6000;
 const REST_LINES = 8;
 // the compact view (compact.ts): fewer lines at rest, and none of the room's own long lines
 // (its welcome, its ladder notes), which the open panel still has
@@ -47,6 +56,10 @@ export interface ChatOverlayHandle {
   // the chat line; a prefill (an instant chat) replaces what was typed, null keeps it
   open(prefill: string | null): void;
   openConsole(): void;
+  // the line and the Console put away (a game the player left: what it printed stays in the log)
+  close(): void;
+  // the lines at rest: a page older, a page newer (at the newest: put away), or back to the newest
+  page(dir: "up" | "down" | "end"): void;
 }
 
 // the settings the Console line completes and shows (aa.listConfig / aa.getConfig)
@@ -65,6 +78,8 @@ interface ChatOverlayProps {
   settings: Settings | null;
   // a small frame or screen (compact.ts): the lines at rest are fewer and shorter
   compact?: boolean;
+  // the events at rest: false while the game feed (GameFeed.tsx) shows them; the open panel keeps them
+  restEvents?: boolean;
   // a touch device: the panel fits above the keyboard, no Console, a close cell
   touch?: boolean;
   onTab(tab: ChatTab): void;
@@ -109,7 +124,7 @@ function keyText(k: LineKey): string {
 // the like, common in the game) is lifted toward ink just enough to be read on the strip;
 // everything else is the colour as written
 const READ_LUMA = 96;
-function readable(hex: string): string {
+export function readable(hex: string): string {
   const n = parseInt(hex.slice(1), 16);
   const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   const luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -121,7 +136,7 @@ function readable(hex: string): string {
 }
 
 // runs in their own colours; a run without a code takes the channel's (the line's colour)
-function Runs({ runs }: { runs: Run[] }) {
+export function Runs({ runs }: { runs: Run[] }) {
   return (
     <>
       {runs.map((r, i) =>
@@ -157,7 +172,7 @@ function pointsText(n: number): string {
   return (n < 0 ? "−" : "+") + Math.abs(n);
 }
 
-function Points({ n }: { n: number }) {
+export function Points({ n }: { n: number }) {
   return (
     <span className={"chat-points" + (n < 0 ? " is-loss" : "")}>
       {" "}
@@ -198,18 +213,30 @@ function Line({ e }: { e: ChatEntry }) {
   const tag = label(e);
   const message = <Runs runs={e.runs ?? [{ text: e.text, color: null }]} />;
   if (e.kind === "whisper") {
+    // [from name] or [to name]: the label in the whisper's colour, the name in its own (players know
+    // each other by their colours, so a name keeps its colour in every channel)
+    const local = !!e.from?.local;
+    const words = t(local ? "social.chat.tag.to" : "social.chat.tag.from", { name: "\u0001" }).split("\u0001");
+    const who: Run[] = local ? e.toRuns ?? [{ text: e.to ?? "", color: null }] : e.from?.runs ?? [{ text: e.from?.name ?? "", color: null }];
     return (
       <>
-        <span className="chat-tag">[{tag}]</span> {message}
+        <span className="chat-tag">
+          [{words[0]}
+          <Runs runs={who} />
+          {words[1] ?? ""}
+          {e.dm?.where ? " @ " + e.dm.where : ""}]
+        </span>{" "}
+        {message}
       </>
     );
   }
   return (
     <>
-      {tag && <span className="chat-tag">[{tag}] </span>}
+      {/* team chat's label a cyan block with dark caps (it must read apart from public chat at a glance) */}
+      {tag && (e.kind === "team" ? <><span className="chat-tag is-block">{tag}</span> </> : <span className="chat-tag">[{tag}] </span>)}
       <b className="chat-name">
-        {/* in team chat the whole line is cyan, the name too; elsewhere it keeps its codes */}
-        {e.kind === "team" ? e.from?.name : <Runs runs={e.from?.runs ?? []} />}
+        {/* the name keeps its codes in every channel; the label and the words have the channel's colour */}
+        <Runs runs={e.from?.runs ?? []} />
       </b>
       : {message}
     </>
@@ -234,7 +261,7 @@ function entryText(e: ChatEntry): string {
 }
 
 export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(function ChatOverlay(
-  { entries, log, players, tab, inGame, settings, compact = false, touch = false, onTab, onSend, onRun, onOpenChange },
+  { entries, log, players, tab, inGame, settings, compact = false, restEvents = true, touch = false, onTab, onSend, onRun, onOpenChange },
   ref
 ) {
   const [open, setOpen] = useState(false);
@@ -248,6 +275,17 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   const following = useRef(true);
   following.current = follow;
   const [seen, setSeen] = useState(0);
+  // the lines at rest paged back: the id of the last one held on screen (null: the newest, as they
+  // come and go); and the lines put away (ids up to this one stay off at rest)
+  const [backTo, setBackTo] = useState<number | null>(null);
+  const [putAway, setPutAway] = useState(0);
+  // the time of the last page key: paged lines go back to the newest PAGED_MS after it
+  const [pagedAt, setPagedAt] = useState(0);
+  useEffect(() => {
+    if (backTo === null) return;
+    const t = window.setTimeout(() => setBackTo(null), PAGED_MS);
+    return () => window.clearTimeout(t);
+  }, [backTo, pagedAt]);
   const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
   // a command's answer, read out: the newest log id before it ran, and when
   const [asked, setAsked] = useState<{ after: number; at: number } | null>(null);
@@ -276,13 +314,16 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
     setView(next);
     setOpen(true);
     setFollow(true);
+    setBackTo(null);
     // already open (the other key pressed): the focus goes back to the line
     requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
   };
 
   useImperativeHandle(ref, () => ({
     open: (prefill: string | null) => show(tab, prefill),
-    openConsole: () => show("console", null)
+    openConsole: () => show("console", null),
+    close: () => close(),
+    page: (dir) => page(dir)
   }));
 
   useEffect(() => onOpenChange(open, view), [open, view, onOpenChange]);
@@ -343,10 +384,17 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   const needle = (find ?? "").trim().toLowerCase();
   const chatLines = view === "events" || (!open && tab === "events") ? entries.filter(isEvent) : entries;
   const logShown = isConsole && open ? (needle ? log.filter((l) => l.text.toLowerCase().includes(needle)) : log) : [];
+  const restLines = compact ? REST_LINES_COMPACT : REST_LINES;
+  const restAll = open ? [] : (tab === "events" ? entries.filter(isEvent) : entries).filter((e) => !(compact && e.kind === "server") && (restEvents || !isEvent(e)));
+  // paged back: where the held page ends (the last line at or before the one held)
+  let backEnd = 0;
+  if (backTo !== null) while (backEnd < restAll.length && restAll[backEnd].id <= backTo) backEnd++;
+  // a held page is always a full one when there are lines enough
+  const heldEnd = Math.max(backEnd, Math.min(restLines, restAll.length));
   const chatShown = !open
-    ? (tab === "events" ? entries.filter(isEvent) : entries)
-        .filter((e) => now - e.at < LINE_MS && !(compact && e.kind === "server"))
-        .slice(compact ? -REST_LINES_COMPACT : -REST_LINES)
+    ? backTo !== null
+      ? restAll.slice(Math.max(0, heldEnd - restLines), heldEnd)
+      : restAll.filter((e) => e.id > putAway && (now - e.at < (e.kind === "team" ? TEAM_LINE_MS : LINE_MS))).slice(-restLines)
     : isConsole
       ? []
       : needle
@@ -387,6 +435,28 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
     setFind(null);
     setCopied(null);
     setAsked(null);
+  };
+
+  // the game's scroll keys at rest: a page is the lines at rest, and one line of it stays in view
+  const page = (dir: "up" | "down" | "end") => {
+    if (open) return;
+    setPagedAt(performance.now());
+    const newestId = restAll.length ? restAll[restAll.length - 1].id : 0;
+    const held = (end: number) => setBackTo(restAll[Math.max(0, Math.min(restAll.length, end) - 1)].id);
+    const end = backTo === null ? restAll.length : heldEnd;
+    if (dir === "end") {
+      setBackTo(null);
+    } else if (dir === "up") {
+      if (!restAll.length) return;
+      // less than a page on screen (the older lines gone): the newest page first
+      held(backTo === null && chatShown.length < Math.min(restLines, restAll.length) ? end : Math.max(restLines, end - (restLines - 1)));
+    } else if (backTo !== null && end < restAll.length) {
+      held(end + restLines - 1);
+    } else {
+      // at the newest: the lines go away
+      setBackTo(null);
+      setPutAway(newestId);
+    }
   };
 
   const scroll = (key: string) => {
@@ -546,6 +616,8 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   // closes it
   const onBlur = (e: FocusEvent<HTMLElement>) => {
     if (!open) return;
+    // the desktop client's webview loses the window's focus while the game has the keys; that alone closes nothing
+    if (isDesktop() && !document.hasFocus()) return;
     const to = e.relatedTarget as Node | null;
     if (to && root.current?.contains(to)) return;
     close();

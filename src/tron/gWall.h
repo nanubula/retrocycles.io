@@ -147,6 +147,8 @@ private:
 // the sn_netObjects that represents eWalls across the network.
 class gNetPlayerWall: public tListItem< gNetPlayerWall >, public nNetObject{
     friend class gCycle;
+    friend struct gReplayAccess;
+    friend struct gRecordLocalAccess;
     int id,griddedid;
 
     tCONTROLLED_PTR(gCycle) cycle_;       // our cycle
@@ -208,6 +210,7 @@ public:
 
     REAL BegPos() const;
     REAL EndPos() const;
+    tArray<gPlayerWallCoord> &Coords() { return coords_; } //!< the coordinates (the 0.4 HUD's map)
     REAL BegTime() const;
     REAL EndTime() const;
 

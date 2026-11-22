@@ -2055,7 +2055,13 @@ void sn_Sync(REAL timeout,bool sync_sn_netObjects, bool otherEnd){
 #endif
 }
 
+#ifdef AA_PAGE_HOST
 #ifdef __EMSCRIPTEN__
+bool sn_pollSyncs = true;
+#else
+bool sn_pollSyncs = false;
+#endif
+
 // the client branch of sn_Sync as a state polled once per frame
 namespace
 {
@@ -2131,7 +2137,7 @@ bool sn_SyncPoll()
     st.active = false;
     return true;
 }
-#endif // __EMSCRIPTEN__
+#endif // AA_PAGE_HOST
 
 static void sync_msg_handler(nMessage &m){
     static bool recursion=false;
@@ -2148,7 +2154,11 @@ static void sync_msg_handler(nMessage &m){
         m.Read(c_sync);
 
 #ifndef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
+        if(sn_GetNetState()!=nSERVER && !sn_pollSyncs){
+#else
         if(sn_GetNetState()!=nSERVER){
+#endif
             sn_Sync(timeout+4,sync_sn_netObjects!=0,false);
             tJUST_CONTROLLED_PTR< nMessage > m=new nMessage(sync_ack_nd);
             m->Write(c_sync);

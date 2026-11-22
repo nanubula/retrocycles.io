@@ -55,6 +55,8 @@ void sr_GLES2SetBloom(bool on, float intensity);
 #include <set>
 #include <string>
 
+#include "ui/uKeyCodes.h"
+
 // true while a text field of the page has the focus, or anything inside an element
 // marked data-aa-keys="page" (a page menu that takes the keyboard while it is open,
 // like the desktop client's in-game menu): its keys are the page's, not the game's
@@ -411,51 +413,12 @@ SDLMod Modifiers(EmscriptenKeyboardEvent const* e)
     return static_cast<SDLMod>(mod);
 }
 
-struct KeyName
-{
-    char const* code;
-    SDLKey sym;
-};
-
-// physical key (KeyboardEvent.code) -> SDL 1.2 keysym of the US layout
-KeyName const s_codes[] = {
-    {"Escape", SDLK_ESCAPE}, {"Enter", SDLK_RETURN}, {"Tab", SDLK_TAB}, {"Space", SDLK_SPACE},
-    {"Backspace", SDLK_BACKSPACE}, {"Delete", SDLK_DELETE}, {"Insert", SDLK_INSERT},
-    {"Home", SDLK_HOME}, {"End", SDLK_END}, {"PageUp", SDLK_PAGEUP}, {"PageDown", SDLK_PAGEDOWN},
-    {"ArrowUp", SDLK_UP}, {"ArrowDown", SDLK_DOWN}, {"ArrowLeft", SDLK_LEFT}, {"ArrowRight", SDLK_RIGHT},
-    {"ShiftLeft", SDLK_LSHIFT}, {"ShiftRight", SDLK_RSHIFT}, {"ControlLeft", SDLK_LCTRL},
-    {"ControlRight", SDLK_RCTRL}, {"AltLeft", SDLK_LALT}, {"AltRight", SDLK_RALT},
-    {"MetaLeft", SDLK_LMETA}, {"MetaRight", SDLK_RMETA}, {"OSLeft", SDLK_LSUPER}, {"OSRight", SDLK_RSUPER},
-    {"CapsLock", SDLK_CAPSLOCK}, {"NumLock", SDLK_NUMLOCK}, {"ScrollLock", SDLK_SCROLLOCK},
-    {"Pause", SDLK_PAUSE}, {"PrintScreen", SDLK_PRINT}, {"ContextMenu", SDLK_MENU},
-    {"Minus", SDLK_MINUS}, {"Equal", SDLK_EQUALS}, {"BracketLeft", SDLK_LEFTBRACKET},
-    {"BracketRight", SDLK_RIGHTBRACKET}, {"Backslash", SDLK_BACKSLASH}, {"Semicolon", SDLK_SEMICOLON},
-    {"Quote", SDLK_QUOTE}, {"Backquote", SDLK_BACKQUOTE}, {"Comma", SDLK_COMMA}, {"Period", SDLK_PERIOD},
-    {"Slash", SDLK_SLASH}, {"IntlBackslash", SDLK_LESS},
-    {"Numpad0", SDLK_KP0}, {"Numpad1", SDLK_KP1}, {"Numpad2", SDLK_KP2}, {"Numpad3", SDLK_KP3},
-    {"Numpad4", SDLK_KP4}, {"Numpad5", SDLK_KP5}, {"Numpad6", SDLK_KP6}, {"Numpad7", SDLK_KP7},
-    {"Numpad8", SDLK_KP8}, {"Numpad9", SDLK_KP9}, {"NumpadDecimal", SDLK_KP_PERIOD},
-    {"NumpadDivide", SDLK_KP_DIVIDE}, {"NumpadMultiply", SDLK_KP_MULTIPLY}, {"NumpadSubtract", SDLK_KP_MINUS},
-    {"NumpadAdd", SDLK_KP_PLUS}, {"NumpadEnter", SDLK_KP_ENTER}, {"NumpadEqual", SDLK_KP_EQUALS},
-};
+typedef uKeyName KeyName;
+uKeyName const (&s_codes)[sizeof(su_keyCodes)/sizeof(su_keyCodes[0])] = su_keyCodes;
 
 SDLKey SymFromCode(char const* code)
 {
-    size_t const len = strlen(code);
-    if (len == 4 && strncmp(code, "Key", 3) == 0 && code[3] >= 'A' && code[3] <= 'Z')
-        return static_cast<SDLKey>(SDLK_a + (code[3] - 'A'));
-    if (len == 6 && strncmp(code, "Digit", 5) == 0 && code[5] >= '0' && code[5] <= '9')
-        return static_cast<SDLKey>(SDLK_0 + (code[5] - '0'));
-    if (code[0] == 'F' && len >= 2 && len <= 3)
-    {
-        int n = atoi(code + 1);
-        if (n >= 1 && n <= 15)
-            return static_cast<SDLKey>(SDLK_F1 + n - 1);
-    }
-    for (KeyName const& k : s_codes)
-        if (strcmp(k.code, code) == 0)
-            return k.sym;
-    return SDLK_UNKNOWN;
+    return static_cast<SDLKey>(su_KeySymFromCode(code));
 }
 
 // the character of KeyboardEvent.key (one UTF-16 unit), else the control
@@ -1135,26 +1098,7 @@ int sdlshim_KeysymFromCode(char const* code)
 
 char const* sdlshim_CodeFromKeysym(int keysym)
 {
-    static char name[16];
-    if (keysym >= SDLK_a && keysym <= SDLK_z)
-    {
-        snprintf(name, sizeof(name), "Key%c", 'A' + (keysym - SDLK_a));
-        return name;
-    }
-    if (keysym >= SDLK_0 && keysym <= SDLK_9)
-    {
-        snprintf(name, sizeof(name), "Digit%d", keysym - SDLK_0);
-        return name;
-    }
-    if (keysym >= SDLK_F1 && keysym <= SDLK_F15)
-    {
-        snprintf(name, sizeof(name), "F%d", keysym - SDLK_F1 + 1);
-        return name;
-    }
-    for (KeyName const& k : s_codes)
-        if (k.sym == keysym)
-            return k.code;
-    return "";
+    return su_KeyCodeFromSym(keysym);
 }
 
 // --- keys ----------------------------------------------------------------------

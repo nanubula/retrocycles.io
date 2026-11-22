@@ -299,17 +299,24 @@ void su_InputConfig(int player);
 void su_InputConfigCamera(int player);
 void su_InputConfigGlobal();
 bool su_HandleEvent(SDL_Event &e, bool delayed );	// handle event during gameplay
+//! sees each key press and release during gameplay: the key, and where the system says it came from (0 hardware, 1 injected, 2 other,
+//! 3 unknown: rKeyOrigin.h). Client integrity's input report counts the turn and brake keys from here (gIntegrityInput.h)
+extern void ( *su_keyObserver )( int sym, bool down, int origin );
 void su_HandleDelayedEvents( );				// set menu state
 
 void su_InputSync(); // tells the input system that a new frame has been drawn;
 // autorepeat functions may be called.
 void su_ClearKeys(); // clears all keys into the unpressed state.
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 // browser build (gBrowserApi.cpp): every registered action, for the page's
 // key binding table
 typedef void su_BrowserActionVisitor( uAction * action, void * context );
 void su_BrowserVisitActions( su_BrowserActionVisitor * visit, void * context );
+// the MESS_UP/MESS_DOWN/MESS_END keys (-1, 1, 0): set, they go to the page's chat lines and
+// the classic console does not scroll
+typedef void su_BrowserMessScrollHook( int dir );
+extern su_BrowserMessScrollHook * su_browserMessScrollHook;
 #endif
 #endif
 

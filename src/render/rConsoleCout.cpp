@@ -413,7 +413,8 @@ bool rInputStream::HandleInput()
 void rConsole::DisplayAtNewline(){
 }
 
-#ifdef HAVE_UNISTD_H
+// the script streams (pipes to child processes) are POSIX only: not in the Windows cross build
+#if defined( HAVE_UNISTD_H ) && !defined( WIN32 )
 
 #define READ 0
 #define WRITE 1

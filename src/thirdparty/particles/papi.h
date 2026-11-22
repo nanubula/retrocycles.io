@@ -20,6 +20,9 @@
 
 #ifdef PARTICLEDLL_EXPORTS
 #define PARTICLEDLL_API __declspec(dllexport)
+#elif defined(__MINGW32__)
+// the mingw-w64 cross build links the particle library statically (libparticles.a)
+#define PARTICLEDLL_API
 #else
 #define PARTICLEDLL_API __declspec(dllimport)
 #endif

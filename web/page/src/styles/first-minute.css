@@ -21,6 +21,10 @@ body.is-stage:has(#stage.is-connect) { --scene-a: 0; }
 
 .stage.is-open .connect { opacity: 1; }
 
+/* on the desktop client the game shows the page over its own connect screen (data-aa-show): the screen takes the
+   game's black, so the game's "Syncing with server..." does not stand through its words */
+.connect[data-aa-show="page"] { background: #000; }
+
 /* the figure 8: the engine's clip (public/connect/NOTICE.txt), 400u square, its centre a
    little above the middle. It was rendered white on black; multiplied by the player's
    colour (the box's ground), the white takes that colour and the black stays black. The
@@ -459,6 +463,15 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
   .gm-players { max-height: 92vh; padding-top: 12px; }
 }
 
+/* a narrow and short window (the desktop client at 640x480): one column that ends above the window's bottom edge;
+   the players take what the actions leave and scroll inside it */
+@media (max-width: 760px) and (max-height: 540px) {
+  .gm { bottom: 4vh; }
+  .gm-players { flex: 0 1 auto; min-height: 0; max-height: none; }
+  .gm-card { flex: 0 1 auto; min-height: 0; max-height: none; }
+  .gm .players { min-height: 0; }
+}
+
 /* ---- the match summary (Rewards.tsx) ---------------------------------------
    A column at the right edge over the live game for 8 s (centred, it would cover the
    player's cycle as the next match counts down), between the fps at the top right and the
@@ -850,6 +863,31 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
 /* on the home screen (a friend's challenge, or mine to a friend: Duel.tsx home) the same panel stands
    at the lower left under the menu, its line on the menu's, clear of the sheets that hang at the
    right edge; not dimmed with the menu behind a sheet (profile.css) */
+.update-notice {
+  position: fixed;
+  right: calc(24 * var(--u));
+  bottom: calc(72 * var(--u));
+  z-index: 40;
+  max-width: calc(360 * var(--u));
+  display: flex;
+  gap: calc(12 * var(--u));
+  align-items: flex-start;
+  padding: calc(12 * var(--u)) calc(14 * var(--u));
+  background: rgba(8, 12, 18, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e6edf3;
+  font-size: calc(14 * var(--u));
+  line-height: 1.35;
+}
+.update-notice button { flex: none; }
+/* the crash question (DesktopCrash.tsx): above the update notice's place, its text over its two buttons */
+#crash-notice {
+  bottom: auto;
+  top: calc(72 * var(--u));
+  flex-wrap: wrap;
+}
+#crash-notice > span { flex: 1 0 100%; }
+
 .rewards-duel-home {
   position: absolute;
   left: calc(64 * var(--u));
@@ -921,6 +959,9 @@ body.is-discord .duel { right: calc(max(10px, var(--discord-safe-area-inset-righ
 
 /* what the duel is, under the challenge: the pool's format (rooms/private-sumo.cfg) */
 .duel-format {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 calc(14 * var(--u));
   margin: calc(8 * var(--u)) 0 0;
   font-size: calc(15 * var(--u));
   line-height: 1.2;
@@ -1114,6 +1155,7 @@ body.is-discord .duel { right: calc(max(10px, var(--discord-safe-area-inset-righ
   color: var(--ink-quiet);
 }
 .duel-room .duel-format { margin-top: calc(14 * var(--u)); }
+.duel-format-mode { color: var(--ink-rest); font-weight: 600; }
 
 /* the result: who won in Akshar caps, the score after it in tabular figures */
 .duel-result {
@@ -1167,3 +1209,245 @@ body.is-discord .duel { right: calc(max(10px, var(--discord-safe-area-inset-righ
   .duel-vs-word { font-size: 12px; }
   .duel-result { font-size: 22px; gap: 12px; }
 }
+
+/* the team step (TeamBar.tsx): one panel in the middle of the screen over the game (big and easy to
+   read), in the match summary's idiom: the cell line on near-black, flat. The server's name as the quiet head, the one
+   line on why in Overpass, then the choice: the teams as player rows (the Focus Bar on hover), NEW TEAM the last row,
+   or one solid act; SPECTATE lined in the foot. Its acts take the pointer, never the focus or a key */
+.team-step {
+  /* its own unit: the page's, but growing on to 1.6px (2560 wide) so the words stay big on a large screen */
+  --tu: clamp(0.8px, 0.0651vw, 1.6px);
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  width: calc(640 * var(--tu));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cell-line) transparent;
+  box-sizing: border-box;
+  padding: calc(30 * var(--tu)) calc(36 * var(--tu)) calc(26 * var(--tu));
+  border: 1px solid var(--cell-line);
+  background: rgba(8, 11, 16, 0.94);
+  font-family: var(--font-label);
+  color: var(--ink);
+  pointer-events: auto;
+  animation: team-step-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes team-step-in {
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 10 * var(--tu))); }
+  to { opacity: 1; transform: translate(-50%, -50%); }
+}
+
+.team-step-server {
+  margin: 0;
+  padding-bottom: calc(14 * var(--tu));
+  border-bottom: 1px solid var(--hairline);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(22 * var(--tu));
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+
+.team-step-say {
+  margin: calc(24 * var(--tu)) 0 0;
+  font-family: var(--font-ui);
+  font-size: calc(30 * var(--tu));
+  line-height: 1.25;
+  text-wrap: balance;
+  color: var(--ink);
+}
+
+.team-step-status {
+  margin: calc(12 * var(--tu)) 0 0;
+  font-family: var(--font-ui);
+  font-size: calc(20 * var(--tu));
+  line-height: 1.35;
+  color: var(--ink-rest);
+}
+
+.team-step-list {
+  margin-top: calc(24 * var(--tu));
+  border-top: 1px solid var(--hairline);
+}
+
+/* a team: the player row's idiom at the panel's scale, its colour's square, its name as the game writes it, its head
+   count in figures, JOIN at the end */
+.team-step-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(16 * var(--tu));
+  width: 100%;
+  height: calc(68 * var(--tu));
+  margin: 0;
+  padding: 0 calc(18 * var(--tu)) 0 calc(24 * var(--tu));
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: none;
+  cursor: pointer;
+  font-family: var(--font-label);
+  font-size: calc(28 * var(--tu));
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  text-align: left;
+}
+.team-step-row:hover { background: rgba(4, 6, 9, 0.96); border-bottom-color: transparent; }
+.team-step-row:hover::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: calc(4 * var(--tu));
+  background: var(--ink);
+}
+.team-step-row .team-swatch { width: calc(26 * var(--tu)); height: calc(26 * var(--tu)); }
+.team-step-row .team-n { font-size: calc(22 * var(--tu)); }
+.team-step-go {
+  flex: none;
+  font-size: calc(18 * var(--tu));
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-rest);
+}
+.team-step-row:hover .team-step-go { color: var(--ink); font-weight: 600; }
+.team-step-row.is-new {
+  font-size: calc(24 * var(--tu));
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-rest);
+}
+.team-step-row.is-new:hover { color: var(--ink); font-weight: 600; }
+/* the team pressed: it keeps the Focus Bar while the server answers, its word JOINING (then NEXT ROUND,
+   YOUR TEAM) in ink 600; the player's own team is plain, its word YOUR TEAM quiet, no press */
+.team-step-row.is-chosen { background: rgba(4, 6, 9, 0.96); border-bottom-color: transparent; }
+.team-step-row.is-chosen::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: calc(4 * var(--tu));
+  background: var(--ink);
+}
+.team-step-row.is-chosen .team-step-go { color: var(--ink); font-weight: 600; }
+.team-step-row.is-own { cursor: default; }
+.team-step-row.is-own:hover { background: none; border-bottom-color: var(--hairline); }
+.team-step-row.is-own:hover::before { content: none; }
+.team-step-row.is-own .team-step-go { color: var(--ink-quiet); }
+/* the server's answer, one line under the teams, in the place it will have (no jump when it comes); a refusal in failed
+   red with the server's reason (The State Colour Rule: the sentence goes with it) */
+.team-step-answer {
+  min-height: 1.35em;
+  margin: calc(16 * var(--tu)) 0 0;
+  font-family: var(--font-ui);
+  font-size: calc(22 * var(--tu));
+  line-height: 1.35;
+  text-wrap: balance;
+  color: var(--ink);
+}
+.team-step-answer.is-failed { color: var(--failed); }
+
+.team-step-act {
+  display: block;
+  height: calc(60 * var(--tu));
+  margin: 0;
+  padding: 0 calc(28 * var(--tu));
+  border: 1px solid var(--cell-line);
+  background: rgba(4, 6, 9, 0.96);
+  cursor: pointer;
+  font-family: var(--font-label);
+  font-size: calc(21 * var(--tu));
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-rest);
+  transition: color 140ms ease-out, border-color 140ms ease-out, background-color 140ms ease-out;
+}
+.team-step-act:hover { border-color: var(--ink-quiet); color: var(--ink); }
+.team-step-act.is-solid {
+  width: 100%;
+  margin-top: calc(26 * var(--tu));
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #000;
+  font-weight: 600;
+}
+.team-step-act.is-solid:hover { border-color: #fff; background: #fff; }
+
+.team-step-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(16 * var(--tu));
+  margin-top: calc(26 * var(--tu));
+}
+.team-step-keys {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--tu));
+  margin: 0;
+  font-size: calc(16 * var(--tu));
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+
+.team-swatch { flex: none; width: calc(14 * var(--u)); height: calc(14 * var(--u)); }
+.team-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.team-n { flex: none; font-variant-numeric: tabular-nums; color: var(--ink-quiet); }
+
+@media (prefers-reduced-motion: reduce) {
+  .team-step { animation: none; }
+}
+
+@media (max-width: 760px) {
+  .team-step { width: calc(100vw - 24px); padding: 18px 16px 16px; }
+  .team-step-server { font-size: 13px; }
+  .team-step-say { margin-top: 14px; font-size: 19px; }
+  .team-step-status { font-size: 15px; }
+  .team-step-row { height: 48px; font-size: 18px; padding: 0 10px 0 14px; }
+  .team-step-row .team-swatch { width: 16px; height: 16px; }
+  .team-step-row .team-n, .team-step-go { font-size: 13px; }
+  .team-step-row.is-new { font-size: 15px; }
+  .team-step-answer { font-size: 16px; margin-top: 10px; }
+  .team-step-act { height: 46px; font-size: 15px; }
+}
+
+/* in the in-game menu: lanes, the swatch where a lane's mark sits */
+.lane.team-lane { text-transform: none; }
+.lane.team-lane .team-swatch { width: calc(22 * var(--u)); height: calc(22 * var(--u)); }
+.lane.team-lane .team-n { font-size: 0.6em; letter-spacing: 0.06em; }
+/* the menu's rows: the pressed team and the player's own say so at their end (JOINING, NEXT ROUND, YOUR TEAM) */
+.lane.team-lane .team-lane-state { flex: none; font-size: 0.45em; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink); }
+.lane.team-lane .team-lane-state.is-join { color: var(--ink-rest); font-weight: 500; }
+.lane.team-lane:hover .team-lane-state.is-join, .lane.team-lane:focus-visible .team-lane-state.is-join { color: var(--ink); }
+.lane.team-lane.is-own { cursor: default; }
+.lane.team-lane.is-own .team-lane-state { color: var(--ink-quiet); font-weight: 500; }
+.gm-teams-answer { min-height: 1.45em; color: var(--ink); }
+.gm-teams-answer:empty { min-height: 0; margin-top: 0; margin-bottom: 0; }
+.gm-teams-answer.is-failed { color: var(--failed); }
+/* the in-game menu's team block: a lane that is wider than the menu (a long team name, a long translation) goes
+   to a second line in its own height, not under the players beside the menu */
+#menu-teams .lane { white-space: normal; line-height: 1.05; text-wrap: balance; }
+#menu-teams .lane .team-name { min-width: 0; overflow-wrap: anywhere; }
+/* the room's demand for a newer release: its text over its two buttons, so neither is squeezed or cut */
+#update-too-old {
+  flex-wrap: wrap;
+  max-width: calc(420 * var(--u));
+}
+#update-too-old > span { flex: 1 1 100%; }

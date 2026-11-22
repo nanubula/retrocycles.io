@@ -17,13 +17,16 @@ GNU General Public License for more details.
 #ifndef ArmageTron_GBROWSER_H
 #define ArmageTron_GBROWSER_H
 
-/* Browser (Emscripten) client glue: the session lifecycle behind the page's
-   command API (gBrowserApi.cpp, web/wasm/aa_api.js, contract in
-   web/wasm/API.md). Only compiled into the wasm build (web/wasm/Makefile). */
+/* The session lifecycle behind the page's command API (gBrowserApi.cpp, web/wasm/aa_api.js,
+   contract in web/wasm/API.md), host neutral: AA_PAGE_HOST is the browser client (glue:
+   gBrowserWasm.cpp) and the SDL3 desktop client (glue: gBrowserDesktop.cpp). */
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
+
+#include "gBrowserQuality.h"
 
 #include <string>
+#include <vector>
 
 class tOutput;
 
@@ -37,7 +40,8 @@ enum gBrowserState
     gBrowser_Disconnected = 4,  //!< the last session ended (reason available), connect() allowed
     gBrowser_Fetching = 5,      //!< in the game, but the round's map is being downloaded
     gBrowser_Local = 6,         //!< the local game against the AI runs (standalone)
-    gBrowser_Scene = 7          //!< the attract scene runs (standalone, no players)
+    gBrowser_Scene = 7,         //!< the attract scene runs (standalone, no players)
+    gBrowser_Replay = 8         //!< a replay plays (standalone, gReplay.h)
 };
 
 /* called from main() after the display is up: registers the animation frame
@@ -69,6 +73,10 @@ bool gBrowserPlatformLogin( std::string const & token );
 bool gBrowserStartLocal();
 void gBrowserStopLocal();
 
+/* a replay: the round gReplay::Load took, played like the local game (the
+   page state is "replay"). Ends through gReplay::Close() or gBrowserDisconnect(). */
+bool gBrowserStartReplay();
+
 /* the attract scene (gScene.cpp): standalone, no player, four scripted states.
    gBrowserScene(k) starts it and plays towards state k, gBrowserSceneStop()
    takes it down and returns to idle. */
@@ -86,7 +94,7 @@ std::string const & gBrowserIceRoute();
 //! BROWSER_CONSOLE_LOG 1 (tConsole::BrowserLog)
 void gBrowserLog( std::string const & line );
 
-//! tConsole's message callback in the browser build: a "message" event, no modal loop
+//! tConsole's message callback with a page: a "message" event, no modal loop
 bool gBrowserMessage( tOutput const & title, tOutput const & body, float timeout );
 
 /* config persistence: the user's var/ directory is an IDBFS mount (set up by
@@ -107,7 +115,87 @@ void gBrowserApiFrame();                //!< per frame: the round rhythm ("round
 void gBrowserApiRequest( char const * event ); //!< emits an event without data (a key asked for a page UI element)
 void gBrowserApiScene( int state, bool transitioning ); //!< emits the "scene" event (gScene.cpp)
 void gBrowserApiHandshake( char const * step ); //!< emits the "handshake" event: "signalling" / "ice" reached
+class ePlayerNetID;
+void gBrowserApiCycleDied( ePlayerNetID const * player ); //!< counts a death for the score table (gCycle.cpp)
+int gBrowserApiDeaths( ePlayerNetID const * player );     //!< the deaths counted for a player (gHudScores.cpp)
 
-#endif // __EMSCRIPTEN__
+// one frame of the session loop (gBrowser.cpp); the glue's loop calls it
+void gBrowserFrame( gBrowserFrameKind kind );
+//! a network session or the local game runs
+bool gBrowserSessionRunning();
+
+// what the host neutral part asks of its glue (gBrowserWasm.cpp, gBrowserDesktop.cpp)
+void gBrowserHostEmit( char const * type, std::string const & json ); //!< an event to the page
+double gBrowserHostNow();                                             //!< a clock in ms
+void gBrowserHostFrameBegin( gBrowserFrameKind kind );                //!< after tAdvanceFrame()
+void gBrowserHostFrameEnd();                                          //!< after the session's frame
+void gBrowserHostPersist( std::string const & settings );             //!< keeps gBrowserSettingsText()
+
+#ifdef __EMSCRIPTEN__
+void gBrowserInstallInputWake();                                      //!< keys wake a frame (gBrowser.cpp)
+#else
+/* The desktop client (gBrowserDesktop.cpp). */
+
+//! the part of the interface a player chooses CLASSIC or the page for (INTERFACE_*)
+enum gInterfacePart
+{
+    gInterface_Menu,       //!< the Esc menu, and what it brings: login prompt, votes
+    gInterface_Chat,       //!< the chat line, the console input, the lines over the game
+    gInterface_Scores,     //!< the score table
+    gInterface_Hud         //!< the gauges
+};
+//! true when the page runs and shows that part
+bool gInterfaceIsPage( gInterfacePart part );
+//! true when the game draws the MODERN HUD itself (INTERFACE_HUD 2, gHudModern.cpp): no page part, no classic gauges
+bool gInterfaceHudModern();
+//! true when the game draws the chat lines at rest itself in the page's look (INTERFACE_CHAT 2, gHudChat.cpp): typing is
+//! the classic chat line's, the page shows no chat during play
+bool gInterfaceChatModern();
+//! true when the game draws the score table itself in the page's look (INTERFACE_SCORES 2, gHudScores.cpp): the page
+//! shows no table during play
+bool gInterfaceScoresModern();
+//! the name of the room the page joined last (its host_context), with its colour codes; "" when none
+std::string gDesktopRoomName();
+
+//! from main, instead of MainMenu(): the page over the game until the player quits. False when no
+//! page can run (no WebView2 runtime, no page folder, Linux and macOS for now): the caller goes on
+//! with the classic menus, and a notice says why.
+bool gDesktopRun();
+//! whether a page can run at all: the folder and the runtime are there (before any window work)
+bool gDesktopPageAvailable();
+//! the keys and the mouse are the page's now (the game window's focus moved on purpose)
+bool gDesktopPageHasInput();
+//! the game's own full screen message (a server's message of the day, uMenu::Message's loop) begins: the page goes
+//! away for it, and hears of it (the `message` event: its connecting screen gives way). The next frame after the
+//! message shows the page again where it should show
+void gDesktopModalMessage();
+//! the score table's hook goes with the part and with what the page asked for
+void gBrowserApiApplyParts();
+//! one call from the page: the name of an aa_* export and its arguments as text
+void gBrowserApiCall( std::string const & name, std::vector< std::string > const & args, std::vector< bool > const & isNumber );
+//! the mirror the page's desktop host keeps (web/page/src/aa/host/desktop.ts)
+std::string gBrowserApiBootJson();
+std::string gBrowserApiStateJson();
+std::string gBrowserApiCycleJson();
+std::string gBrowserApiBindingsJson();
+std::string gBrowserApiTeamsJson();
+//! config items whose value changed since the last call, as a JSON array; "" when none
+std::string gBrowserApiConfigChanges( std::string const & alsoName = std::string() );
+#endif
+
+#endif // AA_PAGE_HOST
+
+#if defined( AA_GLES2 ) && !defined( __EMSCRIPTEN__ )
+
+/* The native client built with --enable-gles: gNative.cpp. */
+
+#include <string>
+
+//! stdout, "NATIVE: " prefix
+void gBrowserLog( std::string const & line );
+//! from main, before the menus: installs the per frame look (and links gNative.cpp in)
+void gNativeStart();
+
+#endif
 
 #endif // ArmageTron_GBROWSER_H

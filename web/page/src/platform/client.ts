@@ -4,6 +4,7 @@
 // State-changing calls that use the session carry `X-RC-CSRF: 1` (the contract's CSRF
 // rule); errors are the platform's problem+json, kept as `code` and field `errors`.
 import type {
+  CommunityOtp,
   AccountInfo,
   BoardPage,
   BoardSort,
@@ -40,7 +41,9 @@ import type {
   RegionsResponse,
   SessionInfo
 } from "./types";
+import type { ClaimInfo, FreeAgentBody, HistoryPage, Invite, MatchJoin, MatchWatch, Me, MyEvents, MyTeam, PlayerInput, PlayerSearch, PreviousTeam, ReplayIndex, RoomPick, SignupBody, Team, TeamBody, TeamPage, TournamentDetail, TournamentList } from "./tournamentTypes";
 import type { PasswordCheck } from "./linking";
+import type { ReplayShare, ServerSession, ServerSessionDetail } from "./recentModel";
 import type { ServerEntry } from "../aa/types";
 
 export class PlatformError extends Error {
@@ -59,10 +62,11 @@ export class PlatformError extends Error {
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
-type Method = "GET" | "POST" | "PUT" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 interface CallOptions {
   body?: unknown;
+  form?: FormData; // a multipart body (a device round's clip) instead of JSON
   csrf?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal; // the caller's own way to end it (as a timeout)
@@ -107,7 +111,7 @@ export function hasBearer(): boolean {
   return bearer !== null;
 }
 
-// one request; `null` for 202/204 (no body)
+// one request; `null` for 202/204 and any answer with no body
 async function call<T>(apiUrl: string, method: Method, path: string, options: CallOptions = {}): Promise<T> {
   const abort = new AbortController();
   const timer = window.setTimeout(() => abort.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -126,7 +130,7 @@ async function call<T>(apiUrl: string, method: Method, path: string, options: Ca
       cache: "no-store",
       keepalive: options.keepalive,
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.form ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
       signal: abort.signal
     });
   } catch (e) {
@@ -147,7 +151,9 @@ async function call<T>(apiUrl: string, method: Method, path: string, options: Ca
     );
   }
   if (response.status === 202 || response.status === 204) return null as T;
-  return (await response.json()) as T;
+  // a 201 may come with no body (a tournament change request): null as for 204
+  const text = await response.text();
+  return (text ? JSON.parse(text) : null) as T;
 }
 
 // `?p=`: the load a sign-in call is for, which then gets the user
@@ -530,6 +536,11 @@ export function revokeGamePassword(apiUrl: string, id: string): Promise<null> {
   return call<null>(apiUrl, "DELETE", "/v1/me/game-passwords/" + encodeURIComponent(id), { csrf: true });
 }
 
+// a one-time password for a community server's login request; never kept
+export function getCommunityOtp(apiUrl: string): Promise<CommunityOtp> {
+  return call<CommunityOtp>(apiUrl, "POST", "/v1/auth/community-otp", { csrf: true });
+}
+
 // the external sign-in waiting for "Link <provider> to <handle>?", or null (404)
 export async function getPendingLink(apiUrl: string): Promise<PendingLink | null> {
   try {
@@ -653,6 +664,202 @@ export function streamUrl(apiUrl: string): string {
   return apiUrl + "/v1/me/stream";
 }
 
+// ---- the desktop client's sign-in (platform/desktopSignIn.ts) ----
+
+export function createDesktopCode(apiUrl: string, redirectPort: number, codeChallenge: string): Promise<{ code: string; expiresAt: number }> {
+  return call(apiUrl, "POST", "/v1/auth/desktop/codes", { body: { redirectPort, codeChallenge }, csrf: true });
+}
+
+export function exchangeDesktopCode(apiUrl: string, code: string, codeVerifier: string, redirectPort: number): Promise<{ sessionToken: string; expiresAt: number; me: PlatformUser }> {
+  return call(apiUrl, "POST", "/v1/auth/desktop/token", { body: { code, codeVerifier, redirectPort }, timeoutMs: 15000 });
+}
+
+// the fallback: a short code the player types on the site
+export interface DesktopDevice {
+  deviceCode: string;
+  userCode: string;
+  expiresAt: number;
+  interval: number;
+}
+
+export function startDesktopDevice(apiUrl: string): Promise<DesktopDevice> {
+  return call(apiUrl, "POST", "/v1/auth/desktop/device", { body: {}, timeoutMs: 15000 });
+}
+
+export function pollDesktopDevice(apiUrl: string, deviceCode: string): Promise<{ sessionToken: string; expiresAt: number; me: PlatformUser }> {
+  return call(apiUrl, "POST", "/v1/auth/desktop/device/token", { body: { deviceCode }, timeoutMs: 15000 });
+}
+
+export function approveDesktopDevice(apiUrl: string, userCode: string, allow: boolean): Promise<null> {
+  return call<null>(apiUrl, "POST", "/v1/auth/desktop/device/approve", { body: { userCode, allow }, csrf: true });
+}
+
+// in the client itself: the site's sign-in and sign-up checks, answered with a device session
+export function desktopPasswordSignIn(apiUrl: string, login: string, password: string): Promise<{ sessionToken: string; expiresAt: number; me: PlatformUser }> {
+  return call(apiUrl, "POST", "/v1/auth/desktop/signin", { body: { login, password }, csrf: true, timeoutMs: 15000 });
+}
+
+export function desktopRegister(apiUrl: string, body: Omit<RegisterBody, "sharedComputer">): Promise<{ sessionToken: string; expiresAt: number; me: PlatformUser }> {
+  return call(apiUrl, "POST", "/v1/auth/desktop/register", { body, csrf: true, timeoutMs: 15000 });
+}
+
+// "Play as": a linked old id, or null for the handle
+export function setPlayAs(apiUrl: string, gid: string | null): Promise<null> {
+  return call<null>(apiUrl, "PUT", "/v1/me/play-as", { body: { gid }, csrf: true });
+}
+
+// ---- tournaments ----
+
+const tourPath = (slug: string) => "/v1/tournaments/" + encodeURIComponent(slug);
+const teamPath = (slug: string, teamId: string) => tourPath(slug) + "/teams/" + encodeURIComponent(teamId);
+
+export function getTournaments(apiUrl: string): Promise<TournamentList> {
+  return call<TournamentList>(apiUrl, "GET", "/v1/tournaments");
+}
+
+export function getTournament(apiUrl: string, slug: string): Promise<TournamentDetail> {
+  return call<TournamentDetail>(apiUrl, "GET", tourPath(slug));
+}
+
+// the event's public change stream (server-sent events, no session)
+export function tournamentStreamUrl(apiUrl: string, slug: string): string {
+  return apiUrl + tourPath(slug) + "/stream";
+}
+
+export function getMyTeam(apiUrl: string, slug: string): Promise<MyTeam> {
+  return call<MyTeam>(apiUrl, "GET", tourPath(slug) + "/my-team");
+}
+
+export function registerTeam(apiUrl: string, slug: string, body: TeamBody): Promise<{ team: Team; claimUrl: string }> {
+  return call(apiUrl, "POST", tourPath(slug) + "/teams", { body, csrf: true });
+}
+
+// the team as it is now (the captain, until check-in closes)
+export function updateTeam(apiUrl: string, slug: string, teamId: string, body: TeamBody): Promise<Team> {
+  return call<Team>(apiUrl, "PUT", teamPath(slug, teamId), { body, csrf: true });
+}
+
+export function requestTeamChange(apiUrl: string, slug: string, teamId: string, text: string): Promise<null> {
+  return call<null>(apiUrl, "POST", teamPath(slug, teamId) + "/change-requests", { body: { text }, csrf: true });
+}
+
+export function checkInTeam(apiUrl: string, slug: string, teamId: string): Promise<Team> {
+  return call<Team>(apiUrl, "POST", teamPath(slug, teamId) + "/check-in", { csrf: true });
+}
+
+export function getClaim(apiUrl: string, token: string): Promise<ClaimInfo> {
+  return call<ClaimInfo>(apiUrl, "GET", "/v1/tournaments/claim/" + encodeURIComponent(token));
+}
+
+export function claimEntry(apiUrl: string, token: string, rosterEntryId: string): Promise<ClaimInfo> {
+  return call<ClaimInfo>(apiUrl, "POST", "/v1/tournaments/claim/" + encodeURIComponent(token), { body: { rosterEntryId }, csrf: true });
+}
+
+// ADD A PLAYER: one more roster entry (a sub past the team's target), from registration until the event is
+// finished. 201 { team, claimUrl }; 400 bad_player_name, bad_gid, duplicate_player; 409 team_full, closed
+// `who` (returning players): the account to link at once; 400 unknown_player, 409 already_on_team
+export function addPlayer(apiUrl: string, slug: string, teamId: string, body: PlayerInput): Promise<{ team: Team; claimUrl: string }> {
+  return call(apiUrl, "POST", teamPath(slug, teamId) + "/players", { body, csrf: true });
+}
+
+// ---- returning players ----
+
+// find a player by nickname, handle or auth (q 2 to 32 characters; slug: mark who is in that event already)
+export function searchPlayers(apiUrl: string, q: string, slug: string | null, signal?: AbortSignal): Promise<PlayerSearch> {
+  const query = "q=" + encodeURIComponent(q) + (slug ? "&slug=" + encodeURIComponent(slug) : "");
+  return call<PlayerSearch>(apiUrl, "GET", "/v1/tournaments/players/search?" + query, { signal });
+}
+
+// the caller's last team as captain, to fill SIGN UP A TEAM (404 none: there is none)
+export function getPreviousTeam(apiUrl: string, slug: string): Promise<PreviousTeam> {
+  return call<PreviousTeam>(apiUrl, "GET", tourPath(slug) + "/teams/previous");
+}
+
+// a player the captain added: OK (the notice goes), or LEAVE TEAM (the claim and the gid go; 409 captain_entry, closed)
+export function confirmAdded(apiUrl: string, slug: string, teamId: string): Promise<Me> {
+  return call<Me>(apiUrl, "POST", teamPath(slug, teamId) + "/players/me/confirm", { csrf: true });
+}
+
+export function leaveTeam(apiUrl: string, slug: string, teamId: string): Promise<null> {
+  return call<null>(apiUrl, "DELETE", teamPath(slug, teamId) + "/players/me", { csrf: true });
+}
+
+// a captain's RELEASE: a teammate's claimed name is free again, to claim from another device (409 captain_entry: the captain's own)
+export function releaseClaim(apiUrl: string, slug: string, teamId: string, entryId: string): Promise<null> {
+  return call<null>(apiUrl, "DELETE", teamPath(slug, teamId) + "/claims/" + encodeURIComponent(entryId), { csrf: true });
+}
+
+export function joinFreeAgents(apiUrl: string, slug: string, body: FreeAgentBody): Promise<Me> {
+  return call<Me>(apiUrl, "POST", tourPath(slug) + "/free-agents", { body, csrf: true });
+}
+
+export function checkInFreeAgent(apiUrl: string, slug: string): Promise<Me> {
+  return call<Me>(apiUrl, "POST", tourPath(slug) + "/free-agents/me/check-in", { csrf: true });
+}
+
+// 201: the invite (it expires when check-in closes)
+export function inviteFreeAgent(apiUrl: string, slug: string, teamId: string, freeAgentId: string): Promise<Invite> {
+  return call<Invite>(apiUrl, "POST", teamPath(slug, teamId) + "/invites", { body: { freeAgentId }, csrf: true });
+}
+
+// JOIN answers the caller's part (Me), NO THANKS nothing (204)
+export function answerInvite(apiUrl: string, slug: string, inviteId: string, accept: boolean): Promise<Me | null> {
+  return call<Me | null>(apiUrl, "POST", tourPath(slug) + "/invites/" + encodeURIComponent(inviteId) + (accept ? "/accept" : "/decline"), { csrf: true });
+}
+
+// ---- match day ----
+
+const matchPath = (slug: string, matchId: string) => tourPath(slug) + "/matches/" + encodeURIComponent(matchId);
+
+// the events the caller plays in (empty with no session)
+export function getMyTournaments(apiUrl: string): Promise<MyEvents> {
+  return call<MyEvents>(apiUrl, "GET", "/v1/tournaments/mine");
+}
+
+// a ticket for one of the match's rooms. 403 not_in_match, 409 no_room, 503 room_unavailable (+ retryAfter)
+export function joinMatch(apiUrl: string, slug: string, matchId: string, room: RoomPick, latencies?: Record<string, number>): Promise<MatchJoin> {
+  return call<MatchJoin>(apiUrl, "POST", matchPath(slug, matchId) + "/join", { body: latencies ? { room, latencies } : { room }, csrf: true });
+}
+
+// WATCH LIVE: a spectator's way into the match's room (409 no_room, 404 not_found)
+export function watchMatch(apiUrl: string, slug: string, matchId: string): Promise<MatchWatch> {
+  return call<MatchWatch>(apiUrl, "POST", matchPath(slug, matchId) + "/watch", { csrf: true });
+}
+
+// a captain's USE BACKUP (on), or the vote taken back (off)
+export function voteBackup(apiUrl: string, slug: string, matchId: string, on: boolean): Promise<null> {
+  return call<null>(apiUrl, on ? "POST" : "DELETE", matchPath(slug, matchId) + "/use-backup", { csrf: true });
+}
+
+// CALL ORGANISER: 201 { id }; 409 help_open (one open request each)
+export function askHelp(apiUrl: string, slug: string, matchId: string | null, text: string): Promise<{ id: string }> {
+  return call<{ id: string }>(apiUrl, "POST", tourPath(slug) + "/help", { body: matchId ? { matchId, text } : { text }, csrf: true });
+}
+
+export function cancelHelp(apiUrl: string, slug: string, id: string): Promise<null> {
+  return call<null>(apiUrl, "DELETE", tourPath(slug) + "/help/" + encodeURIComponent(id), { csrf: true });
+}
+
+// ---- past events, team pages, replays ----
+
+// finished events, newest first (the archive too); pageSize at most 50
+export function getHistory(apiUrl: string, page: number, pageSize = 50): Promise<HistoryPage> {
+  return call<HistoryPage>(apiUrl, "GET", "/v1/tournaments/history?page=" + page + "&pageSize=" + pageSize);
+}
+
+export function getTeamPage(apiUrl: string, key: string): Promise<TeamPage> {
+  return call<TeamPage>(apiUrl, "GET", "/v1/tournaments/teams/" + encodeURIComponent(key));
+}
+
+// asks to own an unowned team (accounts only: 403 account_needed; 409 owned, claim_open)
+export function claimTeamPage(apiUrl: string, key: string, text: string): Promise<{ id: string }> {
+  return call<{ id: string }>(apiUrl, "POST", "/v1/tournaments/teams/" + encodeURIComponent(key) + "/claims", { body: { text }, csrf: true });
+}
+
+export function getMatchReplays(apiUrl: string, slug: string, matchId: string): Promise<ReplayIndex> {
+  return call<ReplayIndex>(apiUrl, "GET", tourPath(slug) + "/matches/" + encodeURIComponent(matchId) + "/replays");
+}
+
 // ---- a Discord Activity (src/discord.ts) ----
 
 export interface DiscordActivitySession {
@@ -706,4 +913,161 @@ export async function putMyConfig(apiUrl: string, text: string, version: number,
     }
     throw e;
   }
+}
+
+// ---- player replays: 404 replays_off while the platform has them off
+
+// a binary answer (a replay pack): the same session, headers and errors as call()
+async function callBytes(apiUrl: string, path: string, timeoutMs = 30000, cache: RequestCache = "no-store"): Promise<ArrayBuffer> {
+  const abort = new AbortController();
+  const timer = window.setTimeout(() => abort.abort(), timeoutMs);
+  const headers: Record<string, string> = {};
+  if (bearer) headers["Authorization"] = "Bearer " + bearer;
+  let response: Response;
+  try {
+    response = await fetch(apiUrl + path, { method: "GET", credentials: "include", cache, headers, signal: abort.signal });
+    if (!response.ok) {
+      const problem = await problemOf(response);
+      throw new PlatformError("GET " + path + ": HTTP " + response.status + (problem.code ? " " + problem.code : ""), response.status, problem.code, problem.errors, problem.retryAfter, problem.raw);
+    }
+    return await response.arrayBuffer();
+  } catch (e) {
+    if (e instanceof PlatformError) throw e;
+    throw new PlatformError("GET " + path + ": " + (abort.signal.aborted ? "timeout" : String(e)), 0);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+// pickup: the player's pickup matches ({match, team, won}; null or missing while pickup replays are off)
+export function getRecentGames(apiUrl: string): Promise<{ sessions: ServerSession[]; pickup?: unknown[] | null }> {
+  return call(apiUrl, "GET", "/v1/me/recent-games", { timeoutMs: 8000 });
+}
+
+export function getRecentGame(apiUrl: string, sessionId: number): Promise<ServerSessionDetail> {
+  return call(apiUrl, "GET", "/v1/me/recent-games/" + sessionId, { timeoutMs: 8000 });
+}
+
+export function getRecentGamePack(apiUrl: string, sessionId: number): Promise<ArrayBuffer> {
+  return callBytes(apiUrl, "/v1/me/recent-games/" + sessionId + "/pack");
+}
+
+export function getRoundPack(apiUrl: string, roundId: number): Promise<ArrayBuffer> {
+  return callBytes(apiUrl, "/v1/replays/rounds/" + roundId + "/pack");
+}
+
+export function shareReplay(apiUrl: string, what: { sessionId: number } | { roundId: number }): Promise<{ token: string; url: string }> {
+  return call(apiUrl, "POST", "/v1/replays/share", { body: what, csrf: true, timeoutMs: 8000 });
+}
+
+export function getReplayShares(apiUrl: string): Promise<{ shares: ReplayShare[] }> {
+  return call(apiUrl, "GET", "/v1/me/replay-shares", { timeoutMs: 8000 });
+}
+
+export function deleteReplayShare(apiUrl: string, token: string): Promise<null> {
+  return call(apiUrl, "DELETE", "/v1/replays/shared/" + encodeURIComponent(token), { csrf: true });
+}
+
+// a share link's pack: no sign-in, no chat
+export function getSharedReplay(apiUrl: string, token: string): Promise<ArrayBuffer> {
+  return callBytes(apiUrl, "/v1/replays/shared/" + encodeURIComponent(token));
+}
+
+// ---- pickup matches: public, no sign-in, a per-IP limit (429); 404 while the platform has them off
+
+export function getPickupMatches(apiUrl: string, query: string): Promise<unknown> {
+  return call(apiUrl, "GET", "/v1/replays/pickup" + query, { timeoutMs: 8000 });
+}
+
+export function getPickupMatch(apiUrl: string, matchId: string): Promise<unknown> {
+  return call(apiUrl, "GET", "/v1/replays/pickup/" + encodeURIComponent(matchId), { timeoutMs: 8000 });
+}
+
+export function getPickupPack(apiUrl: string, matchId: string, version: string | null): Promise<ArrayBuffer> {
+  // with its version the pack is immutable and the browser may keep it; a match converted again has a new version
+  const v = version ? "?v=" + encodeURIComponent(version) : "";
+  return callBytes(apiUrl, "/v1/replays/pickup/" + encodeURIComponent(matchId) + "/pack" + v, 30000, "default");
+}
+
+// ---- clips: 404 on every endpoint while the platform has clips off
+
+export function postClip(apiUrl: string, body: Record<string, unknown>): Promise<unknown> {
+  return call(apiUrl, "POST", "/v1/clips", { body, csrf: true, timeoutMs: 10000 });
+}
+
+// a device round's clip: the clip's JSON and the round file (.rcgr) in one multipart request
+export function postDeviceClip(apiUrl: string, clip: Record<string, unknown>, round: ArrayBuffer): Promise<unknown> {
+  const form = new FormData();
+  form.append("clip", new Blob([JSON.stringify(clip)], { type: "application/json" }), "clip.json");
+  form.append("round", new Blob([round], { type: "application/octet-stream" }), "round.rcgr");
+  return call(apiUrl, "POST", "/v1/clips", { form, csrf: true, timeoutMs: 30000 });
+}
+
+export function getMyClips(apiUrl: string): Promise<unknown> {
+  return call(apiUrl, "GET", "/v1/me/clips", { timeoutMs: 8000 });
+}
+
+export function patchClip(apiUrl: string, id: string, change: Record<string, unknown>): Promise<unknown> {
+  return call(apiUrl, "PATCH", "/v1/clips/" + encodeURIComponent(id), { body: change, csrf: true });
+}
+
+export function deleteClip(apiUrl: string, id: string): Promise<null> {
+  return call(apiUrl, "DELETE", "/v1/clips/" + encodeURIComponent(id), { csrf: true });
+}
+
+// a clip's link: no sign-in, a per-IP limit
+export function getClipByToken(apiUrl: string, token: string): Promise<unknown> {
+  return call(apiUrl, "GET", "/v1/clips/by-token/" + encodeURIComponent(token), { timeoutMs: 8000 });
+}
+
+// the clip's one round as a pack; with its version the browser may keep it
+export function getClipPack(apiUrl: string, token: string, version: string | null): Promise<ArrayBuffer> {
+  const v = version ? "?v=" + encodeURIComponent(version) : "";
+  return callBytes(apiUrl, "/v1/clips/by-token/" + encodeURIComponent(token) + "/pack" + v, 30000, version ? "default" : "no-store");
+}
+
+// Keep: a session's or a round's rounds stay past 7 days (429 kept_full at the cap)
+export function postKept(apiUrl: string, what: { sessionId: number } | { roundId: number }): Promise<unknown> {
+  return call(apiUrl, "POST", "/v1/me/kept", { body: what, csrf: true, timeoutMs: 8000 });
+}
+
+export function deleteKept(apiUrl: string, roundId: number): Promise<null> {
+  return call(apiUrl, "DELETE", "/v1/me/kept/" + roundId, { csrf: true });
+}
+
+export function getTronstatsClips(apiUrl: string): Promise<unknown> {
+  return call(apiUrl, "GET", "/v1/me/tronstats-clips", { timeoutMs: 8000 });
+}
+
+// ---- Fort4all (players sign up alone; captains draft the teams) ----
+
+// a sign-up: the end of the list (in the check-in window it is checked in at once). 409 already_signed_up,
+// name_taken, closed
+export function signUp(apiUrl: string, slug: string, body: SignupBody): Promise<Me> {
+  return call<Me>(apiUrl, "POST", tourPath(slug) + "/signups", { body, csrf: true });
+}
+
+// WITHDRAW, until the draft starts
+export function withdrawSignup(apiUrl: string, slug: string): Promise<null> {
+  return call<null>(apiUrl, "DELETE", tourPath(slug) + "/signups/me", { csrf: true });
+}
+
+// CHECK IN (on) or the check-in taken back, in the check-in window
+export function checkInSignup(apiUrl: string, slug: string, on: boolean): Promise<Me | null> {
+  return call<Me | null>(apiUrl, on ? "POST" : "DELETE", tourPath(slug) + "/signups/me/check-in", { csrf: true });
+}
+
+// THAT'S ME: a sign-up the organizer added (a pasted list) becomes the caller's, in its place
+export function claimSignup(apiUrl: string, slug: string, id: string): Promise<Me> {
+  return call<Me>(apiUrl, "POST", tourPath(slug) + "/signups/" + encodeURIComponent(id) + "/claim", { csrf: true });
+}
+
+// a captain's pick: n is the pick on the clock (409 stale when another came first, not_your_turn, not_in_pool, paused)
+export function draftPick(apiUrl: string, slug: string, n: number, signupId: string): Promise<null> {
+  return call<null>(apiUrl, "POST", tourPath(slug) + "/draft/picks", { body: { n, signupId }, csrf: true });
+}
+
+// a claim request taken back (THAT'S ME on a name that is not the caller's waits for the organizer)
+export function cancelSignupClaim(apiUrl: string, slug: string, id: string): Promise<null> {
+  return call<null>(apiUrl, "DELETE", tourPath(slug) + "/signups/" + encodeURIComponent(id) + "/claim", { csrf: true });
 }

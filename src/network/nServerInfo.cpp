@@ -1498,7 +1498,26 @@ tString MasterFile( char const * suffix )
     return tString( filename.str().c_str() );
 }
 
+// the master server's list in steps (GetFromMasterBegin / Step / End): what the wait needs between them
+static tString sn_masterFileSuffix;
+static REAL sn_masterTimeout = 0;
+static int sn_masterLastReported = 10;
+
 void nServerInfo::GetFromMaster(nServerInfoBase *masterInfo, char const * fileSuffix )
+{
+    if ( !GetFromMasterBegin( masterInfo, fileSuffix ) )
+        return;
+
+    // just wait for the data to pour in
+    while( GetFromMasterStep() )
+    {
+        tAdvanceFrame(100000);
+    }
+
+    GetFromMasterEnd();
+}
+
+bool nServerInfo::GetFromMasterBegin(nServerInfoBase *masterInfo, char const * fileSuffix )
 {
     sn_AcceptingFromMaster = true;
 
@@ -1515,7 +1534,7 @@ void nServerInfo::GetFromMaster(nServerInfoBase *masterInfo, char const * fileSu
     }
 
     if (!masterInfo)
-        return;
+        return false;
 
     DeleteAll();
 
@@ -1545,7 +1564,7 @@ void nServerInfo::GetFromMaster(nServerInfoBase *masterInfo, char const * fileSu
         break;
     case nABORT:
     {
-        return;
+        return false;
     }
     case nTIMEOUT:
         // delete the master and select a new one
@@ -1562,18 +1581,18 @@ void nServerInfo::GetFromMaster(nServerInfoBase *masterInfo, char const * fileSu
         if ( masterInfo )
         {
             con << tOutput( "$network_master_timeout_retry" );
-            GetFromMaster();
+            return GetFromMasterBegin( NULL, fileSuffix );
         }
         else
         {
             tConsole::Message("$network_master_timeout_title", "$network_master_timeout_inter", 3600);
         }
-        return;
+        return false;
         break;
 
     case nDENIED:
         tConsole::Message("$network_master_denied_title", "$network_master_denied_inter", 20);
-        return;
+        return false;
         break;
 
     }
@@ -1588,33 +1607,40 @@ void nServerInfo::GetFromMaster(nServerInfoBase *masterInfo, char const * fileSu
     m->BroadCast();
 
     sn_ServerCount = 0;
-    int lastReported = 10;
+    sn_masterLastReported = 10;
+    sn_masterFileSuffix = fileSuffix;
+    sn_masterTimeout = tSysTimeFloat() + 60;
+    return true;
+}
 
-    // just wait for the data to pour in
-    REAL timeout = tSysTimeFloat() + 60;
-    while(sn_GetNetState() == nCLIENT && timeout > tSysTimeFloat())
+bool nServerInfo::GetFromMasterStep()
+{
+    if ( sn_GetNetState() != nCLIENT || sn_masterTimeout <= tSysTimeFloat() )
+        return false;
+
+    sn_Receive();
+    sn_SendPlanned();
+    st_DoToDo();
+    if (sn_ServerCount > sn_masterLastReported + 9)
     {
-        sn_Receive();
-        sn_SendPlanned();
-        tAdvanceFrame(100000);
-        st_DoToDo();
-        if (sn_ServerCount > lastReported + 9)
-        {
-            tOutput o;
-            o.SetTemplateParameter(1, lastReported);
-            o << "$network_master_status";
-            con << o;
-            lastReported = (sn_ServerCount/10) * 10;
-        }
+        tOutput o;
+        o.SetTemplateParameter(1, sn_masterLastReported);
+        o << "$network_master_status";
+        con << o;
+        sn_masterLastReported = (sn_ServerCount/10) * 10;
     }
+    return true;
+}
 
+void nServerInfo::GetFromMasterEnd()
+{
     tOutput o;
     o.SetTemplateParameter(1, sn_ServerCount);
     o << "$network_master_finish";
     con << o;
 
     // remove servers that are no longer listed on the master
-    run = GetFirstServer();
+    nServerInfo * run = GetFirstServer();
     while (run)
     {
         nServerInfo * next = run->Next();
@@ -1637,7 +1663,7 @@ void nServerInfo::GetFromMaster(nServerInfoBase *masterInfo, char const * fileSu
         run = next;
     }
 
-    Save(tDirectories::Var(), MasterFile( fileSuffix ));
+    Save(tDirectories::Var(), MasterFile( sn_masterFileSuffix ));
 
     sn_SetNetState(nSTANDALONE);
 

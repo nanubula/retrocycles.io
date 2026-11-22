@@ -102,7 +102,7 @@ public:
     static void RegisterMessageCallback(MessageCallback *callback);
     static void RegisterIdleCallback(IdleCallback *callback);
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
     // browser build: every finished line (color codes included, trailing
     // newline stripped) also goes to this callback, for the page's event stream
     typedef void LineCallback(tString const & line);

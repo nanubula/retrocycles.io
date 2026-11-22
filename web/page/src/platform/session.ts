@@ -3,7 +3,8 @@
 // UI updates), and mint login tokens and ICE servers for connections. Everything degrades to community mode (the page as it was before the
 // platform) on any failure.
 import type { ConnectOptions, IceServer, ServerEntry } from "../aa/types";
-import { PlatformError, discordActivitySignIn, ensureGuest, getGameToken, getIceServers, getMe, getPlatformConfig, setBearer } from "./client";
+import { PlatformError, discordActivitySignIn, ensureGuest, getGameToken, getIceServers, getMe, getPlatformConfig, hasBearer, setBearer } from "./client";
+import { desktopSessionToken, forgetDesktopSession, isDesktop } from "../aa/host/interface";
 import type { PageConfig, PlatformConfig, PlatformState, PlatformUser } from "./types";
 import { DISCORD, EMBED, WEBSOCKET_TRANSPORT } from "../links";
 import { DISCORD_API_URL, discordAuthenticate, discordAuthorize, setProxyHosts, watchDiscord } from "../discord";
@@ -36,16 +37,17 @@ function iceServersFrom(list: unknown): IceServer[] {
 // ..., "credential": ...}]}; runtime configuration so a static host needs nothing (no
 // file -> community mode, no ICE servers)
 async function readPageConfig(): Promise<PageConfig> {
-  const none: PageConfig = { apiUrl: null, iceServers: [], iceTransportPolicy: "all" };
+  const none: PageConfig = { apiUrl: null, siteUrl: "https://retrocycles.io", iceServers: [], iceTransportPolicy: "all" };
   try {
     const response = await fetch("./platform.json", { cache: "no-cache" });
     if (!response.ok) return none;
     const data: unknown = await response.json();
     if (!data || typeof data !== "object") return none;
-    const raw = data as { apiUrl?: unknown; iceServers?: unknown; iceTransportPolicy?: unknown };
+    const raw = data as { apiUrl?: unknown; siteUrl?: unknown; iceServers?: unknown; iceTransportPolicy?: unknown };
     const apiUrl = typeof raw.apiUrl === "string" && /^https?:\/\//.test(raw.apiUrl) ? raw.apiUrl.replace(/\/+$/, "") : null;
     return {
       apiUrl,
+      siteUrl: typeof raw.siteUrl === "string" && /^https?:\/\//.test(raw.siteUrl) ? raw.siteUrl.replace(/\/+$/, "") : none.siteUrl,
       iceServers: iceServersFrom(raw.iceServers),
       iceTransportPolicy: raw.iceTransportPolicy === "relay" ? "relay" : "all"
     };
@@ -55,11 +57,22 @@ async function readPageConfig(): Promise<PageConfig> {
 }
 
 let pageConfig: Promise<PageConfig> | null = null;
+// the site's address now, for what needs it inside a click (a new window opens there and then): readPageConfig's
+// default until platform.json is read
+let siteUrlNow = "https://retrocycles.io";
 
 // once per page load
 export function loadPageConfig(): Promise<PageConfig> {
-  if (!pageConfig) pageConfig = readPageConfig();
+  if (!pageConfig)
+    pageConfig = readPageConfig().then((config) => {
+      siteUrlNow = config.siteUrl;
+      return config;
+    });
   return pageConfig;
+}
+
+export function pageSiteUrl(): string {
+  return siteUrlNow;
 }
 
 // ---- the store: what the page knows about its platform, and who is signed in ----
@@ -129,6 +142,11 @@ export function setPlatformUser(user: PlatformUser | null) {
   if (current.mode !== "platform") return;
   keepInviteCode(user);
   const was = current.user;
+  // the desktop client: nobody signed in any more (signed out, revoked, expired), so the device session is no use
+  if (!user && hasBearer() && isDesktop()) {
+    setBearer(null);
+    forgetDesktopSession();
+  }
   if (was === user || (was && user && was.id === user.id && was.gid === user.gid && was.name === user.name && was.isGuest === user.isGuest)) return;
   publish({ ...current, user });
 }
@@ -159,8 +177,10 @@ async function start(): Promise<PlatformState> {
     config = await getPlatformConfig(apiUrl, pageLoad);
   } catch (e) {
     console.info("platform: unreachable, community mode (" + String(e instanceof Error ? e.message : e) + ")");
+    unreachable = true;
     return { mode: "community" };
   }
+  unreachable = false;
   if (!config || typeof config !== "object" || !config.features) {
     console.info("platform: malformed config, community mode");
     return { mode: "community" };
@@ -208,6 +228,28 @@ async function start(): Promise<PlatformState> {
 
   if (EMBED) return sessionless();
 
+  // the desktop client: no cookie, no guests. The account is the device session in the OS password store, if any;
+  // the sign-in is the player's own browser (platform/desktopSignIn.ts). Without it the game plays as it does for any desktop player
+  if (isDesktop()) {
+    config.features = { ...config.features, guests: false, accounts: !!config.features.desktopSignIn };
+    let user: PlatformUser | null = null;
+    const token = config.features.desktopSignIn ? await desktopSessionToken() : null;
+    if (token) {
+      setBearer(token);
+      try {
+        user = await getMe(apiUrl, pageLoad?.page);
+        // revoked or expired
+        if (!user) {
+          setBearer(null);
+          forgetDesktopSession();
+        }
+      } catch (e) {
+        console.info("platform: no session (" + (e instanceof Error ? e.name : "error") + ")");
+      }
+    }
+    return { mode: "platform", apiUrl, config, user };
+  }
+
   // a guest session for every visitor (idempotent: a valid cookie returns its user);
   // without guests only an existing session counts
   let user: PlatformUser | null = null;
@@ -220,6 +262,34 @@ async function start(): Promise<PlatformState> {
 }
 
 let started: Promise<PlatformState> | null = null;
+
+// the config call got no answer (no connection, a timeout): community mode for now, but not the platform's own word, so the
+// desktop client asks again (retryPlatform) when the connection comes back
+let unreachable = false;
+let retrying: Promise<void> | null = null;
+
+export function platformUnreachable(): boolean {
+  return unreachable;
+}
+
+// the desktop client, after a start with no answer from the platform: one more try. The sign-in that is kept (the device session)
+// is read as at a start; a failure leaves community mode, and the next try comes from the caller (src/offline.ts).
+export function retryPlatform(): Promise<void> {
+  if (!unreachable || !started || current.mode !== "community") return Promise.resolve();
+  if (!retrying)
+    retrying = start()
+      .then((state) => {
+        if (state.mode !== "platform") return;
+        console.info("platform: reachable again");
+        started = Promise.resolve(state);
+        publish(state);
+      })
+      .catch(() => {})
+      .finally(() => {
+        retrying = null;
+      });
+  return retrying;
+}
 
 // once per page load; every caller shares the same answer (the first state; later
 // changes of the user are in platformState())
@@ -284,7 +354,9 @@ export function banText(ban: Banned): string {
 // so it is always for whoever is signed in right now. Failures are a console note,
 // never a reason not to connect, except a ban: that rejects with Banned.
 export async function loginTokenFor(server: ServerEntry): Promise<string | null> {
-  if (!server.platformLogin || !server.serverId) return null;
+  // the desktop client also logs in on trusted community servers; the browser only on official ones
+  const trusted = isDesktop() && (server.moderated === true || server.lobby?.moderated === true);
+  if ((!server.platformLogin && !trusted) || !server.serverId) return null;
   await platformSession();
   if (current.mode !== "platform" || !current.config.features.platformLogin) return null;
   for (let attempt = 0; attempt < 2; attempt++) {

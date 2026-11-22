@@ -5,6 +5,8 @@
 import { useSyncExternalStore } from "react";
 import { chooseCookies, cookieBannerUp, subscribeCookieBanner } from "../googleTag";
 import { t } from "../i18n";
+import { docHref } from "./Docs";
+import { isDesktop } from "../aa/host/interface";
 
 export function useCookieBanner(): boolean {
   return useSyncExternalStore(subscribeCookieBanner, cookieBannerUp);
@@ -14,7 +16,11 @@ export function CookieBanner() {
   return (
     <section className="ck-banner" id="cookie-banner" aria-label={t("home.cookies.aria")}>
       <p>
-        {t("home.cookies.ask")} <a href="./privacy/#google-analytics">{t("home.cookies.privacy")}</a>
+        {/* the desktop client has no documents beside the page: the site's, in the player's browser (Docs.tsx) */}
+        {t("home.cookies.ask")}{" "}
+        <a href={docHref("privacy") + "#google-analytics"} target={isDesktop() ? "_blank" : undefined} rel={isDesktop() ? "noopener" : undefined}>
+          {t("home.cookies.privacy")}
+        </a>
       </p>
       <div className="ck-actions">
         <button type="button" className="ck-button" id="cookie-decline" onClick={() => chooseCookies("denied")}>

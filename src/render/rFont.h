@@ -103,6 +103,9 @@ public:
     // puts x/y right into the middle of a screen pixel given Width or Height.
     static REAL Pixelize(REAL xy, int WidthHeight);
 
+    //! FONT_SHARP: the large font for all text, also for small characters
+    static bool SharpFont();
+
     virtual ~rTextField(); // for future extensions (buffered console?)
 
     REAL GetCWidth() const {

@@ -607,6 +607,10 @@ camera_smart_glance_custom_text Custom Glance
 camera_free_start_x_help	Start position of the free camera
 camera_free_start_y_help	Start position of the free camera
 camera_free_start_z_help	Start position of the free camera
+camera_free_start_rotate_help Start rotation of the free camera (relative to looking at the initially watched cycle)
+camera_free_start_pitch_help Start pitch of the free camera (if 0, it will tilt to look at the cycle)
+camera_mer_xydist_help      Distance of Meriton's camera from the cycle, along the floor
+camera_mer_z_help           Height of Meriton's camera
 
 camera_custom_back_help		Position of the custom camera: how much is it moved back from the cycle?
 camera_custom_rise_help		Position of the custom camera: how much is it moved up from the cycle?
@@ -636,6 +640,20 @@ camera_glance_snap_help   Essentially ups the turn speed while glancing. Helpful
 camera_glance_hold_help   Hold the glance even after turning in a different direction, like 0.4 does.
 camera_glance_takeover_help   Releases glances when you turn the same direction as glancing.
 camera_glance_forward_snap_help   Turns the camera quickly to the driving direction while you glance forward.
+camera_glance_mode_help           How the camera turns into a glance. -1: the glance of this game, with CAMERA_GLANCE_SNAP, CAMERA_GLANCE_FORWARD_SNAP and CAMERA_GLANCE_HOLD. 0, 1, 2: the ways of 0.4 (0 constant speed, 1 speed by angle, 2 the 0.4 default). 3: at once.
+camera_glance_angular_velocity_help     0.4 glance: the turn speed of the camera into a glance
+camera_glance_angular_velocity_bonus_help 0.4 glance, CAMERA_GLANCE_MODE 2: extra factor to CAMERA_GLANCE_ANGULAR_VELOCITY for glances larger than 90 degrees
+camera_glance_stacking_help       0.4 glance: if this is set, glances stack, glance directions are relative to the current view then.
+camera_glance_return_help         0.4 glance: if you release all glance keys and this is set, the camera glances forward into the direction you drive in. This can return the view back to normal faster than if you leave it up to the default camera code.
+camera_glance_return_stop_help    0.4 glance: cosine of the angle between driving direction and glance direction the return glance stops at and control is returned to the normal (non-smart) camera.
+camera_glance_return_stop_smart_help 0.4 glance, smart camera: cosine of the angle between driving direction and glance direction the return glance stops at and control is returned to the normal camera.
+camera_smart_glancing_back_help   0.4 glance, smart camera: distance of the camera behind the cycle while it glances
+camera_smart_glancing_height_help 0.4 glance, smart camera: height of the camera while it glances
+camera_eye_distance_help              The distance between the two eyes of the camera. Set this to 0 to disable 3D rendering
+camera_eye_1_color_help               The color mask of the first eye of the camera. 1 is red, 2 is green, 4 is blue, any sum of these values means more than one color
+camera_eye_1_colour_help              The color mask of the first eye of the camera. 1 is red, 2 is green, 4 is blue, any sum of these values means more than one color
+camera_eye_2_color_help               The color mask of the second eye of the camera. 1 is red, 2 is green, 4 is blue, any sum of these values means more than one color
+camera_eye_2_colour_help              The color mask of the second eye of the camera. 1 is red, 2 is green, 4 is blue, any sum of these values means more than one color
 
 camera_server_glance_back_help		Position of the server glance camera: how much is it moved back from the cycle?
 camera_server_glance_rise_help		Position of the server glance camera: how much is it moved up from the cycle?
@@ -712,6 +730,9 @@ show_brake_help                   Show the brake meter on the HUD?
 show_alive_help                   Show the number of enemies and friends left on the HUD? 
 show_fastest_help                 Show the fastest player on the HUD? 
 show_hud_help                     Show the HUD? 
+cockpit_file_help                 The 0.4 HUD to show, by its file name (for example Anonymous/standard-0.0.1.aacockpit.xml). Empty: the classic HUD.
+forbid_cockpit_data_help          Colon- separated list of cockpit data sources clients aren't allowed to use in the cockpit
+explosion_hud_help                Show the explosion animation on the 0.4 HUD's map?
 show_ping_help                    Show your ping on the HUD? 
 show_rubber_help                  Show the rubber meter on the HUD? 
 show_score_help                   Show your single player scores on the HUD? 
@@ -1089,12 +1110,107 @@ input_toggle_fullscreen_help		Toggles windowed and fullscreen mode
 input_toggle_mousegrab_text         Toggle mousegrab
 input_toggle_mousegrab_help         Frees the mouse pointer or constrains it to the program window
 
+input_cockpit_key_1_text			Cockpit key 1
+input_cockpit_key_2_text			Cockpit key 2
+input_cockpit_key_3_text			Cockpit key 3
+input_cockpit_key_4_text			Cockpit key 4
+input_cockpit_key_5_text			Cockpit key 5
+input_cockpit_key_1_help			Cockpit keys can trigger actions of the 0.4 HUD, such as showing/hiding parts of it. Their actual effect depends on the HUD you use.
+input_cockpit_key_2_help			Cockpit keys can trigger actions of the 0.4 HUD, such as showing/hiding parts of it. Their actual effect depends on the HUD you use.
+input_cockpit_key_3_help			Cockpit keys can trigger actions of the 0.4 HUD, such as showing/hiding parts of it. Their actual effect depends on the HUD you use.
+input_cockpit_key_4_help			Cockpit keys can trigger actions of the 0.4 HUD, such as showing/hiding parts of it. Their actual effect depends on the HUD you use.
+input_cockpit_key_5_help			Cockpit keys can trigger actions of the 0.4 HUD, such as showing/hiding parts of it. Their actual effect depends on the HUD you use.
+
 input_reload_textures_text          Reload textures
 input_reload_textures_help          Reloads all textures. Useful for content creators.
 
 input_ingame_menu_tooltip           Press \1 to access the in-game menu.
 input_ingame_menu_text              In-game menu
 input_ingame_menu_help              Triggers the in-game menu. ESC is hardcoded to this function so you don't get trapped in the game :)
+input_page_sheet_text               Open the page menu
+input_page_sheet_help               Opens the Retrocycles menu over the game: settings, friends, boards.
+desktop_update_title                Updates
+desktop_update_menu_help            The game updates itself. Here: its update channel, and a check for a new release now.
+desktop_update_ready_line           Update desktop.\1 is ready. It starts the next time you open the game.
+desktop_update_rolled_back          Update desktop.\1 did not start on this computer. The game went back to the release before it and will not try that one again.
+desktop_update_check_text           Check now
+desktop_update_check_help           Looks for a new release now. A new release waits for the next start.
+desktop_update_channel_text         Channel
+desktop_update_channel_help         Which releases this install follows.
+desktop_update_channel_stable       Stable
+desktop_update_channel_stable_help  The releases everyone plays.
+desktop_update_channel_test         Test
+desktop_update_channel_test_help    New releases first. They can have faults.
+desktop_update_too_old_title        Update needed
+desktop_update_too_old_text         This room needs the newest Retrocycles release. Update and restart.
+desktop_update_too_old_manual       This room needs the newest Retrocycles release. Close the game and open it again to update.
+desktop_update_now_text             Update and restart
+desktop_update_now_help             Downloads the newest release now, checks it, and restarts the game into it.
+desktop_update_later_text           Not now
+desktop_update_later_help           Back to the menu. The update starts the next time you open the game.
+desktop_update_now_line             Downloading and checking the update. The game restarts when it is ready.
+desktop_update_now_failed_line      The update failed: \1. Try again later, or play in another room.
+crash_reports_title                 Error report
+crash_reports_send_text             Send the report
+crash_reports_send_help             The game stopped with an error the last time. The report goes to Retrocycles.io and helps us find the error. It holds the release, the system and its version, the graphics card, the graphics quality, the time the game ran and where in the program the error occurred. It holds no name, chat, address or file of yours, and it is not linked to your account.
+crash_reports_skip_text             Do not send
+crash_reports_skip_help             The report is deleted. Settings, Error reports changes what the game does next time.
+crash_reports_setting_text          Error reports
+crash_reports_setting_help          What the game does with the report of an error that stopped it. A report holds no name, chat or file of yours.
+crash_reports_ask_text              Ask
+crash_reports_ask_help              Ask at the next start.
+crash_reports_always_text           Always send
+crash_reports_always_help           Send it at the next start, without a question.
+crash_reports_never_text            Never send
+crash_reports_never_help            Delete it at the next start.
+hud_modern_rubber                   Rubber
+hud_modern_brake                    Brake
+hud_modern_braking                  Braking
+hud_modern_empty                    Empty
+hud_modern_speed_unit               m/s
+hud_modern_team                     Team
+hud_modern_enemies                  Enemies
+hud_modern_scores_match             Match
+hud_modern_scores_player            Player
+hud_modern_scores_score             Score
+hud_modern_scores_deaths            Deaths
+hud_modern_scores_ping              Ping
+hud_modern_scores_you               You
+hud_modern_scores_bot               Bot
+hud_modern_scores_one_player        player
+hud_modern_scores_players           players
+hud_modern_chat_key_say             say
+hud_modern_chat_key_team            team
+hud_modern_chat_key_to              to \1
+hud_modern_chat_key_whisper         whisper
+hud_modern_chat_key_reply           reply
+hud_modern_chat_key_mute            mute
+hud_modern_chat_key_unmute          unmute
+hud_modern_chat_key_command         command
+hud_modern_chat_key_setting         setting
+hud_modern_console_more             \1 more
+desktop_page_loading                Loading the Retrocycles menu...\n
+desktop_page_missing_title          Classic interface
+desktop_page_missing_text           The Retrocycles menus cannot run here (\1). The game runs with the classic menus. Installing the Microsoft Edge WebView2 Runtime brings the Retrocycles menus back.
+desktop_page_missing_line           The Retrocycles menus cannot run here: classic menus.\n
+desktop_page_missing_text_linux     The Retrocycles menus cannot run here (\1). The game runs with the classic menus.
+desktop_page_stopped                The Retrocycles menus stopped. The game goes on with the classic interface. Press Insert to start them again.\n
+desktop_page_install_title          Retrocycles menus
+desktop_page_install_text           The Retrocycles menus need WebKitGTK 4.1 from your distribution (\1 is missing). Until it is installed, the game uses the classic menus.\n\nInstall it in a terminal:\n  \2\n\nThen choose "Try again".
+desktop_page_install_text_other     The Retrocycles menus need WebKitGTK 4.1 from your distribution (\1 is missing). Until it is installed, the game uses the classic menus.\n\nInstall WebKitGTK 4.1 with your distribution's package manager, then choose "Try again". "Commands for other distributions" shows the package names.
+desktop_page_install_retry_text     Try again
+desktop_page_install_still_missing  WebKitGTK 4.1 is still missing: \1.
+desktop_page_install_copy_text      Copy the command
+desktop_page_install_copy_help      Puts "\1" on the clipboard. Paste it in a terminal.
+desktop_page_install_copied         Copied to the clipboard: \1\n
+desktop_page_install_others_text    Commands for other distributions
+desktop_page_install_others_help    The install command for Debian, Ubuntu, Fedora, Arch and openSUSE.
+desktop_page_install_others         Install WebKitGTK 4.1 with the command for your distribution:\n\n\1\nThen choose "Try again".
+desktop_page_install_classic_text   Play with the classic menus
+desktop_page_install_classic_help   The classic menus for now. "Retrocycles menus" in the main menu shows this screen again.
+desktop_page_install_line           The Retrocycles menus need WebKitGTK 4.1: Main menu > Retrocycles menus.\n
+desktop_page_install_menu_text      Retrocycles menus
+desktop_page_install_menu_help      WebKitGTK 4.1 is missing: what to install to get the Retrocycles menus.
 
 input_pause_game_text               Pause game
 input_pause_game_help               Stops the game timer or resumes it.
@@ -1834,6 +1950,9 @@ player_camera_initial_ext_help	A fixed external perspective.
 player_camera_initial_free_text	Free
 player_camera_initial_free_help	A free floating camera.
 
+player_camera_initial_mer_text    Mercam
+player_camera_initial_mer_help    Meriton's camera, made for close combat.
+
 player_camera_initial_cust_text	Custom
 player_camera_initial_cust_help	A configurable camera fixed relative to the cycle.
 
@@ -1845,6 +1964,9 @@ player_camera_fov_help		Choose your favourite FOV (Field of vision).
 
 player_camera_incam_text	Allow Incam:
 player_camera_incam_help	When pressing the camera switch button, this enables switching into the internal camera perspective.
+
+player_camera_mer_text    Allow Mercam:
+player_camera_mer_help    When pressing the camera switch button, this enables switching into Meriton's camera mode.
 
 player_camera_free_text		Allow Free Cam:
 player_camera_free_help		When pressing the camera switch button, this enables switching into the free camera mode.
@@ -2137,6 +2259,8 @@ browser_quality_high_text	High
 browser_quality_high_help	Adds a wider glow and full antialiasing at full resolution.
 browser_quality_ultra_text	Ultra
 browser_quality_ultra_help	Adds the widest bloom. For dedicated graphics cards.
+browser_quality_competitive_text	Competitive
+browser_quality_competitive_help	The Low look at the highest frame rate: drawn straight to the screen, no vertical sync, no frame cap.
 browser_quality_custom_text	Custom
 browser_quality_custom_help	Leaves every graphics setting as you set it.
 detail_alpha_text		Alpha Blending:
@@ -2155,6 +2279,9 @@ pref_sparks_help		Glowing sparks fly from your vehicle whenever you nearly crash
 pref_explosion_text		Explosion:
 pref_explosion_help		Toggles the explosion animation when a cycle crashes.
 
+pref_explosion_hud_text        Explosion (minimap):
+pref_explosion_hud_help        Toggles the display of the explosion animation on the minimap of the 0.4 HUD.
+
 pref_skymove_text		Sky Movement:
 pref_skymove_help		Toggles the animation of the lower sky plane.
 
@@ -2172,6 +2299,14 @@ pref_headlight_help		Render a headlight in front of each cycle.  Requires suppor
 
 pref_showhud_text		Show HUD
 pref_showhud_help		If enabled, a heads up display will be shown while playing in single user mode.
+
+pref_hud_style_text        HUD:
+pref_hud_style_help        The HUD to show: Modern (the page's own), Classic 0.2.9, or one of the 0.4 HUDs.
+pref_hud_style_modern_text    Modern
+pref_hud_style_modern_help    The HUD of the page.
+pref_hud_style_classic_text   Classic 0.2.9
+pref_hud_style_classic_help   The HUD of 0.2.9, with the switches of this menu.
+pref_hud_style_04_help        A HUD of 0.4. Cockpit keys 1 to 5 change parts of some of them.
 
 pref_showfastest_text		Show Fastest
 pref_showfastest_help		Shows the fastest player so far on the grid in a game (Needs Show HUD = On to work).
@@ -2268,6 +2403,22 @@ timer_hickup                Timer hiccup of \1 seconds detected and compensated.
 #
 #********************************************
 #********************************************
+
+settings_import_menu_text      Import Old Settings
+settings_import_menu_help       Copies your key map and settings from an old \g install into this game. The old install's folder is only read.
+settings_import_title           Found Old Settings
+settings_import_item            \1: \2 (\3)
+settings_import_item_help       Imports this install's key map and settings. The old folder is only read, and you can undo this in System Settings.
+settings_import_later           Not Now
+settings_import_later_help      Starts with the default settings. System Settings has this list later.
+settings_import_none            No old install was found.
+settings_import_done_title      Imported Settings From \1
+settings_import_done            Imported \1 settings and \2 key binds.\n\nNot imported: \3 settings that may hold a password (the game asks once when a server wants one), \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names is in var/import_report.txt.
+settings_import_done_files      Imported \1 settings and \2 key binds, and copied \6 of your own files (.cfg files and textures).\n\nNot imported: \3 settings that may hold a password (the game asks once when a server wants one), \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names and files is in var/import_report.txt.
+settings_import_undo_text       Undo Import
+settings_import_undo_help       Puts back your settings from before the import, at the next start.
+settings_import_undo_title      Undo Import
+settings_import_undo_done       Your settings from before the import come back when you start the game again.
 
 welcome_message_heading		Welcome to \g!
 
@@ -2984,6 +3135,10 @@ login_storepw_mem_help		Password will be remembered for this session of \g.
 
 login_storepw_disk_text		On disk
 login_storepw_disk_help		Lazy: store the password on the hard disk so you won't have to retype it ever again. Although the password is stored in encrypted form, this is pretty unsafe.
+
+login_storepw_os_failed        The system password store did not keep the password.\n
+login_storepw_os_text          System password store
+login_storepw_os_help          Keeps the password in your system's password store, so you don't have to retype it. "Delete Passwords" removes it.
 
 password_help			Password setting
 

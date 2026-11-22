@@ -4,17 +4,19 @@
 // is refused and why) before anything applies. The page passes on only what is a client
 // setting (an item getConfig knows, savable, not the room's) or a KEYBOARD line for a known
 // action of player 1 or a global one; never a command (INCLUDE, SAY, CONNECT: anything getConfig
-// does not know), a login (USER_*, PASSWORD*, ADMIN_*) or a server setting.
+// does not know), a login (USER_*, PASSWORD*, ADMIN_*), a server setting or a desktop client item that
+// is not a row (DESKTOP_*).
 import type { AaAction, AaBinding } from "../aa/types";
 import { ALL_ROWS, actionWords, optionText, rowNames, rowOf, tabOf, TABS, type Row, type TabId } from "./schema";
 import type { SettingsStore } from "./store";
 import { unescapeValue } from "./store";
+import { meansNothingNow, neverPasted } from "./pasteNever";
 import { en, num, t } from "../i18n";
+import { isDesktop } from "../aa/host/interface";
 
 export const PASTE_MAX = 64 * 1024;
 
-// names a paste may never set, whatever getConfig says
-const NEVER = /^(PASSWORD|USER_|ADMIN|LOCAL_USER|GLOBAL_ID|AUTO_LOGIN|PLAYER_[2-4]$|COLOR_[RGB]_[2-4]$|SERVER_|BROWSER_CONSOLE_LOG|TEXT_OUT_)/;
+const never = (name: string) => neverPasted(name, (n) => rowOf(n) !== null);
 
 // ---- copy ------------------------------------------------------------------------------------
 
@@ -27,6 +29,7 @@ function sameValue(a: string, b: string): boolean {
 
 // a row's stock value as the game writes it (the tilt and the percentages are stored otherwise)
 export function stockText(row: Row): string | null {
+  if (row.kind === "segment" && row.deskDef !== undefined && isDesktop()) return row.deskDef;
   if (row.kind === "toggle" || row.kind === "segment" || row.kind === "choice" || row.kind === "text") return row.def;
   if (row.kind === "slider") return row.toGame ? row.toGame(row.def) : String(row.def);
   return null;
@@ -194,7 +197,8 @@ export function readPaste(text: string, look: Lookup): Review {
       continue;
     }
 
-    if (NEVER.test(name)) {
+    if (meansNothingNow(name)) continue;
+    if (never(name)) {
       refused.push({ line: name, why: /PASSWORD/.test(name) ? t("settings.paste.why.password") : /^(USER_|GLOBAL_ID|AUTO_LOGIN|LOCAL_USER|ADMIN)/.test(name) ? t("settings.paste.why.login") : /_[2-4]$/.test(name) ? t("settings.paste.why.splitScreen") : t("settings.paste.why.notForPaste") });
       continue;
     }

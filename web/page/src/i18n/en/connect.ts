@@ -13,7 +13,8 @@ export const connect = {
 
   // ---- the connecting screen: a step's name (shown in capitals) and its sentence ----
   "connect.step.connecting": "connecting",
-  "connect.step.connecting.say": "signalling socket, then the data channel, then the login",
+  "connect.step.connecting.say": "signaling socket, then the data channel, then the login",
+  "connect.step.connecting.say.desktop": "the server, then the login",
   "connect.step.syncing": "syncing",
   "connect.step.syncing.say": "logged in, waiting for the game object",
   // downloading the round's map (the map's file name replaces the sentence when known)
@@ -28,6 +29,8 @@ export const connect = {
   "connect.step.finding": "finding",
   "connect.step.signing": "signing in",
   "connect.step.signing.say": "with your Discord account",
+  "connect.step.login": "logging in",
+  "connect.step.login.say": "this server lets only logged-in players play",
   "connect.step.duel": "waiting",
   "connect.finding.found": "found a room",
   "connect.finding.friend": "looking for {name}'s room",
@@ -35,6 +38,8 @@ export const connect = {
   "connect.finding.any": "looking for a room",
   "connect.finding.reroute": "that room did not answer, trying another",
   // "<why>, retrying in 3 s"
+  "connect.finding.match": "getting your match room",
+  "connect.finding.matchNotUp": "your match room is not up yet",
   "connect.finding.retry": "{why}, retrying in {seconds} s",
   "connect.finding.noResponse": "no response from the server",
   "connect.finding.friendFull": "{name}'s room is full",
@@ -113,6 +118,10 @@ export const connect = {
   "connect.browser.find": "Find",
   "connect.browser.refresh": "Refresh",
   "connect.browser.refreshLabel": "Refresh the list",
+  // the desktop client's classic servers still coming in (the Server Browser's line over EMPTY)
+  "connect.browser.community": "Community servers",
+  "connect.browser.communityAsking": "asking the master server",
+  "connect.browser.communityAnswered": "{answered} of {total} answered",
   "connect.browser.filters": "Filters",
   "connect.browser.scopes": "Servers to show",
   "connect.browser.scope.all": "All",

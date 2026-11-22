@@ -30,7 +30,7 @@ GNU General Public License for more details.
 
 #include "gScene.h"
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_GLES2
 
 #include "rSDL.h"
 
@@ -2373,6 +2373,7 @@ void SceneTeardown()
     gScene & scene = sg_scene;
     if ( !scene.running )
         return;
+    sg_SoundPauseScene( false );
 
     // a camera course running when the scene goes: the next scene starts with the replay
     sg_course = gSceneCourse();
@@ -2419,8 +2420,12 @@ bool gSceneStart( int state )
     if ( state < 1 || state > 4 )
         return false;
 
-    if ( !sg_scene.running && !SceneSetup() )
-        return false;
+    if ( !sg_scene.running )
+    {
+        if ( !SceneSetup() )
+            return false;
+        sg_SoundPauseScene( true );
+    }
 
     sg_scene.target = state;
 
@@ -2453,6 +2458,23 @@ void gSceneSuspendLook()
 {
     if ( sg_scene.running )
         SceneRestoreLook();
+}
+
+bool gSceneOwnLook( char const * name, int & value )
+{
+    if ( !sg_scene.running || !name )
+        return false;
+    gScene const & scene = sg_scene;
+    std::string const n( name );
+    if ( n == "TEXT_OUT" ) value = scene.savedTextOut;
+    else if ( n == "SHOW_HUD" ) value = scene.savedShowHud;
+    else if ( n == "SHOW_FPS" ) value = scene.savedFPSOut;
+    else if ( n == "SHOW_TIME" ) value = scene.savedShowTime;
+    else if ( n == "UPPER_SKY" ) value = scene.savedUpperSky;
+    else if ( n == "LOWER_SKY" ) value = scene.savedLowerSky;
+    else if ( n == "FLOOR_DETAIL" ) value = scene.savedFloorDetail;
+    else return false;
+    return true;
 }
 
 void gSceneResumeLook()
@@ -2502,4 +2524,4 @@ void gSceneFrame()
     SceneRender();
 }
 
-#endif // __EMSCRIPTEN__
+#endif // AA_GLES2

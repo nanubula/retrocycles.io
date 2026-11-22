@@ -115,7 +115,10 @@ export function DuelPanel({ line, home = false, onAccept, onDecline, onCancel, o
             {line.color && <span className="duel-swatch" style={{ background: line.color }} aria-hidden="true" />}
             <span>{t("game.duel.incoming", { name: line.duel.from.name })}</span>
           </p>
-          <p className="duel-format">{t("game.duel.format")}</p>
+          <p className="duel-format">
+            <span className="duel-format-mode">{t("game.duel.mode")}</span>
+            <span>{t("game.duel.goal")}</span>
+          </p>
           <div className="duel-acts">
             <button className="duel-act is-solid" type="button" id="duel-accept" tabIndex={stop} disabled={line.busy} onMouseDown={keepFocus} onClick={onAccept}>
               {t("game.duel.accept")}
@@ -150,7 +153,10 @@ export function DuelPanel({ line, home = false, onAccept, onDecline, onCancel, o
           <p className="duel-say is-who is-arrived" id="duel-arrived">
             <span>{t("game.duel.arrived", { name: line.name })}</span>
           </p>
-          <p className="duel-format">{t("game.duel.format")}</p>
+          <p className="duel-format">
+            <span className="duel-format-mode">{t("game.duel.mode")}</span>
+            <span>{t("game.duel.goal")}</span>
+          </p>
           <div className="duel-acts">
             <button className="duel-act is-solid" type="button" id="duel-go" tabIndex={stop} disabled={line.busy} onMouseDown={keepFocus} onClick={onAccept}>
               {t("game.duel.go")}

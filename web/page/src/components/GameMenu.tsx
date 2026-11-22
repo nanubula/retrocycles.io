@@ -9,6 +9,7 @@
 // The menu is marked data-aa-keys="page", so while the focus is inside it the client leaves
 // every key to the page (web/wasm/API.md "Setup"); Escape steps back (report -> card -> home ->
 // closed), and closing gives the keys back to the game.
+import { MenuTeams, type TeamChoice } from "./TeamBar";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AaPlayer } from "../aa/types";
 import type { FriendInfo, FriendsList, RoomPlayerInfo } from "../platform/types";
@@ -23,7 +24,7 @@ import { track } from "../platform/analytics";
 import { touchPrimary } from "../compact";
 import { t } from "../i18n";
 
-type View = { kind: "home" } | { kind: "card"; id: number } | { kind: "report"; id: number } | { kind: "friends" };
+type View = { kind: "home" } | { kind: "card"; id: number } | { kind: "report"; id: number } | { kind: "friends" } | { kind: "teams" };
 
 // the account's friends in the game (App.tsx): the list, asked again when the view opens
 export interface MenuFriends {
@@ -89,6 +90,8 @@ interface GameMenuProps {
   // inside a Discord Activity: INVITE opens Discord's own invite instead of copying the link
   onInvite?: (() => void) | null;
   onLeave(): void;
+  // a tournament match watched: its event page (the game is left), null otherwise
+  onEventPage?: (() => void) | null;
   // the embed's way to the whole page (links.ts fullPageLink), null elsewhere; onFullGame runs
   // as the link opens its tab
   fullGame?: string | null;
@@ -101,6 +104,8 @@ interface GameMenuProps {
   friends: MenuFriends | null; // an account on a platform with friends
   duel: MenuDuel | null;
   moveAsk?: MenuMoveAsk | null; // a server's move elsewhere, waiting for the player's answer
+  teams?: TeamChoice | null; // a server that is not ours, the player on no team (TeamBar.tsx)
+  teamSwitch?: TeamChoice | null; // a team game, the player on a team: the TEAMS lane and its view (TeamBar.tsx)
 }
 
 function teamText(p: AaPlayer): string {
@@ -115,7 +120,7 @@ export function swatch(p: AaPlayer): string {
 }
 
 export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameMenu(
-  { open, local, serverName, players, canReport, level, invite, onInvite, onLeave, fullGame, onFullGame, onClose, onSettings, onReport, social, friends, duel, moveAsk },
+  { open, local, serverName, players, canReport, level, invite, onInvite, onLeave, onEventPage, fullGame, onFullGame, onClose, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch },
   ref
 ) {
   const [view, setView] = useState<View>({ kind: "home" });
@@ -150,6 +155,15 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
       return next;
     });
   }, [players]);
+
+  // the TEAMS view with no team choice any more (the server moved the player off their team, or the game is no longer
+  // a team game): back to the menu's home, not an empty menu
+  useEffect(() => {
+    if (view.kind === "teams" && !teamSwitch) {
+      focusNext.current = "#menu-resume";
+      setView({ kind: "home" });
+    }
+  }, [view.kind, teamSwitch]);
 
   // after a view change: the element asked for, else the view's first focusable
   useEffect(() => {
@@ -211,6 +225,7 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
       setChosenFriend(null);
       setView({ ...view });
     } else if (view.kind === "friends") go({ kind: "home" }, "#menu-friends");
+    else if (view.kind === "teams") go({ kind: "home" }, "#menu-teams-lane");
     else if (view.kind === "report") go({ kind: "card", id: view.id }, "#card-report");
     else if (view.kind === "card") go({ kind: "home" }, "#player-" + view.id);
     else onClose();
@@ -226,7 +241,7 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
   // a stable order for the arrows (the game's own order changes between rounds): the
   // people by name, then the bots
   const sorted = players.slice().sort((a, b) => Number(!!a.bot) - Number(!!b.bot) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-  const current = view.kind === "home" || view.kind === "friends" ? null : players.find((p) => p.id === view.id) ?? lastSeen[view.id] ?? null;
+  const current = view.kind === "home" || view.kind === "friends" || view.kind === "teams" ? null : players.find((p) => p.id === view.id) ?? lastSeen[view.id] ?? null;
   const present = current ? players.some((p) => p.id === current.id) : false;
   const reportable = !!current && canReport && !current.local && !current.bot;
   // another person in the room: the card's social acts
@@ -370,6 +385,7 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
                 </button>
               </div>
             )}
+            {!duel && !moveAsk && teams && <MenuTeams choice={teams} />}
             {!duel && notice && (
               <p className="gm-notice gm-duel-notice" id="menu-duel-notice" role="status">
                 {notice}
@@ -380,6 +396,16 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
             <button className="lane" type="button" id="menu-resume" data-first="" onClick={onClose}>
               {t("game.menu.resume")}
             </button>
+            {teamSwitch && !teams && (
+              <button className="lane" type="button" id="menu-teams-lane" onClick={() => go({ kind: "teams" })}>
+                {t("game.menu.teams")}
+              </button>
+            )}
+            {onEventPage && (
+              <button className="lane" type="button" id="menu-event-page" onClick={onEventPage}>
+                {t("game.menu.eventPage")}
+              </button>
+            )}
             {fullGame && (
               <a className="lane lane-out" id="menu-full-game" href={fullGame} target="_blank" rel="noopener" onClick={onFullGame}>
                 {t("game.menu.fullGame")}
@@ -451,6 +477,18 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
             </section>
           )}
         </>
+      )}
+
+      {view.kind === "teams" && teamSwitch && (
+        <section className="gm-panel gm-card gm-team-view" aria-labelledby="mt-title">
+          <h2 className="gm-name" id="mt-title">
+            {t("game.teams.label")}
+          </h2>
+          <MenuTeams choice={teamSwitch} view />
+          <button className="lane lane-small" type="button" id="mt-back" onClick={back}>
+            {t("common.back")}
+          </button>
+        </section>
       )}
 
       {view.kind === "friends" && friends && (

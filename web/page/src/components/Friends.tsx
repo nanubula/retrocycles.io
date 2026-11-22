@@ -26,6 +26,7 @@
 // Profile (Tab and Up/Down inside the sheet, Enter/Space on buttons); Left/Right move the tabs.
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import * as api from "../platform/client";
+import { isDesktop } from "../aa/host/interface";
 import { friendsAccount, mutesOn, refreshFriends, refreshMutes, socialText, useFriends } from "../platform/friends";
 import { useConversations } from "../platform/messages";
 import type { FriendInfo, ListedPerson, Person, PlatformState, PresenceInfo, PrivacyInfo } from "../platform/types";
@@ -368,7 +369,9 @@ export const Friends = forwardRef<FriendsHandle, FriendsProps>(function Friends(
     ? <Parts parts={[t("social.friends.count", { n: list.friends.length }), onlineCount ? t("social.friends.onlineCount", { n: onlineCount }) : ""]} />
     : account
       ? t("social.friends.asking")
-      : t("social.friends.guestSay");
+      : isDesktop()
+        ? t("social.friends.desktopSay")
+        : t("social.friends.guestSay");
   const tabCount = (t: Tab): number | null => (!list ? null : t === "home" ? list.friends.length : t === "requests" ? list.incoming.length : null);
   const unread = (f: FriendInfo) => conversations.find((c) => c.user.userId === f.user.userId)?.unread ?? 0;
 

@@ -171,10 +171,10 @@ TEST_SUITE("ePlayer")
                     for(int i = 0; i < uMAX_PLAYERS; ++i)
                     {
                         ePlayer* player = ePlayer::PlayerConfig(i);
-                        // eCamMode values: 0-6 are valid, CAMERA_COUNT=7
+                        // eCamMode values: 0 to CAMERA_COUNT - 1 are valid
                         int camMode = static_cast<int>(player->startCamera);
                         CHECK(camMode >= 0);
-                        CHECK(camMode < 7); // CAMERA_COUNT = 7
+                        CHECK(camMode < CAMERA_COUNT);
                     }
                 }
             }

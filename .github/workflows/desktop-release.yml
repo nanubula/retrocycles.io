@@ -1,0 +1,384 @@
+# A desktop client release (desktop/release/README.md). A tag desktop.N builds Windows (cross compiled) and Linux from this
+# source, signs the Windows files if the signing secrets exist, writes and signs the manifest, and makes a pre-release on the test channel.
+# Promote it with desktop-channels.yml. A manual run on an existing tag can go to stable at once.
+#
+# Secrets: DESKTOP_MINISIGN_KEY (a minisign key without password, NOT the server release key MINISIGN_SECRET_KEY). Optional: AZURE_* for Authenticode;
+# MAC_CERT_P12, MAC_CERT_PASSWORD and MAC_SIGN_IDENTITY for the Developer ID signature, NOTARY_KEY_ID, NOTARY_ISSUER_ID and NOTARY_KEY for
+# notarization (desktop/mac/README.md);
+# DESKTOP_L2_RELEASE_KEY for client integrity (also the source of the shuffle seed, shuffle.py), DESKTOP_INTEGRITY_URL and DESKTOP_INTEGRITY_ADMIN_KEY to publish it. There are no secret build settings: only keys.
+# Each of these skips with a clear log line when its secret is absent.
+#
+# Every release here is --latest=false: the server updater reads releases/latest on this repo.
+# Every job that reads a signing secret runs in the environment desktop-release, which holds them (desktop/release/README.md, "Environments").
+name: Desktop release
+
+on:
+  push:
+    tags:
+      - 'desktop.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build, desktop.<N>"
+        required: true
+      channel:
+        description: "Channel to publish on"
+        type: choice
+        options: [test, stable]
+        default: test
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-channels
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  CHANNEL: ${{ github.event_name == 'push' && 'test' || inputs.channel }}
+
+jobs:
+  check:
+    name: Tag and keys
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.tag.outputs.number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - id: tag
+        name: The tag is desktop.N
+        run: |
+          if ! [[ "$RELEASE_TAG" =~ ^desktop\.([1-9][0-9]{0,8})$ ]]; then
+            echo "::error::$RELEASE_TAG is not desktop.N"
+            exit 1
+          fi
+          echo "number=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+      - name: A data-only rebuild?
+        run: |
+          git fetch -q --tags origin || true
+          same=$(git tag --points-at HEAD -l 'desktop.*' | grep -vx "$RELEASE_TAG" | sort -t. -k2 -n | tr '\n' ' ')
+          if [ -n "$same" ]; then echo "DATA-ONLY REBUILD: $RELEASE_TAG has the source of $same (new release key and shuffle seed only)"; fi
+      - name: The source has update keys
+        run: |
+          if ! grep -qE '^[A-Za-z0-9+/]{56}$' desktop/release/update-keys.txt; then
+            echo "::error::desktop/release/update-keys.txt holds no key: this build could never update itself. See desktop/release/README.md."
+            exit 1
+          fi
+
+  windows:
+    name: Windows packages
+    needs: check
+    runs-on: ubuntu-24.04
+    environment: desktop-release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - name: Images
+        run: |
+          docker build -t aa-dev -f web/docker/dev.Dockerfile web/docker
+          docker build -t aa-win -f desktop/win/Dockerfile desktop/win
+      - name: L2 release key, as data
+        env:
+          DESKTOP_L2_RELEASE_KEY: ${{ secrets.DESKTOP_L2_RELEASE_KEY }}
+        run: bash desktop/release/l2_release_key.sh ${{ needs.check.outputs.number }} "$PWD/build/l2"
+      - name: Shuffle seed of client integrity (published with the release)
+        env:
+          DESKTOP_L2_RELEASE_KEY: ${{ secrets.DESKTOP_L2_RELEASE_KEY }}
+        run: python3 desktop/release/shuffle.py seed desktop.${{ needs.check.outputs.number }} "$PWD/build/l2/shuffle-seed.txt"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: The page
+        run: |
+          mkdir -p build/page
+          bash desktop/win/build_page.sh "$PWD/build/page"
+          cp desktop/win/platform.production.json build/page/platform.json
+      - name: The client
+        run: |
+          git -c core.autocrlf=false archive --format=tar HEAD > build/src.tar
+          mkdir -p build/dist
+          mkdir -p build/l2
+          docker run --rm -e SDL=3 -e TEST_BUILD=0 -e BUILD_L2_INC=/l2/gIntegrityReleaseKey.inc -e BUILD_SHUFFLE_SEED=/l2/shuffle-seed.txt -e SHUFFLE_LINK=1 -v "$PWD/build/l2:/l2:ro" -v "$PWD/build/src.tar:/src.tar:ro" -v rc-win-deps:/out -v "$PWD/build/dist:/dist" \
+            -v "$PWD/build/page:/page:ro" -v "$PWD/desktop/win:/w:ro" aa-win bash /w/build_client_win.sh
+      - name: Authenticode tools
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        run: |
+          if [ -z "$AZURE_CLIENT_ID" ]; then
+            echo "AUTHENTICODE SKIPPED: no AZURE_CLIENT_ID secret. This release will be unsigned and SmartScreen will warn."
+            exit 0
+          fi
+          wget -q -O build/jsign.jar https://github.com/ebourg/jsign/releases/download/7.6/jsign-7.6.jar
+          # the same file as on Maven Central (net.jsign:jsign:7.6)
+          echo "6cf58aa080e7ff82656f320cff8d4a3bff30408df8766806dcba3740dd839fa5  build/jsign.jar" | sha256sum -c --quiet -
+      - name: Azure token
+        id: azure
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        run: |
+          if [ -z "$AZURE_CLIENT_ID" ]; then
+            exit 0
+          fi
+          token=$(curl -fsS -X POST "https://login.microsoftonline.com/$AZURE_TENANT_ID/oauth2/v2.0/token" \
+            --data-urlencode "client_id=$AZURE_CLIENT_ID" --data-urlencode "client_secret=$AZURE_CLIENT_SECRET" \
+            --data-urlencode "grant_type=client_credentials" --data-urlencode "scope=https://codesigning.azure.net/.default" | jq -r .access_token)
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+      - name: Packages, signed if the secrets exist
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          AZURE_SIGNING_TOKEN: ${{ steps.azure.outputs.token }}
+        run: |
+          # jsign runs on this runner's Java, and needs the container's mingw and NSIS only for the launcher and the installer. So the
+          # three steps run in turn: stage and launcher in the image, sign here, pack in the image.
+          n=${{ needs.check.outputs.number }}
+          docker run --rm -v "$PWD:/r" -w /r aa-win bash desktop/release/build_launcher.sh win build/launcher.exe
+          export JSIGN_JAR="$PWD/build/jsign.jar"
+          sudo chown -R "$(id -u):$(id -g)" build
+          bash desktop/release/sign_windows.sh build/launcher.exe
+          # the game's exes and libraries before they are hashed
+          bash desktop/release/sign_windows.sh build/dist/armagetronad build/dist/armagetronad-classic
+          docker run --rm -v "$PWD:/r" -w /r aa-win bash desktop/release/package_release.sh windows build/dist build/launcher.exe "$n" build/out
+          sudo chown -R "$(id -u):$(id -g)" build
+          bash desktop/release/sign_windows.sh build/out/retrocycles-desktop.$n-windows-x64-setup.exe build/out/retrocycles-desktop.$n-windows-x64-classic-setup.exe
+      - name: The code image for the servers
+        run: bash desktop/release/record_image.sh build/dist/armagetronad/armagetronad.exe ${{ needs.check.outputs.number }} windows-x64 build/out
+      - name: The release's public key
+        run: |
+          if [ -f build/l2/public.txt ]; then cp build/l2/public.txt build/out/desktop.${{ needs.check.outputs.number }}-l2-public.txt; fi
+          # the seed is published with the release, so that the scripts rebuild it (desktop/integrity/README.md, "Shuffle seed of a release")
+          if [ -f build/l2/shuffle-seed.txt ]; then cp build/l2/shuffle-seed.txt build/out/desktop.${{ needs.check.outputs.number }}-shuffle-seed.txt; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows
+          path: build/out/*
+          if-no-files-found: error
+      # the game before strip, for desktop/release/symbolize.sh: the release job attaches it to the release as a file of its own (no
+      # expiry), never inside a package or in the manifest
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: symbols-windows
+          path: build/dist/armagetronad/armagetronad.exe
+          if-no-files-found: error
+          retention-days: 90
+
+  linux:
+    name: Linux packages
+    needs: check
+    runs-on: ubuntu-24.04
+    environment: desktop-release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - name: Images
+        run: |
+          docker build -t aa-dev -f web/docker/dev.Dockerfile web/docker
+          docker build -t aa-sdl3 -f web/docker/sdl3.Dockerfile web/docker
+      - name: L2 release key, as data
+        env:
+          DESKTOP_L2_RELEASE_KEY: ${{ secrets.DESKTOP_L2_RELEASE_KEY }}
+        run: bash desktop/release/l2_release_key.sh ${{ needs.check.outputs.number }} "$PWD/build/l2"
+      - name: Shuffle seed of client integrity (published with the release)
+        env:
+          DESKTOP_L2_RELEASE_KEY: ${{ secrets.DESKTOP_L2_RELEASE_KEY }}
+        run: python3 desktop/release/shuffle.py seed desktop.${{ needs.check.outputs.number }} "$PWD/build/l2/shuffle-seed.txt"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: The client and its packages
+        run: |
+          n=${{ needs.check.outputs.number }}
+          mkdir -p build/dist build/out
+          git -c core.autocrlf=false archive --format=tar HEAD > build/src.tar
+          mkdir -p build/l2 build/page
+          bash desktop/win/build_page.sh "$PWD/build/page"
+          cp desktop/win/platform.production.json build/page/platform.json
+          docker run --rm -e BUILD_L2_INC=/l2/gIntegrityReleaseKey.inc -e BUILD_SHUFFLE_SEED=/l2/shuffle-seed.txt -e SHUFFLE_LINK=1 -v "$PWD/build/l2:/l2:ro" -v "$PWD/build/src.tar:/src.tar:ro" -v "$PWD/build/dist:/dist" -v "$PWD/build/page:/page:ro" -v "$PWD/desktop/release:/w:ro" aa-sdl3 bash /w/build_client_linux.sh
+          docker run --rm -v "$PWD:/r" -w /r aa-sdl3 bash -c "bash desktop/release/build_launcher.sh linux build/launcher && bash desktop/release/package_release.sh linux build/dist build/launcher $n build/out"
+          sudo chown -R "$(id -u):$(id -g)" build
+      - name: The code image for the servers
+        run: bash desktop/release/record_image.sh build/dist/armagetronad/armagetronad ${{ needs.check.outputs.number }} linux-x64 build/out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux
+          path: build/out/*
+          if-no-files-found: error
+      # the game before strip, for desktop/release/symbolize.sh: the release job attaches it to the release as a file of its own (no
+      # expiry), never inside a package or in the manifest
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: symbols-linux
+          path: build/dist/symbols/armagetronad
+          if-no-files-found: error
+          retention-days: 90
+
+  macos:
+    name: macOS packages
+    needs: check
+    runs-on: macos-15
+    environment: desktop-release
+    timeout-minutes: 90
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - name: Tools
+        run: brew install autoconf automake libtool pkgconf ninja > /dev/null
+      # no cache: a release builds its libraries from the pinned sources each time (about 10 minutes), so nothing that another workflow
+      # saved in the cache goes into a signed package
+      - name: Libraries (SDL3, ANGLE, libpng)
+        run: bash desktop/mac/build_deps_mac.sh ~/rcdeps
+      - name: L2 release key, as data
+        env:
+          DESKTOP_L2_RELEASE_KEY: ${{ secrets.DESKTOP_L2_RELEASE_KEY }}
+        run: bash desktop/release/l2_release_key.sh ${{ needs.check.outputs.number }} "$PWD/build/l2"
+      - name: Shuffle seed of client integrity (published with the release)
+        env:
+          DESKTOP_L2_RELEASE_KEY: ${{ secrets.DESKTOP_L2_RELEASE_KEY }}
+        run: python3 desktop/release/shuffle.py seed desktop.${{ needs.check.outputs.number }} "$PWD/build/l2/shuffle-seed.txt"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: The page
+        run: |
+          mkdir -p build/page
+          bash desktop/win/build_page.sh "$PWD/build/page"
+          cp desktop/win/platform.production.json build/page/platform.json
+      - name: The client
+        run: RELEASE=${{ needs.check.outputs.number }} TEST_BUILD=0 BUILD_L2_INC="$PWD/build/l2/gIntegrityReleaseKey.inc" BUILD_SHUFFLE_SEED="$PWD/build/l2/shuffle-seed.txt" bash desktop/mac/build_client_mac.sh ~/rcdeps build/dist build/page
+      - name: Developer ID certificate, in a keychain of this run only
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          if [ -z "$MAC_CERT_P12" ]; then
+            echo "DEVELOPER ID SKIPPED: no MAC_CERT_P12 secret. This release is signed ad hoc and Gatekeeper will refuse the download."
+            exit 0
+          fi
+          k="$RUNNER_TEMP/signing.keychain-db"; p=$(openssl rand -hex 16)
+          echo "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$p" "$k"
+          security set-keychain-settings -lut 3600 "$k"
+          security unlock-keychain -p "$p" "$k"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MAC_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$k"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$p" "$k" > /dev/null
+          # one word per keychain path
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$k" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security find-identity -v -p codesigning "$k"
+      - name: Packages, signed and notarized if the secrets exist
+        env:
+          MAC_SIGN_IDENTITY: ${{ secrets.MAC_CERT_P12 != '' && secrets.MAC_SIGN_IDENTITY || '' }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+        run: |
+          n=${{ needs.check.outputs.number }}
+          bash desktop/release/build_launcher.sh macos build/launcher
+          bash desktop/mac/sign_mac.sh build/launcher
+          bash desktop/mac/package_mac.sh build/dist build/launcher "$n" build/out
+      - name: Remove the keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos
+          path: build/out/*
+          if-no-files-found: error
+      # the game before strip, for desktop/release/symbolize.sh: the release job attaches it to the release as a file of its own (no
+      # expiry), never inside a package or in the manifest
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: symbols-macos
+          path: build/dist/symbols/armagetronad
+          if-no-files-found: error
+          retention-days: 90
+
+  release:
+    name: Manifest and GitHub release
+    needs: [check, windows, linux, macos]
+    runs-on: ubuntu-24.04
+    environment: desktop-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          # the packages only: the symbols-* artifacts never go on the release
+          pattern: '{windows,linux,macos}'
+          merge-multiple: true
+      - name: Manifest
+        run: |
+          base="${{ github.server_url }}/${{ github.repository }}/releases/download/$RELEASE_TAG"
+          python3 desktop/release/make_manifest.py new --channel "$CHANNEL" --release "${{ needs.check.outputs.number }}" \
+            --base-url "$base" --out "$CHANNEL.json" dist/*.json
+          rm dist/*.json
+      - name: Client integrity, the platform's release list
+        env:
+          DESKTOP_INTEGRITY_URL: ${{ secrets.DESKTOP_INTEGRITY_URL }}
+          DESKTOP_INTEGRITY_ADMIN_KEY: ${{ secrets.DESKTOP_INTEGRITY_ADMIN_KEY }}
+        run: |
+          # the image goes with the release's files: the servers take it from there. The .txt files are only for this step.
+          python3 desktop/release/publish_integrity.py "${{ needs.check.outputs.number }}" "dist/desktop.${{ needs.check.outputs.number }}-l2-public.txt" dist "dist/desktop.${{ needs.check.outputs.number }}-shuffle-seed.txt"
+          rm -f dist/*.image.txt
+      - name: Sign, and check with the key the client trusts
+        env:
+          DESKTOP_MINISIGN_KEY: ${{ secrets.DESKTOP_MINISIGN_KEY }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q minisign
+          bash desktop/release/sign_manifest.sh "$CHANNEL.json"
+      # after the manifest, which names only the packages' sidecar files: the symbols are release files beside the packages, gzipped
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: symbols
+          pattern: 'symbols-*'
+      - name: The symbols, as release files
+        run: |
+          n=${{ needs.check.outputs.number }}
+          gzip -9 -n -c symbols/symbols-windows/armagetronad.exe > "dist/retrocycles-desktop.$n-symbols-windows-x64.exe.gz"
+          gzip -9 -n -c symbols/symbols-linux/armagetronad > "dist/retrocycles-desktop.$n-symbols-linux-x64.gz"
+          gzip -9 -n -c symbols/symbols-macos/armagetronad > "dist/retrocycles-desktop.$n-symbols-macos-arm64.gz"
+      - name: Sums for people who download by hand
+        run: |
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          cp "$CHANNEL.json" "dist/manifest-$CHANNEL.json"
+          cp "$CHANNEL.json.minisig" "dist/manifest-$CHANNEL.json.minisig"
+      - name: The release, never "latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=(--latest=false)
+          if [ "$CHANNEL" = test ]; then flags+=(--prerelease); fi
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --title "Desktop $RELEASE_TAG" \
+              --notes "Retrocycles desktop client, built from the source of this tag. Channel: $CHANNEL." "${flags[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+      - name: The channel files clients read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the permanent pre-release that holds them, made once
+          if ! gh release view desktop-channels --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create desktop-channels --prerelease --latest=false --title "Desktop update channels" \
+              --notes "What the desktop client reads to update itself. Not a download." --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
+          fi
+          # the signature first: a client between the two uploads refuses, and tries again at its next check
+          gh release upload desktop-channels "$CHANNEL.json.minisig" "$CHANNEL.json" --clobber --repo "$GITHUB_REPOSITORY"

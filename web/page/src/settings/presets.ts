@@ -148,7 +148,7 @@ export interface CameraPreset {
 
 // the stock camera: what a fresh browser has (config/settings_visual.cfg) and what a preset
 // leaves as it is unless it says otherwise
-const STOCK_CAMERA: Record<string, string> = {
+export const STOCK_CAMERA: Record<string, string> = {
   CAMERA_CUSTOM_BACK: "6",
   CAMERA_CUSTOM_RISE: "4",
   CAMERA_CUSTOM_PITCH: "-0.58",

@@ -9,7 +9,7 @@
 import { ARENA_TEST } from "../arenaTest";
 import { num, t, type PlainKey } from "../i18n";
 
-export type TabId = "player" | "controls" | "camera" | "graphics" | "hud" | "sound" | "advanced";
+export type TabId = "player" | "controls" | "camera" | "graphics" | "hud" | "sound" | "replays" | "advanced" | "interface";
 
 export const TABS: Array<{ id: TabId; title: PlainKey }> = [
   { id: "player", title: "settings.tab.player" },
@@ -18,7 +18,11 @@ export const TABS: Array<{ id: TabId; title: PlainKey }> = [
   { id: "graphics", title: "settings.tab.graphics" },
   { id: "hud", title: "settings.tab.hud" },
   { id: "sound", title: "settings.tab.sound" },
-  { id: "advanced", title: "settings.tab.advanced" }
+  // the player's games on this device and the clips
+  { id: "replays", title: "settings.tab.replays" },
+  { id: "advanced", title: "settings.tab.advanced" },
+  // the desktop client only (Settings.tsx): each part CLASSIC or the page's
+  { id: "interface", title: "settings.tab.interface" }
 ];
 
 // an option's words: a key, or text no language changes ("2×", "60 fps")
@@ -49,6 +53,12 @@ interface RowBase {
   classicHud?: boolean;
   // the page's own HUD: shown only while the HUD style is MODERN (the rubber warning glow)
   modernHud?: boolean;
+  // a 0.4 HUD's part: shown only while CLASSIC has a 0.4 HUD (settings/hudChoice.ts)
+  hud04?: boolean;
+  // shown only while no 0.4 HUD is on: MODERN, or CLASSIC with the 0.2.9 HUD
+  hudNot04?: boolean;
+  // only in the desktop client (the browser's window is the browser's)
+  desktopOnly?: boolean;
 }
 
 export interface ToggleRow extends RowBase {
@@ -61,6 +71,9 @@ export interface SegmentRow extends RowBase {
   kind: "segment";
   name: string;
   def: string;
+  // the desktop client's own default where it differs from the browser's (the game's, the Standard package): what
+  // CHANGED and RESET take there
+  deskDef?: string;
   options: Option[];
 }
 
@@ -81,6 +94,7 @@ export interface SliderRow extends RowBase {
   unit?: string; // "m", "°", "%", "ms"
   // the value as the row says it: "35° down", "40 · quick"
   words?(v: number): string;
+  say?(v: number): string; // a word beside the value (the follow speeds: 4 steady), shown quieter
   // the game's text <-> the row's number (the tilt is a slope in the game)
   fromGame?(text: string): number;
   toGame?(v: number): string;
@@ -95,7 +109,7 @@ export interface TextRow extends RowBase {
 
 // rows that are more than one setting, or none of the game's
 export interface SpecialRow extends RowBase {
-  kind: "fps-now" | "name" | "colour" | "rig-custom" | "rig-glance" | "glance-copy" | "glance-04" | "layout" | "touch-layout" | "camera-preset" | "hud-style" | "rubber-glow" | "graphics-preset" | "fullscreen" | "shared" | "link-account" | "link-privacy" | "duels" | "duel-blocks" | "audio" | "every-setting" | "config-file" | "instant-chats" | "language";
+  kind: "update-status" | "fps-now" | "name" | "colour" | "rig-custom" | "rig-glance" | "glance-copy" | "glance-04" | "layout" | "touch-layout" | "camera-preset" | "hud-style" | "classic-hud" | "rubber-glow" | "alive-count" | "graphics-preset" | "fullscreen" | "shared" | "community-login" | "kept-logins" | "link-account" | "link-privacy" | "duels" | "duel-blocks" | "audio" | "every-setting" | "config-file" | "instant-chats" | "language" | "interface-fastest" | "record-games" | "record-cap" | "record-open" | "clip-key" | "clip-before" | "clip-res" | "clip-limit";
 }
 
 export interface KeyRow extends RowBase {
@@ -142,13 +156,13 @@ function tiltWords(v: number): string {
 
 // CAMERA_CUSTOM_TURN_SPEED: how fast the view swings round after a turn (0: never; the
 // browser starts at 4, the desktop game at 40)
-export function followWords(v: number): string {
-  if (v <= 0) return t("settings.follow.fixed", { v: 0 });
-  const n = trim(v);
-  if (v <= 2) return t("settings.follow.smooth", { v: n });
-  if (v <= 8) return t("settings.follow.steady", { v: n });
-  if (v <= 30) return t("settings.follow.quick", { v: n });
-  return t("settings.follow.snap", { v: n });
+// the value and its word stand apart (controls.tsx Slider: the word quieter beside the number)
+export function followSay(v: number): string {
+  if (v <= 0) return t("settings.follow.fixed");
+  if (v <= 2) return t("settings.follow.smooth");
+  if (v <= 8) return t("settings.follow.steady");
+  if (v <= 30) return t("settings.follow.quick");
+  return t("settings.follow.snap");
 }
 
 // a number as the language writes it (3,5 in German), to two places
@@ -165,6 +179,38 @@ export const REFERENCE_SPEED = 30;
 const atSpeed = (v: number) => (v > 0 ? t("settings.speed.at", { v: trim(v * REFERENCE_SPEED) }) : t("settings.speed.none"));
 
 // ---- the tabs ------------------------------------------------------------------------------
+
+// the desktop client's interface parts: classic or the page's
+const UPDATE_CHANNEL_OPTIONS: Option[] = [
+  { value: "0", label: "settings.opt.stable" },
+  { value: "1", label: "settings.opt.test" }
+];
+
+const CRASH_REPORT_OPTIONS: Option[] = [
+  { value: "0", label: "settings.opt.crash-ask" },
+  { value: "1", label: "settings.opt.crash-always" },
+  { value: "2", label: "settings.opt.crash-never" }
+];
+
+const INTERFACE_OPTIONS: Option[] = [
+  { value: "1", label: "settings.opt.page" },
+  { value: "0", label: "settings.opt.classic" }
+];
+
+// the chat has a third choice on the desktop client: 2, its lines at rest drawn by the game in the page's look
+// (src/tron/gHudChat.cpp), typed in the game's own chat line
+const INTERFACE_CHAT_OPTIONS: Option[] = [
+  { value: "1", label: "settings.opt.page" },
+  { value: "2", label: "settings.opt.chat-modern" },
+  { value: "0", label: "settings.opt.classic" }
+];
+
+// and the scores: 2, the page's table drawn by the game (src/tron/gHudScores.cpp)
+const INTERFACE_SCORES_OPTIONS: Option[] = [
+  { value: "1", label: "settings.opt.page" },
+  { value: "2", label: "settings.opt.chat-modern" },
+  { value: "0", label: "settings.opt.classic" }
+];
 
 // a texture group's filtering (TEXTURE_MODE_n: the GL filter enums; -1 draws the group untextured)
 const TEXTURE_MODES: Option[] = [
@@ -192,6 +238,8 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         rows: [
           { kind: "language", id: "language", label: "settings.row.language", hint: "settings.row.language.hint", keywords: ["language", "lang", "sprache", "langue", "idioma", "język", "translation"] },
           { kind: "shared", id: "shared", label: "settings.row.shared", hint: "settings.row.shared.hint", keywords: ["public computer", "library"] },
+          { kind: "community-login", id: "community-login", label: "settings.row.communityLogin", hint: "settings.row.communityLogin.hint", keywords: ["login", "authority", "community server", "access level", "/login"] },
+          { kind: "kept-logins", id: "kept-logins", label: "settings.row.keptLogins", hint: "settings.row.keptLogins.hint", keywords: ["password", "delete passwords", "credential manager", "keychain", "forums", "remember"] },
           { kind: "link-account", id: "account", label: "settings.row.account", keywords: ["sign in", "password", "sessions", "linked ids"] },
           { kind: "link-privacy", id: "privacy", label: "settings.row.privacy", keywords: ["appear offline", "messages", "friends join"] }
         ]
@@ -203,6 +251,33 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         rows: [
           { kind: "duels", id: "challenges", label: "settings.row.challenges", hint: "settings.row.challenges.hint", keywords: ["1v1", "duel", "challenge", "invite"] },
           { kind: "duel-blocks", id: "duel-blocks", label: "settings.row.duelBlocks", keywords: ["1v1", "duel", "challenge", "block", "unblock"] }
+        ]
+      }
+    ]
+  },
+
+  // REPLAYS AND CLIPS: the player's own games recorded on this device (page settings, platform/localGames.ts;
+  // off by default), then the clip settings (platform/clipPrefs.ts)
+  replays: {
+    id: "replays",
+    groups: [
+      {
+        id: "recent",
+        head: "settings.group.recent",
+        rows: [
+          { kind: "record-games", id: "record-games", label: "settings.row.record-games", hint: "settings.row.record-games.hint", keywords: ["replay", "record", "recording", "recent games", "watch"] },
+          { kind: "record-cap", id: "record-cap", label: "settings.row.record-cap", hint: "settings.row.record-cap.hint", keywords: ["replay", "storage", "space", "size", "mb"] },
+          { kind: "record-open", id: "record-open", label: "settings.row.record-open", keywords: ["replay", "recent games", "watch"] }
+        ]
+      },
+      {
+        id: "clips",
+        head: "settings.group.clips",
+        rows: [
+          { kind: "clip-key", id: "clip-key", label: "settings.row.clip-key", hint: "settings.row.clip-key.hint", keywords: ["clip", "highlight", "key", "shortcut", "f8", "shadowplay"] },
+          { kind: "clip-before", id: "clip-before", label: "settings.row.clip-before", keywords: ["clip", "seconds", "length", "before"] },
+          { kind: "clip-res", id: "clip-res", label: "settings.row.clip-res", keywords: ["clip", "video", "resolution", "720p", "1080p", "1440p", "mp4", "download"] },
+          { kind: "clip-limit", id: "clip-limit", label: "settings.row.clip-limit", keywords: ["clip", "video", "size", "mb", "bitrate", "download"] }
         ]
       }
     ]
@@ -322,8 +397,10 @@ export const TAB_ROWS: Record<TabId, Tab> = {
             toGame: pitchFromTilt,
             keywords: ["pitch", "angle", "camera_custom_pitch"]
           },
-          { kind: "slider", id: "turn", label: "settings.row.turn", name: "CAMERA_CUSTOM_TURN_SPEED", def: 4, min: 0, max: 50, step: 0.5, words: followWords, keywords: ["turn speed", "turn_speed", "rotation"] },
-          { kind: "slider", id: "turn-180", label: "settings.row.turn-180", name: "CAMERA_CUSTOM_TURN_SPEED_180", def: 4, min: 0, max: 10, step: 0.5, words: (v) => "× " + trim(v), keywords: ["turn_speed_180", "180"] }
+          { kind: "slider", id: "turn", label: "settings.row.turn", name: "CAMERA_CUSTOM_TURN_SPEED", def: 4, min: 0, max: 50, step: 0.5, say: followSay, keywords: ["turn speed", "turn_speed", "rotation"] },
+          { kind: "slider", id: "turn-180", label: "settings.row.turn-180", name: "CAMERA_CUSTOM_TURN_SPEED_180", def: 4, min: 0, max: 10, step: 0.5, words: (v) => "× " + trim(v), keywords: ["turn_speed_180", "180"] },
+          // the turn's target: the driving direction (0.2.8) or the cycle model's easing heading (0.2.9.2 and later, 0.4)
+          yes("eased-turn", "CAMERA_FOLLOW_MODEL_TURN", "0", { hint: "settings.row.eased-turn.hint", desktopOnly: true, keywords: ["floaty", "crisp", "eased", "camera_follow_model_turn", "0.2.8", "0.4"] })
         ]
       },
       {
@@ -352,7 +429,7 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           { kind: "slider", id: "zoom", label: "settings.row.zoom", name: "CAMERA_CUSTOM_ZOOM", def: 0, min: 0, max: 2, step: 0.05, words: trim, keywords: ["camera_custom_zoom"] },
           yes("incam-centre", "CAMCENTER_1", "1", { keywords: ["camcenter"] }),
           yes("incam-wobble", "CAMWOBBLE_1", "0", { keywords: ["wobble", "camwobble"] }),
-          { kind: "slider", id: "incam-turn", label: "settings.row.incam-turn", name: "CAMERA_IN_TURN_SPEED", def: 40, min: 0, max: 100, step: 1, words: followWords },
+          { kind: "slider", id: "incam-turn", label: "settings.row.incam-turn", name: "CAMERA_IN_TURN_SPEED", def: 40, min: 0, max: 100, step: 1, say: followSay },
           yes("auto-incam", "AUTO_INCAM_1", "0", { keywords: ["auto_incam"] })
         ]
       },
@@ -560,7 +637,14 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           }
         ]
       },
-      { id: "display", head: "settings.group.display", rows: [{ kind: "fullscreen", id: "fullscreen", label: "settings.row.fullscreen", keywords: ["full screen", "f11"] }] }
+      {
+        id: "display",
+        head: "settings.group.display",
+        rows: [
+          { kind: "fullscreen", id: "fullscreen", label: "settings.row.fullscreen", keywords: ["full screen", "f11"] },
+          yes("window-borderless", "WINDOW_BORDERLESS", "0", { hint: "settings.row.window-borderless.hint", desktopOnly: true, keywords: ["borderless", "title bar", "frame", "windowed"] })
+        ]
+      }
     ]
   },
 
@@ -573,7 +657,10 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         id: "style",
         rows: [
           { kind: "hud-style", id: "hud-style", label: "settings.row.hud-style", hint: "settings.row.hud-style.hint", keywords: ["hud preset", "gauges", "meters", "modern", "classic", "rubber", "brake"] },
-          { kind: "rubber-glow", id: "rubber-glow", label: "settings.row.rubber-glow", hint: "settings.row.rubber-glow.hint", modernHud: true, keywords: ["glow", "border", "edge", "vignette", "rubber", "warning", "danger"] }
+          // CLASSIC's HUD on the desktop client: the 0.2.9 HUD or a 0.4 HUD (settings/hudChoice.ts)
+          { kind: "classic-hud", id: "classic-hud", label: "settings.row.classic-hud", classicHud: true, desktopOnly: true, keywords: ["hud", "cockpit", "cockpit_file", "0.4", "0.2.9"] },
+          { kind: "rubber-glow", id: "rubber-glow", label: "settings.row.rubber-glow", hint: "settings.row.rubber-glow.hint", modernHud: true, keywords: ["glow", "border", "edge", "vignette", "rubber", "warning", "danger"] },
+          { kind: "alive-count", id: "alive-count", label: "settings.row.alive-count", hint: "settings.row.alive-count.hint", modernHud: true, keywords: ["alive", "enemies", "friends", "teammates", "players left"] }
         ]
       },
       {
@@ -581,6 +668,9 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         head: "settings.group.hud",
         rows: [
           yes("show-hud", "SHOW_HUD", "1", { keywords: ["show_hud", "heads up"] }),
+          // the map: the 0.4 HUDs' own part, else a map alone at the right edge (src/tron/cockpit/cCockpit.cpp)
+          yes("show-map", "SHOW_MAP", "0", { needs: hudNeeds, hudNot04: true, desktopOnly: true, keywords: ["minimap", "radar", "show_map"] }),
+          yes("show-map-04", "COCKPIT_SHOW_MAP", "1", { needs: hudNeeds, classicHud: true, hud04: true, desktopOnly: true, keywords: ["minimap", "radar", "cockpit_show_map"] }),
           yes("show-speed", "SHOW_SPEED", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_speed", "meter"] }),
           yes("show-rubber", "SHOW_RUBBER", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_rubber", "meter"] }),
           yes("show-brake", "SHOW_BRAKE", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_brake", "meter"] }),
@@ -588,8 +678,11 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           yes("show-score", "SHOW_SCORE", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_score"] }),
           yes("show-alive", "SHOW_ALIVE", "1", { needs: hudNeeds, classicHud: true, keywords: ["enemies", "show_alive"] }),
           yes("show-fastest", "SHOW_FASTEST", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_fastest"] }),
-          yes("show-time", "SHOW_TIME", "0", { needs: hudNeeds, keywords: ["clock", "show_time"] }),
-          yes("show-time-24", "SHOW_TIME_24", "0", { needs: hudNeeds, keywords: ["clock"] })
+          yes("show-clock-04", "COCKPIT_SHOW_CLOCK", "1", { needs: hudNeeds, classicHud: true, hud04: true, desktopOnly: true, keywords: ["clock", "time", "fps", "frame rate"] }),
+          yes("show-fps-bar-04", "COCKPIT_SHOW_FPS_BAR", "1", { needs: hudNeeds, classicHud: true, hud04: true, desktopOnly: true, keywords: ["fps", "frame rate", "bar"] }),
+          yes("font-sharp", "FONT_SHARP", "1", { hint: "settings.row.font-sharp.hint", classicHud: true, desktopOnly: true, keywords: ["font", "text", "sharp", "large font", "font_sharp"] }),
+          yes("show-time", "SHOW_TIME", "0", { needs: hudNeeds, hudNot04: true, keywords: ["clock", "show_time"] }),
+          yes("show-time-24", "SHOW_TIME_24", "0", { needs: hudNeeds, hudNot04: true, keywords: ["clock"] })
         ]
       },
       {
@@ -616,7 +709,8 @@ export const TAB_ROWS: Record<TabId, Tab> = {
             id: "sound-quality",
             label: "settings.row.sound-quality",
             name: "SOUND_QUALITY",
-            def: "0", // a new player's (browser_user.cfg); the game's own is 2
+            def: "0", // a new player's (browser_user.cfg); the game's own is 2, the desktop client's
+            deskDef: "2",
             options: [
               { value: "0", label: "settings.opt.off" },
               { value: "1", label: "settings.opt.low" },
@@ -625,7 +719,7 @@ export const TAB_ROWS: Record<TabId, Tab> = {
             ],
             keywords: ["sound_quality", "mute"]
           },
-          { kind: "slider", id: "sources", label: "settings.row.sources", name: "SOUND_SOURCES", def: 10, min: 2, max: 20, step: 2, keywords: ["sound_sources", "channels"] },
+          { kind: "slider", id: "sources", label: "settings.row.sources", name: "SOUND_SOURCES", def: 32, min: 2, max: 40, step: 2, keywords: ["sound_sources", "channels"] },
           {
             kind: "segment",
             id: "channels",
@@ -643,6 +737,42 @@ export const TAB_ROWS: Record<TabId, Tab> = {
     ]
   },
 
+  // each part of the in-game interface, on the desktop client only
+  interface: {
+    id: "interface",
+    groups: [
+      {
+        id: "parts",
+        head: "settings.group.interface",
+        rows: [
+          // one press: every part the game's own and no page during a game, for the highest frame rate
+          { kind: "interface-fastest", id: "interface-fastest", label: "settings.row.interface-fastest", hint: "settings.row.interface-fastest.hint", keywords: ["fps", "frame rate", "classic", "fastest", "performance"] },
+          { kind: "segment", id: "interface-menu", label: "settings.row.interface-menu", hint: "settings.row.interface-menu.hint", name: "INTERFACE_MENU", def: "1", options: INTERFACE_OPTIONS },
+          { kind: "segment", id: "interface-chat", label: "settings.row.interface-chat", hint: "settings.row.interface-play.hint", name: "INTERFACE_CHAT", def: "0", deskDef: "2", options: INTERFACE_CHAT_OPTIONS },
+          { kind: "segment", id: "interface-scores", label: "settings.row.interface-scores", hint: "settings.row.interface-play.hint", name: "INTERFACE_SCORES", def: "0", deskDef: "2", options: INTERFACE_SCORES_OPTIONS },
+          yes("interface-close-page", "DESKTOP_CLOSE_PAGE_IN_GAME", "0", { hint: "settings.row.interface-close-page.hint" })
+        ]
+      },
+      {
+        id: "updates",
+        head: "settings.group.updates",
+        rows: [
+          { kind: "update-status", id: "update-status", label: "settings.row.update-status", keywords: ["update", "release", "version"] },
+          { kind: "segment", id: "update-channel", label: "settings.row.update-channel", hint: "settings.row.update-channel.hint", name: "DESKTOP_UPDATE_CHANNEL", def: "0", options: UPDATE_CHANNEL_OPTIONS },
+          {
+            kind: "segment",
+            id: "crash-reports",
+            label: "settings.row.crash-reports",
+            hint: "settings.row.crash-reports.hint",
+            name: "CRASH_REPORTS",
+            def: "0",
+            options: CRASH_REPORT_OPTIONS,
+            keywords: ["crash", "error", "report"]
+          }
+        ]
+      }
+    ]
+  },
   advanced: {
     id: "advanced",
     groups: [
@@ -711,19 +841,19 @@ export function actionWords(action: string): string {
 
 // ---- on a touch device ------------------------------------------------------------------------
 // A phone or tablet (compact.ts touchPrimary: "trim it down to things that would
-// actually be used") has no keyboard and a small screen. The sheet there keeps six tabs and these
+// actually be used") has no keyboard and a small screen. The sheet there keeps seven tabs and these
 // rows: CONTROLS is the touch buttons' layout alone (no key bindings), nothing only a key drives (the glance, the switch-view cycle, the
-// internal camera's keys, instant chats), of the HUD tab the HUD style and its rubber warning glow, no
+// internal camera's keys, instant chats), of the HUD tab the HUD style, its rubber warning glow and alive count, no
 // finer camera tuning than distance, height, tilt and how it follows turns, graphics down to the
 // quality tier, the render scale and the trails' look, sound down to on and its quality, and no
 // connection tuning, raw settings or config files. What is left out keeps its value (and stays on a
 // desktop); FIND, PASTE and COPY go too.
-export const TOUCH_TABS: TabId[] = ["player", "controls", "camera", "graphics", "hud", "sound"];
+export const TOUCH_TABS: TabId[] = ["player", "controls", "camera", "graphics", "hud", "sound", "replays"];
 export const TOUCH_ROWS: ReadonlySet<string> = new Set([
-  "name", "colour", "language", "account", "privacy", "challenges", "duel-blocks",
+  "name", "colour", "language", "account", "privacy", "record-games", "record-cap", "clip-res", "clip-limit", "record-open", "challenges", "duel-blocks",
   "touch-layout",
   "camera-preset", "start-cam", "fov", "rig-custom", "back", "rise", "pitch", "turn", "turn-180",
   "fps-now", "quality", "render-scale", "glass",
-  "hud-style", "rubber-glow",
+  "hud-style", "rubber-glow", "alive-count",
   "audio", "sound-quality"
 ]);

@@ -16,24 +16,30 @@ GNU General Public License for more details.
 
 /* The command/query API the page uses instead of the menus. Plain
    C exports (EMSCRIPTEN_KEEPALIVE, called through cwrap from
-   web/wasm/aa_api.js) and one EM_JS event sink. Contract: web/wasm/API.md.
+   web/wasm/aa_api.js in the browser, through gBrowserApiCall from the webview's
+   messages on the desktop) and one event sink (gBrowserHostEmit). Contract:
+   web/wasm/API.md.
 
    Conventions: every query returns a JSON document in a static buffer that is
    valid until the next call (cwrap copies it at once); commands return 1 on
    success, 0 on failure and say why through an "error" event. Strings cross
    the boundary as UTF-8; the game's own strings are Latin-1 (its font has 256
    glyphs), so bytes above 0x7f are written as \u00xx escapes and UTF-8 input
-   is folded to Latin-1 where the game reads it. Only compiled into the wasm
-   build (web/wasm/Makefile). */
+   is folded to Latin-1 where the game reads it. Host neutral: the browser
+   client and the desktop client (AA_PAGE_HOST). */
 
 #include "gBrowser.h"
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 
 #include "gGame.h"
 #include "gScene.h"
+#include "gReplay.h"
+#include "gRecordLocal.h"
 #include "gCycle.h"
 #include "gRouteGuide.h"
+#include "gHudFeed.h"
+#include "gHudChat.h"
 #include "eCamera.h"
 #include "ePlayer.h"
 #include "ePlatform.h"
@@ -53,19 +59,18 @@ GNU General Public License for more details.
 #include "tSysTime.h"
 #include "uInput.h"
 
+#include "uKeyCodes.h"
+
+#ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#else
+#define EMSCRIPTEN_KEEPALIVE
+#endif
 
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
-
-EM_JS_DEPS(gBrowserApi, "$UTF8ToString");
-
-// the one way into JS: Module.__aaEmit(type, jsonText), installed by aa_api.js
-EM_JS(void, gBrowserApiEmitJs, (char const * type, char const * json), {
-    if (typeof Module !== "undefined" && typeof Module.__aaEmit === "function")
-        Module.__aaEmit(UTF8ToString(type), UTF8ToString(json));
-});
 
 namespace
 {
@@ -115,6 +120,12 @@ std::string JsonBool( bool b )
     return b ? "true" : "false";
 }
 
+//! items the page never reads: PASSWORD writes the saved, scrambled server passwords
+static bool HiddenFromPage( char const * name )
+{
+    return name && strcmp( name, "PASSWORD" ) == 0;
+}
+
 //! UTF-8 from the page -> the game's Latin-1 (other characters become '?')
 tString FromUtf8( char const * text )
 {
@@ -153,7 +164,7 @@ char const * Return( std::string const & json )
 
 void Emit( char const * type, std::string const & json )
 {
-    gBrowserApiEmitJs( type, json.c_str() );
+    gBrowserHostEmit( type, json );
 }
 
 void EmitError( std::string const & what )
@@ -175,9 +186,18 @@ char const * StateName( gBrowserState state )
     case gBrowser_Fetching: return "fetching";
     case gBrowser_Local: return "local";
     case gBrowser_Scene: return "scene";
+    case gBrowser_Replay: return "replay";
     }
     return "idle";
 }
+
+// the deaths this client saw per player (gBrowserApiCycleDied), for the score table: the server
+// sends no count, but every death comes to a client as its cycle's sync. By the player object, not
+// its id (a local game's are all 0); a player who left is dropped (PlayersJson). Cleared when the
+// session ends, and when the scores went back to 0 (a new match: the client is not told of one)
+std::map< ePlayerNetID const *, int > sg_deaths;
+// a round started with points on the board since the deaths were last cleared
+bool sg_scoresSeen = false;
 
 std::string PlayerJson( ePlayerNetID const * p )
 {
@@ -192,8 +212,12 @@ std::string PlayerJson( ePlayerNetID const * p )
     json += ",\"teamId\":" + ( team ? std::to_string( team->ID() ) : std::string( "null" ) );
     eTeam const * next = p->NextTeam();
     json += ",\"nextTeamId\":" + ( next ? std::to_string( next->ID() ) : std::string( "null" ) );
+    // the team's own score (in Fortress also round wins and the zone), not the sum of its players'
+    json += ",\"teamScore\":" + ( team ? std::to_string( team->Score() ) : std::string( "null" ) );
+    std::map< ePlayerNetID const *, int >::const_iterator deaths = sg_deaths.find( p );
+    json += ",\"deaths\":" + std::to_string( deaths == sg_deaths.end() ? 0 : deaths->second );
     json += ",\"ping\":" + std::to_string( static_cast< int >( p->ping * 1000 ) );
-    json += ",\"local\":" + JsonBool( p->Owner() == sn_myNetID );
+    json += ",\"local\":" + JsonBool( p->Owner() == sn_myNetID && p->IsHuman() );
     // an AI player (gAIPlayer has its own network class, so clients know it too)
     json += ",\"bot\":" + JsonBool( !p->IsHuman() );
     // riding now (the score table's Alive column): false while dead, waiting to respawn, or spectating
@@ -209,6 +233,17 @@ std::string PlayerJson( ePlayerNetID const * p )
 
 std::string PlayersJson()
 {
+    for ( std::map< ePlayerNetID const *, int >::iterator i = sg_deaths.begin(); i != sg_deaths.end(); )
+    {
+        ePlayerNetID const * p = i->first;
+        bool here = false;
+        for ( int j = 0; j < se_PlayerNetIDs.Len() && !here; ++j )
+            here = se_PlayerNetIDs(j) == p;
+        if ( here )
+            ++i;
+        else
+            sg_deaths.erase( i++ );
+    }
     std::string json = "[";
     for ( int i = 0; i < se_PlayerNetIDs.Len(); ++i )
     {
@@ -261,7 +296,11 @@ std::string StateJson()
     json += ",\"url\":" + JsonString( gBrowserUrl() );
     // the selected candidate pair, JSON.stringify'd by the transport glue from the browser's stats
     json += ",\"ice\":" + ( gBrowserIceRoute().empty() ? std::string( "null" ) : gBrowserIceRoute() );
+#ifdef __EMSCRIPTEN__
     json += ",\"resource\":" + ( state == gBrowser_Fetching ? JsonString( tResourceManager::BrowserPrefetchFile() ) : std::string( "null" ) );
+#else
+    json += ",\"resource\":null"; // the desktop client fetches a map inside the frame
+#endif
     json += ",\"netstate\":" + std::to_string( static_cast< int >( sn_GetNetState() ) );
     bool const client = sn_GetNetState() == nCLIENT;
     json += ",\"ping\":" + ( client ? std::to_string( static_cast< int >( sn_Connections[0].ping.GetPing() * 1000 ) ) : std::string( "null" ) );
@@ -323,11 +362,56 @@ void ChatLine( ePlayerNetID * p, tString const & line )
         trimmed.erase( trimmed.size()-1 );
     std::string json = "{\"line\":" + JsonString( trimmed ) + ",\"text\":" + JsonString( tColoredString::RemoveColors( trimmed.c_str() ) );
     if ( p )
-        json += ",\"playerId\":" + std::to_string( p->ID() ) + ",\"name\":" + JsonString( p->GetName() ) + ",\"local\":" + JsonBool( p->Owner() == sn_myNetID );
+        json += ",\"playerId\":" + std::to_string( p->ID() ) + ",\"name\":" + JsonString( p->GetName() ) + ",\"local\":" + JsonBool( p->Owner() == sn_myNetID && p->IsHuman() );
     else
         json += ",\"playerId\":null,\"name\":null,\"local\":false";
+    // the round the client records now (gRecordLocal.h), so the page keeps the line with it
+    if ( gRecordLocal::On() )
+    {
+        int const round = gRecordLocal::RecordingRound();
+        json += ",\"gameTime\":" + std::to_string( se_GameTime() ) + ",\"recordRound\":" + ( round >= 0 ? std::to_string( round ) : std::string( "null" ) );
+    }
     json += "}";
     Emit( "chat", json );
+    // the game's own feed leaves the console copy of a chat line alone, as the page does
+    gHudFeedChat( tString( trimmed.c_str() ) );
+    // and the game's own chat lines (INTERFACE_CHAT 2) show it
+    gHudChatSay( p, tString( trimmed.c_str() ) );
+}
+
+// a round the client recorded (gRecordLocal.h): its record file, base64, and what the page lists it by
+std::string Base64( std::vector< uint8_t > const & bytes )
+{
+    static char const digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve( ( bytes.size() + 2 ) / 3 * 4 );
+    for ( size_t i = 0; i < bytes.size(); i += 3 )
+    {
+        uint32_t n = uint32_t( bytes[i] ) << 16;
+        if ( i + 1 < bytes.size() )
+            n |= uint32_t( bytes[ i + 1 ] ) << 8;
+        if ( i + 2 < bytes.size() )
+            n |= bytes[ i + 2 ];
+        out += digits[ ( n >> 18 ) & 63 ];
+        out += digits[ ( n >> 12 ) & 63 ];
+        out += i + 1 < bytes.size() ? digits[ ( n >> 6 ) & 63 ] : '=';
+        out += i + 2 < bytes.size() ? digits[ n & 63 ] : '=';
+    }
+    return out;
+}
+
+void RecordRound( gRecordLocal::Finished const & r )
+{
+    std::string json = "{\"serial\":" + std::to_string( r.serial ) + ",\"unixTime\":" + std::to_string( r.unixTime );
+    json += ",\"map\":" + JsonString( r.map ) + ",\"server\":\"\",\"address\":" + JsonString( gBrowserUrl() );
+    json += ",\"self\":{\"id\":" + ( r.haveSelf ? std::to_string( r.selfId ) : std::string( "null" ) );
+    json += ",\"name\":" + JsonString( r.selfName ) + ",\"score\":" + ( r.haveSelf ? std::to_string( r.selfScore ) : std::string( "null" ) );
+    json += ",\"team\":" + ( r.selfTeam.empty() ? std::string( "null" ) : JsonString( r.selfTeam ) );
+    json += ",\"spectating\":" + JsonBool( r.spectating ) + "}";
+    json += ",\"start\":" + std::to_string( r.start ) + ",\"end\":" + std::to_string( r.end );
+    json += ",\"winner\":" + ( r.winner.empty() ? std::string( "null" ) : JsonString( r.winner ) );
+    json += ",\"players\":" + std::to_string( r.players ) + ",\"bytes\":\"" + Base64( r.bytes ) + "\"}";
+    Emit( "recordRound", json );
 }
 
 void ChatOpen( tString const & prefill )
@@ -340,8 +424,13 @@ void ChatOpen( tString const & prefill )
 void AuthRequest( tString const & username, tString const & message, tString const & method, bool failed )
 {
     gBrowserLog( "login request for user " + std::string( username ) + ( failed ? " (last attempt failed)" : "" ) );
+    int const store = ePlayer::BrowserAuthStore();
     Emit( "authRequest", "{\"username\":" + JsonString( username ) + ",\"serverMessage\":" + JsonString( tColoredString::RemoveColors( message ) )
-        + ",\"method\":" + JsonString( method ) + ",\"failed\":" + JsonBool( failed ) + "}" );
+        + ",\"method\":" + JsonString( method ) + ",\"failed\":" + JsonBool( failed )
+        // the player typed /login a moment ago (any chat or the Console, ePlayer.cpp): the form opens on the password
+        + ",\"asked\":" + JsonBool( se_loginTypedAt >= 0 && tSysTimeFloat() - se_loginTypedAt < 60 )
+        // the desktop client's OS password store: can it keep this login, and does it keep one (authStored() answers)
+        + ",\"canRemember\":" + JsonBool( store >= 0 ) + ",\"stored\":" + JsonBool( store > 0 ) + "}" );
 }
 
 bool Message( tOutput const & title, tOutput const & body, REAL timeout )
@@ -377,6 +466,18 @@ double sg_nextCheck = 0;
 // the `round` event: whether the last round event said a round is in play
 bool sg_roundInPlay = false;
 
+// no player and no team has a point: a match starts, or nobody scored yet
+bool NoScores()
+{
+    for ( int i = 0; i < se_PlayerNetIDs.Len(); ++i )
+        if ( se_PlayerNetIDs(i)->Score() != 0 )
+            return false;
+    for ( int i = 0; i < eTeam::teams.Len(); ++i )
+        if ( eTeam::teams(i)->Score() != 0 )
+            return false;
+    return true;
+}
+
 // every frame: the game's entries into and exits from play (queued by gGame::SetState, so a
 // standalone game that sets up the next round within one frame is not missed) become
 // `round` events while the session runs, one per transition, alternating; a session that
@@ -388,6 +489,8 @@ void RoundFrame()
     {
         sg_BrowserClearRoundEvents();
         sg_roundInPlay = false;
+        sg_deaths.clear();
+        sg_scoresSeen = false;
         return;
     }
     bool started = false;
@@ -396,6 +499,13 @@ void RoundFrame()
         if ( started == sg_roundInPlay )
             continue;
         sg_roundInPlay = started;
+        if ( started && !NoScores() )
+            sg_scoresSeen = true;
+        else if ( started && sg_scoresSeen )
+        {
+            sg_deaths.clear();
+            sg_scoresSeen = false;
+        }
         Emit( "round", started ? "{\"state\":\"started\"}" : "{\"state\":\"ended\"}" );
     }
 }
@@ -415,19 +525,36 @@ static void MoveNotice( ePlatformMoveNotice const & notice )
         + ",\"reason\":" + JsonString( notice.reason ) + "}" );
 }
 
+// the console's scroll keys (MESS_UP/MESS_DOWN/MESS_END) page through the page's chat lines
+static void ChatScroll( int dir )
+{
+    Emit( "chatScroll", std::string( "{\"dir\":" ) + ( dir < 0 ? "\"up\"" : dir > 0 ? "\"down\"" : "\"end\"" ) + "}" );
+}
+
 void gBrowserApiInit()
 {
     tConsole::RegisterLineCallback( &ConsoleLine );
     tConsole::RegisterMessageCallback( &Message );
     se_browserChatHook = &ChatLine;
+    gRecordLocal::SetSink( &RecordRound );
+#ifdef __EMSCRIPTEN__
     se_browserChatOpenHook = &ChatOpen;
     se_browserAuthHook = &AuthRequest;
+    su_browserMessScrollHook = &ChatScroll;
+#else
+    gBrowserApiApplyParts();
+#endif
 
     // the page follows moves and the client shows route guides (message 383, gRouteGuide):
     // every server hears so once per connection (message 381)
     ePlatform::SetMoveCallback( &MoveNotice );
     ePlatform::SetRouteGuideCallback( &gRouteGuide::OnRouteGuide );
+#ifdef __EMSCRIPTEN__
     std::string const capabilities = std::string( ePLATFORM_CAPABILITY_MOVE ) + " " + ePLATFORM_CAPABILITY_ROUTE;
+#else
+    // the desktop client: UTF-8 chat too, and it says what it is
+    std::string const capabilities = std::string( ePLATFORM_CAPABILITY_UTF8 ) + " " + ePLATFORM_CAPABILITY_MOVE + " " + ePLATFORM_CAPABILITY_ROUTE + " " + ePLATFORM_CAPABILITY_DESKTOP;
+#endif
     ePlatform::SetClientCapabilities( tString( capabilities.c_str() ) );
 }
 
@@ -458,6 +585,19 @@ void gBrowserApiScene( int state, bool transitioning )
 void gBrowserApiHandshake( char const * step )
 {
     Emit( "handshake", "{\"step\":" + JsonString( step ) + "}" );
+}
+
+// a cycle died (gCycle.cpp: the server's sync of it on a client, Kill() in a local game)
+void gBrowserApiCycleDied( ePlayerNetID const * player )
+{
+    if ( player )
+        ++sg_deaths[ player ];
+}
+
+int gBrowserApiDeaths( ePlayerNetID const * player )
+{
+    std::map< ePlayerNetID const *, int >::const_iterator deaths = sg_deaths.find( player );
+    return deaths == sg_deaths.end() ? 0 : deaths->second;
 }
 
 void gBrowserApiFrame()
@@ -534,6 +674,86 @@ EMSCRIPTEN_KEEPALIVE void aa_scene_stop()
     gBrowserSceneStop();
 }
 
+// replays (gReplay.h, API.md "Replays"): one round of a game record at a time
+EMSCRIPTEN_KEEPALIVE int aa_replay_load( uint8_t const * data, int size )
+{
+    std::string error;
+    if ( size <= 0 || !gReplay::Load( data, size_t( size ), error ) )
+    {
+        EmitError( "replayLoad: " + ( size <= 0 ? std::string( "empty file" ) : error ) );
+        return 0;
+    }
+    // the first round starts the replay
+    if ( gReplay::StartWanted() && !gBrowserStartReplay() )
+    {
+        gReplay::Close();
+        EmitError( "replayLoad: refused (a session is running)" );
+        return 0;
+    }
+    return 1;
+}
+
+EMSCRIPTEN_KEEPALIVE void aa_replay_play()
+{
+    gReplay::Play();
+}
+
+EMSCRIPTEN_KEEPALIVE void aa_replay_pause()
+{
+    gReplay::Pause();
+}
+
+EMSCRIPTEN_KEEPALIVE void aa_replay_seek( double t )
+{
+    gReplay::Seek( t );
+}
+
+EMSCRIPTEN_KEEPALIVE void aa_replay_speed( double x )
+{
+    gReplay::Speed( x );
+}
+
+EMSCRIPTEN_KEEPALIVE void aa_replay_step( double seconds )
+{
+    gReplay::Step( seconds );
+}
+
+EMSCRIPTEN_KEEPALIVE char const * aa_replay_state()
+{
+    return Return( gReplay::StateJson() );
+}
+
+EMSCRIPTEN_KEEPALIVE int aa_replay_follow( int playerId )
+{
+    return gReplay::Follow( playerId ) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int aa_replay_camera( char const * what )
+{
+    return gReplay::Camera( what ? what : "" ) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE void aa_replay_close()
+{
+    gReplay::Close();
+}
+
+// a round file's summary, read on its own: the replay is not touched
+EMSCRIPTEN_KEEPALIVE char const * aa_replay_info( uint8_t const * data, int size )
+{
+    return Return( size > 0 ? gReplay::InfoJson( data, size_t( size ) ) : std::string( "null" ) );
+}
+
+EMSCRIPTEN_KEEPALIVE int aa_replay_view( char const * spec )
+{
+    return gReplay::View( spec ? spec : "" ) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE void aa_replay_fly( int hasMove, double forward, double right, double up, double yaw, double pitch, int fast )
+{
+    gReplay::Fly( hasMove != 0, forward, right, up, yaw, pitch, fast );
+}
+
 EMSCRIPTEN_KEEPALIVE char const * aa_get_state()
 {
     return Return( StateJson() );
@@ -607,9 +827,16 @@ static void ScoresShown( bool show )
     Emit( "scores", "{\"show\":" + JsonBool( show ) + "}" );
 }
 
+static bool sg_pageScoresAsked = false;
+
 EMSCRIPTEN_KEEPALIVE void aa_set_page_scores( int on )
 {
+    sg_pageScoresAsked = on != 0;
+#ifdef __EMSCRIPTEN__
     se_browserScoresHook = on ? &ScoresShown : NULL;
+#else
+    gBrowserApiApplyParts();
+#endif
 }
 
 EMSCRIPTEN_KEEPALIVE void aa_set_chatting( int chatting )
@@ -638,7 +865,7 @@ EMSCRIPTEN_KEEPALIVE char const * aa_get_config( char const * name )
     tToUpper( key );
     tConfItemBase::tConfItemMap const & map = tConfItemBase::GetConfItemMap();
     tConfItemBase::tConfItemMap::const_iterator found = map.find( key );
-    if ( found == map.end() )
+    if ( found == map.end() || HiddenFromPage( key ) )
         return Return( "null" );
 
     tConfItemBase * item = found->second;
@@ -705,8 +932,8 @@ EMSCRIPTEN_KEEPALIVE char const * aa_list_config( char const * prefix )
         if ( key.Len() > 1 && strncmp( i->first, key, key.Len()-1 ) != 0 )
             continue;
         tConfItemBase * item = i->second;
-        if ( !item->CanSave() )
-            continue; // commands (tConfItemFunc), not values
+        if ( !item->CanSave() || HiddenFromPage( i->first ) )
+            continue; // commands (tConfItemFunc), not values; the stored passwords
         std::ostringstream value;
         item->WriteVal( value );
         if ( !first )
@@ -722,6 +949,15 @@ EMSCRIPTEN_KEEPALIVE char const * aa_list_config( char const * prefix )
 EMSCRIPTEN_KEEPALIVE void aa_save_config()
 {
     gBrowserPersistSave();
+}
+
+static char const * BrowserKeyName( int sym )
+{
+#ifdef __EMSCRIPTEN__
+    return SDL_GetKeyName( static_cast< SDLKey >( sym ) );
+#else
+    return su_KeyCodeFromSym( sym );
+#endif
 }
 
 EMSCRIPTEN_KEEPALIVE char const * aa_get_bindings()
@@ -743,7 +979,7 @@ EMSCRIPTEN_KEEPALIVE char const * aa_get_bindings()
         if ( !first )
             json += ",";
         first = false;
-        json += "{\"keysym\":" + std::to_string( sym ) + ",\"keyName\":" + JsonString( sym < SDLK_LAST ? SDL_GetKeyName( static_cast< SDLKey >( sym ) ) : "mouse" )
+        json += "{\"keysym\":" + std::to_string( sym ) + ",\"keyName\":" + JsonString( sym < SDLK_LAST ? BrowserKeyName( sym ) : "mouse" )
               + ",\"action\":" + JsonString( bind->act->internalName ) + ",\"player\":" + std::to_string( player ) + "}";
     }
     json += "]";
@@ -805,12 +1041,12 @@ EMSCRIPTEN_KEEPALIVE int aa_unbind( int sym )
 
 EMSCRIPTEN_KEEPALIVE int aa_keysym_from_code( char const * code )
 {
-    return sdlshim_KeysymFromCode( code ? code : "" );
+    return su_KeySymFromCode( code ? code : "" );
 }
 
 EMSCRIPTEN_KEEPALIVE char const * aa_code_from_keysym( int sym )
 {
-    return Return( sdlshim_CodeFromKeysym( sym ) );
+    return Return( su_KeyCodeFromSym( sym ) );
 }
 
 EMSCRIPTEN_KEEPALIVE char const * aa_get_votes()
@@ -946,6 +1182,42 @@ EMSCRIPTEN_KEEPALIVE int aa_auth( char const * username, char const * password )
     return ok ? 1 : 0;
 }
 
+// aa_auth, and the desktop client's OS password store: keep 1 saves the scrambled password there ("Remember on this
+// computer"), 0 removes an older entry. Without a store (the browser) it is aa_auth.
+EMSCRIPTEN_KEEPALIVE int aa_auth_keep( char const * username, char const * password, int keep )
+{
+    if ( !nAuthentication::PasswordRequestPending() )
+    {
+        EmitError( "auth: no login request pending" );
+        return 0;
+    }
+    tString user = FromUtf8( username ? username : "" );
+    if ( user.Len() <= 1 )
+        user = nAuthentication::PendingPasswordUsername();
+    tString secret = FromUtf8( password ? password : "" );
+    bool const ok = ePlayer::BrowserAuthAnswer( user, secret, false, keep > 0 ? 1 : 0 );
+    for ( int i = secret.Len()-2; i >= 0; --i )
+        secret(i) = 'a';
+    gBrowserLog( "login answer sent for user " + std::string( user ) + ( keep > 0 ? " (kept in the OS store)" : "" ) );
+    return ok ? 1 : 0;
+}
+
+// answers the pending request with the password the OS store keeps for it (the authRequest's `stored`); 0 if none
+EMSCRIPTEN_KEEPALIVE int aa_auth_stored()
+{
+    bool const ok = ePlayer::BrowserAuthAnswerStored();
+    gBrowserLog( ok ? "login answer sent from the OS store" : "auth: no kept password for this request" );
+    return ok ? 1 : 0;
+}
+
+// Delete Passwords: the logins kept for this run and those in the OS store
+EMSCRIPTEN_KEEPALIVE int aa_forget_logins()
+{
+    se_DeletePasswords();
+    gBrowserLog( "kept logins deleted" );
+    return 1;
+}
+
 EMSCRIPTEN_KEEPALIVE int aa_auth_cancel()
 {
     if ( !nAuthentication::PasswordRequestPending() )
@@ -1019,4 +1291,144 @@ EMSCRIPTEN_KEEPALIVE int aa_import_config( char const * text )
 
 }
 
-#endif // __EMSCRIPTEN__
+#ifndef __EMSCRIPTEN__
+// *******************************************************************************************
+// the desktop client: the same calls as messages, the page's mirror
+// *******************************************************************************************
+
+void gBrowserApiApplyParts()
+{
+    se_browserChatOpenHook = gInterfaceIsPage( gInterface_Chat ) ? &ChatOpen : NULL;
+    su_browserMessScrollHook = gInterfaceIsPage( gInterface_Chat ) ? &ChatScroll : NULL;
+    se_browserAuthHook = gInterfaceIsPage( gInterface_Menu ) ? &AuthRequest : NULL;
+    se_browserScoresHook = sg_pageScoresAsked && gInterfaceIsPage( gInterface_Scores ) ? &ScoresShown : NULL;
+}
+
+std::string gBrowserApiStateJson()
+{
+    return StateJson();
+}
+
+std::string gBrowserApiCycleJson()
+{
+    return CycleJson();
+}
+
+std::string gBrowserApiBindingsJson()
+{
+    return aa_get_bindings();
+}
+
+std::string gBrowserApiTeamsJson()
+{
+    return aa_get_teams();
+}
+
+// the last value told to the page, per config item
+static std::map< std::string, std::string > sg_mirroredConfig;
+
+std::string gBrowserApiConfigChanges( std::string const & alsoName )
+{
+    std::string json;
+    tConfItemBase::tConfItemMap const & map = tConfItemBase::GetConfItemMap();
+    for ( tConfItemBase::tConfItemMap::const_iterator i = map.begin(); i != map.end(); ++i )
+    {
+        tConfItemBase * item = i->second;
+        if ( !item->CanSave() || HiddenFromPage( i->first ) )
+            continue;
+        std::ostringstream value;
+        std::string const name( static_cast< char const * >( i->first ) );
+        // the home screen's scene switches the HUD, the sky and the floor for its backdrop: the page (Settings, a
+        // user.cfg copy) gets the player's own values, as user.cfg does (aa_export_config)
+        int own = 0;
+        if ( gSceneOwnLook( name.c_str(), own ) )
+            value << own;
+        else
+            item->WriteVal( value );
+        std::string & last = sg_mirroredConfig[ name ];
+        std::string const now = value.str();
+        if ( last == now && name != alsoName )
+            continue;
+        last = now;
+        json += json.empty() ? "[" : ",";
+        json += "{\"name\":" + JsonString( name ) + ",\"value\":" + JsonString( now )
+              + ",\"savable\":" + JsonBool( item->Save() ) + ",\"writable\":" + JsonBool( item->Writable() ) + "}";
+    }
+    if ( !json.empty() )
+        json += "]";
+    return json;
+}
+
+std::string gBrowserApiBootJson()
+{
+    gBrowserApiConfigChanges(); // the baseline for later changes
+    std::string keys = "[";
+    for ( int sym = 1; sym < SDLK_LAST; ++sym )
+    {
+        char const * code = su_KeyCodeFromSym( sym );
+        if ( !code || !*code )
+            continue;
+        if ( keys.size() > 1 )
+            keys += ",";
+        keys += "[" + JsonString( code ) + "," + std::to_string( sym ) + "]";
+    }
+    keys += "]";
+    std::string json = "{\"state\":" + StateJson();
+    json += ",\"config\":" + std::string( aa_list_config( "" ) );
+    json += ",\"bindings\":" + std::string( aa_get_bindings() );
+    json += ",\"actions\":" + std::string( aa_get_actions() );
+    json += ",\"keys\":" + keys;
+    json += ",\"votes\":" + VotesJson();
+    json += "}";
+    return json;
+}
+
+void gBrowserApiCall( std::string const & name, std::vector< std::string > const & a, std::vector< bool > const & )
+{
+    auto s = [&]( size_t i ) { return i < a.size() ? a[i].c_str() : ""; };
+    auto n = [&]( size_t i ) { return i < a.size() ? atoi( a[i].c_str() ) : 0; };
+    auto d = [&]( size_t i ) { return i < a.size() ? atof( a[i].c_str() ) : 0.; };
+    if ( name == "aa_connect" ) aa_connect( s(0), s(1) );
+    else if ( name == "aa_disconnect" ) aa_disconnect();
+    else if ( name == "aa_start_local" ) aa_start_local();
+    else if ( name == "aa_stop_local" ) aa_stop_local();
+    else if ( name == "aa_scene" ) aa_scene( n(0) );
+    else if ( name == "aa_scene_stop" ) aa_scene_stop();
+    else if ( name == "aa_turn" ) aa_turn( n(0), n(1) );
+    else if ( name == "aa_brake" ) aa_brake( n(0) );
+    else if ( name == "aa_chat" ) aa_chat( s(0) );
+    else if ( name == "aa_set_chatting" ) aa_set_chatting( n(0) );
+    else if ( name == "aa_set_chat_utf8" ) aa_set_chat_utf8( n(0) );
+    else if ( name == "aa_set_page_scores" ) aa_set_page_scores( n(0) );
+    else if ( name == "aa_console" ) aa_console( s(0) );
+    else if ( name == "aa_set_config" ) aa_set_config( s(0), s(1) );
+    else if ( name == "aa_save_config" ) aa_save_config();
+    else if ( name == "aa_set_binding" ) aa_set_binding( s(0), n(1), n(2) );
+    else if ( name == "aa_unbind" ) aa_unbind( n(0) );
+    else if ( name == "aa_vote" ) aa_vote( n(0), n(1) );
+    else if ( name == "aa_join_team" ) aa_join_team( n(0) );
+    else if ( name == "aa_create_team" ) aa_create_team();
+    else if ( name == "aa_set_spectating" ) aa_set_spectating( n(0) );
+    else if ( name == "aa_login" ) aa_login( s(0) );
+    else if ( name == "aa_auth" ) aa_auth( s(0), s(1) );
+    else if ( name == "aa_auth_cancel" ) aa_auth_cancel();
+    else if ( name == "aa_auth_keep" ) aa_auth_keep( s(0), s(1), n(2) );
+    else if ( name == "aa_auth_stored" ) aa_auth_stored();
+    else if ( name == "aa_forget_logins" ) aa_forget_logins();
+    else if ( name == "aa_platform_login" ) aa_platform_login( s(0) );
+    else if ( name == "aa_import_config" ) aa_import_config( s(0) );
+    // replays: the record's bytes come apart (gBrowserDesktop.cpp), the state goes to the page's mirror there too
+    else if ( name == "aa_replay_play" ) aa_replay_play();
+    else if ( name == "aa_replay_pause" ) aa_replay_pause();
+    else if ( name == "aa_replay_seek" ) aa_replay_seek( d(0) );
+    else if ( name == "aa_replay_speed" ) aa_replay_speed( d(0) );
+    else if ( name == "aa_replay_step" ) aa_replay_step( d(0) );
+    else if ( name == "aa_replay_follow" ) aa_replay_follow( n(0) );
+    else if ( name == "aa_replay_camera" ) aa_replay_camera( s(0) );
+    else if ( name == "aa_replay_close" ) aa_replay_close();
+    else if ( name == "aa_replay_view" ) aa_replay_view( s(0) );
+    else if ( name == "aa_replay_fly" ) aa_replay_fly( n(0), d(1), d(2), d(3), d(4), d(5), n(6) );
+}
+#endif
+
+#endif // AA_PAGE_HOST

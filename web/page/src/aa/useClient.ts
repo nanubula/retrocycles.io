@@ -7,11 +7,19 @@ import { attachLog } from "../chat/log";
 import { loadClient } from "./loader";
 import { ARENA_TEST, installArenaTest } from "../arenaTest";
 import { applyClassicLook } from "../settings/classicLook";
-import { applyFrameRate } from "../settings/hudStyle";
+import { applyFrameRate, followInterfaceHud } from "../settings/hudStyle";
 import { toggleFullscreen } from "../fullscreen";
+import { isDesktop, partIsPage } from "./host/interface";
 import type { Aa, AaAuthRequestEvent, AaChatOpenEvent, AaErrorEvent, AaPlayer, AaRoundEvent, AaSceneEvent, AaState, AudioState } from "./types";
 
 export type LoadPhase = "loading" | "ready" | "failed";
+
+// The desktop client's COMPETITIVE tier, which the Classic package starts in: the game's own look, no stadium around the
+// arena. The site's stadium game (arenaTest.ts) would add its bowl and floodlights, about 14 draws a frame, and change the rim, the floor
+// and the sky of every game while a session runs.
+function competitiveDesktop(aa: Aa): boolean {
+  return isDesktop() && aa.getConfig("BROWSER_QUALITY")?.value === "5";
+}
 
 export interface ClientView {
   aa: Aa | null;
@@ -104,7 +112,7 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
         setView((v) => ({ ...v, aa, phase: "ready", loadFraction: 1, state: first, audio: aa.getAudioState() }));
         unsubscribe = [
           // games in the stadium arena (arenaTest.ts): first, so its state handler runs before the page reacts
-          ...(ARENA_TEST ? [installArenaTest(aa)] : []),
+          ...(ARENA_TEST && !competitiveDesktop(aa) ? [installArenaTest(aa)] : []),
           // a request ends with its answer or with the session (state.authPending goes false)
           aa.on("state", (s: AaState) => setView((v) => ({ ...v, state: s, auth: s.authPending ? v.auth : null }))),
           aa.on("authRequest", (e: AaAuthRequestEvent) => setView((v) => ({ ...v, auth: e }))),
@@ -136,10 +144,13 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
         ];
         // the page draws the score table (Scoreboard.tsx); a bundle without the call keeps the game's
         aa.setPageScores?.(true);
+        // the desktop client's HUD part decides the HUD style, both ways
+        followInterfaceHud(aa);
         // the CLASSIC look again (settings/classicLook.ts): some of its values are not saved
         applyClassicLook(aa);
         // the frame rate counter off unless the player turned it on (an older autoexec.cfg turns it on every start)
-        applyFrameRate(aa);
+        // the desktop client's classic HUD shows the counter as the player set it, as the stock game does
+        if (partIsPage(aa, "hud")) applyFrameRate(aa);
         // a closed or reloaded tab leaves its room now: disconnect() sends the logout at once, so the
         // server frees the slot and the login instead of keeping both until the connection times out
         const leave = () => {

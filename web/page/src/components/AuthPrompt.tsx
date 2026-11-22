@@ -11,6 +11,10 @@
 // once, PASSWORD_STORAGE is -1 (App.tsx: nothing kept for the run), and the fields keep password
 // managers out (a forums password saved for retrocycles.io would be offered on our sign-in).
 // The result comes back as the server's console line; a refused one asks again with `failed`.
+// The account's own login (`account`) needs no password: LOG IN
+// fetches a one-time password (App.tsx, communityLogin.ts). A request for it the player started never shows here.
+// The desktop client's OS password store: "Remember on this computer" (`request.canRemember`) keeps the
+// scrambled password there (the page never sees it again); a login it keeps (`kept`) is asked about like the account.
 // Keys: data-aa-keys="page", Enter acts, Escape cancels; closing gives the keys back.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AaAuthRequestEvent } from "../aa/types";
@@ -21,13 +25,18 @@ interface AuthPromptProps {
   request: AaAuthRequestEvent;
   asked: boolean; // the player typed /login a moment ago
   serverName: string; // the room as the page knows it
-  onAnswer(username: string, password: string): void;
+  account?: string | null; // the account's own login, when the request is for it: LOG IN answers without a password (onAccount)
+  kept?: boolean; // `account` is a login the OS store keeps (name@forums), not the Retrocycles account
+  onAccount?(): void;
+  onAnswer(username: string, password: string, remember: boolean): void;
   onCancel(): void;
 }
 
-export function AuthPrompt({ request, asked, serverName, onAnswer, onCancel }: AuthPromptProps) {
+export function AuthPrompt({ request, asked, serverName, account, kept, onAccount, onAnswer, onCancel }: AuthPromptProps) {
   const [user, setUser] = useState(request.username);
-  const [confirmed, setConfirmed] = useState(asked || request.failed);
+  const [remember, setRemember] = useState(false);
+  // an ID it can log in with (the account, a kept password) starts on that question, also after a /login of the player's
+  const [confirmed, setConfirmed] = useState(!(account && onAccount) && (asked || request.failed));
   const passwordRef = useRef<HTMLInputElement>(null);
   const firstRef = useRef<HTMLButtonElement>(null);
   const server = serverName || t("game.auth.thisServer");
@@ -44,7 +53,7 @@ export function AuthPrompt({ request, asked, serverName, onAnswer, onCancel }: A
     const field = passwordRef.current;
     const password = field ? field.value : "";
     if (field) field.value = "";
-    onAnswer(user.trim() || request.username, password);
+    onAnswer(user.trim() || request.username, password, remember);
   };
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -78,7 +87,25 @@ export function AuthPrompt({ request, asked, serverName, onAnswer, onCancel }: A
         <h2 className="gm-name" id="auth-title">
           <span className="gm-name-key">{confirmed ? t("game.auth.logIn") : t("game.auth.logInAsk")}</span> {request.username}
         </h2>
-        {!confirmed ? (
+        {!confirmed && account && onAccount ? (
+          <>
+            <p className="gm-sub" id="auth-ask">
+              {said ? tx("game.auth.asksSays", { server, said }) : t("game.auth.asks", { server })}
+            </p>
+            <p className="gm-say">{kept ? t("game.auth.keptAccount", { user: account }) : t("game.auth.ownAccount", { user: account })}</p>
+            <button className="lane" type="button" id="auth-account" ref={firstRef} onClick={onAccount}>
+              {t("game.auth.logIn")}
+            </button>
+            {kept && (
+              <button className="lane lane-small" type="button" id="auth-type" onClick={() => setConfirmed(true)}>
+                {t("game.auth.typePassword")}
+              </button>
+            )}
+            <button className="lane lane-small" type="button" id="auth-cancel" onClick={onCancel}>
+              {t("game.auth.notNow")}
+            </button>
+          </>
+        ) : !confirmed ? (
           <>
             <p className="gm-sub" id="auth-ask">
               {said ? tx("game.auth.asksSays", { server, said }) : t("game.auth.asks", { server })}
@@ -140,6 +167,17 @@ export function AuthPrompt({ request, asked, serverName, onAnswer, onCancel }: A
                 </p>
               </div>
             </div>
+            {request.canRemember && (
+              <label className={"dc-check" + (remember ? " is-checked" : "")} htmlFor="auth-remember">
+                <input className="dc-check-input" id="auth-remember" type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                <span className="dc-check-box" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" focusable="false">
+                    <path d="M3 8.5 6.5 12 13 4.5" />
+                  </svg>
+                </span>
+                <span className="dc-check-key">{t("game.auth.remember")}</span>
+              </label>
+            )}
             <button className="lane" type="button" id="auth-send" onClick={send}>
               {t("game.auth.logIn")}
             </button>

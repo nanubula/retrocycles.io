@@ -42,6 +42,10 @@ body.is-settings-look .frame::before { opacity: 0; }
 
 .pf.st.is-game.is-right { left: auto; right: 1.9%; }
 
+/* the foot stands over the HUD band at the screen's foot: on the desktop client the game draws its HUD under the
+   page, and its numbers read through the sheet there (5/5 behind RESET PLAYER). The foot is solid in a game */
+.pf.st.is-game .st-foot { background: rgb(8, 11, 16); }
+
 /* ---- the plate: SETTINGS, FIND, PASTE --------------------------------------- */
 
 .st-plate {
@@ -99,7 +103,8 @@ body.is-settings-look .frame::before { opacity: 0; }
 .st-tabs {
   flex: none;
   display: flex;
-  gap: calc(20 * var(--u));
+  /* --st-tab-fit: Settings.tsx makes the row fit its width */
+  gap: calc(20 * var(--u) * var(--st-tab-fit, 1));
   margin: calc(18 * var(--u)) calc(34 * var(--u)) 0 calc(38 * var(--u));
   border-bottom: 1px solid var(--hairline);
   overflow-x: auto;
@@ -116,7 +121,7 @@ body.is-settings-look .frame::before { opacity: 0; }
   background: none;
   cursor: pointer;
   font-family: var(--font-label);
-  font-size: calc(18 * var(--u));
+  font-size: calc(18 * var(--u) * var(--st-tab-fit, 1));
   font-weight: 400;
   line-height: 1;
   letter-spacing: 0.09em;
@@ -125,6 +130,9 @@ body.is-settings-look .frame::before { opacity: 0; }
   white-space: nowrap;
   transition: color 140ms ease-out;
 }
+
+/* a row that still does not fit: its right edge fades, so the cut name reads as more to the right */
+.st-tabs[data-more] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); }
 
 .st-tab:hover { color: var(--ink-rest); }
 .st-tab.is-on { color: var(--ink); font-weight: 600; }
@@ -210,7 +218,9 @@ body.is-settings-look .frame::before { opacity: 0; }
 
 /* FIND's results say where a row lives */
 .st-where {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(12 * var(--u));
   margin-top: calc(5 * var(--u));
   font-size: calc(13 * var(--u));
   letter-spacing: 0.1em;
@@ -278,7 +288,7 @@ body.is-settings-look .frame::before { opacity: 0; }
 }
 
 .st-switch-no,
-.st-switch-yes { color: var(--ink-quiet); opacity: 0.55; transition: color 140ms ease-out, opacity 140ms ease-out; }
+.st-switch-yes { color: var(--ink-quiet); opacity: 0.85; transition: color 140ms ease-out, opacity 140ms ease-out; }
 .st-switch:not(.is-on) .st-switch-no,
 .st-paste-switch:not(.is-on) .st-switch-no { color: var(--ink-rest); opacity: 1; }
 .st-switch.is-on .st-switch-yes,
@@ -362,6 +372,9 @@ body.is-settings-look .frame::before { opacity: 0; }
 }
 
 .st-row.is-off .st-slider-val { color: var(--ink-quiet); }
+.st-slider-say { margin-left: calc(10 * var(--u)); color: var(--ink-quiet); }
+.st-where-tab { color: var(--ink-rest); }
+.st-instant-n { margin-right: calc(14 * var(--u)); color: var(--ink); }
 
 .st-line {
   position: relative;
@@ -473,6 +486,11 @@ body.is-settings-look .frame::before { opacity: 0; }
 .st-keychip:disabled { cursor: default; }
 .st-keychip:disabled .st-keyx { display: none; }
 .st-keyadd { gap: calc(6 * var(--u)); }
+/* the clip key: one chip, its key and CHANGE (a press listens for the next key, as + ADD KEY) */
+.st-clipkey .st-clipkey-do { color: var(--ink-quiet); font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; transition: color 140ms ease-out; }
+.st-clipkey:hover .st-keyname { text-decoration: none; }
+.st-clipkey:hover .st-clipkey-do,
+.st-clipkey:focus .st-clipkey-do { color: var(--ink); }
 .st-keyplus { width: calc(16 * var(--u)); height: calc(16 * var(--u)); flex: none; }
 .st-keyesc { margin-left: calc(10 * var(--u)); color: var(--ink-quiet); font-size: calc(13 * var(--u)); }
 
@@ -773,6 +791,24 @@ body.is-settings-look .frame::before { opacity: 0; }
 .st-paste-apply { margin-top: calc(24 * var(--u)); }
 .st-paste-none { margin-top: calc(18 * var(--u)); }
 
+/* the desktop client's old installs (components/settings/oldInstalls.tsx): the version strong, the player, the day
+   quiet, IMPORT at the right end of the row; what the import did under them */
+.st-old { margin-top: calc(22 * var(--u)); }
+.st-old-head { margin-bottom: calc(6 * var(--u)); }
+.st-old-list { margin: 0; padding: 0; list-style: none; }
+.st-old-row { align-items: center; box-shadow: inset 0 -1px 0 var(--hairline); }
+.st-old-what { display: flex; flex-wrap: wrap; align-items: baseline; gap: calc(6 * var(--u)) calc(20 * var(--u)); min-width: 0; }
+.st-old-version { font-family: var(--font-label); font-size: calc(22 * var(--u)); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
+.st-old-player { font-size: calc(18 * var(--u)); color: var(--ink); overflow-wrap: anywhere; }
+.st-old-date { font-size: calc(15 * var(--u)); font-variant-numeric: tabular-nums; color: var(--ink-quiet); }
+.st-old-act { justify-self: end; }
+.st-old-done { margin-top: calc(14 * var(--u)); }
+.st-old-said { margin: 0 0 calc(6 * var(--u)); font-size: calc(18 * var(--u)); color: var(--ink); }
+.st-old-undo { margin-top: calc(10 * var(--u)); }
+.st-old-none { margin: 0; }
+.st-old-or { margin: calc(10 * var(--u)) 0 0; color: var(--ink-quiet); }
+.st-paste-say { margin: calc(26 * var(--u)) 0 calc(10 * var(--u)); }
+
 .st-none { margin-top: calc(22 * var(--u)); }
 
 /* ---- the foot ---------------------------------------------------------------------- */
@@ -833,8 +869,8 @@ body.is-settings-look .frame::before { opacity: 0; }
   .st-title { font-size: 26px; }
   .pf-well.st-find { order: 3; flex-basis: 100%; max-width: none; height: 44px; margin-left: 0; }
   .st-paste-act { height: 36px; margin-left: auto; font-size: 13px; }
-  .st-tabs { gap: 20px; margin: 9px 16px 0; }
-  .st-tab { font-size: 14px; padding-bottom: 10px; }
+  .st-tabs { gap: calc(20px * var(--st-tab-fit, 1)); margin: 9px 16px 0; }
+  .st-tab { font-size: calc(14px * var(--st-tab-fit, 1)); padding-bottom: 10px; }
   .st-body { padding: 0 16px 6px; }
   .st-group-head { font-size: 12px; }
   .st-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 8px; min-height: 48px; padding: 8px 8px 8px 12px; }

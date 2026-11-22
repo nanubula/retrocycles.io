@@ -224,8 +224,21 @@ static eLadderLogWriter se_teamAddWriter("TEAM_PLAYER_ADDED", true);
 static eLadderLogWriter se_teamRemoveWriter("TEAM_PLAYER_REMOVED", true);
 
 // update name and color
+// update name and color
+void eTeam::SetLook( unsigned short red, unsigned short green, unsigned short blue, tString const & newName )
+{
+    r = red;
+    g = green;
+    b = blue;
+    name = newName;
+}
+
 void eTeam::UpdateAppearance()
 {
+    // a replay's teams look as the record says
+    if ( se_replayMode )
+        return;
+
     bool empty = false;
 
     unsigned short oldr = r, oldg = g, oldb = b;
@@ -445,6 +458,8 @@ bool eTeam::IsInvited( ePlayerNetID const * player ) const
 
 void eTeam::AddScore ( int s )
 {
+    if ( se_replayMode )
+        return;
     score += s;
 
     if ( nSERVER == sn_GetNetState() )
@@ -666,6 +681,10 @@ int	eTeam::NumAIPlayers	(		) const
 // make sure the limits on team number and such are met
 void eTeam::EnforceConstraints()
 {
+    // a replay's teams are the record's
+    if ( se_replayMode )
+        return;
+
     if ( maxImbalance < 1 )
         maxImbalance = 1;
 
@@ -991,7 +1010,8 @@ void eTeam::AddPlayer    ( ePlayerNetID* player )
     se_teamAddWriter.write();
 
     // anounce joining if there are is more than one member now or if the team is color-named
-    if ( sn_GetNetState() != nCLIENT )
+    // (not in a replay: its roster is the record's, and a seek builds it again)
+    if ( sn_GetNetState() != nCLIENT && !se_replayMode )
     {
         // get colored player name
         tColoredString playerName;
@@ -1118,7 +1138,7 @@ void eTeam::RemovePlayer ( ePlayerNetID* player )
     tColoredString playerName;
     playerName << *player << tColoredString::ColorString(1,.5,.5);
 
-    if ( sn_GetNetState() != nCLIENT )
+    if ( sn_GetNetState() != nCLIENT && !se_replayMode )
     {
         if ( players.Len() > 0 || colorID >= 0  )
         {
@@ -1144,6 +1164,9 @@ void eTeam::RemovePlayer ( ePlayerNetID* player )
 // see if the given player may join this team
 bool eTeam::PlayerMayJoin( const ePlayerNetID* player ) const
 {
+    // nobody watching a replay joins a team; the record places its players itself
+    if ( se_replayMode )
+        return !player->IsHuman();
     int i;
 
     // AI players are always allowed to join, the logic that tries to put the AI into

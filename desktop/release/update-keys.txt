@@ -1,0 +1,4 @@
+# The public keys of the desktop client's updates, oldest first: the current key, then the next one.
+# One base64 line each, from a minisign .pub file. These are public, and this file is what every release build embeds.
+RWQ1yV97DdiBnwMuemRjSsXo/pSxuEu3yDFbG5ZsQFGHRtU+FHrkonka
+RWSR2CpMJxSUJ76XvREbZK3FBZTAJZnASoEKWifUkXj8tUu+1M+76Hv0

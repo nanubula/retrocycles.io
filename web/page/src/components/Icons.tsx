@@ -3,7 +3,7 @@
 // full notice in public/icons/LICENSE-lucide.txt); the play mark is filled.
 import type { ReactElement, SVGProps } from "react";
 
-export type IconName = "play" | "trophy" | "list" | "users" | "wrench" | "settings" | "bell" | "plus" | "minus" | "x" | "message" | "chevron" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-down" | "external" | "refresh" | "maximize" | "minimize" | "info" | "bookmark" | "link";
+export type IconName = "play" | "trophy" | "list" | "users" | "wrench" | "settings" | "bell" | "plus" | "minus" | "x" | "message" | "chevron" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-down" | "external" | "refresh" | "maximize" | "minimize" | "info" | "bookmark" | "link" | "calendar" | "clock" | "user" | "crown" | "check" | "copy" | "volume" | "volume-off";
 
 const PATHS: Record<IconName, ReactElement> = {
   play: <path d="M5 2.5v19l16-9.5z" fill="currentColor" stroke="none" />,
@@ -52,6 +52,19 @@ const PATHS: Record<IconName, ReactElement> = {
   "arrow-up": <path d="M12 19V5M6 11l6-6 6 6" />,
   "arrow-down": <path d="M12 5v14M6 13l6 6 6-6" />,
   external: <path d="M7 17L17 7M8 7h9v9" />,
+  volume: (
+    <>
+      <path d="M11 5L6 9H2v6h4l5 4z" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
+    </>
+  ),
+  "volume-off": (
+    <>
+      <path d="M11 5L6 9H2v6h4l5 4z" />
+      <path d="M22 9l-6 6M16 9l6 6" />
+    </>
+  ),
+
   maximize: <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />,
   minimize: <path d="M3 8h5V3M21 8h-5V3M3 16h5v5M21 16h-5v5" />,
   // Lucide's info without its circle: the square cell it sits in is the frame
@@ -60,6 +73,24 @@ const PATHS: Record<IconName, ReactElement> = {
   bookmark: <path d="M19 21l-7-4.5L5 21V3h14z" />,
   // Lucide's link-2: Direct Connect (a server by its address)
   link: <path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 1 1 0 10h-2M8 12h8" />,
+  // the tournament pages: Lucide's calendar, clock, user, check and copy with square
+  // corners; the winners' crown filled, as the play mark
+  calendar: <path d="M3 5h18v16H3zM3 10h18M8 3v4M16 3v4" />,
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
+  user: (
+    <>
+      <circle cx="12" cy="7" r="4" />
+      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+    </>
+  ),
+  crown: <path d="M3 7l4.8 4.2L12 4l4.2 7.2L21 7l-2 11H5z" fill="currentColor" stroke="none" />,
+  check: <path d="M5 12.5l4.5 4.5L19 7" />,
+  copy: <path d="M9 9h12v12H9zM5 15H3V3h12v2" />,
   refresh: (
     <>
       <path d="M21 12a9 9 0 0 1-15.5 6.2L3 15.5M3 12a9 9 0 0 1 15.5-6.2L21 8.5" />

@@ -392,8 +392,8 @@ body.is-servers.is-settings .sb > * {
 }
 
 .sb-head { padding: calc(16 * var(--u)) calc(18 * var(--u)) calc(10 * var(--u)) calc(22 * var(--u)); }
-.sb-c-name { display: flex; align-items: baseline; gap: calc(8 * var(--u)); }
-.sb-dot { font-size: calc(14 * var(--u)); color: var(--ink-quiet); }
+/* SERVER and SORTED BY BEST apart by a gap and their weights (no glyph between them) */
+.sb-c-name { display: flex; align-items: baseline; gap: calc(18 * var(--u)); }
 
 .sb-sort {
   position: relative;
@@ -508,7 +508,7 @@ body.is-servers.is-settings .sb > * {
 .sb-sub {
   display: flex;
   align-items: center;
-  gap: calc(8 * var(--u));
+  gap: calc(16 * var(--u));
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -691,6 +691,7 @@ body.is-servers.is-settings .sb > * {
   color: var(--ink-quiet);
 }
 .sb-roster-n { color: var(--ink-rest); font-variant-numeric: tabular-nums; }
+.sb-roster-bots { margin-left: calc(14 * var(--u)); color: var(--ink-quiet); }
 
 .sb-roster {
   margin: 0;
@@ -1180,4 +1181,37 @@ body.is-servers.is-settings .sb > * {
 .dc-preview.is-saved .dc-facts { margin-top: 0; }
 @media (max-width: 760px) {
   .dc-address { font-size: 14px; }
+}
+
+/* the desktop client's classic servers still coming in: a line in the group head's voice over EMPTY, the poll's
+   progress drawn as its hairline filling */
+.sb-tier.is-fill { margin-top: calc(30 * var(--u)); }
+.sb-fill {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: calc(14 * var(--u));
+  margin: 0;
+  padding: calc(20 * var(--u)) 0 calc(11 * var(--u)) calc(22 * var(--u));
+  font-size: calc(16 * var(--u));
+  line-height: 1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+.sb-fill-say { letter-spacing: 0.04em; text-transform: none; color: var(--ink-rest); font-variant-numeric: tabular-nums; }
+.sb-fill-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--hairline); overflow: hidden; }
+.sb-fill-bar > span {
+  position: absolute;
+  inset: 0;
+  background: var(--ink-rest);
+  transform-origin: left center;
+  transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+/* before any server answers: a short band runs along the line */
+.sb-fill-bar > span[style*="scaleX(0)"] { transform: none !important; width: 18%; animation: sb-fill-run 1.4s cubic-bezier(0.45, 0, 0.2, 1) infinite; }
+@keyframes sb-fill-run { from { transform: translateX(-100%); } to { transform: translateX(560%); } }
+@media (prefers-reduced-motion: reduce) {
+  .sb-fill-bar > span { transition: none; }
+  .sb-fill-bar > span[style*="scaleX(0)"] { animation: none; opacity: 0.5; width: 100%; }
 }

@@ -1,0 +1,63 @@
+{
+  "description": "Client integrity. Each signature is Ed25519 over the bytes in 'message', with the seed below. Fields in a message: a domain string and a zero byte; text with a one byte length; the parameters or a nonce of a registration with a two byte little endian length; expiry as eight bytes little endian; in a hello, the flags as one byte first, and the number of addresses as one byte before them. The room's nonce and session are not in the hello's signature. A browser ticket: domain, room, web release, the session's public key (32 bytes), expiry, account; signed with the same seed (the platform's challenge key).",
+  "seed": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "publicKey": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+  "hello": {
+    "flags": 1,
+    "serverId": "room-1",
+    "expiresAt": 1800000000,
+    "addresses": [
+      "203.0.113.7:4534",
+      "198.51.100.9:4534"
+    ],
+    "message": "72632d696e746567726974792d68656c6c6f2d7631000106726f6f6d2d3100d2496b0000000002103230332e302e3131332e373a34353334113139382e35312e3130302e393a34353334",
+    "signature": "YQ356Un0FkF1pmYk7tAG3ernLzfwonCucG196b1UZaQFvJuKtgJTPWIvwsbIDPoXqztBLC8pBZ_9NQOC_tHHDA"
+  },
+  "challenge": {
+    "serverId": "room-1",
+    "session": "101112131415161718191a1b1c1d1e1f",
+    "nonce": "202122232425262728292a2b2c2d2e2f",
+    "expiresAt": 1800000000,
+    "parameters": "01100000002c010000020102",
+    "message": "72632d696e746567726974792d6368616c6c656e67652d76310006726f6f6d2d31101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f00d2496b000000000c0001100000002c010000020102",
+    "signature": "AJJVFVxV4DvCqK84OHKPo_Yutgjo0iz8uMYhDZllz9XXN61l-UymzSnAU4CthTGY3zO_SfNCnCcA5Eh28_RqBg"
+  },
+  "register": {
+    "nonce": "42424242424242424242424242424242",
+    "releaseId": "desktop.7",
+    "os": "windows-x64",
+    "message": "72632d696e746567726974792d72656769737465722d763100100042424242424242424242424242424242096465736b746f702e370b77696e646f77732d78363479b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664",
+    "signature": "HrBWPpSHXYQJOpU0nj4ZZJUnbZyjZT0EQakJuAMkn2CSSA7JImuL_Ks2iasSmkYyhtIvcgPGkgX5Os5gGSR2Bw"
+  },
+  "release": {
+    "nonce": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+    "session": "101112131415161718191a1b1c1d1e1f",
+    "releaseId": "desktop.7",
+    "os": "windows-x64",
+    "serverId": "room-1",
+    "connection": "203.0.113.7:4534",
+    "message": "72632d696e746567726974792d72656c656173652d763100303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f101112131415161718191a1b1c1d1e1f096465736b746f702e370b77696e646f77732d78363406726f6f6d2d31103230332e302e3131332e373a34353334",
+    "signature": "YLo_z3uCelsc3OFWGkQ6q_ARm6AzVvXF2u5tMdVkMIsuo5AyPxqhZqx3DJhyoOrGvcRfxLdiaYqQ4YxP_i6mAw"
+  },
+  "install": {
+    "nonce": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+    "session": "101112131415161718191a1b1c1d1e1f",
+    "releaseId": "desktop.7",
+    "os": "windows-x64",
+    "serverId": "room-1",
+    "connection": "203.0.113.7:4534",
+    "installId": "abc",
+    "message": "72632d696e746567726974792d696e7374616c6c2d763100303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f101112131415161718191a1b1c1d1e1f096465736b746f702e370b77696e646f77732d78363406726f6f6d2d31103230332e302e3131332e373a3435333403616263",
+    "signature": "ZtyUBL7A1u4Y2yWNUP6KbvBD_cV1Nlm1CVum3Y_RbrixmE25N3029TgRkJ5FxPZznxfq8K5JOmElMTm94v7hBg"
+  },
+  "browserTicket": {
+    "serverId": "room-1",
+    "releaseId": "web.7",
+    "sessionSeed": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+    "publicKey": "P3cI1fXMK8YztZ0rOi7ZLnR5IgxvCK3iCL682FgKuTs",
+    "expiresAt": 1800003600,
+    "account": "user-1",
+    "message": "72632d696e746567726974792d62726f777365722d76310006726f6f6d2d31057765622e373f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b10e0496b0000000006757365722d31",
+    "signature": "GH9hvUuV_Xu4ZxMQTzVKsaB288jMuBlK4rBLTfaS6AzXGySkMHXN2UuG-9Owy9ImvdiTOLX4OzF5PwHB2Z1qDw"
+  }
+}

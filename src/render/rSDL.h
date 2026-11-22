@@ -24,6 +24,25 @@ typedef Uint16 SDLMod;      // SDL_Keysym::mod is a plain Uint16 in SDL2
 // SDL 1.2 keysym range, plus the mouse pseudo keys uInput.h adds on top
 #define SDLK_LAST 323
 
+#if SDL_VERSION_ATLEAST(3,0,0)
+// SDL3's keycodes are macros (SDL2's were enum values); --enable-sdl3, see render/sdl3/sdl3compat.h
+#undef SDLK_UNKNOWN
+#undef SDLK_BACKSPACE
+#undef SDLK_RETURN
+#undef SDLK_ESCAPE
+#undef SDLK_SPACE
+#undef SDLK_DELETE
+#undef SDLK_KP_ENTER
+#undef SDLK_UP
+#undef SDLK_DOWN
+#undef SDLK_RIGHT
+#undef SDLK_LEFT
+#undef SDLK_HOME
+#undef SDLK_END
+#undef SDLK_NUMLOCK
+#undef SDLK_COMPOSE
+#endif
+
 // SDL 1.2 values of the keysyms the code names explicitly
 #define SDLK_UNKNOWN 0
 #define SDLK_BACKSPACE 8
@@ -60,6 +79,12 @@ bool sr_TranslateEvent( SDL_Event & event );
 
 //! the SDL2 keycode behind an SDL 1.2 keysym number, for SDL_GetKeyName
 SDL_Keycode sr_KeycodeFromKeysym( int sym );
+
+//! SDL 1.2 keysym number of a key without an ASCII keycode, from its scancode; 0 if unknown
+int sr_KeysymFromScancode( SDL_Scancode scancode );
+
+//! the character SDL 1.2 would have reported for a US layout key press
+Uint16 sr_UnicodeFromKeysym( int sym, Uint16 mod );
 
 struct SDL_Window;
 extern SDL_Window * sr_window;

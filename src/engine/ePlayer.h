@@ -77,7 +77,7 @@ class tOutput;
 class eTeam;
 class eVoter;
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 // browser build: set by gBrowserApi.cpp when the page says the room carries UTF-8 chat (an
 // official room); the chat line is then sent as UTF-8 instead of Latin-1
 extern bool se_chatWritesUtf8;
@@ -94,10 +94,30 @@ extern se_BrowserChatOpenHook * se_browserChatOpenHook;
 // and completes the request through ePlayer::BrowserAuthAnswer()
 typedef void se_BrowserAuthHook( tString const & username, tString const & message, tString const & method, bool failed );
 extern se_BrowserAuthHook * se_browserAuthHook;
+// when this client last sent /login (tSysTimeFloat(), -1 never), from any chat or the Console: a password request soon
+// after is the player's own
+extern double se_loginTypedAt;
 // and when the score table is shown or hidden (the SCORE key, a round's end, a new round): set,
 // the page draws its own table and the canvas one is never drawn
 typedef void se_BrowserScoresHook( bool show );
 extern se_BrowserScoresHook * se_browserScoresHook;
+// and while this says true the game draws its table in the page's look itself (the desktop client's INTERFACE_SCORES 2,
+// src/tron/gHudScores.cpp): the classic table is not drawn
+typedef bool se_ScoresDrawnHook();
+extern se_ScoresDrawnHook * se_scoresDrawnHook;
+//! the table is asked for now (the SCORE key, a round's end)
+bool se_ScoresShown();
+// the chat line and the console line (tron/gMenus.cpp) while they are typed: while this says true, the game draws the
+// line in the page's look (the desktop client's INTERFACE_CHAT 2, src/tron/gHudChat.cpp), and the classic line and the
+// dark band under it are not drawn. Called as the line opens, with its text and cursor (both live while it is
+// open), and with NULL as it closes. The keys stay the classic line's
+typedef bool se_TypedLineHook( tString const * text, int const * cursor, bool console );
+extern se_TypedLineHook * se_typedLineHook;
+#ifdef AA_DESKTOP_TEST_BUILD
+//! a test opens the chat line as the chat key does, with `text` in it and the cursor at `cursor`, and closes it unsent
+//! after `seconds` (windowed pictures with no key press). With the page's chat, the page's line opens with the text
+void se_TestChatLine( tString const & text, int cursor, double seconds );
+#endif
 #endif
 
 class ePlayer: public uPlayerPrototype{
@@ -163,9 +183,15 @@ public:
     static rViewport * PlayerViewport(int p);
 
     static void LogIn();          //!< sends authentication login messages for all local players
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
     //! answers the pending password request (se_browserAuthHook); false when none is pending
     static bool BrowserAuthAnswer( tString const & username, tString const & password, bool aborted );
+    //! the same; keep: 1 saves it in the OS password store (desktop client), 0 removes an older entry, -1 leaves it
+    static bool BrowserAuthAnswer( tString const & username, tString const & password, bool aborted, int keep );
+    //! the OS store for the pending request: -1 no store (or no request), 0 nothing kept, 1 a password kept
+    static int BrowserAuthStore();
+    //! answers the pending request with the kept password; false when there is none
+    static bool BrowserAuthAnswerStored();
 #endif
     static void SendAuthNames();  //!< sends authentication names and authentication wishes for all local players
 
@@ -239,6 +265,10 @@ private:
 
     DangerLevel dangerLevel;
 };
+
+//! replay mode (gReplay.h): the game plays a record. The local players watch, the record's players are not touched
+//! by the game's own rules (team balance, scores, team names).
+extern bool se_replayMode;
 
 // the class that identifies players across the network
 class ePlayerNetID: public nNetObject, public eAccessLevelHolder{
@@ -420,6 +450,7 @@ public:
     // void SetRubber(REAL rubber2);
     void AddScore(int points, const tOutput& reasonwin, const tOutput& reasonlose);
     int Score()const {return score;}
+    void SetScore( int newScore ){ score = newScore; } //!< replay mode: the score comes from the record
     int TotalScore() const;
     static void ResetScoreDifferences(); //<! Resets the last stored score so ScoreDifferences takes this as a reference time
     static void LogScoreDifferences();   //<! Logs accumulated scores of all players since the last call to ResetScoreDifferences() to ladderlog.txt

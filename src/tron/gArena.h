@@ -63,6 +63,10 @@ public:
 
     void RemoveAllSpawn();
 
+    // the spawn points as the map gives them, in map units (a cycle spawns at the place times SizeMultiplier())
+    int SpawnPointCount();
+    void SpawnPointAt( int i, eCoord & location, eCoord & direction );
+
 private:
     tList<gSpawnPoint> spawnPoints; //!< the list of active spawn points
 };

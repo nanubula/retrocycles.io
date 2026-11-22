@@ -65,3 +65,24 @@ export function isTextField(target: EventTarget | null): boolean {
   const tag = el.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
 }
+
+// Copy: the wasm client takes Ctrl+C as a game key (it preventDefault()s it, see the top of this
+// file), so a selection of the page's text could never be copied with the keyboard. With text
+// selected outside a text field (those keep their keys anyway), Ctrl/Cmd+C and Ctrl+Insert are the
+// browser's: this listener goes on the window before the client's (main.tsx, before the runtime
+// loads) and keeps the key from it. A press on the canvas drops the selection (the client's
+// mousedown is preventDefault()ed, which would keep it), so a drag there never copies or selects.
+export function keepCopy(canvas: HTMLElement | null) {
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      const copy = (e.ctrlKey || e.metaKey) && !e.altKey && (e.code === "KeyC" || e.code === "Insert");
+      if (!copy || isTextField(e.target)) return;
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || !selection.toString().trim()) return;
+      e.stopImmediatePropagation();
+    },
+    { capture: true }
+  );
+  canvas?.addEventListener("mousedown", () => window.getSelection()?.removeAllRanges());
+}

@@ -61,6 +61,13 @@ char const* const ePLATFORM_CAPABILITY_MOVE = "move";
 // the capability a client announces when it shows route_guide
 char const* const ePLATFORM_CAPABILITY_ROUTE = "route";
 
+// the capability a client announces when it reads and writes UTF-8 chat (the browser client gets it
+// by being one)
+char const* const ePLATFORM_CAPABILITY_UTF8 = "utf8";
+
+// the capability the desktop client announces
+char const* const ePLATFORM_CAPABILITY_DESKTOP = "desktop";
+
 // where a room sends a client (contract section 3, "Moving players")
 struct ePlatformMoveNotice
 {

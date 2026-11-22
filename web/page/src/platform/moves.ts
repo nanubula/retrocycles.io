@@ -44,7 +44,8 @@ function asServer(answer: QuickPlayAnswer): ServerEntry {
     url: answer.signalUrl,
     description: "",
     serverId: answer.serverId,
-    platformLogin: answer.platformLogin === true ? true : undefined
+    platformLogin: answer.platformLogin === true ? true : undefined,
+    udpAddress: answer.udpAddress
   };
 }
 

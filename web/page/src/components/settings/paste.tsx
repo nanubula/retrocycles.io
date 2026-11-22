@@ -4,7 +4,9 @@
 // your brake), then what was refused and why, then the one solid APPLY.
 import { useState } from "react";
 import type { Review } from "../../settings/cfg";
+import { isDesktop } from "../../aa/host/interface";
 import { t } from "../../i18n";
+import { OldInstallList } from "./oldInstalls";
 
 interface PasteProps {
   review: Review | null;
@@ -12,17 +14,22 @@ interface PasteProps {
   onText(text: string): void;
   onToggle(group: string, on: boolean): void;
   onApply(): void;
+  // the desktop client: an old install was imported (Settings reads its rows again)
+  onImported?(): void;
 }
 
-export function PasteView({ review, text, onText, onToggle, onApply }: PasteProps) {
+export function PasteView({ review, text, onText, onToggle, onApply, onImported }: PasteProps) {
   const [shown, setShown] = useState(false); // the refused lines, folded
   const count = review ? review.groups.reduce((n, g) => n + (g.on ? g.changes.length : 0), 0) : 0;
   return (
     <div className="st-paste" id="settings-paste">
       <div className="pf-head st-paste-head">
         <h3 className="pf-title">{t("settings.paste.title")}</h3>
-        <p className="pf-say">{t("settings.paste.say")}</p>
+        {!isDesktop() && <p className="pf-say">{t("settings.paste.say")}</p>}
       </div>
+      {/* the desktop client: the old installs first, then the paste box with its own line */}
+      {isDesktop() && <OldInstallList onImported={() => onImported?.()} />}
+      {isDesktop() && <p className="pf-say st-paste-say">{t("settings.paste.say.desktop")}</p>}
       <textarea
           className="st-paste-text"
           id="settings-paste-text"

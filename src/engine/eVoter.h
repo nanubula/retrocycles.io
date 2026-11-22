@@ -107,7 +107,7 @@ private:
 };
 
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 // browser build (gBrowserApi.cpp): the pending votes on this client and the
 // two menu actions, without the menu. id is eVoteItem::GetID().
 typedef void se_BrowserVoteVisitor( int id, tString const & description, tString const & details, void * context );

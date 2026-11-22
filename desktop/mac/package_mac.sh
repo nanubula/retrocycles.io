@@ -1,0 +1,46 @@
+#!/bin/bash
+# The macOS packages of one release, on a Mac. Run from the repository root.
+#
+#   package_mac.sh <dist> <launcher> <N> <out>
+#
+# <dist>: build_client_mac.sh's output. <launcher>: desktop/release/build_launcher.sh macos. For each package (macos-arm64, macos-arm64-classic):
+#   retrocycles-desktop.N-<id>.zip and .json   the update package: Retrocycles/app/ as the updater unpacks it (make_package.py)
+#   retrocycles-desktop.N-<id>.dmg             what a player downloads: "Retrocycles.app" or "Retrocycles Classic.app" and a link to
+#                                              /Applications. That app is the launcher, with this release in Contents/Resources/app.
+# Signing: sign_mac.sh (ad hoc without MAC_SIGN_IDENTITY). Notarization: notarize_mac.sh, only with its secrets (NOTARY_*), else it logs
+# NOTARIZATION SKIPPED. The update package is made from the signed app/ before the outer app exists, so its hashes are the signed bytes.
+set -e
+dist=$1; launcher=$2; n=$3; out=$4
+here=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+pack() { # package id, game folder, app name, bundle id
+  local id=$1 game=$2 name=$3 bid=$4 base="$out/retrocycles-desktop.$n-$1"
+  rm -rf "$base"
+  python3 "$here/../release/make_package.py" stage --game "$game" --launcher "$launcher" --id "$id" --release "$n" --out "$base"
+  local app="$base/Retrocycles/app"
+  bash "$here/sign_mac.sh" "$app/Retrocycles.app"
+  bash "$here/sign_mac.sh" "$app/launcher"
+  python3 "$here/../release/make_package.py" pack --stage "$base"
+
+  # the app the player starts
+  local disk="$base-disk" outer
+  rm -rf "$disk" && mkdir -p "$disk"
+  outer="$disk/$name.app/Contents"
+  mkdir -p "$outer/MacOS" "$outer/Resources"
+  cp "$app/launcher" "$outer/MacOS/$name"
+  chmod 755 "$outer/MacOS/$name"
+  sed -e "s|@NAME@|$name|g" -e "s|@EXECUTABLE@|$name|g" -e "s|@IDENTIFIER@|$bid|g" -e "s|@VERSION@|$n|g" "$here/Info.plist.in" > "$outer/Info.plist"
+  cp "$app/Retrocycles.app/Contents/Resources/retrocycles.icns" "$outer/Resources/"
+  ditto "$app" "$outer/Resources/app"
+  bash "$here/sign_mac.sh" "$disk/$name.app"
+  bash "$here/notarize_mac.sh" "$disk/$name.app"
+  ln -s /Applications "$disk/Applications"
+  rm -f "$base.dmg"
+  hdiutil create -quiet -volname "$name" -srcfolder "$disk" -fs HFS+ -format UDZO -ov "$base.dmg"
+  if [ -n "$MAC_SIGN_IDENTITY" ]; then codesign --force --sign "$MAC_SIGN_IDENTITY" --timestamp "$base.dmg"; fi
+  rm -rf "$base" "$disk"
+}
+pack macos-arm64 "$dist/armagetronad" "Retrocycles" io.retrocycles.desktop
+pack macos-arm64-classic "$dist/armagetronad-classic" "Retrocycles Classic" io.retrocycles.desktop.classic
+ls -la "$out"

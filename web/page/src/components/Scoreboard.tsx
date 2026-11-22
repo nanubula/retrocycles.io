@@ -4,13 +4,16 @@
 // the game and takes no keys but Shift with the SCORE key, which moves to the next tab (App). The
 // pointer can pick a tab or a sort.
 //
-// MATCH: the room's players by score, split by team when a team has more than one player: score,
-// deaths (the platform's tally of the room's match, for official rooms), ping; a player waiting to
+// MATCH: the room's players by score, split by team when a team has more than one player (the team's
+// own score, which in Fortress has round wins and the zone too): score, deaths (the platform's tally
+// of the room's match for official rooms, else what the client saw), ping; a player waiting to
 // respawn is faded, as the game's Alive column said. TODAY, THIS WEEK, ALL TIME (features.leaderboards):
 // the board of the room's kind of game (App: the room's board), in that board's own columns,
 // opened on the player's own place.
-import { useMemo } from "react";
-import type { AaPlayer } from "../aa/types";
+import { useMemo, type CSSProperties } from "react";
+import type { AaPlayer, AaTeam } from "../aa/types";
+import { readable } from "./ChatOverlay";
+import { hex15, teamKey } from "./hudSides";
 import type { BoardInfo, BoardSort, BoardWindow } from "../platform/types";
 import { boardColumns, boardSorts, useBoard, type TallyLine } from "../platform/leaderboards";
 import { BoardTable, ModeSwitch, qualifyWords } from "./BoardTable";
@@ -31,9 +34,11 @@ const TAB_WORDS: Record<ScoreTab, PlainKey> = {
 
 // the game's 0-15 colour as the swatch's
 function swatch(p: AaPlayer): string {
-  const [r, g, b] = p.color.map((c) => Math.round((Math.max(0, Math.min(15, c)) * 255) / 15));
-  return `rgb(${r}, ${g}, ${b})`;
+  return hex15(p.color);
 }
+
+// a name's colour on the table, as a CSS custom property
+const side = (colour: string): CSSProperties => ({ "--side": readable(colour) }) as CSSProperties;
 
 // a pointer press that must not take the focus from the game
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
@@ -42,6 +47,8 @@ interface ScoreboardProps {
   tab: ScoreTab;
   onTab(tab: ScoreTab): void;
   players: AaPlayer[];
+  // the game's teams (aa.getTeams), for each team's own colour; absent: a team takes its first player's
+  teams?: AaTeam[];
   tally: ReadonlyMap<string, TallyLine> | null;
   roomName: string;
   // a server that is not ours: nobody there signed in through Retrocycles, so the names are unverified
@@ -98,7 +105,9 @@ interface Group {
   players: AaPlayer[];
 }
 
-function MatchView({ players, tally, roomName, unverified }: ScoreboardProps) {
+function MatchView({ players, teams, tally, roomName, unverified }: ScoreboardProps) {
+  // each team's colour by its key (hudSides.ts teamKey)
+  const teamColour = useMemo(() => new Map((teams ?? []).map((tm) => [tm.id + ":" + tm.name, hex15(tm.color)] as const)), [teams]);
   const groups = useMemo<Group[]>(() => {
     const playing = players.filter((p) => !p.spectating);
     const byScore = (a: AaPlayer, b: AaPlayer) => b.score - a.score || a.name.localeCompare(b.name);
@@ -115,12 +124,12 @@ function MatchView({ players, tally, roomName, unverified }: ScoreboardProps) {
       .map(([k, members]) => ({
         key: k,
         name: members[0].team,
-        color: swatch(members[0]),
-        score: members.reduce((s, p) => s + p.score, 0),
+        color: teamColour.get(teamKey(members[0])) ?? swatch(members[0]),
+        score: members[0].teamScore ?? members.reduce((s, p) => s + p.score, 0),
         players: members.sort(byScore)
       }))
       .sort((a, b) => b.score - a.score);
-  }, [players]);
+  }, [players, teamColour]);
   const count = groups.reduce((n, g) => n + g.players.length, 0);
   let place = 0;
   return (
@@ -147,7 +156,7 @@ function MatchView({ players, tally, roomName, unverified }: ScoreboardProps) {
                 <td className="bt-rank" />
                 <td className="bt-who">
                   <i className="sc-swatch" style={g.color ? { background: g.color } : undefined} />
-                  <span className="sc-teamname">{g.name}</span>
+                  <span className="sc-teamname" style={g.color ? side(g.color) : undefined}>{g.name}</span>
                   <span className="bt-mark">{t("game.score.players", { n: g.players.length })}</span>
                 </td>
                 <td className="bt-num sc-teamscore">{num(g.score)}</td>
@@ -164,11 +173,11 @@ function MatchView({ players, tally, roomName, unverified }: ScoreboardProps) {
                   <td className="bt-rank">{num(place)}</td>
                   <td className="bt-who">
                     <i className="sc-swatch" style={{ background: swatch(p) }} />
-                    <span className="bt-name">{p.name}</span>
+                    <span className="bt-name" style={side(g.color && g.players.length > 1 ? g.color : swatch(p))}>{p.name}</span>
                     {(p.local || p.bot) && <span className="bt-mark">{p.bot ? t("game.players.bot") : t("game.players.you")}</span>}
                   </td>
                   <td className="bt-num bt-main">{num(p.score)}</td>
-                  <td className="bt-num">{line ? num(line.deaths) : "–"}</td>
+                  <td className="bt-num">{line ? num(line.deaths) : p.deaths != null ? num(p.deaths) : "–"}</td>
                   <td className="bt-num">{p.ping == null ? "–" : num(p.ping)}</td>
                 </tr>
               );

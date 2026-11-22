@@ -11,6 +11,7 @@ import type { SessionState } from "../aa/types";
 import type { FindingPhase } from "../platform/quickplay";
 import { firstKeys, type HintItem } from "../keys";
 import { touchPrimary } from "../compact";
+import { isDesktop } from "../aa/host/interface";
 import { KeyGroups } from "./KeyCaps";
 import { t, type PlainKey } from "../i18n";
 
@@ -33,9 +34,10 @@ function findingSay(finding: FindingPhase, now: number): string {
   if (finding.phase === "joining") return t("connect.duel.joining", { name: finding.name });
   if (finding.phase === "asking" && finding.duel) return t(finding.duel === "create" ? "connect.finding.duelCreate" : finding.duel === "accept" ? "connect.finding.duelAccept" : "connect.finding.duelRoom");
   if (finding.phase === "asking" && finding.reroute) return t("connect.finding.reroute");
+  if (finding.phase === "asking" && finding.match) return t("connect.finding.match");
   if (finding.phase === "asking") return finding.friend ? t("connect.finding.friend", { name: finding.friend }) : finding.invite ? t("connect.finding.invite") : t("connect.finding.any");
   const seconds = Math.max(1, Math.ceil((finding.until - now) / 1000));
-  const why = !finding.full ? t("connect.finding.noResponse") : finding.duel ? t("connect.finding.duelFull") : finding.friend ? t("connect.finding.friendFull", { name: finding.friend }) : finding.invite ? t("connect.finding.inviteFull") : t("connect.finding.allFull");
+  const why = !finding.full ? t("connect.finding.noResponse") : finding.match ? t("connect.finding.matchNotUp") : finding.duel ? t("connect.finding.duelFull") : finding.friend ? t("connect.finding.friendFull", { name: finding.friend }) : finding.invite ? t("connect.finding.inviteFull") : t("connect.finding.allFull");
   return t("connect.finding.retry", { why, seconds });
 }
 
@@ -50,6 +52,9 @@ interface ConnectingProps {
   keys: HintItem[];
   // a 1v1: the room's steps say the match's one rule instead of the plumbing
   duel?: boolean;
+  // the desktop client logs in to a server that lets only logged-in players play (App.tsx joinLogin): this step, held
+  // over the game (data-aa-show: the game shows the page for it)
+  login?: boolean;
   // a duel link waiting for someone to open it: copy it (again); true once it is on the clipboard
   onCopy?(): Promise<boolean>;
   // the same through the system's share sheet (where the browser has one)
@@ -66,7 +71,7 @@ export function clockLeft(until: number, now: number): string {
   return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
 }
 
-export function Connecting({ kind, session, resource, finding, sub, keys, duel, onCopy, onShare, onPlayWhileWaiting, onCancel }: ConnectingProps) {
+export function Connecting({ kind, session, resource, finding, sub, keys, duel, login, onCopy, onShare, onPlayWhileWaiting, onCancel }: ConnectingProps) {
   const touch = touchPrimary();
   // a tick while the finding step counts down
   const [now, setNow] = useState(() => Date.now());
@@ -94,6 +99,10 @@ export function Connecting({ kind, session, resource, finding, sub, keys, duel, 
     key = "starting";
     label = t("connect.step.starting");
     say = t("connect.step.starting.say");
+  } else if (login) {
+    key = "login";
+    label = t("connect.step.login");
+    say = t("connect.step.login.say");
   } else if (finding?.phase === "signing") {
     key = "signing";
     label = t("connect.step.signing");
@@ -114,11 +123,15 @@ export function Connecting({ kind, session, resource, finding, sub, keys, duel, 
     const step = LADDER.find(([s]) => s === session) ?? LADDER[0];
     key = step[0];
     label = t(step[1]);
-    say = duel ? t("connect.duel.rule") : key === "fetching" && resource ? resource : t(step[2]);
+    // the desktop client joins over UDP: no signaling socket nor data channel to name
+    const sayKey = step[2] === "connect.step.connecting.say" && isDesktop() ? "connect.step.connecting.say.desktop" : step[2];
+    say = duel ? t("connect.duel.rule") : key === "fetching" && resource ? resource : t(sayKey);
   }
 
   return (
-    <div className="connect" id="connect" data-step={key}>
+    // on the desktop client the game shows the page for the whole connect too: else the game's own black "Syncing with
+    // server" screen and its log lines stand where this screen is in the browser
+    <div className="connect" id="connect" data-step={key} data-aa-show={login || (kind === "connect" && isDesktop()) ? "page" : undefined}>
       <Eight />
       <div className="connect-say" aria-live="polite">
         <StepLine id={key} label={label} say={say} />

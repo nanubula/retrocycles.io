@@ -230,3 +230,162 @@ body.is-embed .gm .lane { height: 50px; font-size: 24px; }
 .fullscreen-cell:hover,
 .fullscreen-cell:focus-visible { border-color: var(--ink); color: var(--ink); background: rgba(14, 18, 25, 0.98); outline: none; }
 .fullscreen-cell:active { background: var(--ink); border-color: var(--ink); color: #000; }
+
+/* The clip card's player (/clip/<token>?embed, components/ClipEmbed.tsx): the clip plays alone in the viewer, with
+   none of its layers, and over it the site's name, the sound cell and a foot with the clip's title and the way
+   out. X scales the frame to the post (504 x 284 in a timeline), so sizes are in px and vmin. While the clip
+   loads, the page's wordmark and load bar stay as in the embed. */
+body.is-clip-embed .embed { display: none; }
+.rp.is-clip-embed { cursor: default; }
+
+.ce {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* the video mark's idiom (platform/clipMark.ts): the wordmark's face, small, at the top left */
+.ce-mark {
+  position: absolute;
+  top: clamp(10px, 4vmin, 20px);
+  left: clamp(12px, 4vmin, 22px);
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(14px, 5.2vmin, 24px);
+  line-height: 1;
+  letter-spacing: -0.035em;
+  text-transform: uppercase;
+  color: var(--ink);
+  opacity: 0.92;
+  text-shadow: 1px 0 0 currentColor, 0 1px 8px rgba(0, 0, 0, 0.7);
+}
+
+.ce-sound {
+  position: absolute;
+  top: clamp(6px, 3vmin, 14px);
+  right: clamp(6px, 3vmin, 14px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 10px;
+  justify-content: center;
+  border: 1px solid var(--ink-quiet);
+  background: rgba(8, 11, 16, 0.82);
+  color: var(--ink);
+  font-family: var(--font-label);
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+.ce-sound.is-on { padding: 0; width: 40px; border-color: transparent; background: rgba(8, 11, 16, 0.5); }
+.ce-sound-icon { flex: none; width: 18px; height: 18px; }
+.ce-sound:hover,
+.ce-sound:focus-visible { border-color: var(--ink); background: rgba(14, 18, 25, 0.96); outline: none; }
+
+/* the foot: a scrim the height of its lines, the title and maker at the left, the way out at the right */
+.ce-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 28px clamp(12px, 4vmin, 22px) clamp(10px, 3.5vmin, 18px);
+  background: linear-gradient(to top, rgba(4, 6, 9, 0.82), rgba(4, 6, 9, 0.5) 55%, rgba(4, 6, 9, 0));
+}
+.ce-tag { min-width: 0; }
+.ce-title {
+  margin: 0;
+  color: #fff;
+  font-family: var(--font-label);
+  font-size: clamp(15px, 5vmin, 22px);
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ce-by {
+  margin: 3px 0 0;
+  color: var(--ink-rest);
+  font-family: var(--font-ui);
+  font-size: clamp(12px, 3.8vmin, 15px);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ce-out {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px 0 14px;
+  border: 1px solid var(--ink-quiet);
+  background: rgba(8, 11, 16, 0.9);
+  color: var(--ink);
+  font-family: var(--font-label);
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+  pointer-events: auto;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+.ce-out-icon { flex: none; width: 16px; height: 16px; color: var(--ink-rest); }
+.ce-out:hover,
+.ce-out:focus-visible { border-color: var(--ink); background: rgba(14, 18, 25, 0.98); outline: none; }
+.ce-out:active { background: var(--ink); border-color: var(--ink); color: #000; }
+.ce-out:active .ce-out-icon { color: #000; }
+
+/* a narrow frame: the way out keeps its words, the maker goes */
+@media (max-width: 420px) {
+  .ce-by { display: none; }
+  .ce-out { padding: 0 10px; font-size: 12px; letter-spacing: 0.08em; }
+}
+
+@media (pointer: coarse) {
+  .ce-sound { min-width: 44px; height: 44px; }
+  .ce-sound.is-on { width: 44px; }
+  .ce-out { height: 44px; }
+}
+
+/* the clip card's player when the clip does not play (deleted, not loaded): one line in the middle, the way to the game */
+.ce-gone {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 8%;
+  background: rgba(4, 6, 9, 0.72);
+  text-align: center;
+}
+.ce-gone-h {
+  margin: 0;
+  color: #fff;
+  font-family: var(--font-label);
+  font-size: clamp(17px, 6vmin, 26px);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.ce-gone-say { margin: 0 0 4px; color: var(--ink-rest); font-family: var(--font-ui); font-size: clamp(13px, 4vmin, 16px); line-height: 1.3; }

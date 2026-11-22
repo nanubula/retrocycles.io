@@ -52,6 +52,19 @@ corner (teams, spectate, login, disconnect) and the console key (backquote) the 
     <button type="button" class="scene" data-scene="4">scene 4</button>
     <button type="button" id="sceneStop">scene stop</button>
 </p>
+<p>replay (game records, .rcgr; or <code>?replay=&lt;url&gt;</code>, repeatable):
+    <input type="file" id="replayFile" accept=".rcgr" multiple>
+    <button type="button" id="replayToggle">play/pause</button>
+    <button type="button" id="replayBack">-5 s</button>
+    <button type="button" id="replayForward">+5 s</button>
+    <button type="button" id="replayStep">step</button>
+    speed <select id="replaySpeed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option></select>
+    <button type="button" id="replayPrev">prev player</button>
+    <button type="button" id="replayNext">next player</button>
+    <button type="button" id="replayCamera">camera</button>
+    <button type="button" id="replayClose">close</button>
+    <br><small id="replayState">replay: none</small>
+</p>
 <p id="state">state: (runtime loading)</p>
 <p><small>persistence: <span id="persistence">?</span>
     audio: <span id="audio">?</span>
@@ -295,6 +308,65 @@ Settings live in this browser profile's IndexedDB; copy the text to move them to
         button.addEventListener("click", function () { aa.scene(Number(button.dataset.scene)); focusGame(); });
     });
     $("sceneStop").addEventListener("click", function () { aa.sceneStop(); focusGame(); });
+
+    // --- replays (API.md "Replays"): for this test page, not the viewer -------
+    // rounds wait here until the player has room for the next one
+    var replayQueue = [];
+    function replayFeed() {
+        if (!aa.ready || !replayQueue.length)
+            return;
+        var st = aa.replayState();
+        if (st && (st.next || st.loading))
+            return;
+        if (!st && aa.getState().state !== "idle" && aa.getState().state !== "disconnected" && aa.getState().state !== "scene")
+            return;
+        var round = replayQueue.shift();
+        print("PAGE: replay " + round.name + " (" + round.bytes.byteLength + " bytes): " + (aa.replayLoad(round.bytes) ? "loaded" : "refused"));
+        focusGame();
+    }
+    function replayShow() {
+        if (!aa.ready)
+            return;
+        var st = aa.replayState();
+        $("replayState").textContent = !st ? "replay: none" : "replay: " + st.time.toFixed(2) + " / " + st.length.toFixed(2) + " s"
+            + (st.playing ? " playing" : " paused") + " x" + st.speed + " alive=" + st.alive + " follow=" + st.follow
+            + " camera=" + st.camera + (st.atEnd ? " (end)" : "") + (st.next ? " (next queued)" : "") + " map=" + st.map
+            + " teams=" + st.teams.map(function (t) { return AA.stripColors(t.name) + ":" + t.score; }).join(", ");
+        replayFeed();
+    }
+    setInterval(replayShow, 250);
+    $("replayFile").addEventListener("change", function () {
+        var files = Array.prototype.slice.call($("replayFile").files).sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+        files.forEach(function (file) {
+            file.arrayBuffer().then(function (bytes) { replayQueue.push({ name: file.name, bytes: bytes }); replayFeed(); });
+        });
+    });
+    function replayDo(fn) { return function () { if (aa.ready) fn(aa.replayState()); focusGame(); }; }
+    $("replayToggle").addEventListener("click", replayDo(function (st) { if (st && st.playing) aa.replayPause(); else aa.replayPlay(); }));
+    $("replayBack").addEventListener("click", replayDo(function (st) { if (st) aa.replaySeek(st.time - 5); }));
+    $("replayForward").addEventListener("click", replayDo(function (st) { if (st) aa.replaySeek(st.time + 5); }));
+    $("replayStep").addEventListener("click", replayDo(function () { aa.replayStep(0.1); }));
+    $("replaySpeed").addEventListener("change", replayDo(function () { aa.replaySpeed(Number($("replaySpeed").value)); }));
+    $("replayPrev").addEventListener("click", replayDo(function () { aa.replayCamera("prev"); }));
+    $("replayNext").addEventListener("click", replayDo(function () { aa.replayCamera("next"); }));
+    $("replayCamera").addEventListener("click", replayDo(function () { aa.replayCamera("mode"); }));
+    $("replayClose").addEventListener("click", replayDo(function () { replayQueue = []; aa.replayClose(); }));
+    // ?replay=<url> (repeatable): fetched in order once the runtime is ready
+    aa.on("ready", function () {
+        var urls = new URLSearchParams(location.search).getAll("replay");
+        urls.reduce(function (chain, url) {
+            return chain.then(function () {
+                return fetch(url).then(function (r) {
+                    if (!r.ok)
+                        throw new Error("HTTP " + r.status);
+                    return r.arrayBuffer();
+                }).then(function (bytes) {
+                    replayQueue.push({ name: url, bytes: bytes });
+                    replayFeed();
+                }).catch(function (e) { print("PAGE: replay " + url + " failed: " + e); });
+            });
+        }, Promise.resolve());
+    });
     aa.on("scene", function (e) {
         print("PAGE: scene " + e.state + (e.transitioning ? " (transitioning)" : " reached"));
     });

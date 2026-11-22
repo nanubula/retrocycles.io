@@ -107,6 +107,7 @@ struct gPlatformLoginClaims
     std::int64_t exp{};
     std::string jti{};
     std::string roles{};
+    std::string playAs{}; // the linked old id the player shows here; empty: gid
 };
 
 class gPlatformLoginToken

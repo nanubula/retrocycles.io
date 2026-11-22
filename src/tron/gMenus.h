@@ -33,5 +33,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 extern void  sg_PlayerMenu();
 extern uMenu sg_screenMenu;
 void         sg_ConsoleInput(); // let the player enter one line of console input
+#if defined( AA_PAGE_HOST ) && defined( AA_DESKTOP_TEST_BUILD )
+//! a test opens the console line with `text` in it and the cursor at `cursor`, and closes it unrun after `seconds`
+//! (windowed pictures with no key press)
+void         sg_TestConsoleLine( tString const & text, int cursor, double seconds );
+#endif
 
 #endif

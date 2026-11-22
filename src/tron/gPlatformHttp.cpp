@@ -2123,6 +2123,7 @@ void gPlatformHttp::ProcessPendingLogins()
 
             pending.verified = true;
             pending.gid = claims.gid;
+            pending.playAs = claims.playAs;
             pending.sub = claims.sub;
             pending.roles = claims.roles;
             pending.token.clear();
@@ -2130,9 +2131,12 @@ void gPlatformHttp::ProcessPendingLogins()
 
         // a banned account is refused before it is logged in
         std::string banned;
-        if (!moderation_.AdmitLogin(userID, pending.gid, pending.sub, banned))
+        // "Play as": the player is the linked old id here; a ban of either id counts
+        std::string const& shown = pending.playAs.empty() ? pending.gid : pending.playAs;
+        if (!moderation_.AdmitLogin(userID, pending.gid, pending.sub, banned)
+            || (!pending.playAs.empty() && !moderation_.AdmitLogin(userID, pending.playAs, pending.sub, banned)))
         {
-            Log("Platform: login of " + who + " as " + ToUtf8(pending.gid) + " refused: banned.");
+            Log("Platform: login of " + who + " as " + ToUtf8(shown) + " refused: banned.");
             moderation_.EndConnection(userID, banned);
             i = pendingLogins_.erase(i);
             continue;
@@ -2143,7 +2147,7 @@ void gPlatformHttp::ProcessPendingLogins()
         std::string const previousUserId = moderation_.UserIdOf(userID);
         moderation_.SetUserId(userID, pending.sub);
         int const accessLevel = AccessLevelForRoles(pending.roles, config_.accessAdmin, config_.accessModerator, config_.accessStaff);
-        gPlatformLoginOutcome const outcome = config_.completeLoginAt(userID, pending.gid, accessLevel);
+        gPlatformLoginOutcome const outcome = config_.completeLoginAt(userID, shown, accessLevel);
         if (outcome != gPlatformLoginOutcome::Authenticated)
             moderation_.SetUserId(userID, previousUserId);
         if (outcome == gPlatformLoginOutcome::NoPlayerYet && !timedOut)
@@ -2155,13 +2159,13 @@ void gPlatformHttp::ProcessPendingLogins()
         switch (outcome)
         {
         case gPlatformLoginOutcome::Authenticated:
-            Log("Platform: " + who + " logged in as " + ToUtf8(pending.gid) + (pending.roles.empty() ? std::string() : " (roles " + ToUtf8(pending.roles) + ")") + ".");
+            Log("Platform: " + who + " logged in as " + ToUtf8(shown) + (pending.roles.empty() ? std::string() : " (roles " + ToUtf8(pending.roles) + ")") + ".");
             break;
         case gPlatformLoginOutcome::Refused:
-            Log("Platform: login of " + who + " as " + ToUtf8(pending.gid) + " refused by the server (already logged in or banned).");
+            Log("Platform: login of " + who + " as " + ToUtf8(shown) + " refused by the server (already logged in or banned).");
             break;
         case gPlatformLoginOutcome::NoPlayerYet:
-            Log("Platform: login of " + who + " as " + ToUtf8(pending.gid) + " dropped, no player appeared in time.");
+            Log("Platform: login of " + who + " as " + ToUtf8(shown) + " dropped, no player appeared in time.");
             break;
         }
         i = pendingLogins_.erase(i);

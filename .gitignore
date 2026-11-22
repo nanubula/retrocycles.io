@@ -139,3 +139,6 @@ wget-log*
 # code coverage artifacts
 /.coverage_available
 /coverage
+
+# Windows client: build output and run folders (desktop/win)
+/out/

@@ -50,16 +50,55 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "rGLES2.h"
 
+#ifdef __EMSCRIPTEN__
 #include <webgl/webgl1.h>
+#else
+#include "rGLES2Native.h"
+#endif
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
+
+#ifndef __EMSCRIPTEN__
+// the real entry points, loaded from the driver (rGLES2Native.h)
+#define RGLES2_NATIVE_DEFINE( name, ret, params ) ret ( GL_APIENTRY * emscripten_gl##name ) params = 0;
+RGLES2_NATIVE_ENTRY_POINTS( RGLES2_NATIVE_DEFINE )
+#undef RGLES2_NATIVE_DEFINE
+
+bool sr_GLES2LoadNative( void * ( *getProcAddress )( char const * name ) )
+{
+    bool complete = true;
+#define RGLES2_NATIVE_LOAD( name, ret, params ) \
+    emscripten_gl##name = reinterpret_cast< ret ( GL_APIENTRY * ) params >( getProcAddress( "gl" #name ) ); \
+    if ( !emscripten_gl##name && complete ) \
+    { \
+        printf( "rGLES2: the driver has no gl%s\n", #name ); \
+        complete = false; \
+    }
+    RGLES2_NATIVE_ENTRY_POINTS( RGLES2_NATIVE_LOAD )
+#undef RGLES2_NATIVE_LOAD
+    return complete;
+}
+
+#if defined( _WIN32 ) || defined( __APPLE__ )
+// Windows links no GLES library (the context is the driver's WGL ES profile or ANGLE, picked at run time): the few
+// real entry points the game calls by their gl* names forward to the loaded ones. macOS the same: ANGLE is
+// loaded by SDL, and Apple's own OpenGL must not answer these calls (its glGetString without a CGL context crashes).
+extern "C"
+{
+GL_APICALL GLubyte const * GL_APIENTRY glGetString( GLenum name ) { return emscripten_glGetString( name ); }
+GL_APICALL void GL_APIENTRY glClearColor( GLfloat r, GLfloat g, GLfloat b, GLfloat a ) { emscripten_glClearColor( r, g, b, a ); }
+GL_APICALL void GL_APIENTRY glGenTextures( GLsizei n, GLuint * textures ) { emscripten_glGenTextures( n, textures ); }
+}
+#endif
+#endif
 
 namespace
 {
@@ -173,6 +212,8 @@ struct FixedState
     float glow;   // sr_GLES2SetGlow: unlit draws that belong in the bloom mask, and how brightly
     GLuint texture;
     Mat4 matrix[3];
+    unsigned clipPlanes;      // GL_CLIP_PLANE0 + i enabled: bit i
+    float clipPlane[8][4];    // the planes in eye space, as glClipPlane transformed them
 };
 
 void SetVec4(float* v, float a, float b, float c, float d)
@@ -243,23 +284,27 @@ enum
     PROG_ALPHA = 8,
     PROG_PIXEL = 16, // only ever combined with PROG_LIGHT
     PROG_EMIT = 32,  // the bloom pass: the emissive term of a PIXEL draw, or a glowing unlit one
-    PROG_COUNT = 64
+    PROG_CLIP = 64,  // user clip planes (glClipPlane): eight eye space planes, the fragment shader discards
+    PROG_COUNT = 128
 };
+
+// the clip planes the layer has (GL_MAX_CLIP_PLANES of a usual desktop driver)
+int const CLIP_PLANES = 8;
 
 struct Program
 {
     GLuint id;
     GLint uMvp, uTexMat, uMv, uLightPos, uLightDiff, uLightSpec, uAmbient, uShininess, uEmission, uGlow, uFog,
-        uFogColor, uAlphaRef, uPointSize;
+        uFogColor, uAlphaRef, uPointSize, uClip;
     Mat4 lastMvp, lastTexMat;
     bool haveLastMvp, haveLastTexMat;
     // the values last sent to the other uniforms UseState sets (UNI_*), so an unchanged one is
     // not sent again: a WebGL call costs a few microseconds of JavaScript and validation
-    std::vector<float> lastUniform[7];
+    std::vector<float> lastUniform[8];
 };
 
 // the slots of Program::lastUniform
-enum { UNI_MV, UNI_GLOW, UNI_EMISSION, UNI_LIGHTS, UNI_AMBIENT_SHININESS, UNI_FOG, UNI_ALPHA_REF };
+enum { UNI_MV, UNI_GLOW, UNI_EMISSION, UNI_LIGHTS, UNI_AMBIENT_SHININESS, UNI_FOG, UNI_ALPHA_REF, UNI_CLIP };
 
 // the two light model of GL_LIGHT0/1: ambient (with the emission folded in by
 // Draw() on the per vertex path), diffuse and specular of a directional or
@@ -305,8 +350,13 @@ char const* const s_vertexShader =
     "uniform mat4 u_texmat;\n"
     "varying vec4 v_tex;\n"
     "#endif\n"
-    "#ifdef LIGHT\n"
+    "#if defined(LIGHT) || defined(CLIP)\n"
     "uniform mat4 u_mv;\n"
+    "#endif\n"
+    "#ifdef CLIP\n"
+    "uniform vec4 u_clip[8];\n" // a plane that is off is (0, 0, 0, 1)
+    "varying vec4 v_clip0;\n"
+    "varying vec4 v_clip1;\n"
     "#endif\n"
     "#ifdef LIGHT\n"
     "#ifdef PIXEL\n"
@@ -325,6 +375,11 @@ char const* const s_vertexShader =
     "    gl_PointSize = u_pointSize;\n"
     "#ifdef TEX\n"
     "    v_tex = u_texmat * a_tex;\n"
+    "#endif\n"
+    "#ifdef CLIP\n"
+    "    vec4 clipEye = u_mv * a_pos;\n"
+    "    v_clip0 = vec4(dot(u_clip[0], clipEye), dot(u_clip[1], clipEye), dot(u_clip[2], clipEye), dot(u_clip[3], clipEye));\n"
+    "    v_clip1 = vec4(dot(u_clip[4], clipEye), dot(u_clip[5], clipEye), dot(u_clip[6], clipEye), dot(u_clip[7], clipEye));\n"
     "#endif\n"
     "#ifdef LIGHT\n"
     "    vec4 eye = u_mv * a_pos;\n"
@@ -359,8 +414,13 @@ char const* const s_vertexShader =
     "#endif\n"
     "}\n";
 
+// HIGHP: GetProgram defines it on an ES 3 class context (WebGL 2, native OpenGL ES 3.x), where
+// the fragment shader always has highp. NVIDIA's native GLES 3.2 driver does not define
+// GL_FRAGMENT_PRECISION_HIGH for these #version 100 shaders and runs mediump as real 16 bit
+// floats: the per pixel lighting's world space vectors overflow there (|(320, 240, 200)|^2 >
+// 65504), the light term is lost and only the emission is left.
 char const* const s_fragmentShader =
-    "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+    "#if defined(GL_FRAGMENT_PRECISION_HIGH) || defined(HIGHP)\n"
     "precision highp float;\n"
     "#else\n"
     "precision mediump float;\n"
@@ -385,8 +445,15 @@ char const* const s_fragmentShader =
     "#if defined(EMIT) && !defined(PIXEL)\n"
     "uniform float u_glow;\n" // the unlit mask: the surface as drawn, scaled
     "#endif\n"
+    "#ifdef CLIP\n"
+    "varying vec4 v_clip0;\n"
+    "varying vec4 v_clip1;\n"
+    "#endif\n"
     "void main()\n"
     "{\n"
+    "#ifdef CLIP\n"
+    "    if (any(lessThan(v_clip0, vec4(0.0))) || any(lessThan(v_clip1, vec4(0.0)))) discard;\n"
+    "#endif\n"
     "#ifdef PIXEL\n"
     // the interpolated normal shrinks across a crease and can vanish; a
     // vanished one faces the viewer rather than turning into NaN
@@ -473,6 +540,9 @@ ClientArray s_vertexArray, s_normalArray, s_texCoordArray, s_colorArray;
 bool s_init = false;
 int s_contextVersion = 0;
 GLuint s_vbo = 0, s_ibo = 0;
+#ifndef __EMSCRIPTEN__
+bool s_streamReady = false; // the streaming buffers have their storage (StreamDraw)
+#endif
 Program s_programs[PROG_COUNT];
 Program* s_currentProgram = 0;
 int s_programCount = 0;
@@ -523,10 +593,11 @@ Program* GetProgram(unsigned key)
         return &p;
 
     char defines[256];
-    snprintf(defines, sizeof(defines), "%s%s%s%s%s%s", (key & PROG_TEX) ? "#define TEX\n" : "",
+    snprintf(defines, sizeof(defines), "%s%s%s%s%s%s%s%s", (key & PROG_TEX) ? "#define TEX\n" : "",
              (key & PROG_LIGHT) ? "#define LIGHT\n" : "", (key & PROG_FOG) ? "#define FOG\n" : "",
              (key & PROG_ALPHA) ? "#define ALPHA\n" : "", (key & PROG_PIXEL) ? "#define PIXEL\n" : "",
-             (key & PROG_EMIT) ? "#define EMIT\n" : "");
+             (key & PROG_EMIT) ? "#define EMIT\n" : "", (key & PROG_CLIP) ? "#define CLIP\n" : "",
+             s_contextVersion == 2 ? "#define HIGHP\n" : "");
 
     GLuint vs = CompileShader(GL_VERTEX_SHADER, defines, s_vertexShader);
     GLuint fs = CompileShader(GL_FRAGMENT_SHADER, defines, s_fragmentShader);
@@ -564,6 +635,7 @@ Program* GetProgram(unsigned key)
     p.uFogColor = emscripten_glGetUniformLocation(p.id, "u_fogColor");
     p.uAlphaRef = emscripten_glGetUniformLocation(p.id, "u_alphaRef");
     p.uPointSize = emscripten_glGetUniformLocation(p.id, "u_pointSize");
+    p.uClip = emscripten_glGetUniformLocation(p.id, "u_clip");
     p.haveLastMvp = p.haveLastTexMat = false;
     for (std::vector<float>& last : p.lastUniform)
         last.clear();
@@ -577,9 +649,10 @@ Program* GetProgram(unsigned key)
     s_currentProgram = &p;
     ++s_stats.programSwitches;
     ++s_programCount;
-    printf("rGLES2: program %d compiled (%s%s%s%s%s%s)\n", s_programCount,
+    printf("rGLES2: program %d compiled (%s%s%s%s%s%s%s)\n", s_programCount,
            (key & PROG_TEX) ? "TEX " : "", (key & PROG_LIGHT) ? "LIGHT " : "", (key & PROG_PIXEL) ? "PIXEL " : "",
-           (key & PROG_FOG) ? "FOG " : "", (key & PROG_ALPHA) ? "ALPHA " : "", (key & PROG_EMIT) ? "EMIT" : "");
+           (key & PROG_FOG) ? "FOG " : "", (key & PROG_ALPHA) ? "ALPHA " : "", (key & PROG_EMIT) ? "EMIT " : "",
+           (key & PROG_CLIP) ? "CLIP" : "");
     return &p;
 }
 
@@ -591,9 +664,13 @@ void EnsureInit()
     EnsureState();
 
     char const* version = reinterpret_cast<char const*>(emscripten_glGetString(GL_VERSION));
-    s_contextVersion = (version && strstr(version, "WebGL 2")) ? 2 : 1;
+    // WebGL 2 in the browser, OpenGL ES 3.x natively (rGLES2Native.h): the same feature set
+    s_contextVersion = (version && (strstr(version, "WebGL 2") || strstr(version, "OpenGL ES 3"))) ? 2 : 1;
     printf("rGLES2: context %s\n", version ? version : "?");
 
+#ifndef __EMSCRIPTEN__
+    s_streamReady = false;
+#endif
     emscripten_glGenBuffers(1, &s_vbo);
     emscripten_glGenBuffers(1, &s_ibo);
     emscripten_glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
@@ -715,7 +792,24 @@ struct DisplayList
     GLuint vbo, ibo;
     FixedState endState; // what executing the list leaves behind
     bool emissive;       // a batch feeds the bloom: keep the vertices on the CPU too
+    bool game;           // from glGenLists (native COMPETITIVE tier): state the list did not set comes from the caller, as in GL
+    FixedState base;     // the state at glNewList, what tells the list's own state from the caller's
 };
+
+// GL semantics for a game list: a word of the state the list changed comes from the list, every other word from the
+// caller (a cycle's texture, a material). FixedState is plain 4 byte fields.
+FixedState MergeListState(FixedState const& caller, FixedState const& base, FixedState const& list)
+{
+    static_assert(sizeof(FixedState) % 4 == 0, "FixedState is compared word by word");
+    FixedState out = caller;
+    uint32_t* o = reinterpret_cast<uint32_t*>(&out);
+    uint32_t const* b = reinterpret_cast<uint32_t const*>(&base);
+    uint32_t const* l = reinterpret_cast<uint32_t const*>(&list);
+    for (size_t i = 0; i < sizeof(FixedState) / 4; ++i)
+        if (b[i] != l[i])
+            o[i] = l[i];
+    return out;
+}
 std::map<GLuint, DisplayList> s_lists;
 GLuint s_nextList = 1;
 DisplayList* s_recording = 0;
@@ -735,6 +829,8 @@ unsigned ProgramKeyFor(FixedState const& s)
         key |= PROG_FOG;
     if ((s.caps & CAP_ALPHA_TEST) && s.alphaFunc != GL_ALWAYS)
         key |= PROG_ALPHA;
+    if (s.clipPlanes)
+        key |= PROG_CLIP;
     return key;
 }
 
@@ -812,8 +908,20 @@ void UseState(FixedState const& s, unsigned key)
             p->haveLastTexMat = true;
         }
     }
-    if (key & PROG_LIGHT)
+    if (key & (PROG_LIGHT | PROG_CLIP))
         CachedUniform(p, UNI_MV, p->uMv, 16, 1, s.matrix[MAT_MODELVIEW].m);
+    if (key & PROG_CLIP)
+    {
+        float planes[CLIP_PLANES * 4];
+        for (int i = 0; i < CLIP_PLANES; ++i)
+        {
+            if (s.clipPlanes & (1u << i))
+                memcpy(planes + 4 * i, s.clipPlane[i], sizeof(float) * 4);
+            else
+                SetVec4(planes + 4 * i, 0, 0, 0, 1);
+        }
+        CachedUniform(p, UNI_CLIP, p->uClip, 4, CLIP_PLANES, planes);
+    }
     if ((key & PROG_EMIT) && !(key & PROG_PIXEL))
         CachedUniform(p, UNI_GLOW, p->uGlow, 1, 1, &s.glow);
     if (key & PROG_LIGHT)
@@ -829,6 +937,13 @@ void UseState(FixedState const& s, unsigned key)
         {
             bool on = (s.caps & (l == 0 ? CAP_LIGHT0 : CAP_LIGHT1)) != 0;
             memcpy(pos + 4 * l, s.lights[l].position, sizeof(float) * 4);
+            // a directional light goes out as a unit vector: the shader normalizes it anyway, and a
+            // 16 bit float fragment shader (a context without highp) overflows on gCycle's (320, 240, 200)
+            float* d = pos + 4 * l;
+            float const len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (d[3] == 0 && len > 0)
+                for (int i = 0; i < 3; ++i)
+                    d[i] /= len;
             if (on)
             {
                 MulVec4(s.lights[l].diffuse, s.matDiffuse, diff + 4 * l);
@@ -882,14 +997,98 @@ void UseState(FixedState const& s, unsigned key)
     }
 }
 
+#ifndef __EMSCRIPTEN__
+/* Native client: one streaming buffer pair instead of two buffer allocations per draw. Draws append
+   and the buffers are orphaned only when full; the vertex pointers stay at offset 0 and the indices carry the base
+   vertex (GLES 3.0 has no base vertex draw), so no pointer calls per draw. RC_GL_STREAM: sub (default), map, off:
+   map is about 8x slower on ANGLE (229 fps) and no better on the NVIDIA driver. On macOS (ANGLE on Metal) sub is the slow
+   one: Metal cannot see that the range is free, so each upload waits for the GPU (waitUntilCompleted); M2 Max, spectating
+   an 8-player room: sub 91 fps and the auto quality falls to low, map 432-437, off 434-467. map is the default there. */
+enum { STREAM_OFF, STREAM_MAP, STREAM_SUB };
+unsigned const STREAM_VERTICES = 65536, STREAM_INDICES = 1 << 18;
+GLbitfield const STREAM_MAP_FLAGS = 0x0002 | 0x0020 | 0x0004; // GL_MAP_WRITE_BIT, UNSYNCHRONIZED, INVALIDATE_RANGE
+unsigned s_streamVertex = 0, s_streamIndex = 0;
+std::vector<uint16_t> s_streamIdx;
+
+int StreamMode()
+{
+    static int mode = -1;
+    if (mode < 0)
+    {
+        char const* e = getenv("RC_GL_STREAM");
+#ifdef __APPLE__
+        int const fallback = STREAM_MAP;
+#else
+        int const fallback = STREAM_SUB;
+#endif
+        mode = e && !strcmp(e, "off") ? STREAM_OFF
+             : e && !strcmp(e, "map") ? STREAM_MAP
+             : e && !strcmp(e, "sub") ? STREAM_SUB
+                                      : fallback;
+    }
+    return mode;
+}
+
+void StreamUpload(GLenum target, size_t offset, size_t bytes, void const* data, int streamMode)
+{
+    if (streamMode == STREAM_SUB)
+    {
+        emscripten_glBufferSubData(target, offset, bytes, data);
+        return;
+    }
+    void* p = emscripten_glMapBufferRange(target, offset, bytes, STREAM_MAP_FLAGS);
+    if (p)
+    {
+        memcpy(p, data, bytes);
+        emscripten_glUnmapBuffer(target);
+    }
+}
+
+bool StreamDraw(GLenum mode, Vertex const* verts, size_t vertexCount, uint16_t const* idx, size_t idxCount)
+{
+    int const streamMode = StreamMode();
+    if (streamMode == STREAM_OFF || vertexCount > STREAM_VERTICES || idxCount > STREAM_INDICES)
+        return false;
+    if (!s_streamReady || s_streamVertex + vertexCount > STREAM_VERTICES || s_streamIndex + idxCount > STREAM_INDICES)
+    {
+        emscripten_glBufferData(GL_ARRAY_BUFFER, STREAM_VERTICES * sizeof(Vertex), 0, GL_STREAM_DRAW);
+        emscripten_glBufferData(GL_ELEMENT_ARRAY_BUFFER, STREAM_INDICES * sizeof(uint16_t), 0, GL_STREAM_DRAW);
+        s_streamReady = true;
+        s_streamVertex = s_streamIndex = 0;
+    }
+    s_streamIdx.resize(idxCount);
+    for (size_t i = 0; i < idxCount; ++i)
+        s_streamIdx[i] = static_cast<uint16_t>(idx[i] + s_streamVertex);
+    StreamUpload(GL_ARRAY_BUFFER, s_streamVertex * sizeof(Vertex), vertexCount * sizeof(Vertex), verts, streamMode);
+    StreamUpload(GL_ELEMENT_ARRAY_BUFFER, s_streamIndex * sizeof(uint16_t), idxCount * sizeof(uint16_t), &s_streamIdx[0], streamMode);
+    emscripten_glDrawElements(mode, idxCount, GL_UNSIGNED_SHORT, (void const*)(size_t(s_streamIndex) * sizeof(uint16_t)));
+    s_streamVertex += vertexCount;
+    s_streamIndex += idxCount;
+    return true;
+}
+#endif
+
 // one GLES2 draw of the given geometry in the given state; the batch path and
 // the bloom pass (which replays a remembered batch with PROG_EMIT added) share it
 void DrawGeometry(FixedState const& s, unsigned key, GLenum mode, Vertex const* verts, size_t vertexCount,
                   uint16_t const* idx, size_t idxCount)
 {
     UseState(s, key);
+#ifndef __EMSCRIPTEN__
+    if (StreamDraw(mode, verts, vertexCount, idx, idxCount))
+    {
+        ++s_stats.draws;
+        s_stats.vertices += vertexCount;
+        return;
+    }
+#endif
     emscripten_glBufferData(GL_ARRAY_BUFFER, vertexCount * sizeof(Vertex), verts, GL_STREAM_DRAW);
     emscripten_glBufferData(GL_ELEMENT_ARRAY_BUFFER, idxCount * sizeof(uint16_t), idx, GL_STREAM_DRAW);
+#ifndef __EMSCRIPTEN__
+    // these were the stream's buffers: a draw too big for the stream replaced their storage, so the next StreamDraw must
+    // give it back before it writes at its old offsets (ANGLE on Metal read past the end and crashed)
+    s_streamReady = false;
+#endif
     emscripten_glDrawElements(mode, idxCount, GL_UNSIGNED_SHORT, 0);
 
     ++s_stats.draws;
@@ -1058,6 +1257,9 @@ struct BloomBatch
     // its vertices are already on the GPU, so nothing is copied or uploaded per frame
     GLuint listVbo, listIbo;
     unsigned firstVertex, vertexCount, firstIndex, indexCount;
+    // the viewport it was drawn into: a frame with several (a replay's split view) draws each one's glow back
+    // into its own part of the picture
+    int viewport[4];
 };
 
 struct BloomState
@@ -1126,6 +1328,7 @@ void RecordEmissiveList(FixedState const& s, unsigned key, GLenum mode, GLuint v
     b.vertexCount = vertexCount;
     b.firstIndex = firstIndex;
     b.indexCount = indexCount;
+    std::memcpy(b.viewport, s_viewport, sizeof b.viewport);
 }
 
 void RecordEmissive(FixedState const& s, unsigned key, GLenum mode, Vertex const* verts, size_t vertexCount,
@@ -1156,6 +1359,7 @@ void RecordEmissive(FixedState const& s, unsigned key, GLenum mode, Vertex const
     b.listVbo = b.listIbo = 0;
     b.verts.assign(verts, verts + vertexCount);
     b.idx.assign(idx, idx + idxCount);
+    std::memcpy(b.viewport, s_viewport, sizeof b.viewport);
     s_bloom.vertices += vertexCount;
 }
 
@@ -1722,9 +1926,188 @@ void sr_GLES2SetGlow(float intensity)
     MarkStateChange();
 }
 
+// --- an overlay over the finished frame (the desktop page on Linux) -----------
+
+#ifndef GL_FRAMEBUFFER_BINDING
+#define GL_FRAMEBUFFER_BINDING 0x8CA6
+#endif
+
+namespace
+{
+struct Overlay
+{
+    GLuint program = 0, quad = 0;
+    bool failed = false;
+};
+Overlay s_overlay;
+
+// the page's bytes are BGRA, top row first; the quad's v runs bottom up
+char const* const s_overlayShader =
+    "precision mediump float;\n"
+    "uniform sampler2D u_tex;\n"
+    "varying vec2 v_uv;\n"
+    "void main()\n"
+    "{\n"
+    "    gl_FragColor = texture2D(u_tex, vec2(v_uv.x, 1.0 - v_uv.y)).bgra;\n"
+    "}\n";
+}
+
+GLuint sr_GLES2OverlayUpload(GLuint texture, void const* bgra, int width, int height, int firstRow, int rows, bool resized)
+{
+    Flush();
+    if (!texture)
+    {
+        emscripten_glGenTextures(1, &texture);
+        resized = true;
+    }
+    emscripten_glBindTexture(GL_TEXTURE_2D, texture);
+    emscripten_glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    if (resized)
+    {
+        emscripten_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        emscripten_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        emscripten_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        emscripten_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        emscripten_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, bgra);
+    }
+    else if (rows > 0)
+        emscripten_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, firstRow, width, rows, GL_RGBA, GL_UNSIGNED_BYTE,
+                                   static_cast<unsigned char const*>(bgra) + size_t(firstRow) * width * 4);
+    s_realDirty = true; // the layer's texture binding is not this one
+    return texture;
+}
+
+void sr_GLES2OverlayDraw(GLuint texture, GLuint window, int width, int height)
+{
+    if (!texture || s_overlay.failed)
+        return;
+    Flush();
+    if (!s_overlay.program)
+    {
+        s_overlay.program = BuildPostProgram("overlay", s_overlayShader);
+        if (!s_overlay.program)
+        {
+            s_overlay.failed = true;
+            return;
+        }
+        float const quad[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
+        emscripten_glGenBuffers(1, &s_overlay.quad);
+        emscripten_glBindBuffer(GL_ARRAY_BUFFER, s_overlay.quad);
+        emscripten_glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+    }
+    GLint bound = 0;
+    emscripten_glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound);
+    emscripten_glDisable(GL_DEPTH_TEST);
+    emscripten_glDisable(GL_CULL_FACE);
+    emscripten_glDisable(GL_POLYGON_OFFSET_FILL);
+    emscripten_glDisableVertexAttribArray(ATTR_COL);
+    emscripten_glDisableVertexAttribArray(ATTR_TEX);
+    emscripten_glDisableVertexAttribArray(ATTR_NRM);
+    emscripten_glBindBuffer(GL_ARRAY_BUFFER, s_overlay.quad);
+    emscripten_glVertexAttribPointer(ATTR_POS, 2, GL_FLOAT, GL_FALSE, 0, 0);
+    emscripten_glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    // premultiplied alpha, as the page draws it
+    emscripten_glEnable(GL_BLEND);
+    emscripten_glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    PostPass(s_overlay.program, window, texture, width, height);
+    emscripten_glDisable(GL_BLEND);
+    emscripten_glBindTexture(GL_TEXTURE_2D, 0);
+    emscripten_glBindFramebuffer(GL_FRAMEBUFFER, bound);
+    EndPost();
+}
+
+// a clip video's frame as NV12 (src/tron/gVideoExport.cpp): BT.709, limited range, the numbers of its CPU path. One
+// RGBA texel of the target holds four bytes of the NV12 frame in their order: the target is width / 4 by height * 3 / 2,
+// its rows from the bottom up are the frame's luma rows from the top down, then the rows of interleaved chroma (each
+// the mean of a 2x2 block). glReadPixels of it is the NV12 frame.
+char const* const s_nv12Shader =
+    "precision highp float;\n"
+    "uniform sampler2D u_tex;\n"
+    "uniform vec2 u_size;\n"
+    "vec3 px(float x, float y)\n"
+    "{\n"
+    "    return texture2D(u_tex, vec2((x + 0.5) / u_size.x, 1.0 - (y + 0.5) / u_size.y)).rgb * 255.0;\n"
+    "}\n"
+    "float luma(vec3 c) { return 16.0 + dot(c, vec3(0.182587, 0.614227, 0.062012)); }\n"
+    "float cb(vec3 c) { return 128.0 + dot(c, vec3(-0.100647, -0.338577, 0.439209)); }\n"
+    "float cr(vec3 c) { return 128.0 + dot(c, vec3(0.439209, -0.398941, -0.040268)); }\n"
+    "vec3 block(float k, float j)\n"
+    "{\n"
+    "    float x = 2.0 * k, y = 2.0 * j;\n"
+    "    return floor((px(x, y) + px(x + 1.0, y) + px(x, y + 1.0) + px(x + 1.0, y + 1.0) + 2.0) * 0.25);\n"
+    "}\n"
+    "void main()\n"
+    "{\n"
+    "    vec2 o = floor(gl_FragCoord.xy);\n"
+    "    vec4 r;\n"
+    "    if (o.y < u_size.y)\n"
+    "    {\n"
+    "        float x = o.x * 4.0;\n"
+    "        r = vec4(luma(px(x, o.y)), luma(px(x + 1.0, o.y)), luma(px(x + 2.0, o.y)), luma(px(x + 3.0, o.y)));\n"
+    "    }\n"
+    "    else\n"
+    "    {\n"
+    "        float j = o.y - u_size.y;\n"
+    "        vec3 a = block(o.x * 2.0, j);\n"
+    "        vec3 b = block(o.x * 2.0 + 1.0, j);\n"
+    "        r = vec4(cb(a), cr(a), cb(b), cr(b));\n"
+    "    }\n"
+    "    gl_FragColor = r / 255.0;\n"
+    "}\n";
+
+static struct
+{
+    GLuint program = 0, quad = 0;
+    GLint size = -1;
+    bool failed = false;
+} s_nv12;
+
+bool sr_GLES2Nv12(GLuint texture, GLuint target, int width, int height)
+{
+    if (s_nv12.failed || !texture || width % 4 || height % 2)
+        return false;
+    Flush();
+    if (!s_nv12.program)
+    {
+        s_nv12.program = BuildPostProgram("nv12", s_nv12Shader);
+        if (!s_nv12.program)
+        {
+            s_nv12.failed = true;
+            return false;
+        }
+        s_nv12.size = emscripten_glGetUniformLocation(s_nv12.program, "u_size");
+        float const quad[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
+        emscripten_glGenBuffers(1, &s_nv12.quad);
+        emscripten_glBindBuffer(GL_ARRAY_BUFFER, s_nv12.quad);
+        emscripten_glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+    }
+    GLint bound = 0;
+    emscripten_glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound);
+    emscripten_glDisable(GL_DEPTH_TEST);
+    emscripten_glDisable(GL_CULL_FACE);
+    emscripten_glDisable(GL_POLYGON_OFFSET_FILL);
+    emscripten_glDisable(GL_BLEND);
+    emscripten_glDisable(GL_DITHER);
+    emscripten_glDisableVertexAttribArray(ATTR_COL);
+    emscripten_glDisableVertexAttribArray(ATTR_TEX);
+    emscripten_glDisableVertexAttribArray(ATTR_NRM);
+    emscripten_glBindBuffer(GL_ARRAY_BUFFER, s_nv12.quad);
+    emscripten_glVertexAttribPointer(ATTR_POS, 2, GL_FLOAT, GL_FALSE, 0, 0);
+    emscripten_glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    emscripten_glUseProgram(s_nv12.program);
+    emscripten_glUniform2f(s_nv12.size, float(width), float(height));
+    PostPass(s_nv12.program, target, texture, width / 4, height * 3 / 2);
+    emscripten_glBindTexture(GL_TEXTURE_2D, 0);
+    emscripten_glBindFramebuffer(GL_FRAMEBUFFER, bound);
+    EndPost();
+    return true;
+}
+
+#ifdef __EMSCRIPTEN__
 // WebGL 2 names the layer's GLES2 headers do not have
 extern "C" void emscripten_glBlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield,
                                              GLenum);
+#endif
 static GLenum const AA_GL_READ_FRAMEBUFFER = 0x8CA8, AA_GL_DRAW_FRAMEBUFFER = 0x8CA9;
 
 int sr_GLES2ProgramCount()
@@ -1778,9 +2161,20 @@ void sr_GLES2Bloom(GLuint target, GLuint depth, int width, int height)
     emscripten_glClearColor(0, 0, 0, 0);
     emscripten_glClear(GL_COLOR_BUFFER_BIT);
     emscripten_glClearColor(0, 0, 0, 1); // back to the frame's (rSysDep::ClearGL)
+    int shown[4] = {0, 0, width, height};
     for (unsigned i = 0; i < count; ++i)
     {
         BloomBatch const& b = s_bloom.batches[i];
+        // each batch into the part of the picture it was drawn in (the whole one if that is unknown)
+        int const* v = b.viewport;
+        bool const known = v[2] > 0 && v[3] > 0 && v[0] >= 0 && v[1] >= 0 && v[0] + v[2] <= width && v[1] + v[3] <= height;
+        int const want[4] = {known ? v[0] : 0, known ? v[1] : 0, known ? v[2] : width, known ? v[3] : height};
+        if (std::memcmp(want, shown, sizeof shown) != 0)
+        {
+            Flush();
+            emscripten_glViewport(want[0], want[1], want[2], want[3]);
+            std::memcpy(shown, want, sizeof shown);
+        }
         FixedState state = b.state;
         state.caps |= CAP_DEPTH_TEST;
         state.depthFunc = GL_LEQUAL; // the fragments that survived in the frame
@@ -2547,11 +2941,52 @@ void glFrustum(GLdouble l, GLdouble r, GLdouble b, GLdouble t, GLdouble n, GLdou
     glMultMatrixf(m.m);
 }
 
+// user clip planes: as GL, the plane goes into eye space with the inverse of the modelview at this call
+
+void glClipPlane(GLenum plane, GLdouble const* equation)
+{
+    EnsureState();
+    unsigned const i = plane - GL_CLIP_PLANE0;
+    if (i >= unsigned(CLIP_PLANES) || !equation)
+        return;
+    Mat4 const inv = Inverse(s_state.matrix[MAT_MODELVIEW]);
+    float eye[4];
+    for (int col = 0; col < 4; ++col)
+    {
+        double sum = 0;
+        for (int row = 0; row < 4; ++row)
+            sum += equation[row] * inv.m[col * 4 + row];
+        eye[col] = static_cast<float>(sum);
+    }
+    if (memcmp(eye, s_state.clipPlane[i], sizeof(eye)))
+    {
+        memcpy(s_state.clipPlane[i], eye, sizeof(eye));
+        if (s_state.clipPlanes & (1u << i))
+            MarkStateChange();
+    }
+}
+
+// the bit of a GL_CLIP_PLANE0 + i, or 0
+static unsigned ClipPlaneBit(GLenum cap)
+{
+    unsigned const i = cap - GL_CLIP_PLANE0;
+    return i < unsigned(CLIP_PLANES) ? 1u << i : 0;
+}
+
 // enables
 
 void glEnable(GLenum cap)
 {
     EnsureState();
+    if (unsigned const clip = ClipPlaneBit(cap))
+    {
+        if (!(s_state.clipPlanes & clip))
+        {
+            s_state.clipPlanes |= clip;
+            MarkStateChange();
+        }
+        return;
+    }
     unsigned bit = 0;
     switch (cap)
     {
@@ -2612,6 +3047,15 @@ void glEnable(GLenum cap)
 void glDisable(GLenum cap)
 {
     EnsureState();
+    if (unsigned const clip = ClipPlaneBit(cap))
+    {
+        if (s_state.clipPlanes & clip)
+        {
+            s_state.clipPlanes &= ~clip;
+            MarkStateChange();
+        }
+        return;
+    }
     unsigned bit = 0;
     switch (cap)
     {
@@ -2661,6 +3105,8 @@ void glDisable(GLenum cap)
 GLboolean glIsEnabled(GLenum cap)
 {
     EnsureState();
+    if (unsigned const clip = ClipPlaneBit(cap))
+        return (s_state.clipPlanes & clip) != 0;
     switch (cap)
     {
     case GL_TEXTURE_2D:
@@ -3055,11 +3501,6 @@ void glDrawElements(GLenum mode, GLsizei count, GLenum type, void const* indices
 // drawn and the state is put back at glEndList. Textures must be uploaded
 // before (a texture upload is not compiled).
 
-GLuint glGenLists(GLsizei)
-{
-    return 0;
-}
-
 GLuint sr_GLES2GenLists(GLsizei range)
 {
     if (range <= 0)
@@ -3067,6 +3508,22 @@ GLuint sr_GLES2GenLists(GLsizei range)
     GLuint first = s_nextList;
     s_nextList += range;
     return first;
+}
+
+GLuint glGenLists(GLsizei range)
+{
+#ifndef __EMSCRIPTEN__
+    // the COMPETITIVE tier: the game's own lists, as stock draws its cycles and HUD; no bloom to feed
+    if (sr_GLES2FrameDirect && range > 0)
+    {
+        GLuint const first = sr_GLES2GenLists(range);
+        for (GLsizei i = 0; i < range; ++i)
+            s_lists[first + i].game = true;
+        return first;
+    }
+#endif
+    (void)range;
+    return 0;
 }
 
 void glNewList(GLuint list, GLenum)
@@ -3080,7 +3537,10 @@ void glNewList(GLuint list, GLenum)
         emscripten_glDeleteBuffers(1, &l.vbo);
     if (l.ibo)
         emscripten_glDeleteBuffers(1, &l.ibo);
+    bool const game = l.game;
     l = DisplayList();
+    l.game = game;
+    l.base = s_state;
     s_recording = &l;
     s_recordSaved = s_state;
     s_recordBaseInverse = Inverse(s_state.matrix[MAT_MODELVIEW]);
@@ -3124,6 +3584,8 @@ void glEndList(void)
         if (s.glow > 0 || s.matEmission[0] > 0 || s.matEmission[1] > 0 || s.matEmission[2] > 0)
             l.emissive = true;
     }
+    // the game's lists come and go with the HUD's values
+    if (!l.game)
     printf("rGLES2: list compiled: %u batches, %u vertices, %u indices\n", unsigned(l.batches.size()),
            unsigned(l.verts.size()), unsigned(l.idx.size()));
     l.verts.clear();
@@ -3154,7 +3616,7 @@ void glCallList(GLuint list)
         for (size_t i = 0; i < l.batches.size(); ++i)
         {
             ListBatch const& b = l.batches[i];
-            FixedState s = b.state;
+            FixedState s = l.game ? MergeListState(s_state, l.base, b.state) : b.state;
             s.matrix[MAT_MODELVIEW] = Mul(modelview, b.modelview);
             s.matrix[MAT_PROJECTION] = projection;
             unsigned const key = ProgramKeyFor(s);
@@ -3177,7 +3639,9 @@ void glCallList(GLuint list)
     // what the list's commands leave behind, minus the matrices
     for (int i = 0; i < 3; ++i)
         l.endState.matrix[i] = s_state.matrix[i];
-    s_state = l.endState;
+    s_state = l.game ? MergeListState(s_state, l.base, l.endState) : l.endState;
+    for (int i = 0; i < 3; ++i)
+        s_state.matrix[i] = l.endState.matrix[i];
     MarkStateChange();
 }
 
@@ -3280,6 +3744,14 @@ void glViewport(GLint x, GLint y, GLsizei width, GLsizei height)
     emscripten_glViewport(x, y, width, height);
 }
 
+// the colour mask of a two-eye picture (CAMERA_EYE_DISTANCE): the geometry drawn so far goes out under the old mask
+void glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a)
+{
+    EnsureInit();
+    Flush();
+    emscripten_glColorMask(r, g, b, a);
+}
+
 void glClear(GLbitfield mask)
 {
     EnsureInit();
@@ -3313,6 +3785,16 @@ void glFlush(void)
     EndFrame();
     emscripten_glFlush();
 }
+
+#ifndef __EMSCRIPTEN__
+// the frame's end without the driver call: the swap right after it flushes anyway, and a second submission
+// per frame costs the driver thread about 70 us
+extern "C++" void sr_GLES2EndFrameNoFlush()
+{
+    EnsureInit();
+    EndFrame();
+}
+#endif
 
 void glFinish(void)
 {

@@ -275,6 +275,11 @@ public:
     static nServerInfo* GetRandomMaster();         //!< gets a random master server
 
     static void GetFromMaster(nServerInfoBase *masterInfo=NULL, char const * fileSuffix = NULL );  // get all the basic infos from the master server, stored in the server info file of the given suffix
+    // the same in steps, for a loop that goes on meanwhile: Begin connects and asks (false: no list comes), Step takes what came
+    // (false: the master is done), End keeps the list and goes back to standalone
+    static bool GetFromMasterBegin(nServerInfoBase *masterInfo=NULL, char const * fileSuffix = NULL );
+    static bool GetFromMasterStep();
+    static void GetFromMasterEnd();
 
     static void TellMasterAboutMe(nServerInfoBase *masterInfo=NULL);  // dedicated server: tell master server about my existence
 

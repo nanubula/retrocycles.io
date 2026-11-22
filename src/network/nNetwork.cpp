@@ -3412,9 +3412,9 @@ nConnectError sn_Connect( nAddress const & server, nLoginType loginType, nSocket
     }
 }
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 // *******************************************************************************************
-// resumable login for the browser build: the steps of sn_Connect, split at its wait loop
+// resumable login for the page's clients: the steps of sn_Connect, split at its wait loop
 // *******************************************************************************************
 
 namespace
@@ -3575,7 +3575,7 @@ bool sn_ConnectPoll( nConnectError & result )
     result = nOK;
     return true;
 }
-#endif // __EMSCRIPTEN__
+#endif // AA_PAGE_HOST
 
 
 void nReadError( bool critical )
@@ -3640,10 +3640,14 @@ private:
 static nConsoleFilter sn_consoleFilter;
 #endif
 
+void ( *sn_serverTextHook )( tString const & text, bool center ) = NULL;
+
 static void sn_ConsoleOut_handler(nMessage &m){
     if (sn_GetNetState()!=nSERVER){
         tString s;
         m >> s;
+        if ( sn_serverTextHook )
+            sn_serverTextHook( s, false );
         con << s;
     }
 }
@@ -3735,6 +3739,8 @@ static void client_cen_handler(nMessage &m){
     if (sn_GetNetState()!=nSERVER){
         tString s;
         m >> s;
+        if ( sn_serverTextHook )
+            sn_serverTextHook( s, true );
         con.CenterDisplay(s);
     }
 }

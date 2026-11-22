@@ -46,6 +46,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <time.h>
 
 #include "gHud.h"
+#include "gHudModern.h"
+#include "gHudFeed.h"
+#include "gHudChat.h"
+#include "gHudScores.h"
+#include "cockpit/cCockpit.h"
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+#include "gBrowser.h"
+#include <sstream>
+#endif
 
 
 
@@ -93,6 +102,24 @@ static REAL sg_GaugeWidthFactor()
     return ( 4.0f / 3.0f ) * sr_screenHeight / sr_screenWidth;
 }
 
+// the HUD's letters in the font's own shape, half as wide as high on the screen, as in the 0.4 HUDs: always on the
+// gauges, with FONT_SHARP on everywhere in the HUD (the clock and the frame rate were a third wider on a wide screen).
+// sg_hudShape: the height of the HUD's viewport over its width, in pixels
+static REAL sg_hudShape = .75;
+static REAL sg_CharWidth( REAL width, REAL height, bool own )
+{
+    return own ? .5f * height * sg_hudShape : width;
+}
+static REAL sg_CharWidth( REAL width, REAL height )
+{
+    return sg_CharWidth( width, height, rTextField::SharpFont() );
+}
+// what the cached HUD text depends on beside its values: a change draws it again
+static REAL sg_HudTextKey()
+{
+    return sg_hudShape + ( rTextField::SharpFont() ? 100 : 0 );
+}
+
 void GLmeter_subby(float value,float max, float locx, float locy, float size, const char * t,bool displayvalue = true, bool reverse = false, REAL r=.5, REAL g=.5, REAL b=1)
 {
 
@@ -138,20 +165,24 @@ void GLmeter_subby(float value,float max, float locx, float locy, float size, co
     RenderEnd();
 
 
-    rTextField min_t(-wsize-(0.1*wsize)+locx,locy,.12*wsize,.24*size);
-    rTextField max_t(+wsize+(0.1*wsize)+locx,locy,.12*wsize,.24*size);
+    // the numbers and the title in the font's own shape (sg_CharWidth). The numbers a fifth smaller than the title, as on
+    // the 0.4 gauges
+    REAL const th = .24*size, tw = sg_CharWidth( .12*wsize, th, true );
+    REAL const nh = .2*size, nw = sg_CharWidth( .1*wsize, nh, true );
+    rTextField min_t(-wsize-(0.1*wsize)+locx,locy-(th-nh),nw,nh);
+    rTextField max_t(+wsize+(0.1*wsize)+locx,locy-(th-nh),nw,nh);
     min_t << "0xcccccc" << (reverse?max:0);
     max_t << "0xcccccc" << (reverse?0:max);
 
     if(displayvalue){
-        rTextField speed_t(-x*1.45*wsize+locx,y*1.35*size+locy,.12*wsize,.24*size);
+        rTextField speed_t(-x*1.45*wsize+locx,y*1.35*size+locy,nw,nh);
         snprintf( string, sizeof( string ), "%.1f", value );
         speed_t << "0xccffff" << (string);
     }
     int length = title.Len();
     if ( length > 0 )
     {
-        rTextField titletext(locx-((.15*wsize*(length-1.5))/2.0),locy,.12*wsize,.24*size); //centre  -1.0 for null char and -.5 for half a char width = -1.5
+        rTextField titletext(locx-tw*length/2.0,locy,tw,th); // centered
         titletext << "0xff3333" << title;
     }
 }
@@ -173,8 +204,8 @@ public:
         REAL time = se_GameTime();
         REAL change = rel - oldRel_;
 
-        // see if the gauge change is enough to warrant an update (or the screen's shape changed it)
-        REAL width = sg_GaugeWidthFactor();
+        // see if the gauge change is enough to warrant an update (or the screen's shape or FONT_SHARP changed it)
+        REAL width = sg_GaugeWidthFactor() + sg_HudTextKey();
         if ( change * change * ( time - oldTime_ ) > sg_hudCacheThreshold*sg_hudCacheThreshold || time < oldTime_ || width != oldWidth_ )
         {
             list_.Clear();
@@ -193,7 +224,7 @@ public:
 private:
     REAL oldTime_;      // last rendered game time
     REAL oldRel_;       // last rendered gauge position
-    REAL oldWidth_;     // last rendered width factor (HUD_GAUGE_KEEP_ASPECT and the screen's shape)
+    REAL oldWidth_;     // last rendered width factor (HUD_GAUGE_KEEP_ASPECT, the screen's shape, FONT_SHARP)
     rDisplayList list_; // caching display list
 };
 
@@ -202,16 +233,18 @@ class gTextCache
 {
 public:
     gTextCache()
-    : propa_(-1), propb_(-1)
+    : propa_(-1), propb_(-1), key_(-1)
     {
     }
 
     bool Call( REAL propa, REAL propb )
     {
-        if ( propa != propa_ || propb != propb_ )
+        REAL const key = sg_HudTextKey();
+        if ( propa != propa_ || propb != propb_ || key != key_ )
         {
             propa_ = propa;
             propb_ = propb;
+            key_ = key;
             list_.Clear();
             return false;
         }
@@ -224,6 +257,7 @@ public:
     rDisplayList list_;
 private:
     REAL propa_, propb_;
+    REAL key_; // sg_HudTextKey
 };
 
 static int alivepeople, alivemates, thetopscore, hudfpscount;
@@ -458,7 +492,8 @@ static void display_hud_subby( ePlayer* player ){
                                 message.RemoveHex(); //cheers tank;
                                 int length = message.Len();
 
-                                rTextField speed_fastest(subby_FastestLocX-((.15*size*(length-1.5))/2.0),subby_FastestLocY,.15*size,.3*size);
+                                REAL const w = sg_CharWidth( .15*size, .3*size );
+                                rTextField speed_fastest(subby_FastestLocX-((w*(length-1.5))/2.0),subby_FastestLocY,w,.3*size);
                             /*   rTextField speed_fastest(.7-((.15*size*(length-1.5))/2.0),.65,.15*size,.3*size); */
 
                                 speed_fastest << messageColor << message;
@@ -482,7 +517,7 @@ static void display_hud_subby( ePlayer* player ){
                                 }
 
                                 float size = subby_ScoreSize;
-                                rTextField score(subby_ScoreLocX,subby_ScoreLocY,.15*size,.3*size);
+                                rTextField score(subby_ScoreLocX,subby_ScoreLocY,sg_CharWidth( .15*size, .3*size ),.3*size);
                                 score <<               " Scores\n";
                                 score << "0xefefef" << "Me:  Top:\n";
                                 score << colour << myscore << "     0xffff00" << topscore ;
@@ -500,7 +535,8 @@ static void display_hud_subby( ePlayer* player ){
                                 message << "Enemies: " << alivepeople << " Friends: " << alivemates;
                                 int length = message.Len();
                                 float size = subby_AlivePeopleSize;
-                                rTextField enemies_alive(subby_AlivePeopleLocX-((.15*size*(length-1.5))/2.0),subby_AlivePeopleLocY,.15*size,.3*size);
+                                REAL const w = sg_CharWidth( .15*size, .3*size );
+                                rTextField enemies_alive(subby_AlivePeopleLocX-((w*(length-1.5))/2.0),subby_AlivePeopleLocY,w,.3*size);
                                 enemies_alive << "0xfefefe" << message;
                             }
                         }
@@ -516,7 +552,8 @@ static void display_hud_subby( ePlayer* player ){
                                 message << "Ping: " << int(myping * 1000) << " ms" ;
                                 int length = message.Len();
                                 float size = subby_PingSize;
-                                rTextField ping(subby_PingLocX-((.15*size*(length-1.5))/2.0),subby_PingLocY,.15*size,.3*size);
+                                REAL const w = sg_CharWidth( .15*size, .3*size );
+                                rTextField ping(subby_PingLocX-((w*(length-1.5))/2.0),subby_PingLocY,w,.3*size);
                                 ping << "0xfefefe" << message;
                             }
                         }
@@ -553,7 +590,13 @@ static void display_fps_subby()
     rDisplayListFiller filler( cache.list_ );
 
     float size =.15;
-    rTextField c2(.9-.2*rTextField::AspectWidthMultiplier(),.85,.15*size*rTextField::AspectWidthMultiplier(), .3*size);
+    // the whole screen's shape (sg_CharWidth): the clock is not in a player's view
+    REAL const shapeBefore = sg_hudShape;
+    if ( sr_screenWidth > 0 && sr_screenHeight > 0 )
+        sg_hudShape = REAL( sr_screenHeight ) / sr_screenWidth;
+    REAL const cw = sg_CharWidth( .15*size*rTextField::AspectWidthMultiplier(), .3*size );
+    sg_hudShape = shapeBefore;
+    rTextField c2(.9-.2*rTextField::AspectWidthMultiplier(),.85,cw, .3*size);
 
     if ( sr_RecordingTimeOut && tRecorder::IsRunning() )
     {
@@ -565,6 +608,21 @@ static void display_fps_subby()
         }
     }
 
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+    // the page's HUD (MODERN): its game feed is at the top right (web/page/src/styles/hud.css .feed, 6% of the height
+    // from the top). The figure alone goes in the corner right of the feed, on the height of its first line
+    if ( sr_FPSOut && ( gInterfaceIsPage( gInterface_Hud ) || gHudModernActive() ) )
+    {
+        std::ostringstream figure;
+        figure << fps;
+        REAL const height = .3 * size;
+        REAL const charWidth = sr_screenWidth > 0 ? .5f * height * sr_screenHeight / sr_screenWidth : cw;
+        REAL const x = .985 - charWidth * figure.str().size();
+        rTextField corner( x, 1 - 2 * .066, charWidth, height );
+        corner << "0xffffff" << figure.str();
+    }
+    else
+#endif
     if(sr_FPSOut){
         c2 << "0xffffffFPS: " <<fps;
     }
@@ -612,7 +670,7 @@ static void display_fps_subby()
         }
 
         // float timesize = subby_ScoreSize; // -((.15*timesize*(10-1.5))/2.0)
-        rTextField the_time(.9-.2*rTextField::AspectWidthMultiplier(),.9,.15*size*rTextField::AspectWidthMultiplier(), .3*size);
+        rTextField the_time(.9-.2*rTextField::AspectWidthMultiplier(),.9,cw, .3*size);
 
         the_time << "0xffffff" << theTime;
     }
@@ -635,10 +693,49 @@ static void display_hud_subby_all()
         ePlayer* player = ePlayer::PlayerConfig( playerID );
 
         // select the corrected viewport
-        viewportConfiguration->Port( viewport )->CorrectAspectBottom().Select();
+        rViewport port = viewportConfiguration->Port( viewport )->CorrectAspectBottom();
+        port.Select();
+        if ( port.GetWidth() > 0 && sr_screenWidth > 0 )
+            sg_hudShape = port.GetHeight() * sr_screenHeight / ( port.GetWidth() * sr_screenWidth );
 
-        // delegate
-        display_hud_subby( player );
+        // delegate; the MODERN HUD (gHudModern.cpp) or the 0.4 HUD (cockpit/cCockpit.cpp) draws instead when it is chosen
+        if ( gHudModernActive() )
+        {
+            // in the player's whole view, in pixels: not the 4:3 view the classic HUD is laid out in
+            rViewport * whole = viewportConfiguration->Port( viewport );
+            whole->Select();
+            gHudModernDraw( player, int( whole->GetWidth() * sr_screenWidth ), int( whole->GetHeight() * sr_screenHeight ) );
+        }
+        else if ( !cCockpitActive() )
+            display_hud_subby( player );
+    }
+
+    // with the MODERN HUD, its game feed (gHudFeed.cpp) once at the window's top right, as the page draws it
+    if ( gHudModernActive() )
+    {
+        rViewport::s_viewportFullscreen.Select();
+        gHudFeedDraw( sr_screenWidth, sr_screenHeight );
+    }
+
+    // the chat lines drawn by the game (INTERFACE_CHAT 2, gHudChat.cpp) once at the window's top left, as the page draws them
+    if ( gHudChatActive() )
+    {
+        rViewport::s_viewportFullscreen.Select();
+        gHudChatDraw( sr_screenWidth, sr_screenHeight );
+    }
+
+    // the score table drawn by the game (INTERFACE_SCORES 2, gHudScores.cpp) over the rest, as the page's stands over the game
+    if ( gHudScoresActive() )
+    {
+        rViewport::s_viewportFullscreen.Select();
+        gHudScoresDraw( sr_screenWidth, sr_screenHeight );
+    }
+
+    // the chat line being typed in the page's look (INTERFACE_CHAT 2) over everything, as the page's open line takes the keys
+    if ( gHudChatTyping() )
+    {
+        rViewport::s_viewportFullscreen.Select();
+        gHudChatLineDraw( sr_screenWidth, sr_screenHeight );
     }
 }
 

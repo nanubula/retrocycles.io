@@ -50,6 +50,9 @@ public:
     virtual void Kill();
 #ifndef DEDICATED
     virtual void Render(const eCamera *cam);
+    virtual void Render2D(eCoord scale) const; //!< the explosion on the 0.4 HUD's map (EXPLOSION_HUD)
+    //! the explosions of EXPLOSION_STYLE 1, drawn over the finished world (eCamera::AddAfterWorld)
+    static void RenderAfterWorld( eCamera const * cam );
 
     virtual void SoundMix(Uint8 *dest,unsigned int len,
                           int viewer,REAL rvol,REAL lvol);

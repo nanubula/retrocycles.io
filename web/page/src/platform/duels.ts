@@ -10,6 +10,7 @@
 // side.
 import { useEffect, useSyncExternalStore } from "react";
 import * as api from "./client";
+import { isDesktop } from "../aa/host/interface";
 import { PlatformError } from "./client";
 import { platformState } from "./session";
 import type { DuelSettings, DuelView, DuelWait } from "./types";
@@ -54,7 +55,8 @@ export function onDuels(fn: () => void): () => void {
 
 function enabled(): boolean {
   const p = platformState();
-  return p.mode === "platform" && p.config.features.privateRooms === true;
+  // the desktop client plays over UDP: no private rooms there
+  return !isDesktop() && p.mode === "platform" && p.config.features.privateRooms === true;
 }
 
 async function loop() {
@@ -180,7 +182,7 @@ function settingsNow(): DuelSettings | null {
 
 function apiUrl(): string | null {
   const p = platformState();
-  return p.mode === "platform" && p.config.features.privateRooms === true ? p.apiUrl : null;
+  return !isDesktop() && p.mode === "platform" && p.config.features.privateRooms === true ? p.apiUrl : null;
 }
 
 // the settings while `on` (asked once; null until they came, or without duels)

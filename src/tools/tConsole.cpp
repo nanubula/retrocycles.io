@@ -28,7 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tConsole.h"
 #include "tLocale.h"
 #include <iostream>
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 #include "tConfiguration.h"
 #endif
 
@@ -159,7 +159,7 @@ static void FilterLine( tString& line )
 
 tConsole *tConsole::s_betterConsole=NULL;
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 static tConsole::LineCallback *s_lineCallback = NULL;
 void tConsole::RegisterLineCallback(LineCallback *callback)
 {
@@ -202,7 +202,7 @@ void tConsole::PrintLine(tString const & line, int repetitions)
     }
     else
     {
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
         if (s_lineCallback)
         {
             int end = line.Len()-1;

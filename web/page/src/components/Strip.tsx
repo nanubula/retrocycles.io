@@ -7,11 +7,17 @@
 // clicking selects.
 // Quick Play and its mode lines (Fortress) carry how many play now, each its own mode's, when the
 // platform says enough do (livePlayers).
+// Offline (the desktop client with no network connection, offline.ts): the rows that need a server stay in their places, quieter,
+// and say nothing more; one line under the menu says why. On hover and focus such a row says "Check the internet connection" and
+// stays quieter than a row that works (the trail round it too). A click or Enter asks the game to look at the connection
+// again: the row says "Checking...", then the page goes online by itself, or the row says "Still no internet connection." for a few
+// seconds (offline.ts useConnectionCheck), and a screen reader hears that result once.
 // The nav's children are the mode rows (in MODES order) and then the note: App.tsx finds
 // row i as `children[i]`.
 import { forwardRef, useLayoutEffect, useRef } from "react";
 import { MODES, type Mode } from "../modes";
 import { t } from "../i18n";
+import { unavailableHint, useConnectionCheck, worksOffline } from "../offline";
 import { LOOP_GAP, MenuWall, type Loop } from "./menuCycle";
 
 export interface Note {
@@ -23,7 +29,12 @@ export interface Note {
 interface StripProps {
   focused: number;
   note: Note | null;
+  // the desktop client has no network connection
+  offline?: boolean;
+  onUnavailable?(mode: Mode): void;
   live: Partial<Record<Mode, number | null>>; // how many play now, by line (none: no count)
+  // a line's count line in words (Tournaments: "Ladle 184 in 26 days", "Ladle 184 live now" in red)
+  says?: Partial<Record<Mode, { text: string; live: boolean }>>;
   onFocusTile(index: number, moveDom: boolean): void;
   onSelect(mode: Mode): void;
 }
@@ -52,7 +63,7 @@ function loopsOf(menu: HTMLElement, nav: HTMLElement, u: number): Loop[] {
   return loops;
 }
 
-export const Strip = forwardRef<HTMLElement, StripProps>(function Strip({ focused, note, live, onFocusTile, onSelect }, ref) {
+export const Strip = forwardRef<HTMLElement, StripProps>(function Strip({ focused, note, offline, onUnavailable, live, says, onFocusTile, onSelect }, ref) {
   const menuRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -60,6 +71,8 @@ export const Strip = forwardRef<HTMLElement, StripProps>(function Strip({ focuse
   const loopsRef = useRef<Loop[]>([]);
   const focusedRef = useRef(focused);
   const moveRef = useRef<() => void>(() => {});
+  const connection = useConnectionCheck();
+  const focusAway = !!offline && !!MODES[focused] && !worksOffline(MODES[focused].mode);
 
   // the trail: it stands still round the focused row, and frames run only while it moves
   // (an entrance, a move to another row). Each time the menu shows (after loading, a stage,
@@ -201,7 +214,7 @@ export const Strip = forwardRef<HTMLElement, StripProps>(function Strip({ focuse
   }, []);
 
   return (
-    <div className="home-menu" id="home-menu" ref={menuRef}>
+    <div className={"home-menu" + (focusAway ? " is-away-focus" : "")} id="home-menu" ref={menuRef}>
       <canvas className="trail" aria-hidden="true" ref={canvasRef} />
 
       <nav
@@ -214,30 +227,55 @@ export const Strip = forwardRef<HTMLElement, StripProps>(function Strip({ focuse
           else if (ref) ref.current = el;
         }}
       >
-        {MODES.map((m, i) => (
+        {MODES.map((m, i) => {
+          const away = !!offline && !worksOffline(m.mode);
+          const hint = away ? unavailableHint(connection, m.mode, focused === i) : null;
+          return (
           <button
             key={m.mode}
-            className={"tile" + (focused === i ? " is-focus" : "")}
+            className={"tile" + (focused === i ? " is-focus" : "") + (away ? " is-unavailable" : "") + (!away && says?.[m.mode] ? " has-line" : "")}
             type="button"
             id={"tile-" + m.mode}
             data-mode={m.mode}
             data-scene={m.scene}
             aria-current={focused === i ? "true" : undefined}
+            aria-disabled={away ? "true" : undefined}
+            aria-describedby={away ? "tile-offline tile-offline-check" : undefined}
             onMouseEnter={() => onFocusTile(i, false)}
             onFocus={() => onFocusTile(i, false)}
-            onClick={() => onSelect(m.mode)}
+            onClick={() => (away ? onUnavailable?.(m.mode) : onSelect(m.mode))}
           >
             <span className="tile-label">{m.title}</span>
-            {live[m.mode] != null && (
+            {hint && (
+              <span className={"tile-count tile-check" + (hint === "home.offline.check" ? "" : " is-result")} id={"tile-check-" + m.mode} aria-hidden="true">
+                {t(hint)}
+              </span>
+            )}
+            {!away && live[m.mode] != null && (
               <span className="tile-count" id={m.mode === "quick" ? "live-count" : "live-count-" + m.mode}>
                 {t("home.livePlaying", { live: live[m.mode]! })}
               </span>
             )}
+            {!away && says?.[m.mode] && (
+              <span className={"tile-count tile-line" + (says[m.mode]!.live ? " is-live" : "")} id={"line-count-" + m.mode}>
+                {says[m.mode]!.text}
+              </span>
+            )}
           </button>
-        ))}
+          );
+        })}
         <p className={"tile-note" + (note && note.quiet ? " is-quiet" : "")} id="tile-note" role="status" hidden={!note}>
           {note ? note.text : ""}
         </p>
+        <p className="tile-offline" id="tile-offline" role="status" hidden={!offline || !!note}>
+          {offline ? t("home.offline.line") : ""}
+        </p>
+        {/* the unavailable rows' description for a screen reader (the visible hint above is not part of the row's name), and the
+            result of the player's check, said once */}
+        <span className="vh" id="tile-offline-check">{offline ? t("home.offline.check") : ""}</span>
+        <span className="vh" id="tile-offline-result" role="status" aria-live="polite">
+          {offline && connection.phase === "still" ? t("home.offline.still") : ""}
+        </span>
       </nav>
 
     </div>

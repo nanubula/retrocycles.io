@@ -36,5 +36,9 @@ import { settings } from "./settings";
 import { profile } from "./profile";
 import { social } from "./social";
 import { game } from "./game";
+import { tournaments } from "./tournaments";
+import { history } from "./history";
+import { recent } from "./recent";
+import { fort4all } from "./fort4all";
 
-export default { ...common, ...home, ...connect, ...settings, ...profile, ...social, ...game } satisfies Catalogue;
+export default { ...common, ...home, ...connect, ...settings, ...profile, ...social, ...game, ...tournaments, ...history, ...recent, ...fort4all } satisfies Catalogue;

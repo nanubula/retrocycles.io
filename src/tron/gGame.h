@@ -107,6 +107,11 @@ public:
     void StartNewMatch();
 
     void StartNewMatchNow();
+
+    //! a replay (gReplay.h): the round again from its start, with the map that is loaded
+    void ReplayRebuild( REAL startTime );
+    //! a replay built its world at this time without timesteps: the game's clock and simulation stand there
+    void ReplaySetTime( REAL time );
 };
 
 void update_settings( bool const * goon = 0 );
@@ -126,7 +131,10 @@ bool sg_JoinIn( ePlayerNetID const * player, REAL & seconds );
 
 void ConnectToServer(nServerInfoBase *server);
 
-#ifdef __EMSCRIPTEN__
+//! the attract scene (gScene.cpp) keeps the sound paused while it runs
+void sg_SoundPauseScene( bool pause );
+
+#ifdef AA_PAGE_HOST
 /* The browser build cannot block: ConnectToServer (login, sync, game loop) as
    a state machine. Begin once, then poll once per animation frame (after
    tAdvanceFrame()) until it returns true; reason then says why it ended. */
@@ -150,13 +158,16 @@ void sg_BrowserDisconnect();
 /* The desktop client's local game (sg_SinglePlayerGame: standalone, AI
    opponents from aiplayers.cfg) with the same treatment: begin once, poll once
    per animation frame until it returns true. */
-bool sg_BrowserLocalBegin();
+bool sg_BrowserLocalBegin( bool replay = false );   //!< replay: the round gReplay::Load took, as sg_ReplayGame
 bool sg_BrowserLocalPoll( tString & reason );
 bool sg_BrowserLocalRunning();
 void sg_BrowserLocalStop();
+#endif
 
+#ifdef AA_GLES2
 /* The attract scene (gScene.cpp) runs without a gGame: these build and tear
-   down a bare grid with the default map (what GS_CREATE_GRID does). */
+   down a bare grid with the default map (what GS_CREATE_GRID does). The
+   browser's and, with --enable-gles, the native client's. */
 void sg_BrowserSceneGridInit( eGrid * grid );
 void sg_BrowserSceneGridExit( eGrid * grid );
 #endif
@@ -167,8 +178,12 @@ void sg_HostGameMenu();
 
 // runs a single player game
 void sg_SinglePlayerGame();
+// plays the round gReplay::Load took, and the next ones given, until the replay closes
+void sg_ReplayGame();
 
 void MainMenu(bool ingame=false);
+//! a game object exists: a game, a local game or the attract scene runs
+bool gGameRunning();
 
 bool GridIsReady(int c);
 

@@ -38,8 +38,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rConsole.h"
 #include "config.h"
 #include <iostream>
+#include <vector>
 #include "rScreen.h"
 #include "rGL.h"
+#if defined( AA_GLES2 ) && !defined( __EMSCRIPTEN__ )
+#include "rGLES2Native.h"
+#endif
 #include "tCommandLine.h"
 #include "tConfiguration.h"
 #include "tRecorder.h"
@@ -302,7 +306,8 @@ static void SDL_SavePNG(SDL_Surface *image, tString filename){
 }
 #endif
 
-static void make_screenshot(){
+// rgba: the finished frame (bottom row first), when the back buffer is gone at this point
+static void make_screenshot( unsigned char const * rgba = NULL ){
 #ifndef DEDICATED
     // screenshot count
     static int number=0;
@@ -317,8 +322,23 @@ static void make_screenshot(){
                                 24, 0x0000FF, 0x00FF00, 0xFF0000, 0);
 
     // make upside down screenshot
-    glReadPixels(0,0,sr_screenWidth, sr_screenHeight, GL_RGB,
-                 GL_UNSIGNED_BYTE, image->pixels);
+    if ( rgba )
+    {
+        for (int y = 0; y < sr_screenHeight; y++)
+        {
+            unsigned char * row = reinterpret_cast<unsigned char *>(image->pixels) + image->pitch * y;
+            unsigned char const * source = rgba + size_t(y) * sr_screenWidth * 4;
+            for (int x = 0; x < sr_screenWidth; x++)
+            {
+                row[x * 3] = source[x * 4];
+                row[x * 3 + 1] = source[x * 4 + 1];
+                row[x * 3 + 2] = source[x * 4 + 2];
+            }
+        }
+    }
+    else
+        glReadPixels(0,0,sr_screenWidth, sr_screenHeight, GL_RGB,
+                     GL_UNSIGNED_BYTE, image->pixels);
 
     // turn image around
     for (idx = 0; idx < sr_screenHeight; idx++)
@@ -450,6 +470,11 @@ static rFastForwardCommandLineAnalyzer analyzer;
 rSysDep::rSwapMode rSysDep::swapMode_ = rSysDep::rSwap_glFlush;
 //rSysDep::rSwapMode rSysDep::swapMode_ = rSysDep::rSwap_60Hz;
 
+#ifndef DEDICATED
+void ( *sr_swapOverlay )() = NULL;
+bool ( *sr_videoFrame )() = NULL;
+#endif
+
 #ifdef DEBUG
 int sr_maxFPS = 60;
 #else
@@ -566,6 +591,16 @@ void sr_LimitFPS()
     // the animation frame paces the browser client; a delay here would busy wait
     return;
 #endif
+#if defined(AA_GLES2) && !defined(__EMSCRIPTEN__)
+    // the COMPETITIVE look tier: no frame cap
+    if (sr_GLES2FrameDirect)
+        return;
+#endif
+#ifndef DEDICATED
+    // a video's frames come as fast as they can be drawn, on a held clock
+    if (sr_videoFrame)
+        return;
+#endif
     if (sr_maxFPS > 0 && !tRecorder::IsPlayingBack())
     {
         static double last_time = 0;
@@ -668,6 +703,14 @@ void rSysDep::SwapGL(){
     SDL_mutexV(  sr_netLock );
     sr_LockSDL();
 
+#if defined(AA_GLES2) && !defined(__EMSCRIPTEN__)
+    // the COMPETITIVE look tier on the driver's own swap: no second submission per frame
+    bool const noFlush = sr_GLES2FrameDirect && sr_window
+        ;
+    if (noFlush)
+        sr_GLES2EndFrameNoFlush();
+    else
+#endif
     switch( swapMode_ )
     {
     case rSwap_Fastest:
@@ -681,8 +724,41 @@ void rSysDep::SwapGL(){
     }
 
 #if SDL_VERSION_ATLEAST(2,0,0)
-    if (sr_window)
+#if defined(AA_GLES2) && !defined(__EMSCRIPTEN__)
+    // a clip's video takes the frame (gVideoExport.cpp): no present, no swap
+    bool const video = sr_videoFrame && sr_window && sr_videoFrame();
+#else
+    bool const video = false;
+#endif
+#ifdef AA_GLES2
+    // the native client's screenshot: the finished frame, read in the present (the back buffer is
+    // undefined after the swap)
+#ifndef __EMSCRIPTEN__
+    std::vector<unsigned char> screenshotFrame;
+    if (sr_screenshotIsPlanned && sr_window && !video)
+    {
+        screenshotFrame.resize(size_t(sr_screenWidth) * sr_screenHeight * 4);
+        sr_GLES2FrameCaptureNext(&screenshotFrame[0], sr_screenWidth, sr_screenHeight);
+    }
+#endif
+    // rGLES2's offscreen frame (resolve, bloom, depth of field) into the window first
+    if (sr_window && !video)
+        sr_GLES2FramePresent(0);
+#endif
+#if defined(AA_GLES2) && !defined(__EMSCRIPTEN__)
+    // then what lies over the game in the window (the page on Linux)
+    if (sr_swapOverlay && sr_window && !video)
+        sr_swapOverlay();
+#endif
+    if (sr_window && !video)
+    {
         SDL_GL_SwapWindow(sr_window);
+    }
+#ifdef AA_GLES2
+    // and back to it for the next frame (resized with the window)
+    if (sr_window)
+        sr_GLES2FrameSetup(sr_screenWidth, sr_screenHeight, sr_GLES2FrameSamples());
+#endif
 #elif defined(SDL_OPENGL)
     if (lastSuccess.useSDL)
         SDL_GL_SwapBuffers();
@@ -701,7 +777,11 @@ void rSysDep::SwapGL(){
 #endif
 
     if (sr_screenshotIsPlanned){
+#if defined(AA_GLES2) && !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(2,0,0)
+        make_screenshot(screenshotFrame.empty() ? NULL : &screenshotFrame[0]);
+#else
         make_screenshot();
+#endif
         sr_screenshotIsPlanned=false;
     }
 

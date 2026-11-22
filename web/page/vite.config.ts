@@ -98,8 +98,78 @@ function serveWasmDist(): Plugin {
   };
 }
 
+// The Tournaments page's paths (src/platform/tournaments.ts), served as the platform's Caddyfile
+// serves them: /tournaments, /tournaments/<slug>, /tournaments/team/<token> and the team
+// pages /tournaments/teams/<slug> are the page (index.html), and so is a replay share link
+// /replay/<token>, and a clip's link /clip/<token> (Clips v1); the page's relative URLs under them (its
+// scripts, the client's files, platform.json) are the root's files. A trailing slash goes (it would move those URLs one level down).
+function tournamentPaths(): Plugin {
+  const PAGE = /^\/(?:tournaments(?:\/teams?)?(?:\/[\w-]+)?|replay\/[\w-]{32}|clip\/[\w-]{8,64})$/;
+  const rewrite = (req: { url?: string }, res: import("node:http").ServerResponse, next: () => void) => {
+    const url = req.url || "";
+    const at = url.indexOf("?");
+    const path = at < 0 ? url : url.slice(0, at);
+    const query = at < 0 ? "" : url.slice(at);
+    if (path.endsWith("/") && PAGE.test(path.slice(0, -1))) {
+      res.statusCode = 308;
+      res.setHeader("Location", path.slice(0, -1) + query);
+      res.end();
+      return;
+    }
+    if (PAGE.test(path)) req.url = "/" + query;
+    else {
+      const file = /^\/(?:tournaments\/(?:teams?\/)?|replay\/|clip\/)(.+)$/.exec(path);
+      if (file) req.url = "/" + file[1] + query;
+    }
+    next();
+  };
+  return {
+    name: "retrocycles-tournament-paths",
+    configureServer(server) {
+      server.middlewares.use(rewrite);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(rewrite);
+    }
+  };
+}
+
+// The deploy's resource proxy (web/deploy/resource_proxy.caddy) in development: GET
+// /resource/<host>/<path> of a map or a DTD fetched from an allowlisted host, so the client loads
+// maps (a replay's too) through the same path as on the site. The repository sends no CORS
+// header, so a direct fetch from the dev server's origin fails.
+const DEV_RESOURCE_HOSTS = new Set(["resource.armagetronad.net"]);
+
+function devResourceProxy(): Plugin {
+  return {
+    name: "retrocycles-dev-resource-proxy",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const m = /^\/resource\/([\w.-]+(?::\d+)?)\/([^?#]+\.(?:xml|dtd))$/.exec((req.url || "").split("?")[0]);
+        if (!m) return next();
+        if (!DEV_RESOURCE_HOSTS.has(m[1]) || m[2].split("/").includes("..") || (req.method !== "GET" && req.method !== "HEAD")) {
+          res.statusCode = 403;
+          res.end("not an allowed map");
+          return;
+        }
+        try {
+          const upstream = await fetch((m[1].includes(":") ? "http://" : "https://") + m[1] + "/" + m[2]);
+          res.statusCode = upstream.status;
+          res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/xml");
+          res.setHeader("Cache-Control", "public, max-age=86400");
+          res.end(Buffer.from(await upstream.arrayBuffer()));
+        } catch (e) {
+          res.statusCode = 502;
+          res.end(String(e));
+        }
+      });
+    }
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), serveWasmDist(), tagClientUrls(), legalPages(), socialCards()],
+  plugins: [tournamentPaths(), react(), serveWasmDist(), devResourceProxy(), tagClientUrls(), legalPages(), socialCards()],
   // the page lives at the bundle's root, but relative URLs keep it movable
   base: "./",
   build: {

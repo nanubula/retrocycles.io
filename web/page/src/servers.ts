@@ -13,6 +13,7 @@
 import type { ServerEntry, ServerLobby } from "./aa/types";
 import { stripColors } from "./components/Colored";
 import { throughProxy } from "./discord";
+import { desktopUrl, isDesktop } from "./aa/host/interface";
 import { DISCORD } from "./links";
 import type { FriendsList } from "./platform/types";
 import type { PlainKey } from "./i18n";
@@ -85,6 +86,7 @@ export function discordJoinable(list: ServerEntry[]): ServerEntry[] {
 
 // the signalling URL to hand to aa.connect(): a path is resolved against this host
 export function signalUrl(server: ServerEntry): string {
+  if (isDesktop()) return desktopUrl(server);
   const AA = window.AA;
   // inside a Discord Activity: the proxy's mapped path (src/discord.ts)
   return throughProxy(AA ? AA.resolveSignalUrl(server.url) : server.url);

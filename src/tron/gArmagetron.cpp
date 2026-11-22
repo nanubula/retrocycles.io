@@ -33,6 +33,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rConsole.h"
 #include "gGame.h"
 #include "gBrowser.h"
+#if defined( AA_PAGE_HOST ) && defined( __linux__ ) && !defined( __EMSCRIPTEN__ )
+#include "gPageHostLinux.h"
+#endif
 #include "gLogo.h"
 #include "eSound.h"
 #include "rScreen.h"
@@ -52,6 +55,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gLanguageMenu.h"
 #include "gAICharacter.h"
 #include "gCycle.h"
+#ifdef AA_SDL3
+#include "gCrashReport.h"
+#include "gDesktopUpdate.h"
+#include "gIntegrityClient.h"
+#include "gSettingsImport.h"
+#endif
 //#include <unistd>
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,6 +69,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nServerInfo.h"
 #include "nSocket.h"
 #include "gPlatformEvents.h"
+#include "gReplay.h"
+#include "gVideoExport.h"
+#include "thirdparty/nlohmann/json.hpp"
+
+#include <cmath>
+#include <iterator>
+#include <vector>
 
 #ifndef DEDICATED
 #include "rRender.h"
@@ -131,6 +147,328 @@ private:
 };
 
 static gMainCommandLineAnalyzer commandLineAnalyzer;
+
+// a replay instead of the menus (gReplay.h): --replay <file>, repeatable, the rounds in that order. The client
+// exits after the last round with --replay-exit. --replay-speed and --replay-seek-test are for the test runs.
+static std::vector< tString > sg_replayFiles;
+#ifndef DEDICATED
+static size_t sg_replayNext = 0;
+static bool sg_replayExit = false;
+static bool sg_replaySeekTest = false;
+static double sg_replayStartSpeed = 1;
+static std::vector< double > sg_replayShots;   // round times of the first round to take a screenshot at
+
+// A video or a still of the first round's window instead of watching it (gVideoExport.h), written to a file from
+// the command line. --replay-video <file.mp4> with --replay-video-from and
+// --replay-video-seconds or --replay-video-to (round seconds), --replay-video-size WxH, --replay-video-fps, the camera
+// by --replay-video-follow <record id>, --replay-video-follow-name <name> (the round's player of that name),
+// --replay-video-camera <name> or --replay-video-view <spec JSON> (gReplay::View). --replay-still <file.jpg> instead:
+// one picture of the window at --replay-still-at (round seconds, or auto: gReplay::StillAt), drawn from
+// --replay-still-lead seconds before it (the camera settles). The client quits as soon as the file is written.
+static tString sg_videoPath, sg_stillPath;
+static double sg_videoFrom = 0, sg_videoSeconds = 8, sg_videoTo = -1, sg_stillAt = -1, sg_stillLead = 2;
+static bool sg_stillAuto = true;
+static int sg_videoWidth = 640, sg_videoHeight = 360, sg_videoFps = 30, sg_videoFollow = -1;
+static tString sg_videoCamera, sg_videoView, sg_videoFollowName;
+
+class gReplayCommandLineAnalyzer: public tCommandLineAnalyzer
+{
+private:
+    bool DoAnalyze( tCommandLineParser & parser, int pass ) override
+    {
+        if ( pass > 0 )
+            return false;
+        tString value;
+        if ( parser.GetOption( value, "--replay" ) )
+            sg_replayFiles.push_back( value );
+        else if ( parser.GetOption( value, "--replay-speed" ) )
+            sg_replayStartSpeed = atof( value );
+        else if ( parser.GetSwitch( "--replay-exit" ) )
+            sg_replayExit = true;
+        else if ( parser.GetSwitch( "--replay-seek-test" ) )
+            sg_replaySeekTest = true;
+        else if ( parser.GetOption( value, "--replay-shot" ) )
+            sg_replayShots.push_back( atof( value ) );
+        else if ( parser.GetOption( value, "--replay-video" ) )
+        {
+            sg_videoPath = value;
+            sg_replayExit = true;
+        }
+        else if ( parser.GetOption( value, "--replay-still" ) )
+        {
+            sg_videoPath = value;
+            sg_stillPath = value;
+            sg_replayExit = true;
+        }
+        else if ( parser.GetOption( value, "--replay-still-at" ) )
+        {
+            sg_stillAuto = std::string( value ) == "auto";
+            sg_stillAt = sg_stillAuto ? -1 : atof( value );
+        }
+        else if ( parser.GetOption( value, "--replay-still-lead" ) )
+            sg_stillLead = atof( value );
+        else if ( parser.GetOption( value, "--replay-video-from" ) )
+            sg_videoFrom = atof( value );
+        else if ( parser.GetOption( value, "--replay-video-seconds" ) )
+            sg_videoSeconds = atof( value );
+        else if ( parser.GetOption( value, "--replay-video-to" ) )
+            sg_videoTo = atof( value );
+        else if ( parser.GetOption( value, "--replay-video-follow-name" ) )
+            sg_videoFollowName = value;
+        else if ( parser.GetOption( value, "--replay-video-size" ) )
+            sscanf( value, "%dx%d", &sg_videoWidth, &sg_videoHeight );
+        else if ( parser.GetOption( value, "--replay-video-fps" ) )
+            sg_videoFps = atoi( value );
+        else if ( parser.GetOption( value, "--replay-video-follow" ) )
+            sg_videoFollow = atoi( value );
+        else if ( parser.GetOption( value, "--replay-video-camera" ) )
+            sg_videoCamera = value;
+        else if ( parser.GetOption( value, "--replay-video-view" ) )
+            sg_videoView = value;
+        else
+            return false;
+        return true;
+    }
+
+    void DoHelp( std::ostream & s ) override
+    {
+        s << "--replay <file>              : play this game record (.rcgr) instead of showing the menus;\n"
+          << "                               repeat it for the next rounds\n"
+          << "--replay-exit                : quit after the last round of the replay\n\n";
+    }
+};
+
+static gReplayCommandLineAnalyzer sg_replayAnalyzer;
+
+//! reads the next file of the command line into the player; false if there is none or it cannot be played
+static bool sg_ReplayLoadNext()
+{
+    while ( sg_replayNext < sg_replayFiles.size() )
+    {
+        tString const & path = sg_replayFiles[ sg_replayNext++ ];
+        std::ifstream in( static_cast< char const * >( path ), std::ios::binary );
+        std::string bytes( ( std::istreambuf_iterator< char >( in ) ), std::istreambuf_iterator< char >() );
+        std::string error;
+        if ( !in && bytes.empty() )
+        {
+            con << "REPLAY: cannot read " << path << "\n";
+            continue;
+        }
+        if ( gReplay::Load( reinterpret_cast< uint8_t const * >( bytes.data() ), bytes.size(), error ) )
+        {
+            con << "REPLAY: " << path << "\n";
+            uint8_t const * data = reinterpret_cast< uint8_t const * >( bytes.data() );
+            // the video job's caller picks its camera from the round's players
+            if ( sg_videoPath.Len() > 1 && sg_stillPath.Len() <= 1 )
+                std::printf( "REPLAY: info %s\n", gReplay::InfoJson( data, bytes.size() ).c_str() );
+            if ( sg_videoPath.Len() > 1 && sg_replayNext == 1 )
+            {
+                if ( sg_videoTo >= 0 )
+                    sg_videoSeconds = sg_videoTo - sg_videoFrom;
+                if ( sg_videoFollowName.Len() > 1 && sg_videoFollow < 0 )
+                {
+                    sg_videoFollow = gReplay::PlayerNamed( data, bytes.size(), std::string( sg_videoFollowName ) );
+                    if ( sg_videoFollow < 0 )
+                        std::printf( "REPLAY: video: no player named %s\n", static_cast< char const * >( sg_videoFollowName ) );
+                }
+            }
+            // the still's moment: the window's last crash on camera, else its end
+            if ( sg_stillPath.Len() > 1 && sg_replayNext == 1 )
+            {
+                double eye[3], target[3];
+                bool pose = false;
+                if ( sg_videoView.Len() > 1 )
+                {
+                    nlohmann::json const view = nlohmann::json::parse( std::string( sg_videoView ), nullptr, false );
+                    auto place = []( nlohmann::json const & v, double * out )
+                    {
+                        if ( !v.is_array() || v.size() != 3 )
+                            return false;
+                        for ( int i = 0; i < 3; ++i )
+                        {
+                            if ( !v[i].is_number() )
+                                return false;
+                            out[i] = v[i].get< double >();
+                        }
+                        return true;
+                    };
+                    pose = view.is_object() && view.contains( "eye" ) && view.contains( "target" ) && place( view["eye"], eye ) && place( view["target"], target );
+                }
+                if ( sg_stillAuto )
+                    sg_stillAt = gReplay::StillAt( data, bytes.size(), sg_videoFrom, sg_videoFrom + sg_videoSeconds, sg_videoFollow, pose ? eye : nullptr, pose ? target : nullptr );
+                if ( sg_stillAt < 0 )
+                    sg_stillAt = sg_videoFrom + sg_videoSeconds;
+                std::printf( "REPLAY: still at %.2f, following %d\n", sg_stillAt, sg_videoFollow );
+            }
+            std::fflush( stdout );
+            return true;
+        }
+    }
+    return false;
+}
+
+// once a frame while the replay plays: the next round of the command line, the exit, the test steps
+static void sg_ReplayPerFrame()
+{
+    // the command line's replay only
+    if ( !gReplay::On() || sg_replayFiles.empty() )
+        return;
+
+    static double frameStart = 0, frameSum = 0;
+    static int frames = 0;
+    double const now = tRealSysTimeFloat();
+    if ( frameStart > 0 && !gReplay::AtEnd() )
+    {
+        frameSum += now - frameStart;
+        ++frames;
+        if ( frames == 300 )
+        {
+            std::printf( "REPLAY: frame %.3f ms (300 frames)\n", frameSum / frames * 1000 );
+            std::fflush( stdout );
+            frames = 0;
+            frameSum = 0;
+        }
+    }
+    frameStart = now;
+
+    // the screenshots of a test run, once each, in the first round
+    static size_t shot = 0;
+    static double shotFrom = -1;
+    if ( shot < sg_replayShots.size() && gReplay::Time() >= sg_replayShots[ shot ] && !gReplay::AtEnd() )
+    {
+        // a frame later, so the frame shown is the one at that time
+        if ( shotFrom < 0 )
+            shotFrom = now;
+        else
+        {
+            sr_screenshotIsPlanned = true;
+            std::printf( "REPLAY: screenshot at %.3f s\n", gReplay::Time() );
+            ++shot;
+            shotFrom = -1;
+        }
+    }
+
+    if ( sg_replaySeekTest )
+    {
+        // the round swept in a mixed order, 21 places from start to end, then a drag: 60 small steps back and on,
+        // one a frame. Each seek's time comes in the log.
+        static int step = 0;
+        static double next = 0;
+        if ( gReplay::Length() > 0 && now > next && step < 21 + 60 )
+        {
+            if ( step < 21 )
+            {
+                next = now + .3;
+                gReplay::Seek( gReplay::Length() * ( ( step * 8 ) % 21 ) / 20.0 );
+            }
+            else
+            {
+                // a drag over the timeline: back and on by about 1.3 % of the round at a time
+                int const k = step - 21;
+                double const at = gReplay::Length() * ( .5 + .4 * std::sin( k * .2 ) );
+                gReplay::Seek( at );
+            }
+            ++step;
+        }
+    }
+
+    if ( !gReplay::HasNext() && sg_replayNext < sg_replayFiles.size() )
+        sg_ReplayLoadNext();
+    else if ( gReplay::AtEnd() && !gReplay::HasNext() && sg_replayExit && !sg_replaySeekTest && sg_videoPath.Len() <= 1 )
+        gReplay::Close();
+}
+
+#if defined( AA_GLES2 ) && defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+// the command line's video or still: started a few frames into the first round, the client exits when it is done
+static void sg_ReplayVideoPerFrame()
+{
+    if ( sg_videoPath.Len() <= 1 || !gReplay::On() )
+        return;
+    static int state = 0, wait = 0;
+    static double started = tSysTimeFloat();
+    // a round that never comes up (its map could not be loaded: the game shows that instead) is a failed job
+    if ( state == 0 && !gReplay::RoundLive() && tSysTimeFloat() - started > 30 )
+    {
+        std::printf( "REPLAY: video failed: the round did not come up (its map?)\n" );
+        std::fflush( stdout );
+        std::_Exit( 1 );
+    }
+    if ( state == 0 && gReplay::Length() > 0 && gReplay::RoundLive() && ++wait > 3 )
+    {
+        state = 1;
+        if ( sg_videoFollow >= 0 && !gReplay::Follow( sg_videoFollow ) )
+            std::printf( "REPLAY: video: no cycle %d to follow\n", sg_videoFollow );
+        if ( sg_videoCamera.Len() > 1 && !gReplay::Camera( std::string( sg_videoCamera ) ) )
+            std::printf( "REPLAY: video: no camera %s\n", static_cast< char const * >( sg_videoCamera ) );
+        if ( sg_videoView.Len() > 1 && !gReplay::View( std::string( sg_videoView ) ) )
+            std::printf( "REPLAY: video: bad view %s\n", static_cast< char const * >( sg_videoView ) );
+        gVideoJob job;
+        job.width = sg_videoWidth;
+        job.height = sg_videoHeight;
+        job.fps = sg_videoFps;
+        job.bitrate = 1500000;
+        job.from = sg_videoFrom;
+        job.seconds = std::min( sg_videoSeconds, gReplay::Length() - sg_videoFrom );
+        job.path = std::string( sg_videoPath );
+        if ( sg_stillPath.Len() > 1 )
+        {
+            // the last of the frames from the lead on shows the still's moment
+            double const at = std::max( 0., std::min( sg_stillAt, gReplay::Length() ) );
+            job.still = true;
+            job.from = std::max( 0., at - std::max( 0., sg_stillLead ) );
+            job.seconds = at - job.from + 1.0 / std::max( 1, sg_videoFps );
+        }
+        std::string error;
+        if ( !gVideoExport::Start( job, error ) )
+        {
+            std::printf( "REPLAY: video not started: %s\n", error.c_str() );
+            std::fflush( stdout );
+            std::_Exit( 1 );
+        }
+        std::fflush( stdout );
+        return;
+    }
+    if ( state == 1 )
+    {
+        gVideoExport::Frame();
+        if ( !gVideoExport::Running() )
+        {
+            // the file is done: out at once (the game's teardown hung once in ~30 runs, main thread on a futex);
+            // the exit code says whether the file is there
+            std::ifstream file( static_cast< char const * >( sg_videoPath ), std::ios::binary | std::ios::ate );
+            bool const made = file && file.tellg() > 0;
+            std::printf( "REPLAY: video %s\n", made ? "done" : "failed" );
+            std::fflush( stdout );
+            std::_Exit( made ? 0 : 1 );
+        }
+    }
+}
+static rPerFrameTask sg_replayVideoTask( &sg_ReplayVideoPerFrame );
+#endif
+
+static rPerFrameTask sg_replayTask( &sg_ReplayPerFrame );
+
+static void sg_Replay()
+{
+    if ( !sg_ReplayLoadNext() )
+        return;
+    gReplay::Speed( sg_replayStartSpeed );
+    sg_ReplayGame();
+}
+#endif
+
+#ifdef AA_SDL3
+//! a room's address to join directly; the same path gBrowser.cpp takes
+class gRejoinServerInfo : public nServerInfoBase
+{
+public:
+    gRejoinServerInfo( tString const & host, int port )
+    {
+        SetConnectionName( host );
+        SetPort( port );
+    }
+};
+#endif
 
 extern bool sr_useDirectX; // rScreen.cpp
 #ifdef WIN32
@@ -365,6 +703,17 @@ static void welcome(){
     }
     rSysDep::SwapGL();
 
+#ifdef AA_SDL3
+    // the Classic package has no first-run screens, only the offer to import old settings
+    if ( st_ClassicFirstStart )
+    {
+        st_FirstUse = false;
+        sr_textOut = textOutBack;
+        gSettingsImportOffer();
+        return;
+    }
+#endif
+
     sr_textOut = textOutBack;
     sg_StartupLanguageMenu();
 
@@ -546,8 +895,19 @@ int filter(const SDL_Event *tEvent){
                 st_ToDo(sg_DelayedActivation);
                 break;
             case SDL_WINDOWEVENT_FOCUS_LOST:
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+                // the page over the game took the focus: the window is as active as before
+                if ( gDesktopPageHasInput() )
+                    break;
+#endif
                 sg_active = false;
                 st_ToDo(sg_DelayedActivation);
+                break;
+            case SDL_WINDOWEVENT_SIZE_CHANGED:
+                sr_WindowResized();
+                break;
+            case SDL_WINDOWEVENT_MOVED:
+                sr_WindowMoved();
                 break;
             case SDL_WINDOWEVENT_RESTORED:
                 // reload GL stuff if application gets reactivated
@@ -670,6 +1030,11 @@ struct SDLSoundCleanup
 }
 
 int main(int argc,char **argv){
+#ifdef AA_SDL3
+    // the launcher's check at the start (desktop/release/README.md): no configuration, no game
+    if ( argc == 2 && strcmp( argv[1], "--desktop-update-check" ) == 0 )
+        return gDesktopUpdateCheckAtStart();
+#endif
     //std::cout << "enter\n";
     //  net_test();
 
@@ -692,6 +1057,10 @@ int main(int argc,char **argv){
         // tERR_MESSAGE( "Analyzing command line." );
         if ( ! commandLine.Analyse(argc, argv) )
             return 0;
+#ifdef AA_SDL3
+        // as soon as the user folder is known: crashes/ in it
+        gCrashReportInstall();
+#endif
 
 
         {
@@ -733,6 +1102,9 @@ int main(int argc,char **argv){
         // seed the persistent var/ directory on the first run (gBrowser.cpp)
         gBrowserPersistRestore();
 #endif
+#ifdef AA_SDL3
+        gSettingsImportBeforeLoad();
+#endif
         st_LoadConfig();
 
         // migrate user configuration from previous versions
@@ -747,6 +1119,13 @@ int main(int argc,char **argv){
         }
         if(tConfigMigration::SavedBefore(sn_configurationSavedInVersion, sn_programVersion))
             sn_configurationSavedInVersion = sn_programVersion;
+
+#ifdef AA_SDL3
+        // after the migration: it compares versions, and a release's number is not part of those
+        gDesktopUpdateStart();
+        gIntegrityClientStart();
+        gCrashReportStart();
+#endif
 
         // record and play back the recording debug level
         tRecorderSyncBase::GetDebugLevelPlayback();
@@ -825,8 +1204,9 @@ int main(int argc,char **argv){
             }
 #endif
 
-#ifdef WIN32
+#if defined( WIN32 ) && !SDL_VERSION_ATLEAST(2,0,0)
             // disable DirectX by default; it causes problems with some boards.
+            // (SDL 1.2 only: SDL2 has no "windib" driver and fails to start with it)
             if (!getenv( "SDL_VIDEODRIVER") ) {
                 if (sr_useDirectX) {
                     // NO. Causes crashes with SDL1.2 on Windows on window deactivation/alt-tabbing away
@@ -916,7 +1296,14 @@ int main(int argc,char **argv){
 #endif
 #endif
 
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+            // a page needs a borderless window from the start; without one, CLASSIC's exclusive mode
+            sr_ScreenFullscreenKind( !gDesktopPageAvailable() );
+#endif
             if (sr_InitDisplay()){
+#ifdef AA_SDL3
+                gDesktopUpdateDisplayReady();
+#endif
 
                 try
                 {
@@ -925,8 +1312,13 @@ int main(int argc,char **argv){
                     //std::cout << "init sound\n";
 
 #ifndef __EMSCRIPTEN__
-                    // the browser build never enters the menus (gBrowserStart below)
-                    welcome();
+                    // the browser build never enters the menus (gBrowserStart below); the desktop
+                    // client's welcome, with a page, is the page's (gDesktopRun)
+                    if ( sg_replayFiles.empty() )
+#ifdef AA_PAGE_HOST
+                        if ( !gDesktopPageAvailable() )
+#endif
+                        welcome();
 #endif
 
                     //std::cout << "atexit\n";
@@ -947,7 +1339,45 @@ int main(int argc,char **argv){
                     // connect() (or right away with a #ws:// fragment); never returns
                     gBrowserStart();
 #endif
-                    MainMenu();
+#if defined( AA_GLES2 ) && !defined( __EMSCRIPTEN__ )
+                    // the native --enable-gles client: the browser's look every frame (gNative.cpp)
+                    gNativeStart();
+#endif
+#ifndef DEDICATED
+                    if ( !sg_replayFiles.empty() )
+                    {
+                        sg_Replay();
+                        if ( !sg_replayExit )
+                            MainMenu();
+                    }
+                    else
+#endif
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+                    // the page over the game; no page, the classic menus
+                    if ( gDesktopRun() )
+                        ;
+                    else
+#endif
+                    {
+#ifdef AA_SDL3
+                        {
+                            // "update and restart" from a room: the new release goes back to it once; a failure shows its usual text
+                            std::string host;
+                            int port = 0;
+                            if ( gDesktopUpdateTakeClassicRejoin( host, port ) )
+                            {
+                                gRejoinServerInfo server( tString( host.c_str() ), port );
+                                ConnectToServer( &server );
+                            }
+                        }
+#endif
+                        MainMenu();
+#if defined( AA_PAGE_HOST ) && defined( __linux__ ) && !defined( __EMSCRIPTEN__ )
+                        // the install screen found WebKitGTK: the page after all, and the classic menus again if it fails
+                        while ( gPageHostLinuxRetryWanted() && !gDesktopRun() )
+                            MainMenu();
+#endif
+                    }
 
                     // remove all players
                     for ( int i = se_PlayerNetIDs.Len()-1; i>=0; --i )
@@ -1030,8 +1460,18 @@ int main(int argc,char **argv){
         return 1;
     }
 #endif
+#ifdef AA_SDL3
+    catch ( std::exception const & e )
+    {
+        gCrashReportCaught( e.what() );
+        return 1;
+    }
+#endif
     catch (...)
     {
+#ifdef AA_SDL3
+        gCrashReportCaught( nullptr );
+#endif
         return 1;
     }
 

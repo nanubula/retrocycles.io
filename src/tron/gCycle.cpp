@@ -48,8 +48,13 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gAIBase.h"
 #include "eDebugLine.h"
 #include "gPlatformEvents.h"
+#if defined( AA_PAGE_HOST ) && !defined( DEDICATED )
+#include "gBrowser.h"
+#endif
 #include "eLagCompensation.h"
 #include "gArena.h"
+#include "gReplay.h"
+#include "gRecordLocal.h"
 
 #include "tMath.h"
 #include <stdlib.h>
@@ -262,7 +267,11 @@ void gTextureCycle::ProcessImage(SDL_Surface *im)
 {
 #ifndef DEDICATED
     // blend transparent texture parts with cycle color
+#if SDL_VERSION_ATLEAST(3,0,0)
+    tVERIFY(SDL_BYTESPERPIXEL(im->format) == 4);
+#else
     tVERIFY(im->format->BytesPerPixel == 4);
+#endif
     GLubyte R=int(color_.r*255);
     GLubyte G=int(color_.g*255);
     GLubyte B=int(color_.b*255);
@@ -2242,7 +2251,7 @@ private:
 };
 #endif
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_GLES2
 // the browser attract scene's colour for the next player-less cycle (gCycle.h)
 static gRealColor sg_browserSceneColor;
 static bool sg_browserSceneColorSet = false;
@@ -2332,7 +2341,7 @@ void gCycle::MyInitAfterCreation(){
             trailColor_.g=1;
             trailColor_.b=1;
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_GLES2
             // the browser attract scene colours its player-less cycles
             if ( sg_browserSceneColorSet )
             {
@@ -2350,6 +2359,17 @@ void gCycle::MyInitAfterCreation(){
         se_MakeColorValid( color_.r, color_.g, color_.b, 1.0f );
         se_MakeColorValid( trailColor_.r, trailColor_.g, trailColor_.b, .5f );
     }
+#ifdef AA_GLES2
+    // the attract scene's cycles are local whatever the net state says: the desktop client pings the server list
+    // (sn_Bend: client state) while the scene behind the page spawns its cycles, and they came out white
+    else if ( !player && sg_browserSceneColorSet )
+    {
+        color_ = sg_browserSceneColor;
+        trailColor_ = sg_browserSceneColor;
+        se_MakeColorValid( color_.r, color_.g, color_.b, 1.0f );
+        se_MakeColorValid( trailColor_.r, trailColor_.g, trailColor_.b, .5f );
+    }
+#endif
 
     // load model and texture
 #ifndef DEDICATED
@@ -2505,6 +2525,9 @@ gCycle::~gCycle(){
 #ifdef DEBUG
     //  con << "deleting cylce...\n";
 #endif
+    // the client's own recording: a new cycle at this address is another life
+    if ( gRecordLocal::On() )
+        gRecordLocal::CycleGone( *this );
     // clear the destination list
 
     tDESTROY(engine);
@@ -2950,6 +2973,61 @@ static REAL ClampDisplacement( gCycle* cycle, eCoord& displacement, const eCoord
 // from gCycleMovement.cpp
 REAL sg_GetSparksDistance();
 
+
+// the display animation of TimestepCore alone (wheels, heading, lean), for a cycle whose place is set from
+// outside without a timestep: a replay's cycles (gReplay.cpp)
+void gCycle::AnimateDisplay( REAL currentTime )
+{
+    REAL animts = currentTime - lastTimeAnim;
+    if ( !( animts > 0 ) || !std::isfinite( animts ) )
+        return;
+    lastTimeAnim = currentTime;
+    if ( animts > .2 )
+        animts = .2;
+
+    rotate( rotationFrontWheel, 2 * verletSpeed_ * animts / .43 );
+    rotate( rotationRearWheel, 2 * verletSpeed_ * animts / .73 );
+
+    // the heading towards the driving direction, as TimestepCore turns it
+    dir = dir + dirDrive * animts * verletSpeed_ * 3;
+    eCoord dirDistance = dir - dirDrive;
+    REAL const dist = dirDistance.NormSquared();
+    const REAL maxDist = .8;
+    if ( dist > maxDist )
+        dir = dirDrive + dirDistance * ( 1 / sqrt( dist / maxDist ) );
+    dir = dir * ( 1 / sqrt( dir.NormSquared() ) );
+
+#ifndef DEDICATED
+    // the lean near walls, as TimestepCore animates it (no sparks)
+    if ( Alive() )
+    {
+        REAL extension = .25;
+        REAL const sparksDistance = sg_GetSparksDistance();
+        if ( extension < sparksDistance )
+            extension = sparksDistance;
+        gSensor fl( this, pos, dirDrive.Turn( 1, 1 ) );
+        gSensor fr( this, pos, dirDrive.Turn( 1, -1 ) );
+        fl.detect( extension * 4 );
+        fr.detect( extension * 4 );
+        if ( fl.hit > extension )
+            fl.hit = extension;
+        if ( fr.hit > extension )
+            fr.hit = extension;
+        REAL const lr = ( fl.hit - fr.hit ) / extension;
+        const REAL skewrelax = 24;
+        skewDot -= 128 * ( skew + lr / 2 ) * animts;
+        skewDot /= 1 + skewrelax * animts;
+        if ( skew * skewDot > 4 )
+            skewDot = 4 / skew;
+        skew += skewDot * animts;
+        REAL const fac = 0.5f;
+        if ( skew > fr.hit * fac )
+            skew = fr.hit * fac;
+        if ( skew < -fl.hit * fac )
+            skew = -fl.hit * fac;
+    }
+#endif
+}
 
 bool gCycle::TimestepCore(REAL currentTime, bool calculateAcceleration ){
     if (!std::isfinite(skew))
@@ -3890,6 +3968,9 @@ void gCycle::Kill(){
         if (Alive() && grid && GOID() >= 0 ){
             Die( lastTime );
             gPlatformEvents::CycleDied( this );
+#if defined( AA_PAGE_HOST ) && !defined( DEDICATED )
+            gBrowserApiCycleDied( Player() );
+#endif
             tNEW(gExplosion)(grid, pos,lastTime, color_, this );
             //	 eEdge::SeethroughHasChanged();
 
@@ -4545,6 +4626,30 @@ void gCycleWallsDisplayListManager::RenderAll( eCamera const * camera, gCycle * 
     RenderFloorEffects( camera, cycle );
 }
 
+void gCycle::Render2D(eCoord scale) const {
+    double alpha = 1;
+    if(!Alive()) {
+        alpha -= 2 * (se_GameTime() - DeathTime());
+        if(alpha <= 0) return;
+    }
+    glColor4f(color_.r, color_.g, color_.b, alpha);
+    eCoord pos = PredictPosition(), dir = Direction();
+    glPushMatrix();
+    GLfloat m[16] = {
+                        static_cast<GLfloat>(scale.x * dir.x), static_cast<GLfloat>(scale.y * dir.y), 0, 0,
+                        static_cast<GLfloat>(-scale.x * dir.y), static_cast<GLfloat>(scale.y * dir.x), 0, 0,
+                        0, 0, 1, 0,
+                        static_cast<GLfloat>(pos.x), static_cast<GLfloat>(pos.y), 0, 1
+                    };
+    glMultMatrixf(m);
+    glBegin(GL_TRIANGLES);
+    glVertex2f(.5, 0);
+    glVertex2f(-.5, .5);
+    glVertex2f(-.5, -.5);
+    glEnd();
+    glPopMatrix();
+}
+
 void gCycle::Render(const eCamera *cam){
     /*
     // for use when there's rendering problems on one specific occasion
@@ -4558,7 +4663,9 @@ void gCycle::Render(const eCamera *cam){
 
     // are we blinking from invulnerability?
     bool blinking = false;
-    if ( lastTime > spawnTime_ && !Vulnerable() )
+    // (a replay's cycles are never vulnerable, Vulnerable(): they blink only in their real spawn protection)
+    bool const protectedNow = se_replayMode ? lastTime <= spawnTime_ + sg_cycleInvulnerableTime : !Vulnerable();
+    if ( lastTime > spawnTime_ && protectedNow )
     {
         double time = tSysTimeFloat();
         double wrap = time - floor(time);
@@ -5046,6 +5153,9 @@ static tSettingItem< REAL > sg_fadeOutNameAfter( "FADEOUT_NAME_DELAY", fadeOutNa
 void gCycle::RenderName( const eCamera* cam ) {
     if ( !this->Player() )
         return;
+    // the replay viewer draws its own labels (gReplay.h LabelsOn)
+    if ( gReplay::LabelsOn() )
+        return;
 
     float modelviewMatrix[16], projectionMatrix[16];
     float x, y, z, w;
@@ -5118,7 +5228,12 @@ void gCycle::RenderName( const eCamera* cam ) {
     glLoadIdentity();
 
     glColor4f(1, 1, 1, alpha);
-    DisplayTextAutoWidth(xp, yp, this->player->GetName(), rCHEIGHT_NORMAL, 0, 0);
+    // a replay can show the tournament's name for the player (gReplay.h ShownName)
+    tString name = this->player->GetName();
+    std::string shown;
+    if ( gReplay::ShownName( std::string( static_cast< char const * >( name ) ), shown ) )
+        name = tString( shown.c_str() );
+    DisplayTextAutoWidth(xp, yp, name, rCHEIGHT_NORMAL, 0, 0);
 
     ProjMatrix();
     glPopMatrix();
@@ -5754,6 +5869,8 @@ void gCycle::ReadSync( nMessage &m )
     }
     previousSyncMessage_ = lastSyncMessage_;
     lastSyncMessage_ = sync;
+    if ( gRecordLocal::On() )
+        gRecordLocal::CycleSynced( *this, sync_alive == 1 );
 
     if ( syncHasWallsLength )
         SetBaseWallsLength( syncWallsLength );
@@ -5784,6 +5901,10 @@ void gCycle::ReadSync( nMessage &m )
     // killed?
     if (Alive() && sync_alive!=1 && GOID() >= 0 && grid )
     {
+#if defined( AA_PAGE_HOST ) && !defined( DEDICATED )
+        // the page's score table counts the deaths a client sees
+        gBrowserApiCycleDied( Player() );
+#endif
         Die( lastSyncMessage_.time );
         MoveSafely( lastSyncMessage_.pos, lastTime, deathTime );
         distance=lastSyncMessage_.distance;
@@ -6618,5 +6739,8 @@ REAL gCycleExtrapolator::DoGetDistanceSinceLastTurn( void ) const
 
 bool gCycle::Vulnerable() const
 {
+    // a replay's cycles die when the record says so, and at no other time
+    if ( se_replayMode )
+        return false;
     return Alive() && lastTime > spawnTime_ + sg_cycleInvulnerableTime;
 }

@@ -71,6 +71,66 @@ export function dropMouseCamera(aa: Aa): boolean {
   return bound.length > 0;
 }
 
+// F8 is the clip key, not default.cfg's instant chat 8: a browser whose
+// user.cfg still has that stock binding (SDLK_F8 = 289) loses it, once (the localStorage flag: F8 bound again later
+// stays, and the clip key's Settings row says which control has it). A player's own binding of F8 stays. Saved.
+const F8 = 289;
+const STOCK_F8_DONE = "rc.f8InstantChatOff";
+
+export function dropStockF8(aa: Aa): boolean {
+  try {
+    if (window.localStorage.getItem(STOCK_F8_DONE)) return false;
+  } catch {
+    // no storage: the check below runs on every load (a player's own F8 binding is never the stock one)
+  }
+  let bindings: AaBinding[];
+  try {
+    bindings = aa.getBindings();
+  } catch {
+    return false;
+  }
+  const stock = bindings.some((b) => b.keysym === F8 && b.action === "INSTANT_CHAT_8" && b.player === 1);
+  if (stock) {
+    aa.unbind(F8);
+    aa.saveConfig();
+    console.info("keys: F8 is the clip key, not instant chat 8");
+  }
+  try {
+    window.localStorage.setItem(STOCK_F8_DONE, "1");
+  } catch {
+    // as above
+  }
+  return stock;
+}
+
+// SOUND_SOURCES' stock value went from 10 to 32 (eSound.cpp): a saved map still on the old stock 10 gets 32, once (the
+// localStorage flag); a player's own other value stays. Saved.
+const SOURCES_DONE = "rc.soundSources32";
+
+export function raiseSoundSources(aa: Aa): boolean {
+  try {
+    if (window.localStorage.getItem(SOURCES_DONE)) return false;
+  } catch {
+    // no storage: the check below runs on every load (32 is never the old stock value)
+  }
+  let raised = false;
+  try {
+    if (aa.getConfig("SOUND_SOURCES")?.value === "10") {
+      aa.setConfig("SOUND_SOURCES", "32");
+      aa.saveConfig();
+      raised = true;
+    }
+  } catch {
+    return false;
+  }
+  try {
+    window.localStorage.setItem(SOURCES_DONE, "1");
+  } catch {
+    // as above
+  }
+  return raised;
+}
+
 // an action and its words: `say` the key, `words` the text in the page's language at the moment
 // it is read (a getter, so a list made once follows a change of language)
 export interface ActionWords {

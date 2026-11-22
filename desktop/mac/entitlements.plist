@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The hardened runtime's exceptions for a Developer ID build (sign_mac.sh with an identity). None: the game, its launcher and
+     the libraries in its bundle are all signed by the same team, so library validation stays on; ANGLE on Metal and the game
+     write no executable memory; WKWebView's JavaScript runs in WebKit's own processes; the keychain item is the login
+     keychain's, which needs no entitlement. The game is not sandboxed: it reads old installs' folders (settings import) and
+     swaps its own release folders. Add an exception here only with the reason beside it. -->
+<plist version="1.0">
+<dict>
+</dict>
+</plist>

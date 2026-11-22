@@ -10,7 +10,21 @@ export type SessionState =
   | "fetching"
   | "disconnected"
   | "local"
-  | "scene";
+  | "scene"
+  | "replay"; // a game record played back (API.md "Replays"); behaves as local
+
+// API.md "getTeams": a team of the game the client plays in
+export interface AaTeam {
+  id: number;
+  name: string;
+  coloredName: string;
+  color: [number, number, number];
+  players: number;
+  humans: number;
+  joinable: boolean;
+  current: boolean;
+  next: boolean;
+}
 
 export interface AaPlayer {
   id: number;
@@ -21,6 +35,10 @@ export interface AaPlayer {
   team: string | null;
   teamId: number | null;
   nextTeamId: number | null;
+  // the team's own score (in Fortress also round wins and the zone); absent from clients built before the field
+  teamScore?: number | null;
+  // the deaths this client saw since the match started (or it joined); absent from clients built before the field
+  deaths?: number;
   ping: number | null;
   local: boolean;
   bot?: boolean; // an AI player (absent from clients built before the field: treat as false)
@@ -28,6 +46,94 @@ export interface AaPlayer {
   spectating: boolean;
   chatting: boolean;
   active: boolean;
+}
+
+// API.md "The replay state object": the replay clock and the round as it stands
+export interface ReplayPlayer {
+  id: number;
+  name: string; // with colour codes
+  team: number | null; // a team id
+  score: number;
+  alive: boolean;
+  color: [number, number, number];
+  shade?: [number, number, number]; // with REPLAY_SHADES: the shade of its team's colour its cycle is drawn in, 0..255
+}
+
+export interface ReplayTeam {
+  id: number;
+  name: string;
+  score: number;
+}
+
+export interface ReplayState {
+  time: number; // seconds from the round's start (what replaySeek takes)
+  gameTime: number; // the round's game time: start + time (chat.jsonl's t)
+  start: number;
+  length: number;
+  playing: boolean;
+  speed: number;
+  loading: boolean;
+  atEnd: boolean;
+  ended: boolean; // the record holds the round's end (false: the recording stopped)
+  partial: boolean; // the file was cut short after the setup
+  // the record does not say its arena's size and its cycles drive outside the rim the client built: the round
+  // cannot play (API.md "Replays"; absent on older bundles)
+  wrongArena?: boolean;
+  next: boolean; // a next round is queued
+  winner: number | null; // a team id, once the round's end is reached
+  serial: number;
+  rounds: number;
+  unixTime: number;
+  map: string;
+  follow: number | null;
+  camera: string;
+  alive: number;
+  players: ReplayPlayer[];
+  teams: ReplayTeam[];
+  view?: "game" | "orbit" | "chase" | "fly" | "pose" | "split" | "frame"; // the scripted camera (replayView); absent on older bundles
+  eye?: [number, number, number];
+  look?: [number, number, number]; // the point the camera looks at (newer bundles)
+}
+
+// API.md "replayInfo": a round file's facts, read without playing it; times in seconds from the round's start
+export interface RoundInfo {
+  serial: number;
+  length: number;
+  start: number;
+  ended: boolean;
+  partial: boolean;
+  map: string;
+  winner: number | null; // a team id
+  teams: { id: number; name: string; color: [number, number, number]; scoreStart: number; scoreEnd: number }[];
+  players: { id: number; name: string; team: number | null; color: [number, number, number] }[];
+  deaths: { t: number; player: number; killer: number | null; cause: "frag" | "suicide" | "teamkill" | "zone" | "other"; x: number; y: number }[];
+  zones: { id: number; t: number; x: number; y: number; radius: number; color: [number, number, number]; effect: string; team: number | null; fell: number | null; gone: number | null; radii?: number[] }[];
+  bounds: { x0: number; y0: number; x1: number; y1: number } | null;
+  paths?: Record<string, number[]>; // by player id: t, x, y, dx, dy, speed for each state (newer clients)
+}
+
+// API.md "replayView": the scripted cameras over a replay
+export type ReplayViewSpec = { blend?: number; fov?: number } & (
+  | { mode: "game" }
+  // watch: a base's attackers (player ids): one within reach and the view frames the base and them (API.md)
+  // zoom: [nearest, seconds]: the orbit closes in as the round goes on (API.md replayView orbit)
+  | { mode: "orbit"; x?: number; y?: number; radius?: number; height?: number; speed?: number; angle?: number; watch?: number[]; reach?: number; base?: number; zoom?: [number, number] }
+  | { mode: "chase"; player: number }
+  | { mode: "fly" }
+  | { mode: "pose"; eye: [number, number, number]; target: [number, number, number] }
+  // both bases side by side, each [x, y, radius] or [x, y, radius, upX, upY] (up: the way the team's
+  // cycles face at the spawn): a on the left (API.md replayView "split")
+  | { mode: "split"; a: number[]; b: number[] }
+  // the split view on two cycles: a chase camera in each half, chase[0] on the left
+  | { mode: "split"; chase: [number, number] }
+  // the listed cycles kept in the picture, looking one way (dir on the floor), pitch degrees down (API.md)
+  | { mode: "frame"; players: number[]; dir: [number, number]; at?: [number, number]; in?: number; reach?: number; base?: number; behind?: number; spin?: number; spinAt?: number; high?: number; low?: number; dying?: number[]; pitch?: number; margin?: number; min?: number }
+);
+
+export interface ReplayFlyInput {
+  move?: [number, number, number]; // forward, right, up; each -1..1, held until the next call
+  look?: [number, number]; // yaw, pitch in radians, added now
+  fast?: boolean;
 }
 
 // a WebRTC RTCIceServer as connect() takes it (API.md "ICE servers")
@@ -125,10 +231,13 @@ export interface AaBinding {
 
 // the `authRequest` event: the server wants a password (API.md "Events"); never carries one
 export interface AaAuthRequestEvent {
-  username: string; // the account the server asks for ("name@forums")
+  username: string; // the name the server asks for: a stock server sends only the name ("ana"), its authority is in serverMessage
   serverMessage: string; // its prompt ("Login with Authority forums")
   method: string; // the scrambling method
   failed: boolean; // the previous answer was refused
+  asked?: boolean; // the player typed /login a moment ago, in any chat or the Console (the game knows)
+  canRemember?: boolean; // the desktop client's OS password store can keep this login (authRemember)
+  stored?: boolean; // the OS store keeps a password for it (authStored answers with it)
 }
 
 export interface AaMessageEvent {
@@ -182,11 +291,33 @@ export interface Aa {
   // answer the pending authRequest; the wasm scrambles the password before it leaves
   auth(username: string, password: string): boolean;
   authCancel(): boolean;
+  // the desktop client's OS password store; absent on older bundles. authRemember: auth() that keeps the scrambled
+  // password in the store (remember) or removes an older entry; authStored: the answer with the kept one; forgetLogins:
+  // Delete Passwords (the run's and the store's)
+  authRemember?(username: string, password: string, remember: boolean): boolean;
+  authStored?(): boolean;
+  forgetLogins?(): boolean;
   disconnect(): void;
   startLocal(): boolean;
   stopLocal(): void;
   scene(k: number): boolean;
   sceneStop(): void;
+  // replays (API.md "Replays"): one round of a game record at a time; absent from bundles without the player
+  replayLoad?(bytes: ArrayBuffer | Uint8Array): boolean;
+  replayPlay?(): void;
+  replayPause?(): void;
+  replaySeek?(t: number): void;
+  replaySpeed?(x: number): void;
+  replayStep?(seconds?: number): void;
+  replayState?(): ReplayState | null;
+  replayFollow?(playerId: number): boolean;
+  replayCamera?(what: string): boolean;
+  replayClose?(): void;
+  // a round file read without playing it, and the scripted cameras (API.md "Replays"); absent on older bundles. The
+  // desktop client answers with a Promise (the native game reads the file)
+  replayInfo?(bytes: ArrayBuffer | Uint8Array): RoundInfo | null | Promise<RoundInfo | null>;
+  replayView?(spec: ReplayViewSpec): boolean;
+  replayFly?(input: ReplayFlyInput): void;
   getState(): AaState;
   // the cycle the camera follows, as the HUD reads it (API.md "getCycle"); absent on older bundles
   getCycle?(): AaCycle | null;
@@ -196,6 +327,12 @@ export interface Aa {
   brake?(on: boolean): boolean;
   chat(text: string): boolean;
   setChatting(on: boolean): void;
+  // the team menu (API.md "getTeams", "joinTeam", "createTeam"); absent from older bundles
+  getTeams?(): AaTeam[];
+  joinTeam?(id: number): boolean;
+  // the spectator switch of player 1 (API.md "setSpectating"; SPECTATOR_MODE_1)
+  setSpectating?(on: boolean): boolean;
+  createTeam?(): boolean;
   // chat() sends UTF-8 as typed (a room that carries it: an official one), else Latin-1;
   // absent from bundles built before
   setChatUtf8?(on: boolean): void;
@@ -265,9 +402,15 @@ export interface ServerEntry {
   // (single use: the connect takes it, a later connect asks for a fresh one)
   privateCode?: string;
   ticket?: string;
+  // a tournament match's room: the join that made its ticket, asked again for a fresh one
+  tourJoin?: { slug: string; matchId: string; room: "active" | "main" | "backup" };
+  // a tournament match watched (WATCH LIVE): the spectator's board and score bug follow it
+  tourWatch?: { slug: string; matchId: string };
   // the platform's board (GET /v1/servers): a trusted community server, verified by
   // its key and heartbeats (the lobby's `moderated` says the same where the board puts it there)
   moderated?: boolean | null;
+  // host:port for the desktop client, where a platform answer says it
+  udpAddress?: string;
   // a server reached by Direct Connect, not from the board
   direct?: {
     key: string; // the address as kept: host:port, or the wss:// URL
@@ -291,7 +434,8 @@ export interface ServerLobby {
   region?: string;
   official?: boolean;
   moderated?: boolean; // verified on our platform (a heartbeat with a server key), never self-declared
-  browser?: boolean; // false: no signalling URL, desktop clients only (the board leaves it out)
+  browser?: boolean; // false: no signalling URL, desktop clients only (the board leaves it out; the desktop client lists it)
+  udpAddress?: string; // host:port for the desktop client, where the feed says it
   webSocket?: boolean; // the room takes game packets over its signalling WebSocket: the only way in from Discord
   pingUrl?: string; // a host near the server that answers CORS HEAD requests: the page times it for the ping
   version?: string; // the release without its build tail (0.2.9-sty+ct+ap+io)

@@ -72,6 +72,15 @@ public:
 
 extern int sr_maxFPS;
 
+#ifndef DEDICATED
+//! drawn into the window after the game's frame, just before the swap: a page the system cannot lay over the
+//! window by itself (gPageHostLinux.cpp). NULL: nothing
+extern void ( *sr_swapOverlay )();
+//! a clip's video being made (gVideoExport.cpp): called in the swap instead of presenting the frame. True: it took the
+//! frame, and the window keeps its last one. Also lifts the MAX_FPS cap. NULL: nothing
+extern bool ( *sr_videoFrame )();
+#endif
+
 #ifdef __EMSCRIPTEN__
 // runs the clear deferred from the last frame's swap (see rSysdep.cpp); the
 // browser main loop calls it first thing in every animation frame

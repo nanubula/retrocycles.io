@@ -1,6 +1,6 @@
 // Games are played in the home screen's arena, the attract scene's stadium (API.md "The attract
 // scene"), instead of the stock rim and floor. It is the default; a player can still pick the
-// classic arena (Settings, GRAPHICS). While a session runs (a room or the local game) the client gets the
+// classic arena (Settings, GRAPHICS). While a session runs (a room, the local game or a replay) the client gets the
 // scene's look as game settings: the low rim and no sky the stadium needs, the scene's floor
 // detail, floor reflection and short explosion rays. Back at the home screen the player's own
 // values return and are saved again, because every session end saves user.cfg with whatever
@@ -15,7 +15,7 @@ import type { Aa, AaState } from "./aa/types";
 // games use the stadium arena unless the player picks the classic one
 export const ARENA_TEST = true;
 
-const IN_SESSION = new Set(["connecting", "syncing", "playing", "fetching", "local"]);
+const IN_SESSION = new Set(["connecting", "syncing", "playing", "fetching", "local", "replay"]);
 const KEY_ARENA = "rc.arena"; // "stadium" | "classic"
 const KEY_LIGHTS = "rc.arenaLights"; // "on" | "off"
 const REFLECT_ON = "0.5"; // STADIUM_REFLECT's default

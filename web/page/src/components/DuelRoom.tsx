@@ -166,7 +166,10 @@ export function DuelRoom({ aa, opponent, players, onQuickPlay }: DuelRoomProps) 
               {them && <span className="duel-vs-swatch" style={{ background: swatch(them) }} aria-hidden="true" />}
             </span>
           </p>
-          <p className="duel-format">{t("game.duel.format")}</p>
+          <p className="duel-format">
+            <span className="duel-format-mode">{t("game.duel.mode")}</span>
+            <span>{t("game.duel.goal")}</span>
+          </p>
         </>
       )}
       {view === "end" && (

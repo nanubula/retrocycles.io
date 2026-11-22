@@ -62,7 +62,7 @@ REAL rViewport::UpDownFOV(REAL fov){
     return 360*atan(tan(M_PI*fov/360)/ratio)/M_PI;
 }
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 /* The browser client's lens shift (for the play page's Settings sheet): the 3D view's
    centre moved sideways by this much of the half width (normalized device coordinates, -1
    left .. 1 right), so the cycle the camera puts in the middle shows in the part of the
@@ -73,7 +73,7 @@ static REAL sr_lensShift = 0;
 static tSettingItem< REAL > sr_lensShiftConf( "BROWSER_LENS_SHIFT", sr_lensShift );
 #endif
 
-void rViewport::Perspective(REAL fov,REAL nnear,REAL ffar){
+void rViewport::Perspective(REAL fov,REAL nnear,REAL ffar,REAL xshift){
 #ifndef DEDICATED
     if (!sr_glOut)
         return;
@@ -96,13 +96,20 @@ void rViewport::Perspective(REAL fov,REAL nnear,REAL ffar){
     // transfer that directly to the vertical fov.
     REAL ymul = xmul/aspectratio;
     ProjMatrix();
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
     // the lens shift: a translation in clip space before the frustum moves every projected
     // point by the same share of the width (x' = x + shift * w)
     if ( sr_lensShift != 0 )
         glTranslatef( static_cast< GLfloat >( sr_lensShift < -.9 ? -.9 : sr_lensShift > .9 ? .9 : sr_lensShift ), 0, 0 );
 #endif
-    glFrustum(-nnear * xmul, nnear * xmul, -nnear * ymul, nnear * ymul, nnear, ffar);
+    if ( xshift != 0 )
+    {
+        xshift *= nnear;
+        glFrustum(-nnear * xmul + xshift, nnear * xmul + xshift, -nnear * ymul, nnear * ymul, nnear, ffar);
+        glTranslatef(xshift, 0.f, 0.f);
+    }
+    else
+        glFrustum(-nnear * xmul, nnear * xmul, -nnear * ymul, nnear * ymul, nnear, ffar);
 #endif
 
 #if 0 // Z-Man's old and clumsy version
@@ -359,6 +366,13 @@ static tConfItem<REAL> sr_HUDAspectModeConf("HUD_MAX_WIDTH", sr_HUDMaxWidth);
 //!		@return
 //!
 // *******************************************************************************************
+
+rViewport rViewport::EqualAspectBottom( void ) const
+{
+    rViewport ret( *this );
+    ret.height = width * sr_screenWidth / sr_screenHeight;
+    return ret;
+}
 
 rViewport rViewport::CorrectAspectBottom( void ) const
 {

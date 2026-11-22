@@ -345,6 +345,31 @@ TEST_SUITE("gPlatformLoginToken")
             payload["gid"] = "odd@name@retrocycles";
             CHECK(gPlatformTokenError::None == Verify(minter.Sign(header, payload), keys, jtis));
         }
+        SUBCASE("play_as: the linked old id, optional, gid still the account's")
+        {
+            gPlatformLoginClaims claims;
+            auto payload = cTokenMinter::Payload("p1");
+            payload["play_as"] = "Cycler@forums";
+            REQUIRE(gPlatformTokenError::None == gPlatformLoginToken::Verify(minter.Sign(header, payload), keys, s_serverId, s_authority, s_now, jtis, claims));
+            CHECK(claims.playAs == "Cycler@forums");
+            CHECK(claims.gid.find("@forums") == std::string::npos);
+
+            // no member: none; a tampered member: the signature fails; nonsense or our own authority: as if not there
+            payload = cTokenMinter::Payload("p2");
+            REQUIRE(gPlatformTokenError::None == gPlatformLoginToken::Verify(minter.Sign(header, payload), keys, s_serverId, s_authority, s_now, jtis, claims));
+            CHECK(claims.playAs.empty());
+            for (std::string const& odd : {std::string("no-authority"), std::string("@forums"), std::string("name@"), std::string("someone@") + s_authority})
+            {
+                payload = cTokenMinter::Payload(std::string("p-") + odd);
+                payload["play_as"] = odd;
+                REQUIRE(gPlatformTokenError::None == gPlatformLoginToken::Verify(minter.Sign(header, payload), keys, s_serverId, s_authority, s_now, jtis, claims));
+                CHECK(claims.playAs.empty());
+            }
+            payload = cTokenMinter::Payload("p3");
+            payload["play_as"] = 7;
+            REQUIRE(gPlatformTokenError::None == gPlatformLoginToken::Verify(minter.Sign(header, payload), keys, s_serverId, s_authority, s_now, jtis, claims));
+            CHECK(claims.playAs.empty());
+        }
         SUBCASE("rejected tokens do not use up their jti")
         {
             auto payload = cTokenMinter::Payload("m11");

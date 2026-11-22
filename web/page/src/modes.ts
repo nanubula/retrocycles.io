@@ -3,7 +3,7 @@
 // mode k plays the scene to state k).
 import { t, type PlainKey } from "./i18n";
 
-export type Mode = "quick" | "fort" | "ranked" | "browser" | "boards" | "local" | "custom";
+export type Mode = "quick" | "fort" | "ranked" | "browser" | "boards" | "tours" | "local" | "custom" | "games";
 
 // the Quick Play modes: each a line of the menu that finds a room the same way. id: the
 // platform's name for the mode (POST /v1/quickplay `mode`, GET /v1/live `modes`; the default
@@ -57,8 +57,14 @@ const ALL: ModeInfo[] = [
   info("ranked", "home.mode.ranked", 2, false),
   // the Leaderboards page: about the people playing
   info("boards", "home.mode.leaderboards", 3, true),
+  // the Tournaments page: there while the platform lists a live or upcoming event
+  // (setTournaments below)
+  info("tours", "home.mode.tournaments", 3, true),
   info("browser", "home.mode.browser", 3, true),
-  info("local", "home.mode.local", 4, true)
+  info("local", "home.mode.local", 4, true),
+  // Recent games: the player's own games, from our rooms and saved on this device; always
+  // there, last: it is not a way to play
+  info("games", "home.mode.recent", 3, true)
 ];
 
 // the platform's last word on private rooms, kept by the browser: the line is there from the first
@@ -87,7 +93,21 @@ function fortressRemembered(): boolean {
   }
 }
 
-export const MODES: ModeInfo[] = ALL.filter((m) => m.live && (m.mode !== "custom" || privateRoomsRemembered()) && (m.mode !== "fort" || fortressRemembered()));
+// the Tournaments line: there from the first paint when the platform listed an event last time
+// (rare and dated, so absent until it did); GET /v1/tournaments then adds or removes it
+const TOURS_KEY = "rc.tournaments";
+
+function tournamentsRemembered(): boolean {
+  try {
+    return localStorage.getItem(TOURS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export const MODES: ModeInfo[] = ALL.filter(
+  (m) => m.live && (m.mode !== "custom" || privateRoomsRemembered()) && (m.mode !== "fort" || fortressRemembered()) && (m.mode !== "tours" || tournamentsRemembered())
+);
 
 // a line in or out of the list, at its place in ALL's order: the index it was added at or removed
 // from (the lines after it move by one), or -1 when nothing changed
@@ -127,12 +147,34 @@ export function setFortress(on: boolean, keep = true): number {
   return setLine("fort", on);
 }
 
+// the Tournaments line follows GET /v1/tournaments: there while it lists a live or upcoming event
+export function setTournaments(on: boolean, keep = true): number {
+  if (keep) remember(TOURS_KEY, on);
+  return setLine("tours", on);
+}
+
+// the Recent games line: always there; a share link makes sure of it
+export function setRecentGames(on: boolean): number {
+  return setLine("games", on);
+}
+
 // the Quick Play line a board's PLAY goes to: its own mode's when the menu has it
 export function modeForBoard(board: string | null | undefined): Mode {
   for (const [mode, q] of Object.entries(QUICK_MODES) as [Mode, { board: string }][]) {
     if (q.board === board && modeIndex(mode) >= 0) return mode;
   }
   return "quick";
+}
+
+// the Tournaments page's top tabs: the menu's live lines, and the Tournaments line itself even when
+// the menu leaves it out (no live or upcoming event: the page still shows the record of past events,
+// and a /tournaments/history link opens it), at its place in ALL's order
+export function tabModes(): ModeInfo[] {
+  const live = MODES.filter((m) => m.live);
+  if (live.some((m) => m.mode === "tours")) return live;
+  const order = ALL.findIndex((m) => m.mode === "tours");
+  const at = live.filter((m) => ALL.indexOf(m) < order).length;
+  return [...live.slice(0, at), ALL[order], ...live.slice(at)];
 }
 
 export function modeIndex(mode: Mode): number {

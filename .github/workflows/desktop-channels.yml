@@ -1,0 +1,81 @@
+# The desktop client's channel files (desktop/release/README.md).
+#   Manual run with "promote": the release on test goes to stable, with the same files.
+#   Every Monday, and by hand with "renew": the same releases with a new date, because a client refuses an expired manifest.
+# GitHub turns scheduled workflows off after 60 days without activity in the repository: then turn this one on again by hand.
+name: Desktop channels
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to do"
+        type: choice
+        options: [promote, renew]
+        default: promote
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-channels
+
+jobs:
+  channels:
+    runs-on: ubuntu-24.04
+    # the signing key is only in these environments (desktop/release/README.md, "Environments"). promote waits for a reviewer; the weekly
+    # renew cannot wait, so its environment has no reviewer and admits the default branch only.
+    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'promote' && 'desktop-release' || 'desktop-channels' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Fetch the channel files and their signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir channels
+          sudo apt-get update -q && sudo apt-get install -y -q minisign
+          # before the first release there is nothing to renew or promote
+          if ! gh release view desktop-channels --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "no desktop-channels release yet: nothing to do"
+            exit 0
+          fi
+          gh release download desktop-channels --repo "$GITHUB_REPOSITORY" --dir channels --pattern '*.json' --pattern '*.minisig'
+      - name: Promote test to stable
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'promote'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_MINISIGN_KEY: ${{ secrets.DESKTOP_MINISIGN_KEY }}
+        run: |
+          # only a manifest that the client's keys verify is signed again
+          bash desktop/release/verify_manifest.sh channels/test.json
+          python3 desktop/release/make_manifest.py promote --from channels/test.json --out channels/stable.json
+          bash desktop/release/sign_manifest.sh channels/stable.json
+          tag=$(jq -r .release channels/stable.json)
+          # a full release now, and still not "latest": the server updater reads that
+          gh release edit "$tag" --prerelease=false --latest=false --repo "$GITHUB_REPOSITORY"
+          gh release upload desktop-channels channels/stable.json.minisig channels/stable.json --clobber --repo "$GITHUB_REPOSITORY"
+          echo "stable is now $tag"
+      - name: Renew the dates
+        if: github.event_name == 'schedule' || inputs.action == 'renew'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_MINISIGN_KEY: ${{ secrets.DESKTOP_MINISIGN_KEY }}
+        run: |
+          # the two channel files only, each checked with the client's keys before anything is signed. A missing one is skipped: stable.json
+          # exists only after the first promotion.
+          files=()
+          for name in test stable; do
+            if [ -f "channels/$name.json" ]; then files+=("channels/$name.json"); else echo "no $name.json yet: skipped"; fi
+          done
+          if [ ${#files[@]} = 0 ]; then
+            echo "no channel files: nothing to renew"
+            exit 0
+          fi
+          bash desktop/release/verify_manifest.sh "${files[@]}"
+          for file in "${files[@]}"; do
+            python3 desktop/release/make_manifest.py renew --file "$file"
+            bash desktop/release/sign_manifest.sh "$file"
+            gh release upload desktop-channels "$file.minisig" "$file" --clobber --repo "$GITHUB_REPOSITORY"
+            echo "renewed $file"
+          done

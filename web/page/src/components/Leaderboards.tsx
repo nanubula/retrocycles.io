@@ -23,6 +23,7 @@ import { boardColumns, boardSorts, leaderboardsOn, readMyPlaces, useBoardList, u
 import { BoardHead, BoardLine, BoardSkeleton, ModeSwitch, Move, PendingLine, Swatch, columnValue, columnWord, legendWords, movementWords, qualifyWords, resetsText, roundsBoard, toNextWords } from "./BoardTable";
 import { Icon } from "./Icons";
 import { num, t, type PlainKey } from "../i18n";
+import { useOffline } from "../offline";
 
 export interface LeaderboardsHandle {
   // a key press while the page is up: true when the page took it
@@ -337,6 +338,8 @@ export const Leaderboards = forwardRef<LeaderboardsHandle, LeaderboardsProps>(fu
   const resets = page ? resetsText(page.resetsAt) : null;
   // nothing to read: the board's facts and its legend go, the failure line says it
   const unavailable = !live || (failed && !page);
+  // the desktop client with no network connection says that, not "can't be read"
+  const offline = useOffline();
   const legend = unavailable ? "" : legendWords(board, sort);
   const qualify = page && !me ? qualifyWords(page, sort) : null;
   const myPlace = mine ? mine[WINDOWS.find((w) => w.id === window_)!.mine] : null;
@@ -392,7 +395,7 @@ export const Leaderboards = forwardRef<LeaderboardsHandle, LeaderboardsProps>(fu
 
       {unavailable && (
         <p className="sb-fail lb-fail" role="alert">
-          <span className="sb-fail-say">{live ? t("game.score.offline") : t("connect.boards.unavailable")}</span>
+          <span className="sb-fail-say">{offline ? t("home.offline.line") : live ? t("game.score.offline") : t("connect.boards.unavailable")}</span>
           {live && (
             <button type="button" className="lb-retry" onClick={list.reload}>
               {t("connect.boards.retry")}

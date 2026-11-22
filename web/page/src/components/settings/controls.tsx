@@ -28,7 +28,7 @@ interface ShellProps {
   hint?: ReactNode;
   // the control takes the whole row under its key (the rig, the swatches)
   wide?: boolean;
-  tab?: string | null; // FIND's results: the row's tab and group
+  tab?: ReactNode; // FIND's results: the row's tab and group
   children: ReactNode;
 }
 
@@ -189,8 +189,9 @@ export function clampTo(row: Pick<SliderRow, "min" | "max" | "step">, v: number)
   return roundTo(Math.max(row.min, Math.min(row.max, v)), row.step);
 }
 
-export function sliderWords(row: Pick<SliderRow, "unit" | "words">, v: number): string {
+export function sliderWords(row: Pick<SliderRow, "unit" | "words" | "say">, v: number): string {
   if (row.words) return row.words(v);
+  if (row.say) return num(Math.round(v * 100) / 100 + 0) + " " + row.say(v);
   const n = num(Math.round(v * 100) / 100 + 0);
   if (!row.unit) return n;
   return row.unit === "%" || row.unit === "°" ? n + row.unit : n + " " + row.unit;
@@ -198,7 +199,7 @@ export function sliderWords(row: Pick<SliderRow, "unit" | "words">, v: number): 
 
 interface SliderProps {
   id: string;
-  row: Pick<SliderRow, "min" | "max" | "step" | "unit" | "words" | "def">;
+  row: Pick<SliderRow, "min" | "max" | "step" | "unit" | "words" | "say" | "def">;
   value: number;
   disabled?: boolean;
   onChange(v: number): void;
@@ -284,7 +285,14 @@ export function Slider({ id, row, value, disabled, onChange }: SliderProps) {
         <TypeIn initial={typing} unit={row.unit} onDone={commit} />
       ) : (
         <span className="st-slider-val" onDoubleClick={() => !disabled && setTyping(String(v))}>
-          {words}
+          {row.say ? (
+            <>
+              {num(Math.round(v * 100) / 100 + 0)}
+              <span className="st-slider-say">{row.say(v)}</span>
+            </>
+          ) : (
+            words
+          )}
         </span>
       )}
       <span className="st-line" ref={line} onPointerDown={down} onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && fromPointer(e.clientX)}>

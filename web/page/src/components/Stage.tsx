@@ -5,7 +5,7 @@
 // full page (ServerBrowser.tsx), Ranked one honest line. A ban (the platform refused the login
 // token for the room) replaces any body: the reversed cell, the code of conduct and its
 // appeals section.
-import { useEffect, useLayoutEffect, useRef, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import type { SessionState, ServerEntry } from "../aa/types";
 import type { HintItem } from "../keys";
 import { isQuick, modeInfo, type Mode } from "../modes";
@@ -15,6 +15,12 @@ import { docHref } from "./Docs";
 import type { FriendsList } from "../platform/types";
 import { ServerBrowser, type ServerBrowserHandle } from "./ServerBrowser";
 import { Leaderboards, type LeaderboardsHandle } from "./Leaderboards";
+import { Tournaments, type TournamentsHandle } from "./tournaments/Tournaments";
+import { RecentGames, type RecentGamesHandle } from "./RecentGames";
+import type { Player as TourPlayer } from "./tournaments/Sheets";
+import type { TourSource } from "../platform/tournaments";
+import type { TourView } from "../platform/tournaments";
+import type { GraphicsSettings, ReplayEngine } from "../platform/replay";
 import { t } from "../i18n";
 
 // where the chosen line was in the queue (viewport px), so the title can travel
@@ -37,6 +43,8 @@ interface StageProps {
   ban: string | null;
   // the turn and brake keys the connecting screen names (keys.ts hintItems)
   keys: HintItem[];
+  // the desktop client logs in to the server before the game shows (Connecting's login step)
+  loggingIn?: boolean;
   // the Server Browser (ServerBrowser.tsx)
   servers: ServerEntry[];
   serversLoaded: boolean;
@@ -56,6 +64,27 @@ interface StageProps {
 
   boardsStart?: string | null; // the board the Leaderboards page opens on (the last one played or chosen)
   onBoardsBoard?(id: string): void; // a board chosen on the Leaderboards page
+  // the Tournaments page (tournaments/Tournaments.tsx)
+  toursRef: Ref<TournamentsHandle>;
+  tourSource: TourSource;
+  tourTop?: ReactNode; // "Your match" in the page's flow, at the top of its content
+  tourStart: TourView;
+  tourPlayer: TourPlayer;
+  onTourGo(mode: Mode): void; // a lane's tab in its top band
+  onToursBack(): void;
+  onTourSave(): void; // a guest captain's SAVE YOUR PROGRESS
+  onTourSignIn?(): void; // the desktop client's SIGN IN on a team link
+  onTourView(v: TourView): void; // the view the Tournaments page shows (the address follows it)
+  onTourWatch?(slug: string, matchId: string, sub: string): void; // WATCH LIVE
+  tourEngine?: ReplayEngine | null; // the replay viewer's player
+  tourGraphics?: GraphicsSettings | null; // the game's graphics settings, for the replay viewer
+  // the Recent games page (RecentGames.tsx): the replay viewer's player and graphics are the tournaments'
+  gamesRef: Ref<RecentGamesHandle>;
+  onGamesSettings(): void; // the Settings sheet on PLAYER, where the space for saved games is
+  onGamesSignIn(): void; // the sign-in (the room's games are for signed-in players)
+  gamesShared?: string | null; // a replay share link's token: the page plays that link
+  gamesClip?: string | null; // a clip link's token: the page plays that clip
+  onGamesLeave?(): void; // out of a share link's view: home, the address back to the page's own
   onRefreshServers(): void;
   onJoinServer(entry: ServerEntry, spectate: boolean): void;
   onBack(): void;
@@ -76,6 +105,10 @@ export function Stage(props: StageProps) {
   const board = !ban && mode === "browser" && !boardConnect;
   // the Leaderboards page, in the same frame
   const boards = !ban && mode === "boards";
+  // the Tournaments page, in the same frame
+  const tours = !ban && mode === "tours";
+  // the Recent games page, in the same frame
+  const games = !ban && mode === "games";
   const titleRef = useRef<HTMLHeadingElement>(null);
 
   // the travel: measured once the stage is displayed and before it opens, as the
@@ -90,7 +123,7 @@ export function Stage(props: StageProps) {
   }, [mode]);
 
   return (
-    <section className={"stage" + (open ? " is-open" : "") + (connect ? " is-connect" : "") + (board || boards ? " is-servers" : "")} id="stage" hidden={!mode} aria-label={t("connect.stage.label")}>
+    <section className={"stage" + (open ? " is-open" : "") + (connect ? " is-connect" : "") + (board || boards || tours || games ? " is-servers" : "")} id="stage" hidden={!mode} aria-label={t("connect.stage.label")}>
       <header className="stage-head">
         <span className="stage-caret" aria-hidden="true" />
         <div>
@@ -112,6 +145,7 @@ export function Stage(props: StageProps) {
           sub={mode === "local" ? "" : sub}
           keys={keys}
           duel={mode === "custom"}
+          login={props.loggingIn && mode !== "local"}
           onCopy={props.onCopyDuel}
           onShare={props.onShareDuel}
           onPlayWhileWaiting={props.onPlayWhileWaiting}
@@ -138,6 +172,28 @@ export function Stage(props: StageProps) {
       )}
 
       {boards && <Leaderboards ref={props.boardsRef} open={open} youColor={props.youColor} onBack={props.onBack} onSave={props.onSaveProgress} onPlay={props.onQuickPlay} start={props.boardsStart ?? null} onBoard={props.onBoardsBoard} />}
+
+      {tours && (
+        <Tournaments
+          ref={props.toursRef}
+          open={open}
+          source={props.tourSource}
+          start={props.tourStart}
+
+          player={props.tourPlayer}
+          onBack={props.onToursBack}
+          onGo={props.onTourGo}
+          onSave={props.onTourSave}
+          onSignIn={props.onTourSignIn}
+          onView={props.onTourView}
+          onWatch={props.onTourWatch}
+          top={props.tourTop}
+          engine={props.tourEngine ?? null}
+          graphics={props.tourGraphics ?? null}
+        />
+      )}
+
+      {games && <RecentGames ref={props.gamesRef} open={open} engine={props.tourEngine ?? null} graphics={props.tourGraphics ?? null} onBack={(props.gamesShared || props.gamesClip) && props.onGamesLeave ? props.onGamesLeave : props.onBack} onSettings={props.onGamesSettings} onSignIn={props.onGamesSignIn} shared={props.gamesShared ?? null} clip={props.gamesClip ?? null} />}
 
       <div className="stage-body">
         {ban && <BanPane text={ban} />}

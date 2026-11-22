@@ -642,6 +642,7 @@ void eGameObject::Kill(){}
 
 // draws it to the screen using OpenGL
 void eGameObject::Render(const eCamera *){}
+void eGameObject::Render2D(eCoord) const {}
 
 // *******************************************************************************
 // *

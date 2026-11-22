@@ -1,0 +1,133 @@
+// Automatic login on community servers (src/platform/communityLogin.ts): the account's login as community
+// servers see it, which requests are for it, and which are answered at once, asked about first, or left to the prompt.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { answerFor, asksFor, communityChoiceOf, communityLoginOf, keptAnswerFor, loginNameOf, teamStepOf } from "../src/platform/communityLogin.ts";
+import type { PlatformConfig, PlatformUser } from "../src/platform/types.ts";
+
+const config = (authority: string, communityAuthority?: string) => ({ apiVersion: "1", authority, communityAuthority, features: {} }) as unknown as PlatformConfig;
+const user = (handle: string, isGuest = false) => ({ id: "u1", handle, gid: handle + "@io", name: handle, isGuest }) as unknown as PlatformUser;
+
+test("the login names the community authority, else the platform's own", () => {
+  assert.equal(communityLoginOf(user("ana"), config("io", "retrocycles.io")), "ana@retrocycles.io");
+  assert.equal(communityLoginOf(user("ana"), config("io")), "ana@io");
+  assert.equal(communityLoginOf(user("ana"), config("io", "")), "ana@io");
+});
+
+test("guests and the signed-out have no login", () => {
+  assert.equal(communityLoginOf(user("g-7f3a9c01", true), config("io", "retrocycles.io")), null);
+  assert.equal(communityLoginOf(null, config("io", "retrocycles.io")), null);
+  assert.equal(communityLoginOf(user("ana"), null), null);
+});
+
+const LOGIN = "ana@retrocycles.io";
+// what a stock server sends: the name only, the authority in its message (language/english_base.txt login_request)
+const stock = (username = "Ana", serverMessage = "Login with Authority retrocycles.io", failed = false) => ({ username, serverMessage, failed });
+
+test("a stock server's request: the name, and the authority in its message", () => {
+  assert.ok(asksFor(stock(), LOGIN, false));
+  assert.ok(asksFor(stock("ana", "Anmelden mit Autorität retrocycles.io."), LOGIN, false));
+  assert.ok(!asksFor(stock("ana", "Login with Authority forums"), LOGIN, false));
+  // a longer host name is another authority
+  assert.ok(!asksFor(stock("ana", "Login with Authority retrocycles.io.example"), LOGIN, false));
+  assert.ok(!asksFor(stock("someone"), LOGIN, false));
+});
+
+test("the page's own /login a moment ago needs only the name", () => {
+  assert.ok(asksFor(stock("ana", "Bitte einloggen"), LOGIN, true));
+  assert.ok(!asksFor(stock("someone", "Bitte einloggen"), LOGIN, true));
+});
+
+test("the whole login matches in any case", () => {
+  assert.ok(asksFor(stock("Ana@Retrocycles.io", ""), LOGIN, false));
+  assert.ok(!asksFor(stock("ana@forums", ""), LOGIN, false));
+});
+
+test("a login the player started is answered at once", () => {
+  assert.equal(answerFor(stock(), LOGIN, true, true, true, false), "auto");
+  assert.equal(answerFor(stock(), LOGIN, true, false, true, false), "auto"); // /login typed by hand
+  assert.equal(answerFor(stock(), LOGIN, true, false, false, true), "auto"); // a server said yes to this run
+});
+
+test("a request the player did not start asks first", () => {
+  assert.equal(answerFor(stock(), LOGIN, true, false, false, false), "ask");
+});
+
+test("another id, a refused answer, the setting off or no account: the prompt", () => {
+  assert.equal(answerFor(stock("ana", "Login with Authority forums"), LOGIN, true, false, true, true), "prompt");
+  assert.equal(answerFor(stock("Ana", "Login with Authority retrocycles.io", true), LOGIN, true, true, true, true), "prompt");
+  assert.equal(answerFor(stock(), LOGIN, false, true, true, true), "prompt");
+  assert.equal(answerFor(stock(), null, true, true, true, true), "prompt");
+});
+
+// a login the desktop client's OS password store keeps (name@forums): the page answers with it, by the same rule
+test("a kept login: at once when started or said yes to, else asked about first", () => {
+  assert.equal(keptAnswerFor({ username: "tester", failed: false, stored: true }, true, false), "auto");
+  assert.equal(keptAnswerFor({ username: "tester", failed: false, stored: true }, false, true), "auto");
+  assert.equal(keptAnswerFor({ username: "tester", failed: false, stored: true }, false, false), "ask");
+});
+
+test("a kept login answered once on this server in the run: asked about after that", () => {
+  assert.equal(keptAnswerFor({ username: "tester", failed: false, stored: true }, true, true, true), "ask");
+});
+
+test("nothing kept, or the kept one refused: the prompt", () => {
+  assert.equal(keptAnswerFor({ username: "tester", failed: false, stored: false }, true, true), "prompt");
+  assert.equal(keptAnswerFor({ username: "tester", failed: false }, true, true), "prompt");
+  assert.equal(keptAnswerFor({ username: "tester", failed: true, stored: true }, true, true), "prompt");
+});
+
+// the ID LOG IN uses (Settings, `rc.communityLogin`): a linked old ID by default, it keeps the rights admins gave it
+const linked = (gid: string, playAs = false) => ({ gid, linkedAt: 0, serverId: "page", playAs });
+const ACCOUNT = "ana@retrocycles.io";
+
+test("nothing chosen: the linked old ID the account plays as, else the oldest, else the account", () => {
+  assert.deepEqual(communityChoiceOf(null, ACCOUNT, [linked("a@forums"), linked("b@ct", true)]), { kind: "linked", login: "b@ct" });
+  assert.deepEqual(communityChoiceOf(null, ACCOUNT, [linked("a@forums"), linked("b@ct")]), { kind: "linked", login: "a@forums" });
+  assert.deepEqual(communityChoiceOf(null, ACCOUNT, []), { kind: "account", login: ACCOUNT });
+  assert.deepEqual(communityChoiceOf(null, ACCOUNT, null), { kind: "account", login: ACCOUNT });
+  assert.deepEqual(communityChoiceOf(null, null, null), { kind: "off" });
+});
+
+test("a choice: the account, a linked ID in any case, or off", () => {
+  assert.deepEqual(communityChoiceOf("account", ACCOUNT, [linked("a@forums")]), { kind: "account", login: ACCOUNT });
+  assert.deepEqual(communityChoiceOf("A@Forums", ACCOUNT, [linked("a@forums"), linked("b@ct", true)]), { kind: "linked", login: "a@forums" });
+  assert.deepEqual(communityChoiceOf("off", ACCOUNT, [linked("a@forums")]), { kind: "off" });
+});
+
+test("a chosen ID the account no longer has counts as no choice", () => {
+  assert.deepEqual(communityChoiceOf("gone@forums", ACCOUNT, [linked("a@forums")]), { kind: "linked", login: "a@forums" });
+  assert.deepEqual(communityChoiceOf("gone@forums", ACCOUNT, []), { kind: "account", login: ACCOUNT });
+});
+
+test("a kept password answers at once only for the name the player's /login asked for", () => {
+  const req = { username: "Tester", failed: false, stored: true };
+  assert.equal(keptAnswerFor(req, true, false, false, "tester"), "auto");
+  assert.equal(keptAnswerFor(req, true, false, false, "other"), "ask");
+  assert.equal(keptAnswerFor(req, true, false, false, null), "auto");
+  assert.equal(loginNameOf("/login tester@forums"), "tester");
+  assert.equal(loginNameOf("/login tester@"), "tester");
+  assert.equal(loginNameOf("/login forums"), null);
+  assert.equal(loginNameOf("/login"), null);
+  assert.equal(loginNameOf("/login @forums"), null);
+});
+
+test("the team step: the login running, the teams, the sign-in for no account, else LOG IN", () => {
+  const step = (loginRunning: boolean, needsLogin: boolean, accountLogin: boolean, accountsOffered: boolean) =>
+    teamStepOf({ loginRunning, needsLogin, accountLogin, accountsOffered });
+  assert.equal(step(true, true, true, true), "logging");
+  assert.equal(step(false, false, true, true), "teams");
+  assert.equal(step(false, false, false, true), "teams");
+  // a guest or nobody signed in, browser or desktop: one act, the sign-in
+  assert.equal(step(false, true, false, true), "account");
+  // an account whose login did not go through: LOG IN
+  assert.equal(step(false, true, true, true), "login");
+  // no platform with accounts (community mode): LOG IN opens the chat's /login
+  assert.equal(step(false, true, false, false), "login");
+});
+
+test("a signed-in account has a login in the browser as on the desktop; a guest none", () => {
+  const cfg = config("io", "retrocycles.io");
+  assert.equal(communityLoginOf(user("ana"), cfg), "ana@retrocycles.io");
+  assert.equal(communityLoginOf(user("g-7f3a9c01", true), cfg), null);
+});

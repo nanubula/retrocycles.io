@@ -79,7 +79,7 @@ uAction::~uAction(){
     su_allActions[localID] = NULL;
 }
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 void su_BrowserVisitActions( su_BrowserActionVisitor * visit, void * context )
 {
     for ( int i = 0; i < su_allActionsLen; ++i )
@@ -612,6 +612,8 @@ void su_HandleDelayedEvents ()
     }
 }
 
+void ( *su_keyObserver )( int sym, bool down, int origin ) = 0;
+
 bool su_HandleEvent(SDL_Event &e, bool delayed ){
 #ifndef DEDICATED
     int sym=-1;
@@ -665,13 +667,17 @@ bool su_HandleEvent(SDL_Event &e, bool delayed ){
         break;
 
     case SDL_KEYDOWN:
-        sym=e.key.keysym.sym;
-        pm=1;
-        break;
-
     case SDL_KEYUP:
         sym=e.key.keysym.sym;
-        pm=-1;
+        pm=e.type==SDL_KEYDOWN?1:-1;
+        if ( su_keyObserver )
+        {
+#ifdef AA_SDL3
+            su_keyObserver( sym, pm > 0, e.key.origin );
+#else
+            su_keyObserver( sym, pm > 0, 3 );
+#endif
+        }
         break;
 
     default:
@@ -829,22 +835,38 @@ static uActionGlobal mess_down("MESS_DOWN",2);
 
 static uActionGlobal mess_end("MESS_END",3);
 
+#ifdef AA_PAGE_HOST
+su_BrowserMessScrollHook * su_browserMessScrollHook = NULL;
+#endif
+
+// a scroll key: the page's chat lines when they are up (the hook), else the classic console
+static bool su_MessScrollToPage( int dir ){
+#ifdef AA_PAGE_HOST
+    if ( su_browserMessScrollHook )
+    {
+        (*su_browserMessScrollHook)( dir );
+        return true;
+    }
+#endif
+    return false;
+}
+
 static bool messup_func(REAL x){
-    if (x>0){
+    if (x>0 && !su_MessScrollToPage(-1)){
         sr_con.Scroll(-1);
     }
     return true;
 }
 
 static bool messdown_func(REAL x){
-    if (x>0){
+    if (x>0 && !su_MessScrollToPage(1)){
         sr_con.Scroll(1);
     }
     return true;
 }
 
 static bool messend_func(REAL x){
-    if (x>0){
+    if (x>0 && !su_MessScrollToPage(0)){
         sr_con.End(2);
     }
     return true;

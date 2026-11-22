@@ -266,6 +266,19 @@ AC_ARG_ENABLE(sdl2,
 		[build the client against SDL2, SDL2_image and SDL2_mixer instead of SDL 1.2 (default=disabled)]),,
 enable_sdl2=no)
 
+AC_ARG_ENABLE(sdl3,
+	AC_HELP_STRING([--enable-sdl3],
+		[build the client against SDL3, SDL3_image and SDL3_mixer instead of SDL 1.2 (default=disabled)]),,
+enable_sdl3=no)
+
+AC_ARG_ENABLE(gles,
+	AC_HELP_STRING([--enable-gles],
+		[render through the browser client's renderer (src/render/rGLES2.cpp) on OpenGL ES 3 instead of desktop OpenGL; needs --enable-sdl2 or --enable-sdl3 (default=disabled)]),,
+enable_gles=no)
+dnl defined here, outside the client-only part, so dedicated server builds configure too
+AM_CONDITIONAL(ENABLE_GLES, test x$enable_gles = xyes && test x$build_regular != xfalse)
+AM_CONDITIONAL(ENABLE_SDL3, test x$enable_sdl3 = xyes && test x$build_regular != xfalse)
+
 AC_ARG_ENABLE(sysinstall,
 	AC_HELP_STRING([--enable-sysinstall],
 		[will install configuration files to /etc/armagetron and create a user if possible (default=enabled)]),,
@@ -381,14 +394,14 @@ test $DEBUGLEVEL -ge 4 && CXXFLAGS="$CXXFLAGS -DDEBUG_EXPENSIVE"
 test $DEBUGLEVEL -ge 5 && CXXFLAGS="$CXXFLAGS -DMEM_DEB"
 
 dnl oddly, this macro needs to be called once unconditionally, or automake borks up.
-dnl pick C++11 standard if we can
-AX_CXXFLAGS_GCC_OPTION(-std=c++11)
+dnl pick the C++17 standard (the platform layer and a client's GLES code use it, with or without WebRTC)
+AX_CXXFLAGS_GCC_OPTION(-std=c++17)
 if test -z "`echo $CXXFLAGS | grep "\-std="`"; then
-  dnl maybe it is the future and c++11 is deprecated? C++14 should work, too
+  dnl an old compiler: C++14 should work for most of it
   AX_CXXFLAGS_GCC_OPTION(-std=c++14)
   if test -z "`echo $CXXFLAGS | grep "\-std="`"; then
 	dnl still nothing? Maybe this one:
-	AX_CXXFLAGS_GCC_OPTION(-std=c++17)
+	AX_CXXFLAGS_GCC_OPTION(-std=c++11)
 	if test -z "`echo $CXXFLAGS | grep "\-std="`"; then
 	  dnl last call: pre-c++11 standard. Works on mingw, so why not here?
 	  AX_CXXFLAGS_GCC_OPTION(-std=c++0x)
@@ -613,7 +626,11 @@ case "$target" in
         MATHLIB=""
         SYS_GL_LIB=""
         SYS_GLU_LIB=""
-        test x$build_regular = xfalse || LIBS="$LIBS -framework OpenGL"
+        dnl not with --enable-gles: ANGLE's entry points come from SDL at run time (rGLES2Native.h), and Apple's OpenGL would answer the game's gl* calls
+        test x$build_regular = xfalse || test x$enable_gles = xyes || LIBS="$LIBS -framework OpenGL"
+        dnl the desktop client: the password store (tCredentialStore.cpp) and the page host (gPageHostMac.mm)
+        LIBS="$LIBS -framework Security -framework CoreFoundation"
+        test x$build_regular = xfalse || LIBS="$LIBS -framework Cocoa -framework WebKit"
         CXXFLAGS="${CXXFLAGS} -DGL_SILENCE_DEPRECATION"
         unset OBJC
         macosx=true
@@ -868,7 +885,16 @@ dnl *************************************************
 dnl         SDL
 dnl *************************************************
 
-if test x$enable_sdl2 = xyes; then
+if test x$enable_sdl3 = xyes; then
+    if test x$enable_sdl2 = xyes; then
+        AC_MSG_ERROR([--enable-sdl2 and --enable-sdl3 exclude each other])
+    fi
+PKG_CHECK_MODULES([SDL3], [sdl3], [
+    dnl src/render/sdl3 stands in for the SDL2 header names (sdl3compat.h)
+    CPPFLAGS="$CPPFLAGS -I\$(top_srcdir)/src/render/sdl3 -DAA_SDL3 $SDL3_CFLAGS"
+    LIBS="$LIBS $SDL3_LIBS"
+    ])
+elif test x$enable_sdl2 = xyes; then
 PKG_CHECK_MODULES([SDL2], [sdl2], [
     CPPFLAGS="$CPPFLAGS $SDL2_CFLAGS"
     LIBS="$LIBS $SDL2_LIBS"
@@ -898,7 +924,17 @@ dnl *************************************************
 dnl         SDL_Mixer
 dnl *************************************************
 
-if test x$enable_music = xyes && test x$enable_sdl2 = xyes; then
+if test x$enable_music = xyes && test x$enable_sdl3 = xyes; then
+ PKG_CHECK_MODULES([SDL3_MIXER], [sdl3-mixer], [
+    AC_DEFINE(HAVE_LIBSDL_MIXER, 1, [Define if you have the SDL_mixer library (-lSDL_mixer).])
+    CPPFLAGS="$CPPFLAGS $SDL3_MIXER_CFLAGS"
+    LIBS="$SDL3_MIXER_LIBS $LIBS"
+    ], [
+    AC_MSG_WARN([
+ SDL3_mixer library not found. You will not hear music.])
+    enable_music=no
+    ])
+elif test x$enable_music = xyes && test x$enable_sdl2 = xyes; then
  AC_CHECK_LIB(SDL2_mixer,Mix_OpenAudio,
  AC_DEFINE(HAVE_LIBSDL_MIXER, 1, [Define if you have the SDL_mixer library (-lSDL_mixer).])
  LIBS="-lSDL2_mixer $LIBS",
@@ -920,8 +956,29 @@ dnl *************************************************
 dnl  Winsock on windows cross-compile
 dnl *************************************************
 
-if test x$enable_sdl2 != xyes && test "`${SDL_CONFIG} --libs | grep windows`" ; then
+if test x$enable_sdl2 != xyes && test x$enable_sdl3 != xyes && test "`${SDL_CONFIG} --libs | grep windows`" ; then
 	AC_CHECK_LIB(wsock32, connect)
+fi
+
+dnl *************************************************
+dnl         OpenGL ES (--enable-gles)
+dnl *************************************************
+
+if test x$enable_gles = xyes && test x$build_regular != xfalse; then
+    if test x$enable_sdl2 != xyes && test x$enable_sdl3 != xyes; then
+        AC_MSG_ERROR([--enable-gles needs --enable-sdl2 or --enable-sdl3 (the GLES context comes from SDL)])
+    fi
+    PKG_CHECK_MODULES([GLES], [glesv2], [
+        CPPFLAGS="$CPPFLAGS $GLES_CFLAGS -DAA_GLES2"
+        LIBS="$LIBS $GLES_LIBS"
+        ])
+    dnl the desktop client: the page's bridge and session loop
+    if test x$enable_sdl3 = xyes; then
+        CPPFLAGS="$CPPFLAGS -DAA_PAGE_HOST"
+    fi
+    dnl no desktop GL or GLU: rGLES2.cpp implements what the game calls of both
+    SYS_GL_LIB=
+    SYS_GLU_LIB=
 fi
 
 dnl *************************************************
@@ -995,7 +1052,12 @@ dnl	libjpeg not found. Expect small graphical errors ( missing moviepack title s
 dnl	)
 dnl )
 
-if test x$enable_sdl2 = xyes; then
+if test x$enable_sdl3 = xyes; then
+PKG_CHECK_MODULES([SDL3_IMAGE], [sdl3-image], [
+    CPPFLAGS="$CPPFLAGS $SDL3_IMAGE_CFLAGS"
+    LIBS="$LIBS $SDL3_IMAGE_LIBS"
+    ])
+elif test x$enable_sdl2 = xyes; then
 PKG_CHECK_MODULES([SDL2_IMAGE], [SDL2_image], [
     CPPFLAGS="$CPPFLAGS $SDL2_IMAGE_CFLAGS"
     LIBS="$LIBS $SDL2_IMAGE_LIBS"
@@ -1349,6 +1411,7 @@ echo "     Music support: $enable_music"
 echo "     Build with Krawall authentication support: $enable_krawall"
 echo "     Use dirty SDL initialization: $enable_dirty"
 echo "     Use SDL2: $enable_sdl2"
+echo "     Use SDL3: $enable_sdl3"
 echo "     Call sysinstall: $enable_sysinstall"
 if test "$enable_uninstall" = "yes" &&
    test "$external_uninstall_cmd" != ""; then

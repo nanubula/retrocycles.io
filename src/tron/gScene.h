@@ -25,7 +25,7 @@ GNU General Public License for more details.
    Only compiled into the wasm build (web/wasm/Makefile); nothing in the
    native build refers to it. */
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_GLES2
 
 //! start the scene (if needed) and play forward/backward to that state, 1..4.
 //! Returns false when the state is out of range or a session is running.
@@ -37,6 +37,9 @@ void gSceneStop();
 bool gSceneRunning();          //!< is the scene up?
 void gSceneSuspendLook();      //!< the player's TEXT_OUT/SHOW_HUD/... back while the scene runs (around a config save)
 void gSceneResumeLook();       //!< the backdrop's switches again
+//! while the scene runs: the player's own value (as user.cfg writes it) of a setting the backdrop switches
+//! (TEXT_OUT, SHOW_HUD, SHOW_FPS, SHOW_TIME, UPPER_SKY, LOWER_SKY, FLOOR_DETAIL); false for any other or no scene
+bool gSceneOwnLook( char const * name, int & value );
 int  gSceneState();            //!< the state reached, 0 while not running
 int  gSceneTarget();           //!< the state being played towards
 bool gSceneTransitioning();    //!< true while a transition is playing
@@ -44,6 +47,6 @@ bool gSceneTransitioning();    //!< true while a transition is playing
 //! one animation frame while the scene runs (director, simulation, render)
 void gSceneFrame();
 
-#endif // __EMSCRIPTEN__
+#endif // AA_GLES2
 
 #endif // ArmageTron_GSCENE_H

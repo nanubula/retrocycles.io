@@ -254,7 +254,18 @@ void rSurface::Create( SDL_Surface * surface )
     // determine texture format
     if ( surface_ )
     {
-        switch (surface_->format->BytesPerPixel){
+        // a palette image (an indexed PNG) has one byte a pixel too, but the byte is a colour's number, not a
+        // grey level: it goes to the conversion below (RGBA, its colours kept)
+#if SDL_VERSION_ATLEAST(3,0,0)
+        bool const indexed = SDL_ISPIXELFORMAT_INDEXED( surface_->format );
+        switch ( indexed ? 0 : SDL_BYTESPERPIXEL(surface_->format)){
+#elif SDL_VERSION_ATLEAST(2,0,0)
+        bool const indexed = SDL_ISPIXELFORMAT_INDEXED( surface_->format->format );
+        switch ( indexed ? 0 : surface_->format->BytesPerPixel){
+#else
+        bool const indexed = surface_->format->palette != NULL;
+        switch ( indexed ? 0 : surface_->format->BytesPerPixel){
+#endif
         case 1:
             format_ = GL_LUMINANCE;
             break;
@@ -492,7 +503,11 @@ void rISurfaceTexture::Upload( rSurface & surface )
     SDL_Surface * tex = surface.GetSurface();
     tASSERT( tex );
 
+#if SDL_VERSION_ATLEAST(3,0,0)
+    bool texalpha=sr_SurfaceFormat(tex)->Amask;
+#else
     bool texalpha=tex->format->Amask;
+#endif
 
     ProcessImage(tex);
 

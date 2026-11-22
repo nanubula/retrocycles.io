@@ -9,10 +9,11 @@
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --experimental-strip-types --no-warnings --test \"tests/*.test.ts\""
+    "test": "node --experimental-strip-types --no-warnings --import ./tests/resolveTs.mjs --test \"tests/*.test.ts\""
   },
   "dependencies": {
     "@discord/embedded-app-sdk": "2.5.0",
+    "mediabunny": "1.59.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },

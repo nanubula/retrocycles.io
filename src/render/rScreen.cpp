@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "defs.h"
 
 #include <string>
+#include <algorithm>
 #include "rTexture.h"
 #include "rScreen.h"
 #include "rSysdep.h"
@@ -42,6 +43,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // #include "../network/nNetwork.h"
 #include "rGL.h"
 #include "rSDL.h"
+#if defined( AA_GLES2 ) && !defined( __EMSCRIPTEN__ )
+#include "rGLES2Native.h"
+#endif
 
 #ifdef POWERPAK_DEB
 #include <PowerPak/powerdraw>
@@ -69,6 +73,112 @@ SDL_Surface *sr_screen=NULL; // our window
 #if !defined(DEDICATED) && SDL_VERSION_ATLEAST(2,0,0)
 SDL_Window * sr_window = NULL;              // the SDL2 window
 static SDL_GLContext sr_glContext = NULL;   // and its GL context
+#endif
+
+#if !defined(DEDICATED) && SDL_VERSION_ATLEAST(3,0,0)
+// exclusive fullscreen on the driver's GLES path: a real display mode instead of SDL3's borderless window (rSDL3.cpp).
+// Off by default, for the page over the game; the Classic package turns it on (classic.cfg)
+extern bool sr_SDL3ExclusiveFullscreen;
+extern bool sr_SDL3ExclusiveAllowed;
+static tConfItem< bool > sr_exclusiveConf( "NATIVE_FULLSCREEN_EXCLUSIVE", sr_SDL3ExclusiveFullscreen );
+#endif
+
+#if !defined(DEDICATED) && !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(3,0,0)
+// a window with no title bar and no frame, of any size (fullscreen has none anyway). Alt and a drag moves it,
+// a drag at its edges changes its size.
+static bool sr_windowBorderless = false;
+static tConfItem< bool > sr_windowBorderlessConf( "WINDOW_BORDERLESS", sr_windowBorderless );
+bool ( *sr_windowCaptionAt )( int x, int y ) = NULL;
+
+#ifdef _WIN32
+// the keyboard as Windows has it: with the page's webview in front, its keys never reach SDL
+extern "C" __declspec(dllimport) short __stdcall GetAsyncKeyState( int key );
+#endif
+static bool sr_AltDown()
+{
+#ifdef _WIN32
+    return ( GetAsyncKeyState( 0x12 /* VK_MENU */ ) & 0x8000 ) != 0;
+#else
+    return ( SDL_GetModState() & SDL_KMOD_ALT ) != 0;
+#endif
+}
+
+static SDL_HitTestResult SDLCALL sr_BorderlessHitTest( SDL_Window * window, SDL_Point const * area, void * )
+{
+    int w = 0, h = 0;
+    SDL_GetWindowSize( window, &w, &h );
+    int const edge = 6;
+    bool const left = area->x < edge, right = area->x >= w - edge, top = area->y < edge, bottom = area->y >= h - edge;
+    if ( top && left )
+        return SDL_HITTEST_RESIZE_TOPLEFT;
+    if ( top && right )
+        return SDL_HITTEST_RESIZE_TOPRIGHT;
+    if ( bottom && left )
+        return SDL_HITTEST_RESIZE_BOTTOMLEFT;
+    if ( bottom && right )
+        return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+    if ( top )
+        return SDL_HITTEST_RESIZE_TOP;
+    if ( bottom )
+        return SDL_HITTEST_RESIZE_BOTTOM;
+    if ( left )
+        return SDL_HITTEST_RESIZE_LEFT;
+    if ( right )
+        return SDL_HITTEST_RESIZE_RIGHT;
+    if ( sr_AltDown() || ( sr_windowCaptionAt && sr_windowCaptionAt( area->x, area->y ) ) )
+        return SDL_HITTEST_DRAGGABLE;
+    return SDL_HITTEST_NORMAL;
+}
+
+// the frame as WINDOW_BORDERLESS and FULLSCREEN want it
+static void sr_ApplyBorderless()
+{
+    if ( !sr_window )
+        return;
+    bool const borderless = sr_windowBorderless && !currentScreensetting.fullscreen;
+    SDL_SetWindowBordered( sr_window, !borderless );
+    SDL_SetWindowHitTest( sr_window, borderless ? sr_BorderlessHitTest : NULL, NULL );
+}
+
+bool sr_WindowDragAt( int x, int y )
+{
+    if ( !sr_window || !sr_windowBorderless || currentScreensetting.fullscreen )
+        return false;
+    SDL_Point const at = { x, y };
+    return sr_BorderlessHitTest( sr_window, &at, NULL ) == SDL_HITTEST_DRAGGABLE;
+}
+#else
+static void sr_ApplyBorderless() {}
+bool sr_WindowDragAt( int, int ) { return false; }
+#endif
+
+#if defined(_WIN32) && defined(AA_GLES2) && !defined(__EMSCRIPTEN__) && !defined(DEDICATED) && SDL_VERSION_ATLEAST(3,0,0)
+#define AA_GL_ONE_CPU
+// NVIDIA's "Threaded optimization" on Auto stays off for a process that sees one CPU while it makes its GL context
+// (no driver settings touched); the process gets all its CPUs back right after
+static bool sr_glOneCpu = false;
+static tSettingItem< bool > sr_glOneCpuConf( "NATIVE_GL_ONE_CPU", sr_glOneCpu );
+class sr_OneCpuScope
+{
+public:
+    sr_OneCpuScope( bool pin ): mask_( 0 )
+    {
+        DWORD_PTR system = 0;
+        if ( pin && GetProcessAffinityMask( GetCurrentProcess(), &mask_, &system ) && mask_ )
+            SetProcessAffinityMask( GetCurrentProcess(), mask_ & ( ~mask_ + 1 ) );
+        else
+            mask_ = 0;
+    }
+    ~sr_OneCpuScope() { Release(); }
+    void Release()
+    {
+        if ( mask_ )
+            SetProcessAffinityMask( GetCurrentProcess(), mask_ );
+        mask_ = 0;
+    }
+private:
+    DWORD_PTR mask_;
+};
 #endif
 
 #ifndef DEDICATED
@@ -181,6 +291,80 @@ static tConfItem<bool> check_errors("CHECK_ERRORS",currentScreensetting.checkErr
 static tConfItem<bool> check_errorsl("LAST_CHECK_ERRORS",lastSuccess.checkErrors);
 
 static tConfItem<int> fa("FAILED_ATTEMPTS", failed_attempts);
+
+// The player's chosen screen settings, kept apart from the crash recovery's fallback. A fallback runs in
+// currentScreensetting, so the saved ARMAGETRON_SCREENMODE family holds it; while CHOSEN_SCREEN_PENDING is set, later
+// starts try these again, at most sr_chosenRetriesMax times. Picking a mode in the menu ends it.
+static rScreenSettings sr_chosen(ArmageTron_640_480);
+static rScreenSettings sr_fallbackInUse(ArmageTron_640_480);
+static bool sr_chosenPending = false;
+static int sr_chosenRetries = 0;
+static int const sr_chosenRetriesMax = 3;
+static bool sr_onFallback = false; // this window is a fallback, not the player's choice
+
+static tConfItem<bool> sr_chosenPendingConf("CHOSEN_SCREEN_PENDING", sr_chosenPending);
+static tConfItem<int> sr_chosenRetriesConf("CHOSEN_SCREEN_RETRIES", sr_chosenRetries);
+static tConfItem<rResolution> sr_chosenRes("ARMAGETRON_CHOSEN_SCREENMODE", sr_chosen.res.res);
+static tConfItem<int> sr_chosenResW("ARMAGETRON_CHOSEN_SCREENMODE_W", sr_chosen.res.width);
+static tConfItem<int> sr_chosenResH("ARMAGETRON_CHOSEN_SCREENMODE_H", sr_chosen.res.height);
+static tConfItem<rResolution> sr_chosenWin("ARMAGETRON_CHOSEN_WINDOWSIZE", sr_chosen.windowSize.res);
+static tConfItem<int> sr_chosenWinW("ARMAGETRON_CHOSEN_WINDOWSIZE_W", sr_chosen.windowSize.width);
+static tConfItem<int> sr_chosenWinH("ARMAGETRON_CHOSEN_WINDOWSIZE_H", sr_chosen.windowSize.height);
+static tConfItem<bool> sr_chosenFullscreen("CHOSEN_FULLSCREEN", sr_chosen.fullscreen);
+static tConfItem<rColorDepth> sr_chosenColor("CHOSEN_COLORDEPTH", sr_chosen.colorDepth);
+static tConfItem<rColorDepth> sr_chosenZ("CHOSEN_ZDEPTH", sr_chosen.zDepth);
+static tConfItem<bool> sr_chosenCheckErrors("CHOSEN_CHECK_ERRORS", sr_chosen.checkErrors);
+static tConfItem<rVSync> sr_chosenVSync("ARMAGETRON_CHOSEN_VSYNC", sr_chosen.vSync);
+
+static bool sr_SameScreen( rScreenSettings const & a, rScreenSettings const & b )
+{
+    return a.res == b.res && a.windowSize == b.windowSize && a.fullscreen == b.fullscreen &&
+           a.colorDepth == b.colorDepth && a.zDepth == b.zDepth;
+}
+
+// before a mode is set: what this start tries, and what the choice is
+static void sr_PrepareChosenScreen()
+{
+    // a mode picked in the menu while on a fallback is the new choice
+    if ( sr_chosenPending && sr_onFallback && !sr_SameScreen( currentScreensetting, sr_fallbackInUse ) )
+        sr_chosenPending = false;
+    sr_onFallback = false;
+
+    // only a new start tries the choice again, not a mode change while the game runs
+    static bool start = true;
+    bool const newStart = start;
+    start = false;
+
+    if ( !sr_chosenPending )
+    {
+        sr_chosen = currentScreensetting;
+        sr_chosenRetries = 0;
+    }
+    else if ( failed_attempts == 0 )
+    {
+        if ( newStart && sr_chosenRetries < sr_chosenRetriesMax )
+        {
+            ++sr_chosenRetries;
+            currentScreensetting = sr_chosen;
+        }
+        else
+            sr_onFallback = true; // no tries left: the fallback stays until the player picks a mode
+    }
+}
+
+// a mode is on the screen
+static void sr_ScreenModeWorked()
+{
+    if ( sr_onFallback && !sr_SameScreen( currentScreensetting, sr_chosen ) )
+    {
+        sr_fallbackInUse = currentScreensetting;
+        return;
+    }
+    sr_onFallback = false;
+    sr_chosenPending = false;
+    sr_chosenRetries = 0;
+    sr_chosen = currentScreensetting;
+}
 
 // *******************************************
 
@@ -353,7 +537,206 @@ rScreenSettings::rScreenSettings( rResolution r, bool fs, rColorDepth cd, bool s
     }
 }
 
+// same context, new sizes: the next frame draws at the new size (rSysdep.cpp resizes the GLES frame)
+// the game itself changes the window (sr_ChangeWindowInPlace): the sizes and places on the way are not the player's.
+// SDL_SyncWindow hands the window's events to the game while it waits.
+static bool sr_windowChanging = false;
+
+#if !defined(DEDICATED) && !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(3,0,0)
+// where the window was last, as the player moved it (WINDOW_POS_UNSET: in the middle of the screen)
+#define WINDOW_POS_UNSET -32768
+static int sr_windowPosX = WINDOW_POS_UNSET, sr_windowPosY = WINDOW_POS_UNSET;
+static tConfItem< int > sr_windowPosXConf( "WINDOW_POS_X", sr_windowPosX );
+static tConfItem< int > sr_windowPosYConf( "WINDOW_POS_Y", sr_windowPosY );
+static double sr_windowSaveAt = -1; // the window's size or place changed: saved when it has stayed so for a moment
+
+// a window of its own size and place: not fullscreen, maximized or minimized
+static bool sr_WindowFloating()
+{
+    if ( !sr_window || currentScreensetting.fullscreen || sr_windowChanging )
+        return false;
+    return ( SDL_GetWindowFlags( sr_window ) & ( SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED ) ) == 0;
+}
+
+// the player's size for the window, from now on and for the next start
+static void sr_KeepWindowSize()
+{
+    if ( !sr_WindowFloating() )
+        return;
+    int w = 0, h = 0;
+    SDL_GetWindowSize( sr_window, &w, &h );
+    if ( w < 64 || h < 64 )
+        return;
+    rScreenSize & size = currentScreensetting.windowSize;
+    size.UpdateSize();
+    if ( size.width == w && size.height == h )
+        return;
+    size = rScreenSize( w, h );
+    lastSuccess.windowSize = size;
+    if ( !sr_onFallback )
+        sr_chosen.windowSize = size;
+    sr_windowSaveAt = tSysTimeFloat() + 1;
+}
+
+void sr_WindowMoved()
+{
+    if ( !sr_WindowFloating() )
+        return;
+    int x = 0, y = 0;
+    SDL_GetWindowPosition( sr_window, &x, &y );
+    if ( x == sr_windowPosX && y == sr_windowPosY )
+        return;
+    sr_windowPosX = x;
+    sr_windowPosY = y;
+    sr_windowSaveAt = tSysTimeFloat() + 1;
+}
+
+void sr_WindowFrame()
+{
+    if ( sr_windowSaveAt > 0 && tSysTimeFloat() > sr_windowSaveAt )
+    {
+        sr_windowSaveAt = -1;
+        st_SaveConfig();
+    }
+}
+
+// where a new window of this size opens: where the player left it, if a display still shows enough of it
+static void sr_WindowStartPos( int w, int h, int & x, int & y )
+{
+    x = y = SDL_WINDOWPOS_CENTERED;
+    if ( sr_windowPosX == WINDOW_POS_UNSET || sr_windowPosY == WINDOW_POS_UNSET )
+        return;
+    int count = 0;
+    SDL_DisplayID * displays = SDL_GetDisplays( &count );
+    if ( !displays )
+        return;
+    for ( int i = 0; i < count; ++i )
+    {
+        SDL_Rect bounds;
+        if ( !SDL_GetDisplayUsableBounds( displays[i], &bounds ) )
+            continue;
+        int const overlapW = std::min( sr_windowPosX + w, bounds.x + bounds.w ) - std::max( sr_windowPosX, bounds.x );
+        int const overlapH = std::min( sr_windowPosY + h, bounds.y + bounds.h ) - std::max( sr_windowPosY, bounds.y );
+        if ( overlapW >= 100 && overlapH >= 100 )
+        {
+            x = sr_windowPosX;
+            y = sr_windowPosY;
+            break;
+        }
+    }
+    SDL_free( displays );
+}
+#else
+void sr_WindowMoved() {}
+void sr_WindowFrame() {}
+static void sr_KeepWindowSize() {}
+#if SDL_VERSION_ATLEAST(2,0,0)
+static void sr_WindowStartPos( int, int, int & x, int & y ) { x = y = SDL_WINDOWPOS_CENTERED; }
+#endif
+#endif
+
+void sr_WindowResized()
+{
+#if SDL_VERSION_ATLEAST(2,0,0)
+    if ( !sr_window )
+        return;
+
+    int width = 0, height = 0;
+    SDL_GL_GetDrawableSize( sr_window, &width, &height );
+    if ( width > 0 && height > 0 )
+    {
+        sr_screenWidth = width;
+        sr_screenHeight = height;
+    }
+    sr_KeepWindowSize();
+#endif
+}
+
+#if defined( AA_GLES2 ) && !defined( __EMSCRIPTEN__ ) && SDL_VERSION_ATLEAST(2,0,0)
+
+// The native GLES renderer keeps its shaders, buffers and frame in the context and knows no second
+// context (a new one crashed in the next draw), so a new screen mode changes the window in place. A
+// change of colour or depth bits waits for the next start.
+static bool sr_ChangeWindowInPlace()
+{
+    if ( !sr_window )
+        return false;
+
+    rScreenSize & res = currentScreensetting.fullscreen ? currentScreensetting.res : currentScreensetting.windowSize;
+    res.UpdateSize();
+    sr_windowChanging = true;
+
+    if ( currentScreensetting.fullscreen )
+    {
+#if SDL_VERSION_ATLEAST(3,0,0)
+        sr_SDL3SetFullscreen( sr_window, res.width, res.height );
+#else
+        SDL_SetWindowFullscreen( sr_window, res.width + res.height == 0 ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_FULLSCREEN );
+#endif
+    }
+    else
+    {
+#if SDL_VERSION_ATLEAST(3,0,0)
+        SDL_SetWindowFullscreen( sr_window, false );
+        // out of fullscreen first: SDL gives the window back its size from before, and a size set earlier is lost
+        SDL_SyncWindow( sr_window );
+        SDL_SetWindowResizable( sr_window, true );
+#else
+        SDL_SetWindowFullscreen( sr_window, 0 );
+        SDL_SetWindowResizable( sr_window, SDL_TRUE );
+#endif
+        if ( res.width + res.height > 0 )
+        {
+            SDL_SetWindowSize( sr_window, res.width, res.height );
+            // and back where the player had it (a window that started in fullscreen knows no place of its own)
+            int x = 0, y = 0;
+            sr_WindowStartPos( res.width, res.height, x, y );
+            SDL_SetWindowPosition( sr_window, x, y );
+        }
+    }
+    sr_ApplyBorderless();
+#if SDL_VERSION_ATLEAST(3,0,0)
+    SDL_SyncWindow( sr_window );
+#endif
+    sr_windowChanging = false;
+
+    sr_WindowResized();
+    sr_ApplySwapInterval();
+    // the player's own change, on a fallback too
+    sr_onFallback = false;
+    sr_ScreenModeWorked();
+    lastSuccess = currentScreensetting;
+    st_SaveConfig();
+    return true;
+}
+#endif
+
+#if !defined(DEDICATED) && SDL_VERSION_ATLEAST(3,0,0)
+// the kind of fullscreen the moment wants: exclusive only with no page to show. The screen settings
+// do not change; a window in fullscreen moves over at once.
+void sr_ScreenFullscreenKind( bool exclusive )
+{
+    if ( sr_SDL3ExclusiveAllowed == exclusive )
+        return;
+    sr_SDL3ExclusiveAllowed = exclusive;
+    if ( !sr_window || !currentScreensetting.fullscreen || !sr_SDL3ExclusiveFullscreen )
+        return;
+    // as for any other change of the screen mode: what hangs on the size follows (the frame, the viewports, textures)
+    rCallbackBeforeScreenModeChange::Exec();
+    sr_SDL3SetFullscreen( sr_window, currentScreensetting.res.width, currentScreensetting.res.height );
+    SDL_SyncWindow( sr_window );
+    SDL_RaiseWindow( sr_window );
+    sr_WindowResized();
+    sr_ApplySwapInterval();
+    rCallbackAfterScreenModeChange::Exec();
+}
+#endif
+
 void sr_ReinitDisplay(){
+#if defined( AA_GLES2 ) && !defined( __EMSCRIPTEN__ ) && SDL_VERSION_ATLEAST(2,0,0)
+    if ( sr_ChangeWindowInPlace() )
+        return;
+#endif
     sr_ExitDisplay();
     if (!sr_InitDisplay()){
         tERR_ERROR("Oops. Failed to reinit video hardware. "
@@ -394,6 +777,32 @@ static int countBits(unsigned int count)
 
     return ret;
 }
+
+#if SDL_VERSION_ATLEAST(2,0,0)
+// the swap interval for the current context: VSYNC, or 0 in the COMPETITIVE look tier
+void sr_ApplySwapInterval()
+{
+#if defined( AA_GLES2 ) && !defined( __EMSCRIPTEN__ )
+    if ( sr_GLES2FrameDirect )
+    {
+        SDL_GL_SetSwapInterval( 0 );
+        return;
+    }
+#endif
+    switch (currentScreensetting.vSync)
+    {
+    case ArmageTron_VSync_On:
+        SDL_GL_SetSwapInterval( 1 );
+        break;
+    case ArmageTron_VSync_Off:
+    case ArmageTron_VSync_MotionBlur:
+        SDL_GL_SetSwapInterval( 0 );
+        break;
+    case ArmageTron_VSync_Default:
+        break;
+    }
+}
+#endif
 #endif
 
 // flag indicating whether directX is supposed to be used for input (defaults to false, crashes on my Win7)
@@ -408,6 +817,12 @@ static void sr_SetGLAttributes( int rDepth, int gDepth, int bDepth, int zDepth )
     SDL_GL_SetAttribute( SDL_GL_BLUE_SIZE, bDepth );
     SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, zDepth );
     SDL_GL_SetAttribute( SDL_GL_DOUBLEBUFFER, 1 );
+#if defined( AA_GLES2 ) && SDL_VERSION_ATLEAST(2,0,0)
+    // the browser client's renderer (rGLES2.cpp) natively: OpenGL ES 3.0, as WebGL 2
+    SDL_GL_SetAttribute( SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES );
+    SDL_GL_SetAttribute( SDL_GL_CONTEXT_MAJOR_VERSION, 3 );
+    SDL_GL_SetAttribute( SDL_GL_CONTEXT_MINOR_VERSION, 0 );
+#endif
 
 #if SDL_VERSION_ATLEAST(1, 2, 10) && !SDL_VERSION_ATLEAST(2,0,0)
     // requires SDL 1.2.10; SDL2 sets the swap interval on the context instead
@@ -510,10 +925,15 @@ static bool lowlevel_sr_InitDisplay(){
     if (!sr_screen)
     {
         tString windowTitle;
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+        // the desktop client is Retrocycles (its download, its folder, the taskbar); the game is credited in the page
+        windowTitle << "Retrocycles";
+#else
         {
             tOutput o("$game_name");
             windowTitle << o;
         }
+#endif
 #if !SDL_VERSION_ATLEAST(2,0,0)
         SDL_WM_SetCaption(windowTitle, windowTitle);
         SDL_EnableUNICODE(1);
@@ -570,9 +990,18 @@ static bool lowlevel_sr_InitDisplay(){
         (void) fullCD;
 
         Uint32 flags = SDL_WINDOW_OPENGL;
+#ifdef AA_GL_ONE_CPU
+        sr_OneCpuScope oneCpu( sr_glOneCpu );
+#endif
 #ifndef FORCE_WINDOW
         if (currentScreensetting.fullscreen)
             flags |= SDL_WINDOW_FULLSCREEN;
+        else
+#endif
+            flags |= SDL_WINDOW_RESIZABLE;
+#if !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(3,0,0)
+        if ( !( flags & SDL_WINDOW_FULLSCREEN ) && sr_windowBorderless )
+            flags |= SDL_WINDOW_BORDERLESS;
 #endif
         // desktop resolution selected
         if ( sr_screenWidth + sr_screenHeight == 0 )
@@ -583,13 +1012,15 @@ static bool lowlevel_sr_InitDisplay(){
                 flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
         }
 
-        sr_window = SDL_CreateWindow( windowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+        int startX = 0, startY = 0;
+        sr_WindowStartPos( sr_screenWidth, sr_screenHeight, startX, startY );
+        sr_window = SDL_CreateWindow( windowTitle, startX, startY,
                                       sr_screenWidth, sr_screenHeight, flags );
         if ( !sr_window && ( flags & SDL_WINDOW_FULLSCREEN ) )
         {
             // try the other way round
             flags &= ~Uint32(SDL_WINDOW_FULLSCREEN_DESKTOP);
-            sr_window = SDL_CreateWindow( windowTitle, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+            sr_window = SDL_CreateWindow( windowTitle, startX, startY,
                                           sr_screenWidth, sr_screenHeight, flags );
             if ( sr_window )
                 currentScreensetting.fullscreen=!currentScreensetting.fullscreen;
@@ -615,20 +1046,29 @@ static bool lowlevel_sr_InitDisplay(){
             return false;
         }
 
-        switch (currentScreensetting.vSync)
-        {
-        case ArmageTron_VSync_On:
-            SDL_GL_SetSwapInterval( 1 );
-            break;
-        case ArmageTron_VSync_Off:
-        case ArmageTron_VSync_MotionBlur:
-            SDL_GL_SetSwapInterval( 0 );
-            break;
-        case ArmageTron_VSync_Default:
-            break;
-        }
+#ifdef AA_GL_ONE_CPU
+        oneCpu.Release();
+#endif
+        sr_ApplyBorderless();
+        sr_ApplySwapInterval();
 
         SDL_GL_GetDrawableSize( sr_window, &sr_screenWidth, &sr_screenHeight );
+
+#ifdef AA_GLES2
+        // rGLES2.cpp's real entry points, then the offscreen frame it draws into (rGLES2Frame.cpp)
+        if ( !sr_GLES2LoadNative( SDL_GL_GetProcAddress ) )
+        {
+            lastError.Clear();
+            lastError << "The OpenGL ES 3 driver lacks an entry point the renderer needs.";
+            std::cerr << lastError << '\n';
+            SDL_GL_DeleteContext( sr_glContext );
+            sr_glContext = NULL;
+            SDL_DestroyWindow( sr_window );
+            sr_window = NULL;
+            return false;
+        }
+        sr_GLES2FrameSetup( sr_screenWidth, sr_screenHeight, 0 );
+#endif
 
         // sr_screen only serves as the "display is up" flag from here on
         static SDL_Surface * dummy = SDL_CreateRGBSurface( 0, 1, 1, 32, 0, 0, 0, 0 );
@@ -851,7 +1291,9 @@ static bool lowlevel_sr_InitDisplay(){
 #endif
 #endif
     renderer_identification << rRenderIdCallback::RenderId() << ' ';
-#if SDL_VERSION_ATLEAST(2,0,0)
+#if SDL_VERSION_ATLEAST(3,0,0)
+    renderer_identification << "SDL 3\n";
+#elif SDL_VERSION_ATLEAST(2,0,0)
     renderer_identification << "SDL 2\n";
 #elif defined(SDL_OPENGL)
     renderer_identification << "SDL 1.2\n";
@@ -934,6 +1376,7 @@ static bool lowlevel_sr_InitDisplay(){
 
     rCallbackAfterScreenModeChange::Exec();
 
+    sr_ScreenModeWorked();
     lastSuccess=currentScreensetting;
     failed_attempts = 0;
     sr_useDirectX = use_directx_back;
@@ -948,6 +1391,7 @@ bool sr_InitDisplay(){
     use_directx_back = sr_useDirectX;
 
     cycleprograminited = false;
+    sr_PrepareChosenScreen();
     while (failed_attempts <= MAXEMERGENCY+1)
     {
         if (failed_attempts)
@@ -958,6 +1402,10 @@ bool sr_InitDisplay(){
 #endif
             currentScreensetting = *emergency[failed_attempts];
 
+            // recovery only: sr_chosen keeps the player's choice for a later start
+            sr_chosenPending = true;
+            sr_onFallback = true;
+
             sr_useDirectX = false;
         }
 
@@ -966,8 +1414,9 @@ bool sr_InitDisplay(){
         st_SaveConfig();
 
 
-#ifdef MACOSX
-        // init the screen once in windowed mode
+#if defined( MACOSX ) && !defined( AA_GLES2 )
+        // init the screen once in windowed mode. Not with the GLES renderer: it knows one context only
+        // (sr_ChangeWindowInPlace), and the second one drew from buffers it never bound (a crash in ANGLE)
         static bool first = true;
         if ( first && currentScreensetting.fullscreen )
         {
@@ -1329,7 +1778,7 @@ Uint8 sr_GetAppState()
 
 // SDL 1.2 keysym number of an SDL2 scancode for the keys that have no
 // ASCII keycode; 0 if unknown
-static int sr_KeysymFromScancode( SDL_Scancode scancode )
+int sr_KeysymFromScancode( SDL_Scancode scancode )
 {
     if ( scancode >= SDL_SCANCODE_F1 && scancode <= SDL_SCANCODE_F12 )
         return 282 + ( scancode - SDL_SCANCODE_F1 );
@@ -1373,7 +1822,7 @@ static int sr_KeysymFromScancode( SDL_Scancode scancode )
     case SDL_SCANCODE_HELP:         return 315;
     case SDL_SCANCODE_PRINTSCREEN:  return 316;
     case SDL_SCANCODE_SYSREQ:       return 317;
-    case SDL_SCANCODE_PAUSE:        return 318;
+    case SDL_SCANCODE_PAUSE:        return 19;
     case SDL_SCANCODE_MENU:         return 319;
     case SDL_SCANCODE_POWER:        return 320;
     case SDL_SCANCODE_UNDO:         return 322;
@@ -1388,13 +1837,17 @@ SDL_Keycode sr_KeycodeFromKeysym( int sym )
 
     for ( int scancode = 0; scancode < SDL_NUM_SCANCODES; ++scancode )
         if ( sr_KeysymFromScancode( static_cast< SDL_Scancode >( scancode ) ) == sym )
+#if SDL_VERSION_ATLEAST(3,0,0)
+            return SDL_GetKeyFromScancode( static_cast< SDL_Scancode >( scancode ), SDL_KMOD_NONE, false );
+#else
             return SDL_GetKeyFromScancode( static_cast< SDL_Scancode >( scancode ) );
+#endif
 
     return SDLK_UNKNOWN;
 }
 
 // the character SDL 1.2 would have reported for a US layout key press
-static Uint16 sr_UnicodeFromKeysym( int sym, Uint16 mod )
+Uint16 sr_UnicodeFromKeysym( int sym, Uint16 mod )
 {
     if ( sym == 8 || sym == 9 || sym == 13 || sym == 27 || sym == 127 )
         return static_cast< Uint16 >( sym );
@@ -1419,6 +1872,8 @@ static Uint16 sr_UnicodeFromKeysym( int sym, Uint16 mod )
     return static_cast< Uint16 >( sym );
 }
 
+#if !SDL_VERSION_ATLEAST(3,0,0)
+// SDL3 events are translated as they leave SDL (rSDL3.cpp)
 bool sr_TranslateEvent( SDL_Event & event )
 {
     switch ( event.type )
@@ -1451,5 +1906,6 @@ bool sr_TranslateEvent( SDL_Event & event )
         return true;
     }
 }
+#endif // !SDL3
 
 #endif // SDL2

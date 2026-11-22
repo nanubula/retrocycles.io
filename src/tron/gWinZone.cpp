@@ -39,6 +39,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nConfig.h"
 #include "tString.h"
 #include "rScreen.h"
+#include "gRecordLocal.h"
 
 #include <time.h>
 #include <algorithm>
@@ -67,7 +68,7 @@ static tSettingItem<REAL> sg_zoneBottomConf( "ZONE_BOTTOM", sg_zoneBottom );
 static REAL sg_zoneHeight = 5.0f;
 static tSettingItem<REAL> sg_zoneHeightConf( "ZONE_HEIGHT", sg_zoneHeight );
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_GLES2
 REAL sg_BrowserZoneHeight()
 {
     return sg_zoneHeight;
@@ -209,6 +210,8 @@ gZone::gZone( nMessage & m )
 
 gZone::~gZone( void )
 {
+    if ( gRecordLocal::On() )
+        gRecordLocal::ZoneRemoved( *this );
 }
 
 // *******************************************************************************
@@ -313,6 +316,9 @@ void gZone::ReadSync( nMessage & m )
         SetRotationSpeed( .3f );
         SetRotationAcceleration( 0.0f );
     }
+
+    if ( gRecordLocal::On() )
+        gRecordLocal::ZoneSynced( *this );
 }
 
 // *******************************************************************************
@@ -377,6 +383,10 @@ void gZone::OnVanish( void )
 
 void gZone::InteractWith( eGameObject * target, REAL time, int recursion )
 {
+    // a replay's zones only show; what they did comes with the record
+    if ( se_replayMode )
+        return;
+
     gCycle* prey = dynamic_cast< gCycle* >( target );
     if ( prey )
     {
@@ -540,6 +550,52 @@ void gZone::Render( const eCamera * cam )
         glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
         glDepthMask(GL_TRUE);
     }
+
+    glPopMatrix();
+#endif
+}
+
+void gZone::Render2D(eCoord) const {
+#ifndef DEDICATED
+    REAL alpha = ( lastTime - createTime_ ) * .2f;
+    if ( alpha <= 0 )
+        return;
+
+    GLfloat m[4][4]={{rotation_.x,rotation_.y,0,0},
+                     {-rotation_.y,rotation_.x,0,0},
+                     {0,0,1,0},
+                     {pos.x,pos.y,0,1}};
+
+    ModelMatrix();
+    glPushMatrix();
+
+    glMultMatrixf(&m[0][0]);
+
+    BeginLines();
+
+    REAL seglen = sg_zoneSegLength / 2;
+
+    glColor4f( color_.r ,color_.g,color_.b, alpha );
+
+    REAL r = Radius();
+    for ( int i = sg_zoneSegments - 1; i>=0; --i )
+    {
+        REAL a = i * 2 * 3.14159 / REAL( sg_zoneSegments );
+        REAL b = a + seglen;
+
+        REAL sa = r * sin(a);
+        REAL ca = r * cos(a);
+        REAL sb = r * sin(b);
+        REAL cb = r * cos(b);
+
+        glVertex2f(sa, ca);
+        glVertex2f(sb, cb);
+    }
+
+    RenderEnd();
+
+    glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+    glDepthMask(GL_TRUE);
 
     glPopMatrix();
 #endif

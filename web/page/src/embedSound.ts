@@ -10,8 +10,12 @@ import { EMBED } from "./links";
 
 const KEY = "rc.embedSound";
 
+// the client, for the clip embed's sound cell (components/ClipEmbed.tsx)
+let client: Aa | null = null;
+
 export function embedSoundOff(aa: Aa): void {
   if (!EMBED) return;
+  client = aa;
   let chosen = false;
   try {
     chosen = localStorage.getItem(KEY) === "on";
@@ -19,6 +23,21 @@ export function embedSoundOff(aa: Aa): void {
     // blocked storage: silent every time
   }
   if (!chosen) aa.setConfig("SOUND_QUALITY", "0");
+}
+
+// the clip embed (components/ClipEmbed.tsx): the sound on at a tap (the press also lets the browser start the audio),
+// off again at the next. Not remembered: every load of a clip card starts silent unless the embed's Settings chose
+// sound (above)
+export function embedSoundIsOn(): boolean {
+  return !!client && (client.getConfig("SOUND_QUALITY")?.value ?? "0") !== "0";
+}
+
+export function setEmbedSound(on: boolean): boolean {
+  if (!client) return false;
+  // medium: the game's own default
+  client.setConfig("SOUND_QUALITY", on ? "2" : "0");
+  if (on) client.unlockAudio();
+  return embedSoundIsOn();
 }
 
 // the Settings store tells us whenever the sound changes in the embed

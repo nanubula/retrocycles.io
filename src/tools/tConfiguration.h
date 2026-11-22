@@ -260,6 +260,11 @@ public:
         return title;
     }
 
+    //! the help text's locale item (`<title>_help` unless given)
+    tOutput const & GetHelp() const {
+        return help;
+    }
+
     tAccessLevel GetRequiredLevel() const { return requiredLevel; }
     tAccessLevel GetSetLevel() const { return setLevel; }
 
@@ -562,5 +567,6 @@ struct tConfigMigration
 };
 
 extern bool st_FirstUse;
+extern bool st_ClassicFirstStart; //!< this start is the Classic package's first: classic.cfg was read
 
 #endif

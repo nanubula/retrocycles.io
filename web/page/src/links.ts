@@ -16,6 +16,7 @@
 //   game packets go over the signalling WebSocket; ?transport=websocket picks that
 //   transport anywhere, for tests.
 import { LEGAL } from "./legal/config";
+import { clipEmbedTokenOf } from "./platform/clipShare";
 
 export const DISCORD: boolean = (() => {
   const query = new URLSearchParams(location.search);
@@ -24,7 +25,32 @@ export const DISCORD: boolean = (() => {
 
 export const EMBED: boolean = DISCORD || new URLSearchParams(location.search).has("embed");
 
+// - /clip/<token>?embed (the clip card's player, the platform's ClipCard: X frames it in a post): the embed plays that
+//   clip alone, in a loop (components/ClipEmbed.tsx), no PLAY; its way out is the clip on the whole page
+export const CLIP_EMBED: string | null = EMBED && !DISCORD ? clipEmbedTokenOf(location.pathname, location.search) : null;
+
 export const WEBSOCKET_TRANSPORT: boolean = DISCORD || new URLSearchParams(location.search).get("transport") === "websocket";
+
+// the page's own directory ("/", or "/2/" in the test slot), also when the address is one of the
+// Tournaments page's paths (/tournaments, /tournaments/<slug>, /tournaments/team/<token>), a replay
+// share link (/replay/<token>, platform/playerReplays.ts) or a clip's link (/clip/<token>,
+// platform/clips.ts), the same index.html: what the page's own links are relative to
+export function pageRoot(): string {
+  const path = location.pathname;
+  const m = /^(.*?\/)(?:tournaments|replay|clip)(?:\/.*)?$/.exec(path);
+  return m ? m[1] : path.slice(0, path.lastIndexOf("/") + 1);
+}
+
+// the address's path as the usage events and GA are told it: a team link's token is the team's
+// key, and a replay's or a clip's share token is the key to watch it, so they stay out
+// (/tournaments/team, /replay, /clip)
+export function publicPathOf(path: string): string {
+  return path.replace(/(\/tournaments\/team|\/replay|\/clip)\/[^/]*$/, "$1");
+}
+
+export function publicPath(): string {
+  return publicPathOf(location.pathname);
+}
 
 export function readPlayLink(): boolean {
   return dropParams((name) => name === "play");
@@ -65,7 +91,12 @@ export function dropCampaignCodes() {
   dropParams((name) => name === "c" || name === "ref" || name === "l" || name.startsWith("utm_"));
 }
 
+// the clip embed's way out: the clip's own link on the whole page (`out`, as fullPageLink, for X's sandboxed tab)
+export function clipOutLink(token: string): string {
+  return new URL(pageRoot() + "clip/" + token + "?c=embed-clip&out", location.href).href;
+}
+
 export function fullPageLink(from: "embed" | "embed-menu" | "embed-dead" | "embed-profile" = "embed"): string {
   if (DISCORD) return "https://" + LEGAL.siteHost + "/?c=" + from.replace("embed", "discord");
-  return new URL("./?c=" + from + "&out", location.href).href;
+  return new URL(pageRoot() + "?c=" + from + "&out", location.href).href;
 }

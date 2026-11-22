@@ -69,6 +69,8 @@ nMessage & operator >> ( nMessage & m, tFunction & f );       //! function netwo
 //! basic zone class: handles rendering and entwork syncing
 class gZone: public eNetGameObject
 {
+    friend struct gReplayAccess;
+    friend struct gRecordLocalAccess;
 public:
     gZone(eGrid *grid, const eCoord &pos); //!< local constructor
     gZone(nMessage &m);                    //!< network constructor
@@ -122,6 +124,7 @@ private:
     REAL Radius() const;           //!< returns the current radius
 
     virtual void Render(const eCamera *cam);  //!< renders the zone
+    virtual void Render2D(eCoord scale) const;  //!< renders the zone on the 0.4 HUD's map
 
     //! returns whether the rendering uses alpha blending (massively, so sorting errors would show)
     virtual bool RendersAlpha() const;
@@ -322,7 +325,7 @@ tFunction & tFunction::SetSlope( REAL const & slope )
     return *this;
 }
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_GLES2
 //! the browser attract scene (gScene.cpp) draws its zones flat: ZONE_HEIGHT, read and set
 REAL sg_BrowserZoneHeight();
 void sg_BrowserSetZoneHeight( REAL height );

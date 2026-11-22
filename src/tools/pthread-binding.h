@@ -30,10 +30,13 @@ class tPThreadRecursiveMutex : public tPThreadMutexBase
 public:
     tPThreadRecursiveMutex()
     {
+        // the attribute object must be initialised: settype on an uninitialised one leaves a plain mutex on mingw's
+        // winpthreads, and a thread that takes the lock again (st_DoToDo inside the Esc menu, a to-do itself) waits forever
         pthread_mutexattr_t mta;
-        
+        pthread_mutexattr_init(&mta);
         pthread_mutexattr_settype(&mta, PTHREAD_MUTEX_RECURSIVE);
         pthread_mutex_init(&mutex, &mta);
+        pthread_mutexattr_destroy(&mta);
     }
 };
 

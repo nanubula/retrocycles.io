@@ -27,6 +27,7 @@ export const social = {
   "social.friends.onlineCount": "{n} en ligne",
   "social.friends.asking": "On demande à la plateforme.",
   "social.friends.guestSay": "Tu joues en tant qu'invité.",
+  "social.friends.desktopSay": "Tu n'es pas connecté.",
   "social.friends.guestTitle": "avec un compte",
   "social.friends.guestNeed": "Les amis demandent un compte. Sauvegarder ta progression en crée un.",
   "social.friends.save": "sauvegarde ta progression",

@@ -1,0 +1,1685 @@
+/*
+SPDX-License-Identifier: GPL-2.0-or-later
+
+This file is part of the browser and platform additions to Armagetron Advanced.
+
+This program is free software; you can redistribute it and/or
+modify it under the terms of the GNU General Public License
+as published by the Free Software Foundation; either version 2
+of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+*/
+
+/* The desktop client's glue for gBrowser.cpp and gBrowserApi.cpp: the same web/page build that
+   runs in the browser runs in a webview over the game window (gPageHost.h). The calls and events of web/wasm/API.md go
+   over the webview's messages as JSON; web/page/src/aa/host/desktop.ts is the other end, and it answers the page's
+   queries from a mirror this file keeps up to date. Nothing blocks on the page.
+
+   This file owns the loop that replaces MainMenu() while a page runs, which part of the interface is the page's
+   (INTERFACE_*), who gets the keys and the mouse, whether the page is shown at all, and the fullscreen kind that
+   follows from that. With every part classic the webview is closed while a game runs and comes back for Insert, a
+   move or the end of the game: no processes and no memory for a page nobody sees. Measured with the
+   same look in each cell, closed, hidden and no webview draw the same fps.
+
+   It also holds the desktop sign-in: the loopback listener (gDesktopSignIn.h) and the device session
+   in the OS password store. The page does the talking to the platform; a token is never logged. */
+
+#include "gBrowser.h"
+
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+
+#include "gPageHost.h"
+#ifdef __linux__
+#include "gPageHostLinux.h"
+#endif
+#include "gDesktopSignIn.h"
+#include "tCredentialStore.h"
+#include "gGame.h"
+#include "gScene.h"
+#include "gReplay.h"
+#include "gVideoExport.h"
+#include "gDesktopLink.h"
+#include "gCrashReport.h"
+#include "gDesktopNet.h"
+#include "gDesktopUpdate.h"
+#include "gSettingsImport.h"
+#include "nNetwork.h"
+#include "nServerInfo.h"
+#include "nSocket.h"
+#include "ePlayer.h"
+#include "gMenus.h"
+#include "rScreen.h"
+#include "rSDL.h"
+#include "rSysdep.h"
+#include "tConfiguration.h"
+#include "tConsole.h"
+#include "tDirectories.h"
+#include "tSysTime.h"
+#include "tToDo.h"
+#include "uInput.h"
+#include "uInputQueue.h"
+#include "uKeyCodes.h"
+#include "uMenu.h"
+#include "rFont.h"
+#include "rConsole.h"
+#include "rRender.h"
+
+#include "thirdparty/nlohmann/json.hpp"
+
+#include <cctype>
+#include <deque>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+// the player's choice per part: 1 the page, 0 classic. Classic package: classic.cfg sets them to 0. What shows
+// during play is the game's own drawing by default (2, below): a page over the game goes through the compositor, and
+// every frame then waits about two screen refreshes
+static int sg_interfaceMenu = 1, sg_interfaceChat = 2, sg_interfaceScores = 2, sg_interfaceHud = 2;
+static tConfItem< int > sg_interfaceMenuConf( "INTERFACE_MENU", sg_interfaceMenu );
+// the chat has a third choice too: 2, the chat lines at rest drawn by the game in the page's look (gHudChat.cpp), with
+// the chat line drawn the same way and no page over the game. The default
+static tConfItem< int > sg_interfaceChatConf( "INTERFACE_CHAT", sg_interfaceChat );
+// and the scores: 2, the page's table drawn by the game (gHudScores.cpp), with no page over the game. The default
+static tConfItem< int > sg_interfaceScoresConf( "INTERFACE_SCORES", sg_interfaceScores );
+// the HUD has a third choice, and it is the default: 2, the MODERN HUD drawn by the game (gHudModern.cpp), with no page
+// over the game and the classic HUD's frame rate. The Classic package sets 0 (desktop/classic/classic.cfg)
+static tConfItem< int > sg_interfaceHudConf( "INTERFACE_HUD", sg_interfaceHud );
+
+// the notice that no page can run, in full only once
+static bool sg_pageNoticeShown = false;
+static tConfItem< bool > sg_pageNoticeShownConf( "INTERFACE_PAGE_NOTICE", sg_pageNoticeShown );
+
+#ifdef AA_DESKTOP_TEST_BUILD
+// a test can load another page folder (a local build); by default data/page. Test builds only, like the two below
+static tString sg_pageFolderSetting( "" );
+static tSettingItem< tString > sg_pageFolderConf( "DESKTOP_PAGE_FOLDER", sg_pageFolderSetting );
+#endif
+
+// with every part classic the page stays loaded and hidden during a game (no measured fps cost, about 155 MB of memory, and
+// Insert answers at once). 1: the webview closes instead, and comes back on demand.
+static bool sg_closePageInGame = false;
+static tConfItem< bool > sg_closePageInGameConf( "DESKTOP_CLOSE_PAGE_IN_GAME", sg_closePageInGame );
+
+// the name of the device session's entry in the OS password store
+static char const * const sg_sessionStoreDefault = "Retrocycles device session";
+#ifdef AA_DESKTOP_TEST_BUILD
+// a test's own command instead of the player's default browser; it gets the URL
+static tString sg_testBrowser( "" );
+static tConfItemLine sg_testBrowserConf( "DESKTOP_TEST_BROWSER", sg_testBrowser );
+// a test keeps its session in an entry of its own
+static tString sg_sessionStoreName( sg_sessionStoreDefault );
+static tSettingItem< tString > sg_sessionStoreNameConf( "DESKTOP_SESSION_STORE", sg_sessionStoreName );
+// a test shows (1) or hides (0) the score table as the SCORE key does, with no key press (windowed pictures)
+static void sg_testScores( std::istream & s )
+{
+    int show = 0;
+    s >> show;
+    se_UserShowScores( show != 0 );
+}
+static tConfItemFunc sg_testScoresConf( "DESKTOP_TEST_SCORES", &sg_testScores );
+// a test opens the chat line or the console line with a text and the cursor in it, and closes it unsent after a
+// while, with no key press (windowed pictures): "<seconds> <cursor> <text>"
+static void sg_testLine( std::istream & s, bool console )
+{
+    double seconds = 0;
+    int cursor = 0;
+    s >> seconds >> cursor;
+    std::string text;
+    std::getline( s, text );
+    if ( !text.empty() && text[0] == ' ' )
+        text.erase( 0, 1 );
+    while ( !text.empty() && ( text[ text.size() - 1 ] == '\r' || text[ text.size() - 1 ] == '\n' ) )
+        text.erase( text.size() - 1 );
+    if ( console )
+        sg_TestConsoleLine( tString( text.c_str() ), cursor, seconds );
+    else
+        se_TestChatLine( tString( text.c_str() ), cursor, seconds );
+}
+static void sg_testChatLine( std::istream & s ) { sg_testLine( s, false ); }
+static void sg_testConsoleLine( std::istream & s ) { sg_testLine( s, true ); }
+static tConfItemFunc sg_testChatLineConf( "DESKTOP_TEST_CHAT_LINE", &sg_testChatLine );
+static tConfItemFunc sg_testConsoleLineConf( "DESKTOP_TEST_CONSOLE_LINE", &sg_testConsoleLine );
+// a test shows a chat line from another player of the game, as the room would: "team <text>" to that player's
+// teammates, "whisper <text>" to the player at this keyboard, "sent <text>" a whisper of that player to the other
+// (pictures of other players' lines in a local game)
+static void sg_testChatFrom( std::istream & s )
+{
+    std::string kind;
+    s >> kind;
+    std::string text;
+    std::getline( s, text );
+    if ( !text.empty() && text[0] == ' ' )
+        text.erase( 0, 1 );
+    while ( !text.empty() && ( text[ text.size() - 1 ] == '\r' || text[ text.size() - 1 ] == '\n' ) )
+        text.erase( text.size() - 1 );
+    ePlayerNetID * me = NULL, * other = NULL;
+    for ( int i = 0; i < se_PlayerNetIDs.Len(); ++i )
+    {
+        ePlayerNetID * p = se_PlayerNetIDs( i );
+        if ( p->Owner() == sn_myNetID && p->IsHuman() )
+            me = me ? me : p;
+        else
+            other = other ? other : p;
+    }
+    if ( !other || !se_browserChatHook || ( kind != "team" && !me ) )
+        return;
+    ePlayerNetID * const from = kind == "sent" ? me : other;
+    tColoredString line;
+    line << *from << tColoredString::ColorString( 1, 1, .5 ) << " --> ";
+    if ( kind == "whisper" )
+        line << *me;
+    else if ( kind == "sent" )
+        line << *other;
+    else
+        line << tOutput( "$player_team_message" );
+    line << tColoredString::ColorString( 1, 1, .5 ) << ": " << text.c_str();
+    (*se_browserChatHook)( from, line );
+}
+static tConfItemFunc sg_testChatFromConf( "DESKTOP_TEST_CHAT_FROM", &sg_testChatFrom );
+#endif
+
+// frames per second out of a game for an idle window: it does not need more
+static REAL const sg_idleFps = 60;
+
+// the page's backdrop (the attract scene) moves: it runs at the display's refresh rate, as a game does on a
+// high refresh monitor; 60 there looked choppy behind the menu
+static REAL sg_SceneFps()
+{
+#if SDL_VERSION_ATLEAST( 3, 0, 0 )
+    SDL_DisplayMode const * mode = SDL_GetCurrentDisplayMode( SDL_GetPrimaryDisplay() );
+    if ( mode && mode->refresh_rate > sg_idleFps )
+        return mode->refresh_rate;
+#endif
+    return sg_idleFps;
+}
+
+// with DESKTOP_CLOSE_PAGE_IN_GAME and every part classic the webview closes this long after the game started or the sheet closed: the page finishes
+// what it does at a connect, and a player who reopens the menu at once does not wait
+static double const sg_closeDelay = 2;
+// how long the page may take to come back before the keys go to the game again
+static double const sg_pageLoadSeconds = 15;
+// a sign-in waits this long for the browser; the socket closes at the first valid answer
+static double const sg_signInSeconds = 300;
+
+namespace
+{
+enum gLoopRun { Run_None, Run_Page };
+
+struct gDesktopState
+{
+    gLoopRun run = Run_None;
+    bool pageReady = false;     // the page said it is there: it has its mirror
+    bool pageWantsKeys = false; // the focus is in a page field or sheet (host/desktop.ts)
+    double eagerUntil = -1;     // a key asked for a page element: the keys go there ahead of its answer
+    bool scoresShown = false;
+    bool visible = false;
+    bool input = false;
+    bool pointer = false;       // the mouse to the page, the keys to the game
+    // what the page holds over a running game without the keys (host_show): 0 nothing, 1 a screen (the login at a
+    // join), 2 a choice for the mouse (the team bar)
+    int pageShows = 0;
+    bool exclusiveNow = false;
+    int width = 0, height = 0;
+    double nextTick = 0, nextCycle = 0, nextConfig = 0, frameDue = 0;
+    bool fullscreenTold = false;
+    // the classic server list: asked for (MasterAsk), being polled, the master's news due (fetchAt, -1 none); the master
+    // is asked once a run and on REFRESH, the servers themselves each time
+    int masterWanted = 0;
+    bool masterQuery = false, masterLoaded = false, masterFetched = false;
+    bool masterFetching = false;    // the master server's answer comes in, a step a frame (nServerInfo::GetFromMasterStep)
+    int masterScene = 0;            // the attract scene that ran before, started again after it
+    double nextMaster = 0, masterFetchAt = -1, masterQueryFrom = 0;
+    std::string lastBindings, lastTeams;
+    std::string lastReplay = "null"; // the replay state the page has (_replay)
+    double nextReplay = 0;
+    std::deque< std::string > inbox;
+
+    bool pageClosed = false;    // taken away for an all-classic game
+    bool appReady = false;      // the page's screens listen (host_app_ready): events from here on arrive
+    double appReadyBy = -1;     // a page that never says so counts as ready from here
+    double closeAt = -1;
+    double reopenedAt = -1;     // for the log: how long it took
+    double wantOpenUntil = -1;  // an event waits for the page (a move)
+    // what waits for the page: events and keys, in order
+    std::deque< std::pair< std::string, std::string > > waiting;
+    std::string context;        // what the page wants back when it reloads (host_context)
+    std::string dataFolder;
+
+    bool lost = false;          // the page stopped by itself (gPageHost_Ended): classic until it is back
+    int losses = 0;             // stops in a row, a few minutes apart at most
+    double lostAt = -1;
+
+    gDesktopSignInListener signIn;
+    std::string session;        // the device session, as read from the store or just given
+    bool sessionRead = false;
+};
+gDesktopState sg;
+}
+
+bool gDesktopPageHasInput()
+{
+    return sg.run == Run_Page && sg.input;
+}
+
+bool gInterfaceIsPage( gInterfacePart part )
+{
+    if ( sg.run != Run_Page || sg.lost || gPageHostGetState() == gPageHost_Failed )
+        return false;
+    switch ( part )
+    {
+    case gInterface_Menu: return sg_interfaceMenu != 0;
+    case gInterface_Chat: return sg_interfaceChat == 1;
+    case gInterface_Scores: return sg_interfaceScores == 1;
+    case gInterface_Hud: return sg_interfaceHud == 1;
+    }
+    return false;
+}
+
+bool gInterfaceHudModern()
+{
+    return sg_interfaceHud == 2;
+}
+
+bool gInterfaceChatModern()
+{
+    return sg_interfaceChat == 2;
+}
+
+bool gInterfaceScoresModern()
+{
+    return sg_interfaceScores == 2;
+}
+
+std::string gDesktopRoomName()
+{
+    // the page's room entry (host_context, a ServerEntry), read again only when it changes
+    static std::string context, name;
+    if ( sg.context != context )
+    {
+        context = sg.context;
+        name.clear();
+        nlohmann::json const room = nlohmann::json::parse( context, nullptr, false );
+        if ( room.is_object() && room.contains( "name" ) && room["name"].is_string() )
+            name = room["name"].get< std::string >();
+    }
+    return name;
+}
+
+void gPageHostOnMessage( std::string const & text )
+{
+    sg.inbox.push_back( text );
+}
+
+// *******************************************************************************************
+// events to the page
+// *******************************************************************************************
+
+static void Post( char const * type, std::string const & json )
+{
+    if ( !sg.pageReady && strcmp( type, "_boot" ) != 0 )
+        return;
+    gPageHostPost( std::string( type ) + "\n" + json );
+}
+
+// what the page asks for before its boot: its session is read first of all
+static void PostNow( char const * type, std::string const & json )
+{
+    gPageHostPost( std::string( type ) + "\n" + json );
+}
+
+static void SetInput( bool input )
+{
+    if ( input == sg.input )
+        return;
+    sg.input = input;
+    gPageHostSetInput( input );
+    SDL_ShowCursor( input || sg.pointer || !currentScreensetting.fullscreen ? 1 : 0 );
+}
+
+static void SetPointer( bool pointer )
+{
+    if ( pointer == sg.pointer )
+        return;
+    sg.pointer = pointer;
+    gPageHostSetPointer( pointer );
+    SDL_ShowCursor( sg.input || pointer || !currentScreensetting.fullscreen ? 1 : 0 );
+}
+
+void gDesktopModalMessage()
+{
+    if ( sg.run != Run_Page )
+        return;
+    gBrowserHostEmit( "message", "{}" );
+    // no frame of the page loop runs during the message: nothing of the page stands over it
+    if ( sg.visible )
+    {
+        sg.visible = false;
+        gBrowserLog( "page hidden for a full screen message" );
+        gPageHostSetVisible( false );
+    }
+    SetInput( false );
+    SetPointer( false );
+}
+
+
+void gBrowserHostEmit( char const * type, std::string const & json )
+{
+    if ( sg.run != Run_Page )
+        return;
+    // the page's element is on its way: its keys, from here on (the first key after Esc or the chat key). Moving the
+    // focus takes the webview some 20 ms; gDesktopTakeKey carries what the window gets until then
+    double const now = tRealSysTimeFloat();
+    bool const opens = !strcmp( type, "menuOpen" ) || !strcmp( type, "chatOpen" ) || !strcmp( type, "consoleOpen" );
+    if ( opens )
+    {
+        // a closed page takes longer: the keys wait with the event
+        sg.eagerUntil = now + ( sg.appReady ? .6 : sg_pageLoadSeconds );
+        SetInput( true );
+    }
+    if ( !strcmp( type, "scores" ) )
+        sg.scoresShown = json.find( "true" ) != std::string::npos;
+    // the page is away or on its way: what needs it waits for it, and ApplyInterface brings it back
+    bool const move = !strcmp( type, "move" );
+    if ( ( !sg.appReady || !sg.waiting.empty() ) && ( opens || move ) )
+    {
+        if ( move )
+            sg.wantOpenUntil = now + sg_pageLoadSeconds;
+        sg.waiting.emplace_back( type, json );
+        return;
+    }
+    Post( type, json );
+}
+
+double gBrowserHostNow()
+{
+    return tRealSysTimeFloat() * 1000;
+}
+
+void gBrowserHostPersist( std::string const & settings )
+{
+    // not autoexec.cfg: that one is the player's own on the desktop
+    std::ofstream file;
+    if ( tDirectories::Var().Open( file, "page_settings.cfg", std::ios::out, true ) )
+        file << "# written by the page on every save: settings that are not part of user.cfg\n" << settings;
+}
+
+// a key press the game window still gets while the keys are the page's (the focus is on its way): the page's
+bool gDesktopTakeKey( SDL_Event const & event )
+{
+    if ( sg.run != Run_Page || !sg.input || event.type != SDL_KEYDOWN )
+        return false;
+    int const sym = event.key.keysym.sym;
+    char const * code = su_KeyCodeFromSym( sym );
+    Uint16 const unicode = sr_KeysymUnicode( event.key.keysym );
+    std::string key;
+    if ( unicode >= 32 && unicode < 127 )
+        key = std::string( 1, static_cast< char >( unicode ) );
+    else if ( sym == 27 )
+        key = "Escape";
+    else if ( sym == 13 )
+        key = "Enter";
+    else if ( sym == 9 )
+        key = "Tab";
+    else if ( sym == 8 )
+        key = "Backspace";
+    else
+        key = code;
+    std::string const json = nlohmann::json( { { "key", key }, { "code", code } } ).dump();
+    if ( sg.appReady && sg.waiting.empty() )
+        Post( "_key", json );
+    else
+        sg.waiting.emplace_back( "_key", json );
+    return true;
+}
+
+// *******************************************************************************************
+// who sees and hears what
+// *******************************************************************************************
+
+static bool InGame()
+{
+    switch ( gBrowserGetState() )
+    {
+    case gBrowser_Syncing:
+    case gBrowser_Playing:
+    case gBrowser_Fetching:
+    case gBrowser_Local:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// the page shows something over a running game without being asked
+static bool PageShowsInGame()
+{
+    return sg_interfaceHud == 1 || sg_interfaceChat == 1;
+}
+
+static bool AllClassic()
+{
+    return !sg_interfaceMenu && sg_interfaceChat != 1 && sg_interfaceScores != 1 && sg_interfaceHud != 1;
+}
+
+// a network game, and the player at this computer on no team now or next round, nor watching by choice (or not there
+// yet, while the game syncs): the page may have to log in or offer the teams (App.tsx teamChoice), so it stays loaded
+// and gets the game's state
+static bool LocalTeamless( bool evenWatching = false )
+{
+    gBrowserState const state = gBrowserGetState();
+    if ( sn_GetNetState() != nCLIENT || ( state != gBrowser_Syncing && state != gBrowser_Playing && state != gBrowser_Fetching ) )
+        return false;
+    for ( int i = 0; i < se_PlayerNetIDs.Len(); ++i )
+    {
+        ePlayerNetID const * p = se_PlayerNetIDs( i );
+        if ( p && p->Owner() == sn_myNetID && p->IsHuman() )
+            return !p->CurrentTeam() && !p->NextTeam() && ( evenWatching || !p->IsSpectating() );
+    }
+    return state == gBrowser_Syncing;
+}
+
+// the server's "Waiting for real players..." in the center of the screen: it counts the players on teams, so a player
+// who is on none yet reads that the server is empty. While the page has the login or the teams up, or the player is on
+// no team (also while a full screen message makes everyone watch), the line does not show (the console line, "only spectators online", stays)
+namespace
+{
+class gWaitPlayersFilter : public tConsoleFilter
+{
+    void DoFilterLine( tString & line ) override
+    {
+        if ( sg.run != Run_Page || line.Len() < 2 || !( sg.pageShows > 0 || LocalTeamless( true ) ) )
+            return;
+        auto const trim = []( tString const & from ) {
+            std::string text( static_cast< char const * >( from ) );
+            while ( !text.empty() && isspace( static_cast< unsigned char >( text.back() ) ) )
+                text.pop_back();
+            return text;
+        };
+        std::string const text = trim( tColoredString::RemoveColors( line ) );
+        // the server's words are in its own language: the English ones too (language/english_base.txt)
+        if ( text == trim( tString( tOutput( "$gamestate_wait_players" ) ) ) || text == "Waiting for real players..." )
+            line = "";
+    }
+};
+gWaitPlayersFilter sg_waitPlayersFilter;
+}
+
+// the webview goes with everything it holds: its processes end and the game loop has nothing to pay for
+static void ForgetPage()
+{
+    gPageHostStop();
+    sg.pageClosed = true;
+    sg.pageReady = false;
+    sg.appReady = false;
+    sg.appReadyBy = -1;
+    sg.pageWantsKeys = false;
+    sg.visible = false;
+    sg.input = false;
+    sg.pointer = false;
+    sg.pageShows = 0;
+    sg.scoresShown = false;
+    sg.closeAt = -1;
+    sg.masterWanted = 0;
+    sg.masterQuery = false;
+    sg.masterFetchAt = -1;
+    sg.waiting.clear();
+    sg.inbox.clear();
+}
+
+static void ClosePage()
+{
+    gBrowserLog( "page closed for an all-classic game" );
+    ForgetPage();
+}
+
+// a page that stops this often in a row stays away
+static int const sg_maxLosses = 3;
+
+// the webview stopped by itself (Linux: its helper died): the game goes on with the classic interface, and the page
+// comes back when it is wanted: at once out of a game, for Insert or a move in one
+static void PageLost()
+{
+    double const now = tRealSysTimeFloat();
+    if ( sg.lostAt < 0 || now - sg.lostAt > 180 )
+        sg.losses = 0;
+    ++sg.losses;
+    sg.lostAt = now;
+    gBrowserLog( "page stopped: " + gPageHostError() + ", classic interface" );
+    ForgetPage();
+    sg.lost = true;
+    gBrowserApiApplyParts();
+    con << tOutput( "$desktop_page_stopped" );
+}
+
+static void ReopenPage( bool inGame );
+static void MasterFetchEnd( bool done );
+static std::string PageFolder();
+
+static void ApplyInterface()
+{
+    double const now = tRealSysTimeFloat();
+    bool const eager = now < sg.eagerUntil;
+    bool const inGame = InGame();
+    bool const sheet = sg.pageWantsKeys || eager;
+    bool const wanted = now < sg.wantOpenUntil;
+
+    // no page in a classic game unless it was asked for: then the window has no page at all. One that stopped by
+    // itself comes back in a game only when asked
+    // the page's own screen or choice over the game (host_show): shown, and with a choice the mouse is the page's
+    bool const shows = !sg.lost && sg.pageShows > 0;
+    bool const visible = !inGame || sheet || wanted || shows || ( !sg.lost && ( PageShowsInGame() || ( sg.scoresShown && sg_interfaceScores == 1 ) ) );
+    bool const input = !inGame || sheet;
+    bool const pointer = !input && shows && sg.pageShows == 2;
+
+    // and if the player asked for it (DESKTOP_CLOSE_PAGE_IN_GAME), no webview either
+    if ( sg.pageClosed )
+    {
+        if ( visible && !( sg.lost && sg.losses >= sg_maxLosses ) )
+            ReopenPage( inGame );
+    }
+    else if ( !visible && inGame && sg_closePageInGame && AllClassic() && sg.appReady && sg.signIn.GetResult() != gDesktopSignInListener::Waiting
+              && !LocalTeamless() )
+    {
+        if ( sg.closeAt < 0 )
+            sg.closeAt = now + sg_closeDelay;
+        else if ( now >= sg.closeAt )
+            ClosePage();
+    }
+    else
+        sg.closeAt = -1;
+    // the page did not come in time: what waited for it goes
+    if ( !sheet && !wanted && inGame && !sg.appReady )
+        sg.waiting.clear();
+
+    // the fullscreen kind follows: exclusive cannot show a page. The menu shows only when asked for (visible)
+    bool const exclusive = !visible && sg_interfaceChat != 1 && sg_interfaceScores != 1 && sg_interfaceHud != 1;
+    if ( exclusive != sg.exclusiveNow )
+    {
+        sg.exclusiveNow = exclusive;
+        sr_ScreenFullscreenKind( exclusive );
+    }
+
+    if ( currentScreensetting.fullscreen != sg.fullscreenTold )
+    {
+        sg.fullscreenTold = currentScreensetting.fullscreen;
+        gPageHostSetFullscreen( sg.fullscreenTold );
+    }
+
+    if ( visible != sg.visible )
+    {
+        sg.visible = visible;
+        gBrowserLog( visible ? "page shown" : "page hidden" );
+        gPageHostSetVisible( visible );
+        sg.nextTick = sg.nextConfig = 0;
+    }
+    if ( input != sg.input && currentScreensetting.fullscreen )
+        gPageHostSetFullscreen( true );
+    SetInput( input );
+    SetPointer( pointer );
+    // (a video draws at its own size meanwhile: the window keeps its own)
+    if ( ( sr_screenWidth != sg.width || sr_screenHeight != sg.height ) && !gVideoExport::Running() )
+    {
+        sg.width = sr_screenWidth;
+        sg.height = sr_screenHeight;
+        gPageHostResize( sg.width, sg.height );
+    }
+}
+
+// *******************************************************************************************
+// the page's messages
+// *******************************************************************************************
+
+// FULLSCREEN or WINDOW_BORDERLESS came from the page: the window changes at the next frame
+static bool sg_windowChanged = false;
+
+static void ReopenPage( bool inGame )
+{
+    sg.pageClosed = false;
+    sg.reopenedAt = tRealSysTimeFloat();
+    gBrowserLog( "page coming back" );
+    // in a classic game the console is where the player looks
+    if ( inGame )
+        con << tOutput( "$desktop_page_loading" );
+    if ( !gPageHostStart( sr_window, PageFolder(), sg.dataFolder ) )
+        gBrowserLog( "page did not come back" );
+}
+
+static void Boot()
+{
+    PostNow( "_caps", std::string( "{\"sharedBuffers\":" ) + ( gPageHostSharedBuffers() ? "true" : "false" ) + "}" );
+    Post( "_boot", gBrowserApiBootJson() );
+    if ( !sg.context.empty() )
+        PostNow( "_context", sg.context );
+    sg.pageReady = true;
+    sg.appReady = false;
+    sg.appReadyBy = tRealSysTimeFloat() + 5;
+    sg.lastBindings.clear();
+    sg.lastTeams.clear();
+    sg.lastReplay = "null";
+    sg.nextReplay = 0;
+    gBrowserApiReady();
+    gBrowserApiStateChanged();
+    if ( sg.reopenedAt > 0 )
+        gBrowserLog( "page boot after " + std::to_string( static_cast< int >( ( tRealSysTimeFloat() - sg.reopenedAt ) * 1000 ) ) + " ms" );
+    else
+        gBrowserLog( "page boot" );
+}
+
+static void PostNet();
+
+// the page's screens listen
+static void AppReady()
+{
+    sg.appReady = true;
+    sg.appReadyBy = -1;
+    PostNet();
+    if ( sg.lost )
+    {
+        gBrowserLog( "page back after it stopped" );
+        sg.lost = false;
+        gBrowserApiApplyParts();
+    }
+    if ( sg.reopenedAt > 0 )
+    {
+        gBrowserLog( "page ready after " + std::to_string( static_cast< int >( ( tRealSysTimeFloat() - sg.reopenedAt ) * 1000 ) ) + " ms" );
+        sg.reopenedAt = -1;
+    }
+    else
+        gBrowserLog( "page ready" );
+}
+
+// what waited goes to the page, in order. Not during a sync: the page has no menu for a game it does not see yet
+static void FlushWaiting()
+{
+    if ( !sg.appReady || sg.waiting.empty() || gBrowserGetState() == gBrowser_Syncing )
+        return;
+    sg.wantOpenUntil = -1;
+    while ( !sg.waiting.empty() )
+    {
+        std::pair< std::string, std::string > const event = sg.waiting.front();
+        sg.waiting.pop_front();
+        if ( event.first == "menuOpen" || event.first == "chatOpen" || event.first == "consoleOpen" )
+            sg.eagerUntil = tRealSysTimeFloat() + .6;
+        Post( event.first.c_str(), event.second );
+    }
+}
+
+// *******************************************************************************************
+// the device session and the sign-in
+// *******************************************************************************************
+
+static std::string SessionKey()
+{
+#ifdef AA_DESKTOP_TEST_BUILD
+    return std::string( static_cast< char const * >( sg_sessionStoreName ) );
+#else
+    return std::string( sg_sessionStoreDefault );
+#endif
+}
+
+static void ReadSession()
+{
+    if ( !sg.sessionRead )
+    {
+        sg.sessionRead = true;
+        if ( !tCredentialStore::Load( SessionKey(), sg.session ) )
+            sg.session.clear();
+    }
+    PostNow( "_session", nlohmann::json( { { "token", sg.session } } ).dump() );
+}
+
+//! gIntegrityClient.cpp: the registration's rate limit counts per account. Empty until the page has read the session, or if nobody signed in.
+std::string gDesktopSessionToken()
+{
+    return sg.session;
+}
+
+static void KeepSession( std::string const & token )
+{
+    // no store on this system: good for this run only
+    sg.session = token;
+    sg.sessionRead = true;
+    bool const stored = tCredentialStore::Save( SessionKey(), "device", token );
+    gBrowserLog( stored ? "device session kept in the OS password store" : "no OS password store: signed in for this run only" );
+}
+
+static void ForgetSession()
+{
+    sg.session.clear();
+    sg.sessionRead = true;
+    tCredentialStore::Remove( SessionKey() );
+    gBrowserLog( "device session forgotten" );
+}
+
+static void SignInStart( std::string const & state, std::string url )
+{
+    if ( !sg.signIn.Start( state, sg_signInSeconds, tRealSysTimeFloat() ) )
+    {
+        PostNow( "_signin", "{\"phase\":\"failed\"}" );
+        return;
+    }
+    int const port = sg.signIn.Port();
+    size_t const at = url.find( "{port}" );
+    if ( at != std::string::npos )
+        url.replace( at, 6, std::to_string( port ) );
+    gBrowserLog( "sign-in: listening on the loopback port " + std::to_string( port ) );
+#ifdef AA_DESKTOP_TEST_BUILD
+    if ( sg_testBrowser.Len() > 1 )
+        gBrowserLog( "sign-in: a test command stands in for the browser" );
+    gPageHostOpenUrl( url, std::string( static_cast< char const * >( sg_testBrowser ) ) );
+#else
+    gPageHostOpenUrl( url, std::string() );
+#endif
+    PostNow( "_signin", nlohmann::json( { { "phase", "waiting" }, { "port", port } } ).dump() );
+}
+
+static void SignInFrame()
+{
+    if ( sg.signIn.GetResult() != gDesktopSignInListener::Waiting )
+        return;
+    sg.signIn.Poll( tRealSysTimeFloat() );
+    switch ( sg.signIn.GetResult() )
+    {
+    case gDesktopSignInListener::GotCode:
+        gBrowserLog( "sign-in: the browser came back" );
+        PostNow( "_signin", nlohmann::json( { { "phase", "code" }, { "code", sg.signIn.Code() }, { "port", sg.signIn.Port() } } ).dump() );
+        sg.signIn.Stop();
+        break;
+    case gDesktopSignInListener::Cancelled:
+        gBrowserLog( "sign-in: stopped in the browser" );
+        PostNow( "_signin", "{\"phase\":\"cancelled\"}" );
+        sg.signIn.Stop();
+        break;
+    case gDesktopSignInListener::TimedOut:
+        gBrowserLog( "sign-in: no answer in time" );
+        PostNow( "_signin", "{\"phase\":\"timeout\"}" );
+        sg.signIn.Stop();
+        break;
+    default:
+        break;
+    }
+}
+
+// after anything the page did: what it changed, as the game sees it now
+static void PushChanges( std::string const & name )
+{
+    std::string const config = gBrowserApiConfigChanges( name );
+    if ( !config.empty() )
+        Post( "_config", config );
+    std::string const bindings = gBrowserApiBindingsJson();
+    if ( bindings != sg.lastBindings )
+    {
+        sg.lastBindings = bindings;
+        Post( "_bindings", bindings );
+    }
+}
+
+// *******************************************************************************************
+// a replay's record file from the page (host/desktop.ts): a shared buffer, or base64
+// *******************************************************************************************
+
+extern "C" int aa_replay_load( uint8_t const * data, int size );
+extern "C" char const * aa_replay_info( uint8_t const * data, int size );
+
+// the biggest record file the player reads (gReplayRound.h)
+static size_t const sg_maxRecordBytes = 64u << 20;
+
+static bool FromBase64( std::string const & text, std::string & out )
+{
+    out.clear();
+    out.reserve( text.size() / 4 * 3 );
+    unsigned int bits = 0;
+    int have = 0;
+    for ( char c : text )
+    {
+        int v;
+        if ( c >= 'A' && c <= 'Z' ) v = c - 'A';
+        else if ( c >= 'a' && c <= 'z' ) v = c - 'a' + 26;
+        else if ( c >= '0' && c <= '9' ) v = c - '0' + 52;
+        else if ( c == '+' ) v = 62;
+        else if ( c == '/' ) v = 63;
+        else if ( c == '=' ) break;
+        else return false;
+        bits = ( bits << 6 ) | unsigned( v );
+        have += 6;
+        if ( have >= 8 )
+        {
+            have -= 8;
+            out += static_cast< char >( ( bits >> have ) & 0xff );
+        }
+    }
+    return true;
+}
+
+static void ReplayBytes( int id, std::string const & kind, std::string const & bytes )
+{
+    uint8_t const * data = reinterpret_cast< uint8_t const * >( bytes.data() );
+    if ( kind == "load" )
+        aa_replay_load( data, int( bytes.size() ) );
+    else if ( kind == "info" )
+    {
+        char const * info = bytes.empty() ? "null" : aa_replay_info( data, int( bytes.size() ) );
+        Post( "_replayInfo", "{\"id\":" + std::to_string( id ) + ",\"info\":" + info + "}" );
+    }
+}
+
+// the page's DOWNLOAD VIDEO: {w, h, fps, bitrate, from, seconds, mark: {x, y, w, h, rgba (base64)}}
+static void VideoStart( std::string const & text )
+{
+    nlohmann::json const j = nlohmann::json::parse( text, nullptr, false );
+    std::string error = "bad request";
+    if ( j.is_object() )
+    {
+        gVideoJob job;
+        job.width = j.value( "w", 0 );
+        job.height = j.value( "h", 0 );
+        job.fps = j.value( "fps", 60 );
+        job.bitrate = j.value( "bitrate", 0 );
+        job.from = j.value( "from", 0. );
+        job.seconds = j.value( "seconds", 0. );
+        bool ok = true;
+        if ( j.contains( "mark" ) && j["mark"].is_object() )
+        {
+            nlohmann::json const & m = j["mark"];
+            job.markX = m.value( "x", 0 );
+            job.markY = m.value( "y", 0 );
+            job.markWidth = m.value( "w", 0 );
+            job.markHeight = m.value( "h", 0 );
+            std::string bytes;
+            ok = m.contains( "rgba" ) && m["rgba"].is_string() && FromBase64( m["rgba"].get< std::string >(), bytes );
+            job.mark.assign( bytes.begin(), bytes.end() );
+        }
+        if ( ok && gVideoExport::Start( job, error ) )
+            return;
+    }
+    gBrowserLog( "video not started: " + error );
+    Post( "_video", nlohmann::json( { { "phase", "failed" }, { "why", error } } ).dump() );
+}
+
+static void Receive( std::string const & text )
+{
+    // arguments may hold a password or a login token: nothing here is ever logged
+    nlohmann::json message = nlohmann::json::parse( text, nullptr, false );
+    if ( !message.is_array() || message.empty() || !message[0].is_string() )
+        return;
+    std::string const name = message[0].get< std::string >();
+    std::vector< std::string > args;
+    std::vector< bool > isNumber;
+    for ( size_t i = 1; i < message.size(); ++i )
+    {
+        nlohmann::json const & a = message[i];
+        args.push_back( a.is_string() ? a.get< std::string >() : a.is_number_integer() ? std::to_string( a.get< long long >() ) : a.is_boolean() ? ( a.get< bool >() ? "1" : "0" ) : a.dump() );
+        isNumber.push_back( !a.is_string() );
+    }
+    if ( name == "host_ready" )
+        Boot();
+    else if ( name == "host_app_ready" )
+    {
+        if ( sg.reopenedAt <= 0 )
+            gBrowserLog( "page ready" );
+        AppReady();
+    }
+    else if ( name == "host_context" && !args.empty() )
+        sg.context = args[0];
+    else if ( name == "host_session_get" )
+        ReadSession();
+    else if ( name == "host_session_set" && !args.empty() )
+        KeepSession( args[0] );
+    else if ( name == "host_session_clear" )
+        ForgetSession();
+    else if ( name == "host_signin_start" && args.size() >= 2 )
+        SignInStart( args[0], args[1] );
+    else if ( name == "host_signin_cancel" )
+        sg.signIn.Stop();
+    else if ( name == "host_update_now" )
+        gDesktopUpdateNow( args.empty() ? std::string() : args[0] );
+    else if ( name == "host_update_rejoin_taken" )
+        gDesktopUpdateRejoinTaken();
+    else if ( name == "host_net_check" )
+        gDesktopNet::CheckSoon();
+    else if ( name == "host_update_check" )
+        gDesktopUpdateCheckNow();
+    else if ( name == "host_update_seen" )
+        gDesktopUpdateRollbackSeen();
+    else if ( name == "host_crash_answer" && !args.empty() )
+        gCrashReportAnswer( args[0] == "send" );
+    else if ( name == "host_keys" )
+    {
+        sg.pageWantsKeys = !args.empty() && args[0] == "1";
+        sg.eagerUntil = -1;
+    }
+    else if ( name == "host_show" )
+        sg.pageShows = args.empty() ? 0 : atoi( args[0].c_str() );
+    else if ( name == "host_log" )
+        gBrowserLog( "page: " + ( args.empty() ? std::string() : args[0] ) );
+    else if ( name == "host_key" && args.size() >= 2 )
+    {
+        // a key the page presses for the player (Training's pause): as if the keyboard had. Only a key the keymap has
+        int const sym = atoi( args[0].c_str() );
+        if ( sym > 0 && sym < SDLK_NEWLAST )
+        {
+            SDL_Event event;
+            memset( &event, 0, sizeof( event ) );
+            event.type = args[1] == "1" ? SDL_KEYDOWN : SDL_KEYUP;
+            event.key.keysym.sym = sym;
+            su_HandleEvent( event, false );
+        }
+    }
+    else if ( name == "host_master" )
+        sg.masterWanted = !args.empty() && args[0] == "refresh" ? 2 : 1;
+    else if ( name == "host_quit" )
+        uMenu::quickexit = uMenu::QuickExit_Total;
+    // Settings > IMPORT: the old installs found (gSettingsImport.cpp), one imported, or the import undone at the next
+    // start. The old folders are only read
+    else if ( name == "host_import_list" )
+    {
+        nlohmann::json list = nlohmann::json::array();
+        for ( gSettingsImportFound const & f : gSettingsImportFind() )
+            list.push_back( { { "root", f.root }, { "version", f.version }, { "player", f.player }, { "date", f.date } } );
+        Post( "_importList", nlohmann::json( { { "installs", list }, { "undo", gSettingsImportCanUndo() } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) );
+    }
+    else if ( name == "host_import_run" && !args.empty() )
+    {
+        gSettingsImportCounts const c = gSettingsImportRun( args[0] );
+        PushChanges( "" );
+        Post( "_importDone", nlohmann::json( { { "ok", c.ok }, { "version", c.version }, { "settings", c.settings }, { "keys", c.keys }, { "secrets", c.secrets }, { "machine", c.machine }, { "unknown", c.unknown }, { "copied", c.copied } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) );
+    }
+    else if ( name == "host_import_undo" )
+    {
+        gSettingsImportUndoAtNextStart();
+        Post( "_importUndo", "{}" );
+    }
+    else if ( name == "host_buffer" && args.size() >= 2 )
+    {
+        // a buffer for the page to write a record file into; none: it sends base64
+        int const id = atoi( args[0].c_str() );
+        double const size = atof( args[1].c_str() );
+        if ( size <= 0 || size > sg_maxRecordBytes || !gPageHostShareBuffer( id, size_t( size ) ) )
+            Post( "_bufferFailed", "{\"id\":" + std::to_string( id ) + "}" );
+    }
+    else if ( name == "aa_replay_bytes" && args.size() >= 3 )
+    {
+        int const id = atoi( args[0].c_str() );
+        std::string bytes;
+        if ( gPageHostTakeBuffer( id, size_t( atof( args[2].c_str() ) ), bytes ) )
+            ReplayBytes( id, args[1], bytes );
+        else
+            ReplayBytes( id, args[1], std::string() );
+    }
+    // a clip's video (gVideoExport.h, host/desktopVideo.ts)
+    else if ( name == "host_video_probe" && !args.empty() )
+        gVideoExport::Probe( args[0] );
+    else if ( name == "host_video_start" && !args.empty() )
+        VideoStart( args[0] );
+    else if ( name == "host_video_cancel" )
+        gVideoExport::Cancel();
+    else if ( name == "host_video_save" && !args.empty() )
+        gVideoExport::Save( args[0] );
+    else if ( name == "aa_replay_b64" && args.size() >= 3 )
+    {
+        std::string bytes;
+        if ( args[2].size() / 4 * 3 > sg_maxRecordBytes || !FromBase64( args[2], bytes ) )
+            bytes.clear();
+        ReplayBytes( atoi( args[0].c_str() ), args[1], bytes );
+    }
+    else
+    {
+        // what needs the network or the scene ends the master server's answer first
+        if ( sg.masterFetching && ( name == "aa_connect" || name.compare( 0, 8, "aa_start" ) == 0 || name == "aa_scene" ) )
+            MasterFetchEnd( false );
+        gBrowserApiCall( name, args, isNumber );
+        if ( name == "aa_set_config" || name == "aa_console" || name == "aa_set_binding" || name == "aa_unbind" || name == "aa_import_config" )
+        {
+            if ( name == "aa_set_config" && args.size() > 0 )
+            {
+                std::string upper = args[0];
+                for ( char & c : upper )
+                    c = static_cast< char >( toupper( static_cast< unsigned char >( c ) ) );
+                PushChanges( upper );
+                if ( upper == "FULLSCREEN" || upper == "WINDOW_BORDERLESS" )
+                    sg_windowChanged = true;
+                if ( upper.compare( 0, 10, "INTERFACE_" ) == 0 )
+                    gBrowserApiApplyParts();
+            }
+            else
+                PushChanges( std::string() );
+        }
+    }
+}
+
+// *******************************************************************************************
+// the classic server list (desktop players see every server again)
+// *******************************************************************************************
+
+static void JsonText( std::string & out, tString const & text )
+{
+    // the game's Latin-1 and colour codes as they are: the page's board draws them
+    nlohmann::json const value = std::string( static_cast< char const * >( text ) );
+    out += value.dump( -1, ' ', true, nlohmann::json::error_handler_t::replace );
+}
+
+static void PostMasterList( bool busy )
+{
+    std::string json = "{\"busy\":" + std::string( busy ? "true" : "false" ) + ",\"servers\":[";
+    bool first = true;
+    for ( nServerInfo * run = nServerInfo::GetFirstServer(); run; run = run->Next() )
+    {
+        if ( !first )
+            json += ",";
+        first = false;
+        json += "{\"name\":";
+        JsonText( json, run->GetName() );
+        json += ",\"host\":";
+        JsonText( json, run->GetConnectionName() );
+        json += ",\"port\":" + std::to_string( run->GetPort() );
+        json += ",\"players\":" + std::to_string( run->Users() );
+        json += ",\"maxPlayers\":" + std::to_string( run->MaxUsers() );
+        json += ",\"ping\":" + std::to_string( static_cast< int >( run->Ping() * 1000 ) );
+        json += ",\"reachable\":" + std::string( run->Reachable() ? "true" : "false" );
+        json += ",\"release\":";
+        JsonText( json, run->Release() );
+        // the IP address the poll reached (the master server may name it by host name, the board by IP address): resolved
+        // already for a server that answered, so no lookup here
+        if ( run->Reachable() )
+        {
+            json += ",\"ip\":";
+            JsonText( json, run->GetAddress().GetAddress() );
+        }
+        // the players' names, as the server answered the game's own poll (one a line); not what the master server or no
+        // answer leaves there (nServerInfo::SetFromMaster, "No Info")
+        tString const & names = run->UserNames();
+        if ( run->Users() > 0 && run->Reachable() && !names.StartsWith( "Sever polled" ) && !names.StartsWith( "No Info" ) )
+        {
+            json += ",\"names\":[";
+            int count = 0;
+            std::string const all( static_cast< char const * >( names ) );
+            for ( std::size_t start = 0; start < all.size() && count < 64; )
+            {
+                std::size_t end = all.find( '\n', start );
+                if ( end == std::string::npos )
+                    end = all.size();
+                if ( end > start )
+                {
+                    if ( count++ > 0 )
+                        json += ",";
+                    JsonText( json, tString( all.substr( start, end - start ).c_str() ) );
+                }
+                start = end + 1;
+            }
+            json += "]";
+        }
+        json += "}";
+    }
+    json += "]}";
+    Post( "_master", json );
+}
+
+tString MasterFile( char const * suffix ); // nServerInfo.cpp: the master's list as this client saved it
+
+// how long the page hears "busy" from a poll at most (the servers that answer do within a few seconds)
+static double const sg_masterBusyFor = 8;
+
+// the servers polled for their players and pings: no wait in the frame, a list to the page every half second
+static void StartMasterQuery()
+{
+    sn_SetNetState( nSTANDALONE );
+    nServerInfo::StartQueryAll( nServerInfo::QUERY_ALL );
+    sg.masterQuery = true;
+    sg.masterQueryFrom = tRealSysTimeFloat();
+    sg.nextMaster = sg.masterQueryFrom + .5;
+}
+
+// the master server's answer ends: the list is kept, the scene comes back, the servers are polled. Cut short (a connect,
+// the local game or the scene asked for meanwhile), it is asked again at the next request
+static void MasterFetchEnd( bool done )
+{
+    if ( !sg.masterFetching )
+        return;
+    sg.masterFetching = false;
+    nServerInfo::GetFromMasterEnd();
+    sn_pollSyncs = true;
+    sn_SetNetState( nSTANDALONE );
+    if ( !done )
+    {
+        sg.masterFetched = false;
+        gBrowserLog( "master server: cut short" );
+        return;
+    }
+    if ( sg.masterScene > 0 )
+        gBrowserScene( sg.masterScene );
+    StartMasterQuery();
+}
+
+// Out of a session only. The Server Browser asks (host_master): the list this client saved goes to the page at once, and
+// the servers are polled from there. The master server is asked for what is new once a run and on REFRESH, when the
+// Server Browser covers the attract scene, which it stops and starts again. Its answer comes in a step a frame: the page
+// keeps its mouse and keys (it waited about 4 s in one frame before)
+static void MasterFrame()
+{
+    if ( gBrowserSessionRunning() )
+    {
+        MasterFetchEnd( false );
+        sg.masterQuery = false;
+        sg.masterFetchAt = -1;
+        return;
+    }
+    double const now = tRealSysTimeFloat();
+    if ( sg.masterWanted )
+    {
+        bool const refresh = sg.masterWanted == 2;
+        sg.masterWanted = 0;
+        if ( !sg.masterLoaded )
+        {
+            sg.masterLoaded = true;
+            if ( !nServerInfo::GetFirstServer() )
+                nServerInfo::Load( tDirectories::Var(), MasterFile( "" ) );
+        }
+        bool const fetch = refresh || !sg.masterFetched;
+        PostMasterList( true );
+        if ( fetch )
+            sg.masterFetchAt = now + .3;
+        else
+            StartMasterQuery();
+    }
+    if ( sg.masterFetchAt >= 0 && now >= sg.masterFetchAt && !sg.masterFetching )
+    {
+        sg.masterFetchAt = -1;
+        sg.masterFetched = true;
+        sg.masterScene = gSceneState();
+        gBrowserSceneStop();
+        sg.masterQuery = false;
+        sn_pollSyncs = false;
+        // the connect waits for the master's answer (its own loop, which keeps the window's messages going)
+        sg.masterFetching = nServerInfo::GetFromMasterBegin();
+        if ( !sg.masterFetching )
+        {
+            sn_pollSyncs = true;
+            sn_SetNetState( nSTANDALONE );
+            if ( sg.masterScene > 0 )
+                gBrowserScene( sg.masterScene );
+            StartMasterQuery();
+        }
+    }
+    if ( sg.masterFetching )
+    {
+        if ( !nServerInfo::GetFromMasterStep() )
+            MasterFetchEnd( true );
+        else if ( now >= sg.nextMaster )
+        {
+            // what came so far: the saved list grows while the answer comes in
+            sg.nextMaster = now + .5;
+            PostMasterList( true );
+        }
+        return;
+    }
+    if ( !sg.masterQuery )
+        return;
+    bool const more = nServerInfo::DoQueryAll( 16 );
+    if ( now >= sg.nextMaster || !more )
+    {
+        sg.nextMaster = now + .5;
+        // the page's "still coming in" ends with the servers that answer: the few that never do are asked again for a
+        // while, and the list keeps coming, but the board is whole
+        PostMasterList( more && now - sg.masterQueryFrom < sg_masterBusyFor );
+    }
+    if ( !more )
+    {
+        sg.masterQuery = false;
+        sn_SetNetState( nSTANDALONE );
+    }
+}
+
+// what the updater says, for the Settings tab and the notice in the menus. A number's look per frame; the page decides when it shows it.
+static void UpdateStatusFrame()
+{
+    static unsigned last = 0;
+    unsigned const version = gDesktopUpdateStatusVersion();
+    if ( version != 0 && version != last && sg.appReady )
+    {
+        last = version;
+        PostNow( "_update", gDesktopUpdateStatusJson() );
+    }
+}
+
+// the connection (gDesktopNet.h): the page's offline state. At its ready, and at each change. No lookups during a network game.
+static void PostNet()
+{
+    gDesktopNet::State const state = gDesktopNet::Current();
+    PostNow( "_net", nlohmann::json( { { "online", state != gDesktopNet::State::Offline }, { "state", gDesktopNet::Name( state ) } } ).dump() );
+}
+
+static void NetFrame()
+{
+    static unsigned last = 0;
+    gDesktopNet::SetInGame( sn_GetNetState() != nSTANDALONE );
+    unsigned const version = gDesktopNet::Version();
+    bool posted = false;
+    if ( version != last && sg.appReady )
+    {
+        last = version;
+        gBrowserLog( std::string( "connection: " ) + gDesktopNet::Name( gDesktopNet::Current() ) );
+        PostNet();
+        posted = true;
+    }
+    // the page asked (host_net_check) and the game looked: the answer, also when nothing changed
+    static unsigned answered = 0;
+    unsigned const now = gDesktopNet::Answered();
+    if ( now != answered && sg.appReady )
+    {
+        answered = now;
+        if ( !posted )
+            PostNet();
+    }
+}
+
+// the reports of earlier crashes that wait for the player's answer: the page asks once it listens, and hears when the answer came
+static void CrashAskFrame()
+{
+    static int last = 0;
+    int const count = gCrashReportAsk();
+    if ( count != last && sg.appReady )
+    {
+        last = count;
+        PostNow( "_crash", "{\"count\":" + std::to_string( count ) + "}" );
+    }
+}
+
+// *******************************************************************************************
+// the frame
+// *******************************************************************************************
+
+void gBrowserHostFrameBegin( gBrowserFrameKind )
+{
+    if ( gPageHostGetState() == gPageHost_Ended )
+        PageLost();
+    while ( !sg.inbox.empty() )
+    {
+        std::string const text = sg.inbox.front();
+        sg.inbox.pop_front();
+        Receive( text );
+    }
+
+    // the window as the page's settings want it: a game does its postponed work itself, the menus have no such
+    // place, so here, before the frame
+    if ( sg_windowChanged )
+    {
+        sg_windowChanged = false;
+        if ( sg_BrowserConnectPhase() == 5 || sg_BrowserLocalRunning() )
+            st_ToDo( sr_ReinitDisplay );
+        else
+            sr_ReinitDisplay();
+    }
+
+    // the game reads the events itself while it plays; otherwise the window's messages run here
+    if ( !( sg_BrowserConnectPhase() == 5 || sg_BrowserLocalRunning() ) )
+    {
+        SDL_Event event;
+        REAL time;
+        uInputProcessGuard guard;
+        while ( su_GetSDLInput( event, time ) )
+        {
+        }
+    }
+
+    gVideoExport::Frame();
+    if ( sg.appReadyBy > 0 && tRealSysTimeFloat() > sg.appReadyBy )
+        AppReady();
+    // a retrocycles:// link (gDesktopLink.h): the window forward at once, the page to its path once it listens and no game
+    // runs (a clip would end the game)
+    if ( gDesktopLinkTakeRaise() && sr_window )
+    {
+        if ( SDL_GetWindowFlags( sr_window ) & SDL_WINDOW_MINIMIZED )
+            SDL_RestoreWindow( sr_window );
+        SDL_RaiseWindow( sr_window );
+    }
+    if ( !gDesktopLinkPending().empty() && sg.appReady && sg.pageReady && !gBrowserSessionRunning() && !gVideoExport::Running() )
+    {
+        Post( "_route", nlohmann::json( { { "path", gDesktopLinkPending() } } ).dump() );
+        gDesktopLinkDone();
+    }
+    sr_WindowFrame();
+    FlushWaiting();
+    ApplyInterface();
+    MasterFrame();
+    SignInFrame();
+    UpdateStatusFrame();
+    NetFrame();
+    CrashAskFrame();
+
+    // hidden: the game's state still goes to a page that may have to offer the teams
+    if ( !sg.pageReady || ( !sg.visible && !LocalTeamless() ) )
+        return;
+
+    double const now = tRealSysTimeFloat();
+    bool const session = gBrowserSessionRunning();
+    // the scene behind the menus too: the page's copy of the state (getState) has its frame rate, which Settings shows
+    bool const scene = gBrowserGetState() == gBrowser_Scene;
+    if ( ( session || scene ) && now >= sg.nextTick )
+    {
+        sg.nextTick = now + ( session ? .25 : .5 );
+        Post( "_state", gBrowserApiStateJson() );
+        std::string const teams = gBrowserApiTeamsJson();
+        if ( teams != sg.lastTeams )
+        {
+            sg.lastTeams = teams;
+            Post( "_teams", teams );
+        }
+    }
+    // the replay's state for the page's mirror (replayState), up to 60 times a second while it changes
+    if ( ( gReplay::Active() || sg.lastReplay != "null" ) && now >= sg.nextReplay )
+    {
+        sg.nextReplay = now + 1.0 / 60;
+        std::string const replay = gReplay::StateJson();
+        if ( replay != sg.lastReplay )
+        {
+            sg.lastReplay = replay;
+            Post( "_replay", replay );
+        }
+    }
+    if ( session && sg_interfaceHud == 1 && now >= sg.nextCycle )
+    {
+        sg.nextCycle = now + 1.0 / 30;
+        Post( "_cycle", gBrowserApiCycleJson() );
+    }
+    if ( now >= sg.nextConfig )
+    {
+        sg.nextConfig = now + ( session ? 2 : 1 );
+        std::string const config = gBrowserApiConfigChanges();
+        if ( !config.empty() )
+            Post( "_config", config );
+    }
+}
+
+void gBrowserHostFrameEnd()
+{
+    gBrowserState const state = gBrowserGetState();
+    bool const playing = state == gBrowser_Playing || state == gBrowser_Local || state == gBrowser_Fetching || state == gBrowser_Replay;
+    if ( playing )
+        return;
+    // nothing drew a frame, or only the backdrop: keep the window alive at a modest rate
+    if ( state != gBrowser_Scene )
+    {
+        rSysDep::ClearGL();
+        // no game and no backdrop (after a game, a kick, before the scene): the swap draws none of a game's overlays,
+        // neither the frame counter nor the console's lines and center message
+        bool const fps = sr_FPSOut;
+        bool const console = sr_con.autoDisplayAtSwap;
+        sr_FPSOut = false;
+        sr_con.autoDisplayAtSwap = false;
+        // the page comes back from a classic game
+        // a usual start takes less than a second: a black screen only. The text comes after 1.5 s, small and dim
+        // in the center, so a slow start still shows that something happens.
+        static double waitingSince = -1;
+        if ( sg.appReady )
+            waitingSince = -1;
+        else
+        {
+            double const t = tRealSysTimeFloat();
+            if ( waitingSince < 0 )
+                waitingSince = t;
+            if ( t - waitingSince > 1.5 )
+            {
+                sr_ResetRenderState( true );
+                REAL const fade = t - waitingSince < 2 ? ( t - waitingSince - 1.5 ) * 2 : 1;
+                Color( .55 * fade, .55 * fade, .55 * fade );
+                tString line;
+                line << tOutput( "$desktop_page_loading" );
+                std::string text( line );
+                while ( !text.empty() && ( text.back() == '\n' || text.back() == ' ' ) )
+                    text.pop_back();
+                DisplayTextAutoWidth( 0, -.02, text.c_str(), .045, 1 );
+            }
+        }
+        rSysDep::SwapGL();
+        sr_FPSOut = fps;
+        sr_con.autoDisplayAtSwap = console;
+    }
+    double const now = tRealSysTimeFloat();
+    if ( sg.frameDue > now )
+        tDelay( static_cast< int >( ( sg.frameDue - now ) * 1000000 ) );
+    sg.frameDue = tRealSysTimeFloat() + 1.0 / ( state == gBrowser_Scene ? sg_SceneFps() : sg_idleFps );
+}
+
+// *******************************************************************************************
+// the page's key for players on the classic interface (default Insert)
+// *******************************************************************************************
+
+static uActionGlobal sg_pageSheet( "PAGE_SHEET" );
+static bool sg_PageSheetFunc( REAL x )
+{
+    // a closed page comes back for it (gBrowserHostEmit)
+    if ( x > 0 && sg.run == Run_Page )
+        gBrowserApiRequest( "menuOpen" );
+    return true;
+}
+static uActionGlobalFunc sg_pageSheetAction( &sg_pageSheet, &sg_PageSheetFunc, true );
+
+// *******************************************************************************************
+// the loop
+// *******************************************************************************************
+
+static std::string PageFolder()
+{
+#ifdef AA_DESKTOP_TEST_BUILD
+    if ( sg_pageFolderSetting.Len() > 1 )
+        return std::string( static_cast< char const * >( sg_pageFolderSetting ) );
+#endif
+    tString const index = tDirectories::Data().GetReadPath( "page/index.html" );
+    if ( index.Len() <= 1 )
+        return std::string();
+    std::string folder( static_cast< char const * >( index ) );
+    return folder.substr( 0, folder.size() - std::string( "/index.html" ).size() );
+}
+
+static std::string sg_noPageReason;
+
+bool gDesktopPageAvailable()
+{
+    std::string why;
+    if ( !gPageHostAvailable( why ) )
+    {
+        sg_noPageReason = why;
+        return false;
+    }
+    if ( PageFolder().empty() )
+    {
+        sg_noPageReason = "the page's folder is missing";
+        return false;
+    }
+    return true;
+}
+
+// true: the page can run after all (Linux: the player installed WebKitGTK while the install screen was up)
+static bool NoPageNotice()
+{
+    std::string why = sg_noPageReason.empty() ? gPageHostError() : sg_noPageReason;
+    gBrowserLog( "no page: " + why + ", classic interface" );
+    // the client without a webview at all has nothing to tell the player
+    std::string other;
+    if ( why == "no webview on this system" )
+        return false;
+#ifdef __linux__
+    // the distro's WebKitGTK is missing: what to install, once in full (gPageInstallLinux.cpp)
+    if ( gPageHostLinuxLibraryMissing() )
+    {
+        if ( sg_pageNoticeShown )
+        {
+            con << tOutput( "$desktop_page_install_line" );
+            return false;
+        }
+        sg_pageNoticeShown = true;
+        return gPageHostLinuxInstallScreen() && gDesktopPageAvailable();
+    }
+#endif
+    if ( sg_pageNoticeShown )
+    {
+        con << tOutput( "$desktop_page_missing_line" );
+        return false;
+    }
+    sg_pageNoticeShown = true;
+    tOutput body;
+    body.SetTemplateParameter( 1, why.c_str() );
+#ifdef __linux__
+    body << "$desktop_page_missing_text_linux";
+#else
+    body << "$desktop_page_missing_text";
+#endif
+    tConsole::Message( tOutput( "$desktop_page_missing_title" ), body, 15 );
+    return false;
+}
+
+bool gDesktopRun()
+{
+    if ( !gDesktopPageAvailable() && !NoPageNotice() )
+        return false;
+
+    // welcome() does not run with a page: no first-run screens, but the Classic package's offer of old settings
+    if ( st_ClassicFirstStart )
+        gSettingsImportOffer();
+    st_FirstUse = false;
+
+    // nor its choice of keys: player 1 with no key to turn (a first start, or a start of a build without this) takes the
+    // browser's template (browser_keys.cfg beside default.cfg), as the browser's first run does. A player's own map has turns
+    {
+        bool turns = false;
+        for ( int sym = 0; sym < SDLK_NEWLAST && !turns; ++sym )
+        {
+            uBind * bind = keymap[sym];
+            turns = bind && bind->act && bind->CheckPlayer( 1 )
+                && ( bind->act->internalName == "CYCLE_TURN_LEFT" || bind->act->internalName == "CYCLE_TURN_RIGHT" );
+        }
+        if ( !turns )
+        {
+            tCurrentAccessLevel level( tAccessLevel_Owner, true );
+            std::stringstream line( "INCLUDE browser_keys.cfg" );
+            tConfItemBase::LoadLine( line );
+            st_SaveConfig();
+            gBrowserLog( "no turn keys: the browser's key template" );
+        }
+    }
+
+    // the page's own settings (gBrowserSettingsText), kept apart from the player's autoexec.cfg
+    {
+        std::ifstream settings;
+        if ( tDirectories::Var().Open( settings, "page_settings.cfg" ) )
+        {
+            tCurrentAccessLevel level( tAccessLevel_Owner, true );
+            tConfItemBase::LoadAll( settings );
+        }
+    }
+
+    // the first answer before the page loads: an offline start shows the offline state at once
+    gDesktopNet::StartWatch();
+    gBrowserLog( std::string( "connection at the start: " ) + gDesktopNet::Name( gDesktopNet::Current() ) );
+
+    tString const data = tDirectories::Var().GetWritePath( "webview" );
+    sg.dataFolder = std::string( static_cast< char const * >( data ) );
+    if ( !gPageHostStart( sr_window, PageFolder(), sg.dataFolder ) )
+    {
+        NoPageNotice();
+        return false;
+    }
+
+    sg.run = Run_Page;
+    sn_pollSyncs = true;
+    gBrowserApiInit();
+    gVideoExport::SetSink( &Post );
+    gDesktopLinkListen();
+    // Insert unless the player uses it: the plan's F1 is the first instant chat in default.cfg
+    int const keySheet = su_KeySymFromCode( "Insert" );
+    if ( !keymap[ keySheet ] )
+        keymap[ keySheet ] = uBindPlayer::NewBind( &sg_pageSheet, 0 );
+    gBrowserLog( "page host starting, " + PageFolder() );
+#ifdef AA_DESKTOP_TEST_BUILD
+    if ( sg_testBrowser.Len() > 1 )
+    {
+        gBrowserLog( "test browser set: " + std::string( static_cast< char const * >( sg_testBrowser ) ) );
+        // before any link in the page can open the player's own browser
+        gPageHostOpenUrl( std::string(), std::string( static_cast< char const * >( sg_testBrowser ) ) );
+    }
+#endif
+
+    while ( uMenu::quickexit != uMenu::QuickExit_Total )
+    {
+        // the runtime refused after all, or a page that stopped too often in a row: as if there were none. A page that
+        // stopped during a game waits for its end, with the classic interface
+        bool const failed = gPageHostGetState() == gPageHost_Failed;
+        if ( ( failed || ( sg.lost && sg.losses >= sg_maxLosses ) ) && !( sg.lost && gBrowserSessionRunning() ) )
+        {
+            if ( sg.lost && !failed )
+                sg_noPageReason = "it stopped " + std::to_string( sg.losses ) + " times";
+            sg.lost = false;
+            sg.losses = 0;
+            sg.run = Run_None;
+            sn_pollSyncs = false;
+            gBrowserApiApplyParts();
+            tConsole::RegisterMessageCallback( &uMenu::Message );
+            sr_ScreenFullscreenKind( true );
+            NoPageNotice();
+            return false;
+        }
+        gBrowserFrame( gFrame_Display );
+        // the classic Esc menu's "back to the menu" ended a session: the page is the menu now
+        if ( !gBrowserSessionRunning() )
+        {
+            uMenu::exitToMain = false;
+            if ( uMenu::quickexit == uMenu::QuickExit_Game )
+                uMenu::quickexit = uMenu::QuickExit_Off;
+        }
+    }
+
+    // the player quits: leave the room properly and the frame loop's tail runs
+    if ( gBrowserSessionRunning() )
+    {
+        uMenu::quickexit = uMenu::QuickExit_Off;
+        gBrowserDisconnect();
+        for ( int i = 0; i < 10 && gBrowserSessionRunning(); ++i )
+            gBrowserFrame( gFrame_Display );
+        uMenu::quickexit = uMenu::QuickExit_Total;
+    }
+    gVideoExport::Cancel();
+    gBrowserSceneStop();
+    gBrowserPersistSave();
+    sg.signIn.Stop();
+    gPageHostStop();
+    sg.run = Run_None;
+    sn_pollSyncs = false;
+    return true;
+}
+
+// the shared buffers and the Save dialog are WebView2's host's (gPageHostWin32.cpp); the other hosts take base64
+#if !( defined( WIN32 ) && defined( AA_WEBVIEW2 ) )
+bool gPageHostSharedBuffers()
+{
+    return false;
+}
+
+bool gPageHostShareBuffer( int, size_t )
+{
+    return false;
+}
+
+bool gPageHostTakeBuffer( int, size_t, std::string & )
+{
+    return false;
+}
+
+// no video writer there yet either (gVideoEncoder.h): nothing to save
+bool gPageHostSaveFile( std::string const &, std::string & )
+{
+    return false;
+}
+
+bool gPageHostMoveFile( std::string const & from, std::string const & to )
+{
+    return std::rename( from.c_str(), to.c_str() ) == 0;
+}
+#endif
+
+#endif

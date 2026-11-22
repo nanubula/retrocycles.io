@@ -3,6 +3,7 @@
 // INGAME_MENU key (Escape by default) opens through the `menuOpen` event (GameMenu.tsx:
 // leaving, the invite link, the Console, the players in the room, a player's card, Report). What a round or a match
 // earned (Rewards.tsx) comes in as children, under the menu.
+import type { TeamChoice } from "./TeamBar";
 import { forwardRef, type ReactNode } from "react";
 import { GameMenu, type CardSocial, type GameMenuHandle, type MenuDuel, type MenuFriends, type MenuMoveAsk } from "./GameMenu";
 import type { AaPlayer } from "../aa/types";
@@ -19,6 +20,7 @@ interface GameFrameProps {
   invite: string | null;
   onInvite?: (() => void) | null; // inside Discord: its own invite (GameMenu)
   onLeave(): void;
+  onEventPage?: (() => void) | null; // a tournament match watched: its event page (GameMenu)
   fullGame?: string | null;
   onFullGame?(): void;
   onCloseMenu(): void;
@@ -28,11 +30,13 @@ interface GameFrameProps {
   friends: MenuFriends | null;
   duel: MenuDuel | null; // a challenge to me
   moveAsk?: MenuMoveAsk | null; // a server's move elsewhere
+  teams?: TeamChoice | null; // a server that is not ours, the player on no team (TeamBar.tsx)
+  teamSwitch?: TeamChoice | null; // a team game, the player on a team: the menu's TEAMS (TeamBar.tsx)
   children?: ReactNode;
 }
 
 export const GameFrame = forwardRef<GameMenuHandle, GameFrameProps>(function GameFrame(
-  { local, serverName, menuOpen, players, canReport, level, invite, onInvite, onLeave, fullGame, onFullGame, onCloseMenu, onSettings, onReport, social, friends, duel, moveAsk, children },
+  { local, serverName, menuOpen, players, canReport, level, invite, onInvite, onLeave, onEventPage, fullGame, onFullGame, onCloseMenu, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch, children },
   ref
 ) {
   return (
@@ -48,6 +52,7 @@ export const GameFrame = forwardRef<GameMenuHandle, GameFrameProps>(function Gam
         invite={invite}
         onInvite={onInvite}
         onLeave={onLeave}
+        onEventPage={onEventPage}
         fullGame={fullGame}
         onFullGame={onFullGame}
         onClose={onCloseMenu}
@@ -57,6 +62,8 @@ export const GameFrame = forwardRef<GameMenuHandle, GameFrameProps>(function Gam
         friends={friends}
         duel={duel}
         moveAsk={moveAsk}
+        teams={teams}
+        teamSwitch={teamSwitch}
       />
       {children}
     </section>

@@ -158,8 +158,22 @@ body.is-profile-game .chat { display: none; }
 
 .chat-line.is-say .chat-name { color: var(--ink); }
 
-/* the channel's label: [team], [spectators], [from name], [to name] */
+/* the channel's label: [from name], [to name]; team chat's (TEAM, SPECTATORS, TO TEAM BLUE) a block of its cyan round
+   dark caps in Akshar, so a team line reads apart from public chat at a glance */
 .chat-tag { font-weight: 600; }
+.chat-tag.is-block {
+  display: inline-block;
+  margin-right: calc(4 * var(--u));
+  padding: 0 calc(4 * var(--u));
+  background: var(--chat-team);
+  color: #05080c;
+  font-family: var(--font-label);
+  font-size: 0.8em;
+  letter-spacing: 0.06em;
+  line-height: 1.25;
+  text-transform: uppercase;
+  vertical-align: 0.08em;
+}
 
 /* what happened: the page's words in white, the names in their colours (white without) */
 .chat-line.is-event {

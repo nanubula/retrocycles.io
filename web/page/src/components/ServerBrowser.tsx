@@ -25,6 +25,8 @@
 // values change where they stand (a count that changed turns over in place); the order is
 // taken again on REFRESH, a filter, a search or a sort. It shows what the platform or servers.json
 // says, a dash where it says nothing. The keys are App's: it hands them to key() first.
+import { isDesktop, masterEntries, requestMasterServers } from "../aa/host/interface";
+import { desktopKeys } from "../aa/host/desktopAddress";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ServerEntry } from "../aa/types";
 import { isTextField, moveFocus } from "../keyboard";
@@ -94,6 +96,8 @@ const NO_SAVED: SavedServer[] = [];
 
 const NARROW = "(max-width: 760px)";
 const REFRESH_MS = 20000;
+// the desktop client's classic servers polled again (their players and pings: one small packet each)
+const CLASSIC_MS = 30000;
 
 // a group of the board: a tier's head with its rows (tier null: rows with no head)
 type Section = { tier: Tier | null; rows: ServerView[] };
@@ -265,10 +269,36 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
   }, [open, servers]);
 
   const handles = useMemo(() => friendHandles(friends), [friends]);
-  const views = useMemo(
-    () => servers.map((s) => toView(s, friends, pings, handles)).filter((v) => v.browser),
-    [servers, friends, pings, handles]
-  );
+  // the desktop client also lists what only it can join, and the classic master list
+  const [classic, setClassic] = useState<ServerEntry[]>([]);
+  // the classic list still filling: the master server asked, or the servers polled for their players
+  const [classicBusy, setClassicBusy] = useState(false);
+  // the line over EMPTY shows for the first fill and a REFRESH, not for the quiet polls between
+  const [classicShown, setClassicShown] = useState(true);
+  const askClassic = useCallback((refresh: boolean) => {
+    setClassicBusy(true);
+    if (refresh) setClassicShown(true);
+    requestMasterServers((list, busy) => {
+      setClassic(masterEntries(list));
+      setClassicBusy(busy);
+      if (!busy) setClassicShown(false);
+    }, refresh);
+  }, []);
+  // on open, then polled again with the board (the master server is asked once a run, and on REFRESH)
+  useEffect(() => {
+    if (!open || !isDesktop()) return;
+    askClassic(false);
+    const again = window.setInterval(() => askClassic(false), CLASSIC_MS);
+    return () => window.clearInterval(again);
+  }, [open, askClassic]);
+  // how many classic servers have answered the poll (a ping)
+  const classicAnswered = useMemo(() => classic.filter((s) => typeof s.lobby?.ping === "number").length, [classic]);
+  const views = useMemo(() => {
+    // a master list entry that is a board room is the board's line (its UDP address, or its name and port)
+    const known = new Set(servers.flatMap((s) => desktopKeys(s)));
+    const all = isDesktop() ? servers.concat(classic.filter((s) => !desktopKeys(s).some((k) => known.has(k)))) : servers;
+    return all.map((s) => toView(s, friends, pings, handles)).filter((v) => v.browser || isDesktop());
+  }, [servers, classic, friends, pings, handles]);
 
   // the order: taken from the list when something asks for it (the first list, REFRESH, a filter,
   // a search, a sort, a server bookmarked), kept while only the values change
@@ -278,7 +308,12 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
   const counted = views.some((v) => v.humans !== null);
   // mine: My servers head the list, so the board's own groups keep their heads under it
   const mine = shownSaved.length > 0;
-  const stamp = JSON.stringify([filters, query, sort, Array.from(bookmarks), reorder, loaded, counted, mine]);
+  // classicIn: the desktop client's classic list comes after the first order, and its player counts after the poll; the
+  // order is taken again when the first poll is done, once (later polls keep the places)
+  const classicDone = useRef(false);
+  if (classic.length > 0 && !classicBusy) classicDone.current = true;
+  const classicIn = classic.length > 0 ? (classicDone.current ? 2 : 1) : 0;
+  const stamp = JSON.stringify([filters, query, sort, Array.from(bookmarks), reorder, loaded, counted, mine, classicIn]);
   // the board: its groups (a tier's head and rows; one untitled group when there are no heads),
   // then the empty rooms, which fold
   const board = useMemo<{ main: Section[]; empty: ServerView[] }>(() => {
@@ -523,6 +558,7 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
   const refresh = () => {
     manual.current = true;
     onRefresh();
+    if (isDesktop()) askClassic(true);
     // My servers are asked again (the effect above asks what has no answer)
     setProbes((m) => {
       const next = new Map(m);
@@ -831,9 +867,6 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
               <button type="button" className={"sb-sort" + (sort.key === "name" ? " is-on" + (sort.asc ? " is-asc" : "") : "")} onClick={() => sortOn("name")}>
                 {t("connect.browser.col.server")}
               </button>
-              <span className="sb-dot" aria-hidden="true">
-                ·
-              </span>
               <button type="button" className={"sb-sort" + (sort.key === "best" ? " is-on is-best" : "")} onClick={() => sortOn("best")}>
                 {sort.key === "best" ? t("connect.browser.sortedBest") : t("connect.browser.best")}
               </button>
@@ -924,6 +957,19 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
                   </li>
                 );
               })}
+              {isDesktop() && classicBusy && classicShown && (
+                <li className="sb-tier is-fill" role="presentation">
+                  <p className="sb-fill" role="status" aria-live="polite">
+                    {t("connect.browser.community")}
+                    <span className="sb-fill-say">
+                      {classicAnswered === 0 ? t("connect.browser.communityAsking") : t("connect.browser.communityAnswered", { answered: num(classicAnswered), total: num(classic.length) })}
+                    </span>
+                    <span className="sb-fill-bar" aria-hidden="true">
+                      <span style={{ transform: "scaleX(" + (classic.length > 0 ? classicAnswered / classic.length : 0) + ")" }} />
+                    </span>
+                  </p>
+                </li>
+              )}
               {board.empty.length > 0 && (
                 <li className="sb-tier is-empty" role="presentation" ref={emptyRef}>
                   <ul className="sb-tier-rows" role="group" aria-label={t(TIER_TITLE.empty)}>
@@ -1174,7 +1220,6 @@ function ServerRow({ view: v, on, onPick, onJoin }: { view: ServerView; on: bool
               {t("connect.browser.friends", { n: v.friends })}
             </span>
           )}
-          {v.friends > 0 && v.description && " · "}
           <span className="sb-desc">{v.description}</span>
         </small>
       </span>
@@ -1321,7 +1366,7 @@ function Details({
           {t("connect.detail.players")}
           <span className="sb-roster-n">
             {v.humans === null ? "—" : num(v.humans) + (v.max !== null ? " / " + num(v.max) : "")}
-            {!!v.bots && " · " + t("connect.detail.bots", { n: v.bots })}
+            {!!v.bots && <span className="sb-roster-bots">{t("connect.detail.bots", { n: v.bots })}</span>}
           </span>
         </p>
         {v.roster === null ? (

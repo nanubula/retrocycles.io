@@ -124,7 +124,15 @@ tConsole & rConsole::DoPrint(const tString &s){
         while (*c!=0){
             lines[currentIn] << *c;
             if (*c=='\n'){
-                if (currentIn<=currentTop+1)
+                // a line something else shows (the game feed) is left out at rest
+                bool const lineQuiet = s_quietLine && (*s_quietLine)(lines[currentIn]);
+                if (lineQuiet || Quiet(currentIn))
+                {
+                    if (int(quiet.size()) <= currentIn)
+                        quiet.resize(currentIn+1, 0);
+                    quiet[currentIn] = lineQuiet;
+                }
+                if (currentIn<=currentTop+1 && !(lineQuiet && AtRest()))
                     lastTimeout=tSysTimeFloat()+4;
                 currentIn++;
                 if (autoDisplayAtNewline && !rNoAutoDisplayAtNewlineCallback::NoAutoDisplayAtNewline() && (sr_textOut ||
@@ -138,6 +146,13 @@ tConsole & rConsole::DoPrint(const tString &s){
                     for(int j=lines.Len()-1;j>=MAXBACK;j--)
                         lines[j].Clear();
 
+                    if (!quiet.empty())
+                    {
+                        quiet.resize(MAXBACK+BACKEXTRA, 0);
+                        quiet.erase(quiet.begin(), quiet.begin()+BACKEXTRA);
+                        quiet.resize(MAXBACK+BACKEXTRA, 0);
+                    }
+
                     currentIn-=BACKEXTRA;
                     currentTop-=BACKEXTRA;
                     if (currentTop<0)
@@ -148,7 +163,7 @@ tConsole & rConsole::DoPrint(const tString &s){
         }
 
         if (rSmallConsoleCallback::SmallColsole() || lastCustomTimeout<tSysTimeFloat()-15)
-            while ((currentIn-currentTop) > Height())
+            while (Shown(currentTop, currentIn) > Height())
                 currentTop++;
     }
 
@@ -156,6 +171,24 @@ tConsole & rConsole::DoPrint(const tString &s){
         DisplayAtNewline();
 
     return *this;
+}
+
+bool (*rConsole::s_quietLine)(tString const & line) = NULL;
+
+bool rConsole::AtRest() const
+{
+    return !fullscreen && lastCustomTimeout < tSysTimeFloat() - 15;
+}
+
+int rConsole::Shown(int from, int to) const
+{
+    if (quiet.empty() || !AtRest())
+        return to - from;
+    int shown = 0;
+    for (int i = from; i < to; ++i)
+        if (!Quiet(i))
+            ++shown;
+    return shown;
 }
 
 // moves to the end, showing the last lines

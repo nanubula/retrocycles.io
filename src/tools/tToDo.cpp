@@ -47,12 +47,14 @@ void st_ToDoOnce(tTODO_FUNC *td){ // postpone something, avoid double entries
     st_mutex.acquire();
     if( st_toDoCurrent == td )
     {
+        st_mutex.release();
         return;
     }
     for( int i = tToDos.Len()-1; i >= 0; --i )
     {
         if( tToDos[i]==td )
         {
+            st_mutex.release();
             return;
         }
     }

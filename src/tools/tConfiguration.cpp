@@ -399,6 +399,7 @@ static tCasacl st_sudo;
 #endif
 
 bool st_FirstUse=true;
+bool st_ClassicFirstStart=false;
 static tConfItem<bool> fu("FIRST_USE",st_FirstUse);
 //static tConfItem<bool> fu("FIRST_USE","help_first_use",st_FirstUse);
 
@@ -985,7 +986,15 @@ void st_LoadConfig( bool printChange )
     if (st_FirstUse)
     {
         Load( config, "default.cfg" );
+#ifdef AA_SDL3
+        // only the Classic package has this file
+        st_ClassicFirstStart = Load( config, "classic.cfg" );
+#endif
     }
+#ifdef AA_SDL3
+    // the desktop packages' own settings, at every start (desktop/desktop.cfg: no control help)
+    Load( config, "desktop.cfg" );
+#endif
 #endif
 
     Load( data, "moviepack/settings.cfg" );

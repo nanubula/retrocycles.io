@@ -1,7 +1,10 @@
+import "./desktopRoute";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { Tips } from "./components/Tips";
 import { startAnalytics, watchErrors } from "./platform/analytics";
 import { startGoogleTag } from "./googleTag";
+import { isDesktop } from "./aa/host/interface";
 import "./styles/page.css";
 import "./styles/shell.css";
 import "./styles/first-minute.css";
@@ -13,14 +16,22 @@ import "./styles/settings.css";
 import "./styles/servers.css";
 import "./styles/hud.css";
 import "./styles/boards.css";
+import "./styles/recent.css";
+import "./styles/replays.css";
+import "./styles/tournaments.css";
+import "./styles/history.css";
+import "./styles/fort4all.css";
+import "./styles/replay.css";
 import "./styles/training.css";
 import "./styles/embed.css";
-import { DISCORD, EMBED, dropCampaignCodes } from "./links";
+import "./styles/tips.css";
+import { CLIP_EMBED, DISCORD, EMBED, dropCampaignCodes } from "./links";
 import { startScrollHide } from "./fullscreen";
 import { discordSdk } from "./discord";
 import { keepIsolation } from "./isolation";
 import { initLang } from "./i18n";
 import { wantedTitle } from "./alerts";
+import { keepCopy } from "./keyboard";
 
 // the rc_out cookie per tab (isolation.ts): a tab served unisolated by another tab's cookie
 // loads once more, and nothing starts meanwhile
@@ -29,6 +40,9 @@ if (!keepIsolation()) start();
 function start() {
   // in a social post's frame: one PLAY over the scene (links.ts, components/Embed.tsx)
   if (EMBED) document.body.classList.add("is-embed");
+  // the clip card's player: the clip alone, no PLAY (components/ClipEmbed.tsx)
+  if (CLIP_EMBED) document.body.classList.add("is-clip-embed");
+
 
   // a Discord Activity (src/discord.ts): the handshake with Discord at once; the page reaches
   // under a phone's notch and keeps clear of it with Discord's safe-area insets (the CSS's
@@ -51,7 +65,9 @@ function start() {
   // what breaks (client_error): a lost WebGL context, an uncaught error of the page's own scripts
   watchErrors(document.getElementById("canvas") as HTMLCanvasElement | null);
   // Google Analytics, when the platform names a tag (consent first where the law wants it)
-  startGoogleTag();
+  // the desktop client: no Google tag; its look starts here
+  if (isDesktop()) document.documentElement.classList.add("is-desktop");
+  else startGoogleTag();
   // both have read the link's codes (?c=, ?ref=, utm_): off the address, so it reads as the site's own
   // and a copied or bookmarked link does not count the campaign again
   dropCampaignCodes();
@@ -60,6 +76,8 @@ function start() {
   // (web/deploy). The canvas has no context menu; the poster fades in once loaded (it may have
   // loaded already, before this module ran)
   document.getElementById("canvas")?.addEventListener("contextmenu", (e) => e.preventDefault());
+  // selected text copies with Ctrl+C, which the client takes otherwise (keyboard.ts)
+  keepCopy(document.getElementById("canvas"));
   const posterImage = document.querySelector<HTMLImageElement>("#poster img");
   if (posterImage) {
     const show = () => posterImage.parentElement?.classList.add("is-shown");
@@ -75,7 +93,12 @@ function start() {
   // no StrictMode: its double-invoked effects would load the wasm runtime twice. The player's
   // language first (i18n/index.ts: English at once, another its own small chunk)
   void initLang()
-    .then(() => createRoot(document.getElementById("root")!).render(<App />))
+    .then(() => createRoot(document.getElementById("root")!).render(
+      <>
+        <App />
+        <Tips />
+      </>
+    ))
     .catch(() => shell?.classList.remove("is-app"));
 }
 

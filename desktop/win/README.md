@@ -1,0 +1,239 @@
+# Windows client cross build
+
+The desktop client (`--enable-sdl3 --enable-gles`: SDL3 and the browser client's renderer `rGLES2.cpp` on OpenGL ES 3),
+cross-compiled for 64-bit Windows with mingw-w64 (posix threads) in the `aa-win` image (`Dockerfile` in this folder:
+`aa-dev` plus mingw-w64 and NSIS).
+
+## Build
+
+From the repository root (Git Bash), with a Docker volume of your own for the dependency cache:
+
+    git -c core.autocrlf=false archive --format=tar HEAD > src.tar
+    MSYS_NO_PATHCONV=1 docker run --rm -e SDL=3 -v "$PWD/src.tar:/src.tar:ro" -v aa-work-desktop-win:/out \
+      -v "$PWD/out:/dist" -v "$PWD/desktop/win:/w:ro" aa-win \
+      bash -c 'sed "s/\r$//" /w/build_client_win.sh > /tmp/b.sh && bash /tmp/b.sh'
+
+This is a release build. `-e TEST_BUILD=1` makes a test build (see "Test builds" below).
+
+`build_client_win.sh` builds zlib, libpng, libcurl and libxml2 static once (`/out/deps`), and takes the official mingw devel releases of
+SDL3, SDL3_image and SDL3_mixer, and the Khronos GLES headers from the image. Each download has a fixed sha256, and a wrong one
+stops the build (`desktop/release/README.md`, "Downloads"). Nothing links against a GLES library: every entry
+point comes from the context at run time (`rGLES2Native.h`), so one exe runs on the driver's GLES (WGL ES profile) or on ANGLE.
+The portable folder is `out/armagetronad` (the build deletes it first, so keep run folders somewhere else): the exe, the
+stripped exe, the SDL DLLs, `libwinpthread-1.dll`, `data/` and `config/`.
+
+The game downloads the resources a server names (maps and their DTDs) with libcurl (`--enable-curl`): HTTP and HTTPS only,
+TLS by Schannel with the Windows certificate store, no other library. libxml2 only parses. The build stops if the exe imports a
+libcurl or libxml2 DLL.
+
+The game and the launcher (`desktop/release/build_launcher.sh`) are built with `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=2` and
+`--dynamicbase,--nxcompat,--high-entropy-va`. libssp, which both checks need, is linked static. The build stops if the exe imports
+`libssp-0.dll` or if its DllCharacteristics lack ASLR or DEP. The code image stays the same at every start (`desktop/integrity`).
+
+## Run
+
+    cd out/armagetronad
+    ./armagetronad.exe --datadir data --configdir config --userconfigdir ../run/user --vardir ../run/var
+
+GLES path: the driver's WGL ES profile by default. ANGLE: `SDL_OPENGL_ES_DRIVER=1` with `libEGL.dll` and `libGLESv2.dll` beside
+the exe or on PATH.
+
+## Classic package, own folder, import
+
+`build_client_win.sh` also writes `out/armagetronad-classic`: the same folder plus `config/classic.cfg`
+(`desktop/classic/classic.cfg`). That file makes it the Classic package: at its first start the game reads it, shows no
+first-run screens and offers the old installs it finds (`tools/tSettingsImport`, `tron/gSettingsImport`).
+
+The user folder of the SDL3 client is `%APPDATA%\Retrocycles Desktop`, `~/.retrocycles` or
+`~/Library/Application Support/Retrocycles`. The import looks at `%APPDATA%\Armagetron`, `%APPDATA%\Armagetron Experimental` and
+their relatives, or at the `~/.armagetronad*` folders (the `APPDATA` and `HOME` variables decide, so tests point them at copies).
+It only reads them. For a test run, always give `--userdatadir`, `--userconfigdir` and `--vardir`, and point `APPDATA` at copies.
+
+Classic logins go to the OS password store (`tools/tCredentialStore`): Windows Credential Manager, or the Secret Service through
+libsecret if the system has it, else no saving. An entry holds the scrambled password, with the name
+`Retrocycles classic login/<user>/<method and salts>`. `var/login_store.txt` holds no secret: it lists the names for
+"Delete Passwords".
+
+## The page over the game
+
+`desktop/win/build_page.sh <folder>` builds the page folder (the same `web/page` build as the browser's, `aa_api.js`,
+`servers.json`, no wasm, no CJK font slices: see "CJK fonts" below). `build_client_win.sh` copies a folder mounted at `/page`
+to `data/page`. The WebView2 loader is compiled into the exe (`webview2_loader/README.md`), so no loader DLL ships, and a
+`WebView2Loader.dll` beside the exe does nothing. In a test build `DESKTOP_PAGE_FOLDER` loads another folder. With no `platform.json` in the
+folder the page runs in community mode, with `servers.json`. `platform.json` has `apiUrl` and `siteUrl` (the site that the
+sign-in opens in the player's browser).
+
+`src/tron/gBrowserDesktop.cpp` replaces `MainMenu()` while a page runs. `src/tron/gPageHostWin32.cpp` is the WebView2
+composition controller, with the origin `https://desktop.retrocycles.invalid` and its data in `var/webview`. With no runtime, a
+runtime that refuses or does not answer in 30 s, or no page folder, the game shows the classic menus, and a notice once
+(`INTERFACE_PAGE_NOTICE`). Linux uses the system's WebKitGTK 4.1 in a helper process (`desktop/linux/page-host/README.md`), and
+macOS uses WKWebView (`desktop/mac/README.md`).
+
+Each part is the page's (1) or classic (0): `INTERFACE_MENU` (default 1), `INTERFACE_CHAT`, `INTERFACE_SCORES`,
+`INTERFACE_HUD` (chat and scores default 0: they show during play). `INTERFACE_HUD 2`, its default (Classic: 0), is the MODERN HUD drawn by the game itself
+(`src/tron/gHudModern.cpp`: the page's rail, alive count and rubber glow in the same measures, colours and font; `src/tron/gHudFeed.cpp`:
+the page's game feed, the room's events at the top right, which the console at the top left then leaves out), with no page
+over the game. The page's HUD style MODERN sets 2 on the desktop client; 1 (the page's own meters) stays for comparisons.
+`INTERFACE_CHAT 2` (the default; Classic: 0) is the chat drawn by the game in the page's look
+(`src/tron/gHudChat.cpp`: the page's chat lines at rest at the top left, the same place, sizes, colours, strips, words, 8 lines
+for 12 s, the events left out while a game feed shows them; Overpass and Akshar from `textures/hud_font_chat.png`). The console
+at rest then draws none of its lines; full screen and PageUp/PageDown scrolled back it shows them all, and the drawn lines step
+aside. The line being typed is the classic chat line (and the classic console line), with all its keys, history and sending,
+drawn by the game as the page's open chat line: its well under the lines, the key (SAY, TEAM, TO name, SETTING ...) in the
+channel's colour, the text scrolling with a blinking caret; the lines then stay and show the events, as in the page's open
+panel (the panel's head, tabs, ground and scroll-back are left out). While the console line's first word is typed, a panel
+under its well lists the settings that fit it (`src/tron/gHudSuggest.cpp`: names that start with it, then names that contain
+it, each alphabetical, at most 8 rows; the matched part in ink, the current value quiet at the right; passwords and secrets
+left out). Tab completes the selected name and one blank, Tab again goes on to the next, Shift+Tab back; Up and Down move
+the selection (on a line from the history they stay the history's; on an empty line there is no list). With the value
+being typed, one row shows the setting, its value and its help text. Test builds open it with
+`DESKTOP_TEST_CHAT_LINE <seconds> <cursor> <text>` (and `DESKTOP_TEST_CONSOLE_LINE`). The scores are the `INTERFACE_SCORES`
+choice, and no page shows over the game. `INTERFACE_SCORES 2` (the default; Classic: 0) is the score table drawn by the
+game in the page's look (`src/tron/gHudScores.cpp`: the page's scoreboard on its MATCH tab, while the SCORE key shows it, the
+same place, sizes, columns, order, team groups and colours; the platform's tabs, the match tally and NAMES NOT VERIFIED are
+left out). The classic table is not drawn then, the chat lines the game draws make way for it, and no page shows over the
+game. Test builds show and hide it with `DESKTOP_TEST_SCORES 1`/`0`. Insert (`PAGE_SHEET`) opens the page's menu from classic. With chat,
+scores and HUD classic, the page is hidden during play and Windows shows the borderless fullscreen window's frames
+directly (PresentMon at 144 Hz: Hardware Legacy Flip, 1.2 ms). A page part during play puts the Windows compositor in
+between, which adds about two screen refreshes of delay to every frame (15 ms). `NATIVE_FULLSCREEN_EXCLUSIVE 1` (off by
+default) uses a real display mode while the page is hidden; it is not faster, and the change on Esc flashes the screen.
+
+`DESKTOP_CLOSE_PAGE_IN_GAME` (Settings, Interface) says what an all-classic game does with the page. Retrocycles has 0, and
+`classic.cfg` sets 1 for Classic. 0: the page stays loaded and hidden. This has no measured fps cost, it uses about 155 MB of
+memory, and Insert answers at once. 1: the webview closes 2 s into a game. Its processes stop, and Insert, a move or the end of
+the game bring it back in about 0.5 to 1 s windowed, 1.5 to 1.7 s exclusive. The event and the keys pressed during the reload
+wait for the page, and the console says that it loads. A game with one part set to the page never closes it. `classic.cfg` is
+read only at a first start, so a user folder that exists keeps its value.
+
+**A screen or a choice over a classic game.** The page says what it holds over a running game without the keys
+(`host_show`, from `web/page/src/aa/host/desktop.ts`): an element marked `data-aa-show="page"` (the connecting screen's
+login step) makes the game show the page; one marked `data-aa-pointer="page"` (the team bar) also gives it the mouse and
+shows the pointer (`gPageHostSetPointer`). The keys stay with the game in both. While the player is on no team in a
+network game (and does not watch by choice) the page stays loaded with `DESKTOP_CLOSE_PAGE_IN_GAME 1` too, the game's
+state goes to it while it is hidden, and the server's "Waiting for real players..." does not show in the center of the
+screen (it counts only the players on teams).
+
+An open panel marked `aria-modal` (the Profile, Friends, Settings) counts as a sheet as `data-aa-keys` does: the page keeps
+the keys and the mouse while it is open, and a press in any page panel keeps them there. Only a press on the game with no
+panel open gives them back. A server's full screen message (a message of the day, `uMenu::Message`'s own loop) hides the
+page while it shows and tells it (`gDesktopModalMessage`, the `message` event). The master server's list comes in a step a
+frame (`nServerInfo::GetFromMasterBegin`, `Step`, `End`): the page keeps its mouse and keys while it comes.
+
+Shift+Esc quits the game from anywhere: in a game the game takes it (the boss key), and while the page has the keys the page
+sends `host_quit` (`web/page/src/aa/host/desktop.ts`). The game quits at once, as it always did on Shift+Esc.
+
+`config/desktop.cfg` (`desktop/desktop.cfg`) is read at every start, after `user.cfg`: no control help in a game.
+
+**What the page changes in a game.** The page's stadium (`web/page/src/arenaTest.ts`) does not run in the COMPETITIVE tier on
+the desktop client (`competitiveDesktop` in `aa/useClient.ts`). The page also does not change `SHOW_FPS` while the HUD is
+classic.
+
+### CJK fonts
+
+The package does not carry the Noto Sans KR, JP, SC and TC slices (17 MB of a 24 MB zip). `build_page.sh` removes them,
+rewrites `fonts/cjk/faces.css` so that the address of each slice is `<siteUrl>/fonts/cjk/...` (`siteUrl` of
+`platform.production.json`), and corrects `fonts/NOTICE.txt`. `chat/text.ts` links the local `faces.css` the first time a CJK
+line shows, and the webview gets only the slices it draws. If a slice does not come, the next family in `chat.css` draws the
+line. The rest of the page does not use these fonts.
+
+The site must send `Access-Control-Allow-Origin` on `/fonts/cjk/*`, because a font is always a CORS fetch and the origin of the
+page is `https://desktop.retrocycles.invalid`. Without the header the desktop client shows the system font for CJK text.
+
+### Sign-in
+
+Profile, sign in: the game listens on `127.0.0.1:<port>` for five minutes, until the first valid answer
+(`src/tron/gDesktopSignIn.h`). It opens the player's default browser on the site with `#desktop-signin`, a state and a PKCE
+challenge (made in the page, `platform/desktopSignIn.ts`). The site's page signs the player in, asks before it continues, and
+returns a one-time code to the port. A wrong state gets a 400 and the wait continues. The page in the game trades the code for
+a device session and gives it to the game, which keeps it in the OS password store (`Retrocycles device session`,
+`DESKTOP_SESSION_STORE` in a test build). With no store, the session lasts for this run only. At each page load the game gives it back. It is in
+no file and no log.
+
+**A code instead:** Profile, use a code. The page closes the port if it was open, shows six letters and polls the platform. The
+player opens `<site>/#device` in any browser, signs in and types them, then allows or refuses. The site takes no code from its
+address. The session then goes to the OS store as above.
+
+**Private rooms** are not offered on the desktop client: a room ticket goes on the signalling URL, and there is no UDP path.
+`aa_connect` and the page refuse a `wss://` address or a ticket with a message.
+
+**Linking a provider** happens on the site, in the player's browser: Google refuses an embedded webview, and the provider's
+flow needs the site's cookie. The button opens the site and says what to check.
+
+In a test build, `DESKTOP_TEST_BROWSER <command>` gives every URL that the game would open in the player's default browser to a command of the
+test. `DESKTOP_SESSION_STORE RetrocyclesTest/...` keeps a test's session apart (delete the entry after the test).
+
+### Replays and clip videos
+
+The page's replay viewer plays on the desktop client as in the browser: the page's `aa.replay*` calls go over the
+bridge (`web/page/src/aa/host/desktop.ts`), and the game sends the replay's state for the page's `replayState()` mirror up to
+60 times a second (`_replay`). A record file goes to the game through a WebView2 shared buffer the game makes for it
+(`host_buffer`, then `aa_replay_bytes`); without one (older runtimes, Linux, macOS) as base64 in one message.
+`replayInfo()` is a Promise on the desktop client.
+
+DOWNLOAD VIDEO in the CLIP panel asks the game (`src/tron/gVideoExport.h`, `web/page/src/platform/desktopVideo.ts`): the
+same choices and bitrates as the browser's WebCodecs path (`clipsModel.ts`), and 2160p where the GPU's encoder takes it.
+The game draws the replay at the video's size, frame by frame on a held clock, turns each frame into NV12 with a shader
+pass (`sr_GLES2Nv12`; on the CPU where it cannot, or with `RC_VIDEO_NV12=cpu` for comparisons), reads it back through a
+ring of pixel buffers, and writes H.264 High in MP4 with Media Foundation (`src/tron/gVideoEncoderMF.cpp`: the GPU's encoder, else
+Windows' own; links `mfplat`, `mfreadwrite`, `mfuuid`; the names the mingw-w64 headers lack are in
+`compat/MediaFoundationExtras.h`). The watermark is the page's (`clipMark.ts`), drawn at the video's size and laid over
+each frame by the game. Then the system's Save dialog, in the Videos folder. Esc or CANCEL stops it. Linux and macOS
+have no writer yet: the page says so.
+
+### The site's links
+
+A clip's link (`/clip/<token>`), a replay share link (`/replay/<token>`) and the Tournaments paths open in the desktop page
+as on the site: WebView2's folder mapping knows no such files, so a navigation to one goes to `index.html?route=<path>`
+(`sg_DeepLink` in `src/tron/gPageHostWin32.cpp`), and the page takes the path back before it starts, with a `<base>` at the
+folder's root for its relative files (`web/page/src/desktopRoute.ts`). A site link pasted with Ctrl+V outside a text field
+opens there (`web/page/src/platform/desktopLinks.ts`), and the links the desktop page makes (COPY on a clip or a share) are
+the site's.
+
+`retrocycles://clip/<token>`, `retrocycles://replay/<token>` and `retrocycles://tournaments...` open the same paths from
+other programs (the site's clip and share pages have the link). The installer registers the scheme for the player only
+(`HKCU\Software\Classes\retrocycles`, pointing at the launcher; the uninstaller removes it while it still points there).
+The launcher checks the link (`src/tron/gDesktopLink.c`: only these routes, tokens of `A-Z a-z 0-9 _ -`, nothing else) and
+refuses anything else without starting the game. A game that runs takes the page's path from it (`WM_COPYDATA` to the
+message window `RetrocyclesLinks`, `src/tron/gDesktopLinkWin32.cpp`) and comes forward; else the launcher starts the game
+with `--open <path>`. The page goes to the path once it is ready and no game runs. Linux: the AppImage's desktop entry has
+`MimeType=x-scheme-handler/retrocycles` (a second link starts a second game: no handoff there yet). macOS: `Info.plist` has the
+scheme, but nothing reads the link's Apple Event yet.
+
+### Test builds
+
+`TEST_BUILD=1` in the environment of `build_client_win.sh` defines `AA_DESKTOP_TEST_BUILD`. Only a test build gives
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` to the runtime in its environment options (for example `--host-resolver-rules`, to keep
+the webview off every remote host). A release build removes every `WEBVIEW2_*` variable from its own environment before the
+runtime starts, because the runtime reads the variable itself and a debug port lets any program on the PC control the page. The
+build stops if the exe does not agree with `TEST_BUILD` (it looks for the name of the variable in UTF-16), and the build output
+of a test build says `TEST BUILD`. `DESKTOP_PAGE_FOLDER`, `DESKTOP_TEST_BROWSER`, `DESKTOP_SESSION_STORE`, `DESKTOP_TEST_SAVE_FOLDER` (clip videos go there, no Save dialog) and `DESKTOP_TEST_CRASH` (a crash on purpose,
+`desktop/release/README.md`, "Crash reports") exist in test builds only, on all three systems (Linux: `CXXFLAGS=-DAA_DESKTOP_TEST_BUILD`); a release build does not know them,
+and a `user.cfg` line with one of them only prints that the command is unknown. The release workflow gives `TEST_BUILD=0`. `webview2_loader/run_loader_test.sh` checks both
+kinds.
+
+## Present paths
+
+There is one: SDL's GL context from the driver and its swap. In a borderless window that covers its monitor, Windows shows
+those frames directly (PresentMon: Hardware Legacy Flip, about 0.5 ms to the screen at 2560x1440).
+
+The game once had two flip-model swap chains of its own (`NATIVE_FLIP_PRESENT`: under ANGLE, and for the driver's
+GL through a D3D11 texture shared with `WGL_NV_DX_interop2`). They let Windows show a page part over the game without the
+compositor. Both are gone, because they cost about half the frame rate whether a page part showed or not. Measured
+in the same local game at 2560x1440 (RTX 3070, COMPETITIVE, PresentMon, 3 runs of 20 s a cell): SDL's swap
+about 2150 fps (0.5 ms to the screen), ANGLE about 1430 (2.0 ms), interop 1020 to 1250 (1.5 to 3.5 ms). No single step of the
+interop present was the cost (the flush, each copy and the lock gave 5 to 20 % each; with all off, 1830 fps), and the frame
+queue's depth did not help. The page's HUD and chat themselves cost no measurable frame rate.
+
+So nothing of the page shows over a running game by default: the game draws the page's look itself (`INTERFACE_HUD`,
+`INTERFACE_CHAT` and `INTERFACE_SCORES` 2, above), at the classic interface's frame rate (about 2130 fps with every part
+drawn against 2170 with every part classic). A page part during play (value 1), and the page's Esc menu while it is open,
+go through the compositor (about 7 ms to the screen), with the window one row taller than the monitor meanwhile
+(`gPageHostWin32.cpp`, `sg_Overhang`). The hidden webview does not get the new size when the window changes back: WebView2's
+`put_Bounds` makes a hidden document visible again (`visibilitychange` "visible" with `IsVisible` false). It gets the size
+when it shows (`gPageHostResize`).
+
+`NATIVE_FULLSCREEN_EXCLUSIVE 1` (a real display mode), `NATIVE_GL_ONE_CPU 1` (no NVIDIA threaded optimization, for
+comparisons; it is slower).
+
+0.2.8 writes `FAILED_ATTEMPTS` before it sets the display mode and clears it at a clean exit. Runs that were stopped by force
+increase it. Then it goes to 640x480 and keeps that. When you compare with 0.2.8, start each of its runs from a new config.

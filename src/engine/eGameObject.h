@@ -48,6 +48,7 @@ class eGameObject{
     friend class eSensor;
     friend class eGrid;
     friend class ePlayerNetID;
+    friend struct gReplayAccess;
 
     // a list of all active gameobjects
     int id;
@@ -176,6 +177,8 @@ public:
 
     //! draws object to the screen using OpenGL
     virtual void Render(const eCamera *cam);
+    //! draws object on the 0.4 HUD's map
+    virtual void Render2D(eCoord scale) const;
 
     //! returns whether the rendering uses alpha blending (massively, so sorting errors would show)
     virtual bool RendersAlpha() const;

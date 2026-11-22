@@ -90,7 +90,9 @@ void gLogo::Display()
     {
         sg_LogoMPTitle = tNEW(rFileTexture)(rTextureGroups::TEX_FONT, "moviepack/title.jpg",0,0,1);
         // sg_LogoMPTitle = tNEW(rFileTexture)(rTextureGroups::TEX_FONT, sg_mp_title, 0,0,1);
-        sg_DisplayStatus = 1;
+        // full only while the title is wanted big (the start screen); the desktop client's first logo is a game's Esc menu,
+        // where a title at full that fades out covered the game for a second
+        sg_DisplayStatus = sg_Big ? 1 : 0;
     }
 
     renderer->SetFlag(rRenderer::DEPTH_TEST, false);
@@ -150,7 +152,8 @@ void gLogo::Display()
         sg_LogoMPTitle = tNEW(rFileTexture)(rTextureGroups::TEX_FONT, "textures/title.jpg",0,0,1);
         // sg_LogoMPTitle = tNEW(rFileTexture)(rTextureGroups::TEX_FONT, sg_title,0,0,1);
 
-        sg_DisplayStatus = 1;
+        // as for the moviepack's title above
+        sg_DisplayStatus = sg_Big ? 1 : 0;
 
         // update state variables
         if (sg_Displayed && sg_Big)

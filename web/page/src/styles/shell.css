@@ -76,3 +76,17 @@
 
 .shell-nav a { text-decoration: none; font-size: calc(16 * var(--u)); }
 .shell-nav a:hover { color: var(--amber); }
+
+/* The desktop client's borderless window: a drag on the wordmark or on a panel's title band moves it (the game asks
+   the webview what lies under the mouse, gPageHostWin32.cpp). What takes a click stays a click. */
+html[data-desktop] .mark,
+html[data-desktop] .pf-plate,
+html[data-desktop] .sb-plate,
+html[data-desktop] .gm-head {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+html[data-desktop] :is(.mark, .pf-plate, .sb-plate, .gm-head) :is(button, a, input, select, textarea, label, [role="button"], [role="tab"], [role="switch"], [tabindex]) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}

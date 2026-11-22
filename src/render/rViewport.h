@@ -50,12 +50,25 @@ public:
     void Select();
 #endif
 
-    void Perspective(REAL fov,REAL zNear=1,REAL zFar=10000000);
+    //! xshift moves the eye sideways (a stereo pair), in units of the near plane
+    void Perspective(REAL fov,REAL zNear=1,REAL zFar=10000000,REAL xshift=0);
+
+    //! its place on the screen, fractions of it
+    REAL Left() const { return left; }
+    REAL Bottom() const { return bottom; }
+    REAL Width() const { return width; }
+    REAL Height() const { return height; }
 
     REAL UpDownFOV(REAL fov);
 
     //! returns a viewport with normal aspect ratio that coincides with this viewport in the bottom line
     rViewport CorrectAspectBottom() const;
+
+    //! returns a viewport as wide as this one with square pixels units, coinciding in the bottom line
+    rViewport EqualAspectBottom() const;
+
+    REAL GetWidth() const {return width;}
+    REAL GetHeight() const {return height;}
 
     static rViewport s_viewportFullscreen,
     s_viewportLeft,s_viewportRight,

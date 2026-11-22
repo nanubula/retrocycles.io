@@ -46,6 +46,8 @@ export interface ChatEntry {
   from?: Speaker;
   // team: "team", "spectators" or another team's name; whisper: the other player's name
   to?: string;
+  // whisper: the other player's name in its colours (the name of `to`)
+  toRuns?: Run[];
   // a whisper to the local player (the speaker is someone else)
   toYou?: boolean;
   // say/team/whisper: the message; server/note: the line (plain)
@@ -60,6 +62,9 @@ export interface ChatEntry {
   // from the game's next line (appendEntry): "Gdb +3 core dumped Nanu −2"
   victim?: string;
   victimPoints?: number;
+  // a rider who crashed on their own (a wall, the rim, a zone, a suicide): who (plain). With victim
+  // and fault, the game feed's victim (GameFeed.tsx)
+  death?: string;
   // the victim's side of a kill ("Nanu lost 2 points since it caused a general protection
   // fault"): who lost them (plain); appendEntry folds it into that kill
   fault?: string;
@@ -177,7 +182,8 @@ export function sortChat(e: ChatEvent, players: AaPlayer[], at: number): ChatEnt
       if (target === SPECTATORS) return entry("team", { from, to: "spectators", ...body }, at);
       if (arrow > 0) return entry("team", { from, to: target, ...body }, at); // "name (Team) --> Team"
       const me = players.find(isMe);
-      return entry("whisper", { from, to: target, toYou: !e.local && !!me && me.name === target, ...body }, at);
+      const toStart = name.length + arrow + 5;
+      return entry("whisper", { from, to: target, toRuns: toRuns(rawRange(raw, toStart, toStart + colon)), toYou: !e.local && !!me && me.name === target, ...body }, at);
     }
   }
   const skip = rest.match(/^:?\s*/)?.[0].length ?? 0;
@@ -220,8 +226,9 @@ const TIME_LEFT: Record<string, MsgKey> = {
 // ("lost 2 points" is -2)
 type Points = { group: number; sign: 1 | -1 };
 
-// a kill names its victim in group 2; a fault line names who lost points for being killed
-type Role = "kill" | "fault";
+// a kill names its victim in group 2; a fault line names who lost points for being killed; a
+// death names the rider who crashed on their own in group 1
+type Role = "kill" | "fault" | "death";
 
 type Rule = [RegExp, ((m: RegExpExecArray) => Said) | null, Points?, Role?];
 
@@ -244,12 +251,12 @@ const EVENTS: Rule[] = [
   [/^(.+) shot (.+) for (-?\d+) points?\.$/, () => say("social.event.shot"), GAIN(3), "kill"],
   [/^(.+) got (.+) with a death shot for (-?\d+) points?\.$/, () => say("social.event.deathShot"), GAIN(3), "kill"],
   [/^(.+) self destructed and blasted (.+) for (-?\d+) points?\.$/, () => say("social.event.blasted"), GAIN(3), "kill"],
-  [/^(.+) shot itself in the foot and lost (-?\d+) points?\.$/, () => say("social.event.shotSelf"), LOSS(2)],
-  [/^(.+) committed suicide and lost (-?\d+) points?\.$/, () => say("social.event.crashed"), LOSS(2)],
-  [/^(.+) committed suicide\.$/, () => say("social.event.crashed")],
-  [/^(.+) lost (-?\d+) points? for trying to escape from the game grid\.$/, () => say("social.event.rim"), LOSS(2)],
-  [/^(.+) exploded on an? (death|team death|rubber|blast)zone and lost (-?\d+) points?\.$/, (m) => say(ZONES[m[2]]), LOSS(3)],
-  [/^(.+) was smitten by an administrator\.$/, () => say("social.event.smitten")],
+  [/^(.+) shot itself in the foot and lost (-?\d+) points?\.$/, () => say("social.event.shotSelf"), LOSS(2), "death"],
+  [/^(.+) committed suicide and lost (-?\d+) points?\.$/, () => say("social.event.crashed"), LOSS(2), "death"],
+  [/^(.+) committed suicide\.$/, () => say("social.event.crashed"), undefined, "death"],
+  [/^(.+) lost (-?\d+) points? for trying to escape from the game grid\.$/, () => say("social.event.rim"), LOSS(2), "death"],
+  [/^(.+) exploded on an? (death|team death|rubber|blast)zone and lost (-?\d+) points?\.$/, (m) => say(ZONES[m[2]]), LOSS(3), "death"],
+  [/^(.+) was smitten by an administrator\.$/, () => say("social.event.smitten"), undefined, "death"],
   [/^(.+) has been hugged by an administrator and got (-?\d+) points?\.$/, () => say("social.event.hugged"), GAIN(2)],
   [/^(.+) has been slapped by an administrator and lost (-?\d+) points?\.$/, () => say("social.event.slapped"), LOSS(2)],
   [/^(.+) (?:was|were) awarded (-?\d+) points? for conquering (.+)'s base\.$/, () => say("social.event.conquered"), GAIN(2)],
@@ -354,7 +361,7 @@ export function sortConsole(line: string, at: number): ChatEntry | null {
           text: t,
           parts: pieces(m, make(m), raw, lead),
           ...(Number.isFinite(pts) ? { points: pts } : {}),
-          ...(role === "kill" ? { victim: m[2] } : role === "fault" ? { fault: m[1] } : {})
+          ...(role === "kill" ? { victim: m[2] } : role === "fault" ? { fault: m[1] } : role === "death" ? { death: m[1] } : {})
         },
         at
       );

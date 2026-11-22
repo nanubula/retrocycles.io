@@ -13,7 +13,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
-#else
+#elif !defined(LIBCURL_PROTOCOL_HTTP)
 #include <libxml/nanohttp.h>
 #endif
 
@@ -21,6 +21,9 @@
 #include "tDirectories.h"
 #include "tResourceManager.h"
 #include "tString.h"
+
+// the largest body a fetch accepts: the URL comes from the game server
+static constexpr size_t st_maxResourceBytes = 16 * 1024 * 1024;
 
 #ifdef LIBCURL_PROTOCOL_HTTP
 #include <curl/curl.h>
@@ -61,12 +64,27 @@ public:
         return _handle;
     }
 
-    static size_t write_to_ostream(char* data, size_t size, size_t nmemb, void* ostream)
+    struct Sink
     {
-        // Cast the user pointer to an ostream and write the data to it
-        static_cast<std::ostream*>(ostream)->write(data, size * nmemb);
+        std::ostream* o;
+        size_t left;
+        bool tooLarge;
+    };
+
+    static size_t write_to_ostream(char* data, size_t size, size_t nmemb, void* sink)
+    {
+        auto* s = static_cast<Sink*>(sink);
+        size_t const bytes = size * nmemb;
+        // more than the cap: returning less than given stops the transfer (CURLE_WRITE_ERROR)
+        if (bytes > s->left)
+        {
+            s->tooLarge = true;
+            return 0;
+        }
+        s->left -= bytes;
+        s->o->write(data, bytes);
         // Return the number of bytes processed
-        return size * nmemb;
+        return bytes;
     }
 };
 #endif
@@ -221,10 +239,25 @@ std::string BrowserDoctypeSystem( char const * path )
 }
 }
 
-bool tResourceManager::BrowserPrefetchBegin( char const * uri, char const * file )
+bool tResourceManager::BrowserPrefetchBegin( char const * uri, char const * spec )
 {
     tBrowserFetch & f = st_fetch;
-    if ( !file || !file[0] || !tPath::IsValidPath( file ) )
+    if ( !spec || !spec[0] )
+        return false;
+    // "path(url)" (MAP_FILE with the download URL in brackets): the path is the
+    // resource, the URL is tried first, as locateResource reads it
+    std::string const whole( spec );
+    size_t const open = whole.find( '(' );
+    std::string const path = whole.substr( 0, open );
+    std::string inlineUrl;
+    if ( open != std::string::npos )
+    {
+        size_t const close = whole.find( ')', open + 1 );
+        if ( close != std::string::npos )
+            inlineUrl = whole.substr( open + 1, close - open - 1 );
+    }
+    char const * file = path.c_str();
+    if ( !file[0] || !tPath::IsValidPath( file ) )
         return false;
     // a fetch still marked running was left by a game that ended while it ran
     // (nothing polls it any more); the new one takes over. The old request may
@@ -246,6 +279,8 @@ bool tResourceManager::BrowserPrefetchBegin( char const * uri, char const * file
     f = tBrowserFetch();
     f.file = file;
     f.savePath = savePath;
+    if ( !inlineUrl.empty() )
+        f.urls.push_back( inlineUrl );
     if ( uri && uri[0] && strcmp( "0", uri ) )
         f.urls.push_back( uri );
     if ( resRepoServer.Len() > 2 )
@@ -328,14 +363,26 @@ tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostrea
 
         // Set the URL to request
         curl_easy_setopt(handle, CURLOPT_URL, URI);
+        // http and https only, for the URL and for each redirect
+#if LIBCURL_VERSION_NUM >= 0x075500
+        curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
+        curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+#else
+        curl_easy_setopt(handle, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+        curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+#endif
         // Set the callback function to handle the response
         curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, &tCurlLocal::write_to_ostream);
-        // Set the user pointer to be an ostream to which the response will be written
-        curl_easy_setopt(handle, CURLOPT_WRITEDATA, &o);
+        // the response goes to o, at most st_maxResourceBytes of it
+        tCurlLocal::Sink sink{&o, st_maxResourceBytes, false};
+        curl_easy_setopt(handle, CURLOPT_WRITEDATA, &sink);
+        // a larger announced length is refused before the body comes
+        curl_easy_setopt(handle, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(st_maxResourceBytes));
         // activate failure on HTTP errors
         curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L);
-        // activate automatic redirection following
+        // activate automatic redirection following, at most 5 redirects
         curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
         // activate SSL verification
         curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L);
@@ -358,7 +405,12 @@ tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostrea
             long http_code = 0;
             curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &http_code);
             // If the request failed, print an error message
-            con << "curl_easy_perform() failed: " << curl_easy_strerror(result) << "\n";
+            if (sink.tooLarge || result == CURLE_FILESIZE_EXCEEDED)
+                con << "The resource " << URI << " is larger than " << (st_maxResourceBytes >> 20) << " MiB.\n";
+            // the server's answer, in the same words as the other download paths
+            else if (http_code >= 400)
+                con << tOutput(http_code == 404 ? "$resource_fetcherror_404" : "$resource_fetcherror", static_cast<int>(http_code));
+            con << "Downloading " << URI << " failed: " << curl_easy_strerror(result) << "\n";
             return Result::ERROR_Unknown;
         }
         // tCurlLocal cleans the handle up
@@ -384,8 +436,16 @@ tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostrea
 
         // xmlNanoHTTPFetchContent( ctxt, &buf, &len );
         char buf[10000];
+        size_t left = st_maxResourceBytes;
         while ((len = xmlNanoHTTPRead(ctxt, buf, sizeof(buf))) > 0)
         {
+            if (static_cast<size_t>(len) > left)
+            {
+                xmlNanoHTTPClose(ctxt);
+                con << "The resource " << URI << " is larger than " << (st_maxResourceBytes >> 20) << " MiB.\n";
+                return Result::ERROR_Unknown;
+            }
+            left -= len;
             o.write(buf, len);
         }
 

@@ -58,6 +58,10 @@ extern tString sn_bigBrotherString; // the string that is sent
 
 extern tString sn_programVersion; // our version
 
+//! a client's hook for the console and centre lines the server sends (the client's own recording reads who killed whom
+//! and who won from them, tron/gRecordLocal.h); NULL: none
+extern void ( *sn_serverTextHook )( tString const & text, bool center );
+
 extern tString sn_serverName;     // telling name of the server
 
 extern  unsigned int sn_serverPort;       // port we listen on when in server mode
@@ -365,7 +369,7 @@ enum nLoginType
 // go to client mode and connect to server
 nConnectError sn_Connect(nAddress const & server, nLoginType loginType = Login_All, nSocket const * socket = NULL );
 
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
 /* Resumable login for the browser build: sn_Connect's phases as begin/poll
    pairs driven from the frame callback instead of nested loops.
    sn_ConnectBegin sends the login message; sn_ConnectPoll receives and
@@ -651,7 +655,9 @@ extern void sn_DiscardFromControlSocket();
 // otherEnd: if set, the client instructs the server to send all packets and waits for completion.
 // if unset, the client just sends all packets and hopes for the best.
 void sn_Sync(REAL timeout,bool sync_sn_netObjects=false, bool otherEnd=true); // defined in nNetObject.C
-#ifdef __EMSCRIPTEN__
+#ifdef AA_PAGE_HOST
+// a page drives the frames (the browser, always; the desktop client with its page up): nothing may wait inside one
+extern bool sn_pollSyncs;
 // resumable client side sn_Sync: begin, then poll once per frame until it returns true
 void sn_SyncBegin(REAL timeout,bool sync_sn_netObjects=false, bool otherEnd=true); // defined in nNetObject.C
 bool sn_SyncPoll(); // defined in nNetObject.C

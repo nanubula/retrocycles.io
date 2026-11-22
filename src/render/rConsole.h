@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tString.h"
 #include "tConsole.h"
 #include "tCallback.h"
+#include <vector>
 
 
 extern REAL rCWIDTH_CON;
@@ -39,6 +40,11 @@ extern REAL rCHEIGHT_CON;
 
 class rConsole:public tConsole{
     tArray<tString> lines;
+    // per line: left out at rest (s_quietLine took it)
+    std::vector<char> quiet;
+    bool Quiet(int i) const { return i >= 0 && i < int(quiet.size()) && quiet[i]; }
+    //! the lines in [from, to) the console shows now
+    int Shown(int from, int to) const;
 
     int currentTop; // the line currently at top of the screen
     int currentIn;  // the line currently written into
@@ -85,6 +91,14 @@ public:
 
     //! returns whether a center display is currently in progress
     static bool CenterDisplayActive();
+
+    //! the console at rest: not full screen, not scrolled back by the player lately
+    bool AtRest() const;
+
+    //! asked for every line as it comes (with its colour codes and its newline): true leaves it out of the console at
+    //! rest, where something else shows it (the game feed, tron/gHudFeed.cpp; the chat lines, tron/gHudChat.cpp). NULL:
+    //! every line shows
+    static bool (*s_quietLine)(tString const & line);
 };
 
 

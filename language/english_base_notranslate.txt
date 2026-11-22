@@ -41,6 +41,7 @@ fortress_max_per_team_help UNDOCUMENTED
 fortress_survive_win_help UNDOCUMENTED
 gameobject_move_timeout_help UNDOCUMENTED
 moviepack_hack_help UNDOCUMENTED
+desktop_update_help UNDOCUMENTED
 reset_socket_help UNDOCUMENTED
 simulate_receive_packet_loss_help UNDOCUMENTED
 simulate_send_packet_loss_help UNDOCUMENTED
