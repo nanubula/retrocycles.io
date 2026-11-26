@@ -2,7 +2,7 @@
 
 The desktop client (`--enable-sdl3 --enable-gles`: SDL3 and the browser client's renderer `rGLES2.cpp` on OpenGL ES 3),
 cross-compiled for 64-bit Windows with mingw-w64 (posix threads) in the `aa-win` image (`Dockerfile` in this folder:
-`aa-dev` plus mingw-w64 and NSIS).
+`aa-build` plus mingw-w64 and NSIS).
 
 ## Build
 

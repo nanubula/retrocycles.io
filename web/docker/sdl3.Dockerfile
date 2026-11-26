@@ -1,8 +1,8 @@
-# aa-sdl3: aa-dev plus SDL3, SDL3_image and SDL3_mixer built from their release tags, for the
+# aa-sdl3: aa-build plus SDL3, SDL3_image and SDL3_mixer built from their release tags, for the
 # native client's --enable-sdl3 build. Ubuntu 22.04 has no SDL3 packages.
 #
 #   docker build -t aa-sdl3 -f web/docker/sdl3.Dockerfile web/docker
-FROM aa-dev
+FROM aa-build
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libxmp-dev libegl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \

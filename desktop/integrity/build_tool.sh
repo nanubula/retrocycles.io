@@ -9,8 +9,11 @@ src=$here/../../src
 t=$(mktemp -d)
 CC=${CC:-gcc}
 CXX=${CXX:-g++}
+# the GCC run-time libraries static, so the tool runs on another PC. Apple clang has no such option (and no libgcc).
+STATIC="-static-libgcc -static-libstdc++"
+[ "$(uname -s)" = Darwin ] && STATIC=
 $CC -O2 -c "$src/thirdparty/monocypher/monocypher.c" -o "$t/m.o"
 $CC -O2 -I"$src/thirdparty/monocypher" -c "$src/thirdparty/monocypher/optional/monocypher-ed25519.c" -o "$t/e.o"
-$CXX -O2 -std=c++17 -static-libgcc -static-libstdc++ -I"$src/tron" -isystem "$src/thirdparty/monocypher" -isystem "$src/thirdparty/monocypher/optional" \
+$CXX -O2 -std=c++17 $STATIC -I"$src/tron" -isystem "$src/thirdparty/monocypher" -isystem "$src/thirdparty/monocypher/optional" \
   "$here/integrity_tool.cpp" "$src/tron/gIntegrityImage.cpp" "$src/tron/gIntegrityProtocol.cpp" "$t/m.o" "$t/e.o" -o "$out"
 rm -rf "$t"

@@ -90,7 +90,7 @@ jobs:
           ref: refs/tags/${{ env.RELEASE_TAG }}
       - name: Images
         run: |
-          docker build -t aa-dev -f web/docker/dev.Dockerfile web/docker
+          docker build -t aa-build -f web/docker/build.Dockerfile web/docker
           docker build -t aa-win -f desktop/win/Dockerfile desktop/win
       - name: L2 release key, as data
         env:
@@ -193,7 +193,7 @@ jobs:
           ref: refs/tags/${{ env.RELEASE_TAG }}
       - name: Images
         run: |
-          docker build -t aa-dev -f web/docker/dev.Dockerfile web/docker
+          docker build -t aa-build -f web/docker/build.Dockerfile web/docker
           docker build -t aa-sdl3 -f web/docker/sdl3.Dockerfile web/docker
       - name: L2 release key, as data
         env:
