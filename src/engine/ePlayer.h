@@ -46,6 +46,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <set>
 #include <list>
+#include <string>
 #include <utility>
 #include "eChat.h"
 
@@ -76,6 +77,10 @@ class uAction;
 class tOutput;
 class eTeam;
 class eVoter;
+
+//! a chat line as the console shows it with ENABLE_NAME_HILIGHTING: each name after a color code in 0xff887f, then that color
+//! again
+std::string se_HighlightName( std::string const & name, std::string message );
 
 #ifdef AA_PAGE_HOST
 // browser build: set by gBrowserApi.cpp when the page says the room carries UTF-8 chat (an
@@ -579,6 +584,18 @@ extern tList<ePlayerNetID> se_PlayerNetIDs;
 extern int    sr_viewportBelongsToPlayer[MAX_VIEWPORTS];
 
 void se_ChatState( ePlayerNetID::ChatFlags flag, bool cs);
+
+// CHAT_ONLY_WHEN_TYPING (0: the chat always shows): while it is 1, the players' chat at rest is not drawn in a game. It
+// shows while the chat line or the console line is open, with the lines that came while it was hidden. Every chat
+// applies it the same way: the page's overlay (web/page ChatOverlay.tsx), the game's lines in the page's look
+// (src/tron/gHudChat.cpp) and the classic console (rConsole::s_chatHidden). The server's and the admins' lines, the
+// votes, the kill feed, the center messages, the scores and the menus stay
+//! the chat at rest is hidden: the setting is on, a game runs (playing or spectating) and no line is typed
+bool se_ChatHidden( bool onlyWhenTyping, bool inGame, bool typing );
+//! the same now: CHAT_ONLY_WHEN_TYPING, any player in the game, the chat or console line open (se_ChatState)
+bool se_ChatHidden();
+//! the console line is open (the console key; se_ChatState ChatFlags_Console)
+bool se_ConsoleLineOpen();
 
 void se_SaveToScoreFile( tOutput const & out );  //!< writes something to scorelog.txt
 void se_SaveToChatLog( tOutput const & out );  //!< writes something to chatlog.txt (if enabled) and/or ladderlog

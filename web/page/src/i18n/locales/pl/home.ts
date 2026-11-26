@@ -72,6 +72,8 @@ export const home = {
   "home.embed.leaveFullscreen": "Wyjdź z pełnego ekranu",
 
   "home.say": "Darmowa gra wieloosobowa w świetlne motocykle w przeglądarce.",
+  "home.reel.hide": "Ukryj najlepsze momenty",
+  "home.reel.hidden": "Najlepsze momenty włączysz ponownie w Ustawieniach, Grafika.",
   "home.docs.aria": "O grze i zasady",
   "home.docs.howToPlay": "jak grać",
   "home.docs.about": "o grze",

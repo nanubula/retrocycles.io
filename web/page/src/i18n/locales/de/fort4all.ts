@@ -40,15 +40,6 @@ export const fort4all = {
   "f4a.rating.byOrganizer": "Wertung vom Organisator festgelegt",
 
   // the team blocks
-  "f4a.blocks.label": "Anmeldungen in Teams",
-  "f4a.blocks.team": "{from}–{to}",
-  "f4a.blocks.next": "Nächstes Team",
-  "f4a.blocks.full": "voll",
-  "f4a.blocks.open": { one: "1 Platz frei", other: "{n} Plätze frei" },
-  "f4a.blocks.play": "{n} spielen: {teams} Teams mit je {size}",
-  "f4a.blocks.noTeam": "Noch kein Team: Ein Team braucht {size} Spieler",
-  "f4a.blocks.more": { one: "1 weitere Anmeldung bildet Team {team}", other: "{n} weitere Anmeldungen bilden Team {team}" },
-  "f4a.blocks.moreIn": { one: "1 weiteres Check-in bildet Team {team}", other: "{n} weitere Check-ins bilden Team {team}" },
 
   // the PLAYERS tab
   "f4a.list.count": { one: "1 angemeldet", other: "{n} angemeldet" },
@@ -173,9 +164,6 @@ export const fort4all = {
   "f4a.board.yourTeam": "Dein Team",
   "f4a.pool.yourTeam": "Dein Team: {names}",
   "f4a.act.signUpNew": "Als neuer Spieler anmelden",
-  "f4a.blocks.keyCaptain": "Kapitän",
-  "f4a.blocks.keyYou": "Du",
-  "f4a.blocks.keyOpen": "Freier Platz",
   "f4a.chip.draftLive": "Draft live",
   "f4a.chip.draftPaused": "Draft pausiert",
   "f4a.hero.pick": "Pick {n} von {total}",
@@ -196,5 +184,10 @@ export const fort4all = {
   "f4a.ask.panelTitle": "Wartet auf den Organisator",
   "f4a.ask.panelSay": "Du hast den Platz von {name} angefragt. Der Organisator prüft es.",
   "f4a.ask.takeBack": "Zurücknehmen",
-  "f4a.ask.heroSay": "Du hast Nummer {n} ({name}) angefragt. Der Organisator prüft es."
+  "f4a.ask.heroSay": "Du hast Nummer {n} ({name}) angefragt. Der Organisator prüft es.",
+  "f4a.err.claimPending": "Ein anderer Spieler hat diesen Platz zuerst angefragt. Der Organisator entscheidet.",
+  "f4a.err.claimRequestOpen": "Du hast schon einen anderen Platz angefragt. Nimm diese Anfrage zuerst zurück.",
+  "f4a.err.noClaimRequest": "Es gibt keine Anfrage zum Zurücknehmen.",
+  "f4a.match.gameScore": "Spiel {n}: {score}",
+  "f4a.match.games": "{n} Spiele bis {limit}"
 } satisfies Translation<typeof En>;

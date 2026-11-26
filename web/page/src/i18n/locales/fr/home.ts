@@ -67,6 +67,8 @@ export const home = {
   "home.embed.leaveFullscreen": "Quitter le plein écran",
 
   "home.say": "Un jeu multijoueur gratuit de motos de lumière dans le navigateur.",
+  "home.reel.hide": "Masquer les temps forts",
+  "home.reel.hidden": "Tu peux réactiver les temps forts dans Paramètres, Graphismes.",
   "home.docs.aria": "À propos et règles",
   "home.docs.howToPlay": "comment jouer",
   "home.docs.about": "à propos",

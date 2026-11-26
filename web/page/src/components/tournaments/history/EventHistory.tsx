@@ -17,7 +17,8 @@ const ENDED = new Set(["done", "forfeit", "walkover"]);
 
 // the matches of the event that have replays, as the event's history lists them
 export function replaySet(e: TournamentDetail): Set<string> {
-  return new Set((e.history?.replays ?? []).filter((r) => r.recordings > 0).map((r) => r.matchId));
+  // an archive event lists its replays under history; a live event at the top
+  return new Set((e.history?.replays ?? e.replays ?? []).filter((r) => r.recordings > 0).map((r) => r.matchId));
 }
 
 // the day an event was played; an archive day is in UTC (dates.ts)

@@ -55,8 +55,10 @@ Colour Hex( int rgb, REAL a = 1 );
 //! at 500 is drawn this much narrower
 REAL const MEDIUM = .95f;
 
-//! the page's unit: one pixel in a 1280x720 view, growing with the view to 1.6 (styles/hud.css --hu)
-REAL Hu( REAL width, REAL height );
+//! the page's unit: one pixel in a 1280x720 view, growing with the view to 1.6 (styles/hud.css --hu); `least`: the
+//! smallest it gets (FEED_HU for the game feed)
+REAL Hu( REAL width, REAL height, REAL least = 1 );
+REAL const FEED_HU = .8f; // hud.css .feed --hu: in a small window the feed gets smaller than the rail does
 
 //! a character's place in a face's grid: 32..126, then 161..255, then MINUS; any other as "?"
 int Glyph( unsigned char c );
@@ -111,8 +113,9 @@ struct TextPass
     };
     std::vector< Run > runs;
     bool shadow;
+    bool outline; // a thin dark outline all round the letters instead, for words with nothing behind them (the game feed)
 
-    TextPass(): shadow( true ) {}
+    TextPass(): shadow( true ), outline( false ) {}
 
     void Add( Text const & text, REAL x, REAL baseline, Colour const & colour, REAL clip = 1e9 )
     {

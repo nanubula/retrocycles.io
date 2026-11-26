@@ -28,7 +28,9 @@ import type { AaPlayer } from "../aa/types";
 import { isDesktop } from "../aa/host/interface";
 import { isEvent, isMe, stripCodes, toRuns, type ChatEntry, type Run } from "../chat/sort";
 import { cjkLang, linkCjkFaces } from "../chat/text";
-import { logText, type LogLine } from "../chat/log";
+import { logText, useLog, type LogLine } from "../chat/log";
+import { useHeard, type ChatStore } from "../chat/store";
+import { chatRestHidden, isPlayerChat } from "../chat/onlyWhenTyping";
 import { t, type PlainKey } from "../i18n";
 
 export type ChatTab = "all" | "events";
@@ -69,8 +71,9 @@ export interface Settings {
 }
 
 interface ChatOverlayProps {
-  entries: ChatEntry[];
-  log: LogLine[];
+  chat: ChatStore;
+  mutes: ReadonlySet<string>;
+  mutedIds: ReadonlySet<number>;
   players: AaPlayer[];
   tab: ChatTab;
   // a game runs: the chat tabs are there (out of a game the panel is the Console alone)
@@ -80,6 +83,8 @@ interface ChatOverlayProps {
   compact?: boolean;
   // the events at rest: false while the game feed (GameFeed.tsx) shows them; the open panel keeps them
   restEvents?: boolean;
+  // CHAT_ONLY_WHEN_TYPING (chat/onlyWhenTyping.ts): in a game no players' chat at rest, only in the open panel
+  onlyWhenTyping?: boolean;
   // a touch device: the panel fits above the keyboard, no Console, a close cell
   touch?: boolean;
   onTab(tab: ChatTab): void;
@@ -260,8 +265,10 @@ function entryText(e: ChatEntry): string {
   );
 }
 
+const NO_LINES: ChatEntry[] = [];
+
 export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(function ChatOverlay(
-  { entries, log, players, tab, inGame, settings, compact = false, restEvents = true, touch = false, onTab, onSend, onRun, onOpenChange },
+  { chat, mutes, mutedIds, players, tab, inGame, settings, compact = false, restEvents = true, onlyWhenTyping = false, touch = false, onTab, onSend, onRun, onOpenChange },
   ref
 ) {
   const [open, setOpen] = useState(false);
@@ -302,6 +309,9 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   const completing = useRef<{ stem: string; before: string; names: string[]; i: number; setting: boolean } | null>(null);
 
   const isConsole = view === "console";
+  const heard = useHeard(chat, mutes, mutedIds);
+  const entries = !inGame ? NO_LINES : heard;
+  const log = useLog(open && isConsole);
   const mode = (v: PanelView) => (v === "console" ? "console" : "chat");
 
   const show = (next: PanelView, prefill: string | null) => {
@@ -370,7 +380,12 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   useEffect(() => {
     if (open) return;
     setNow(performance.now());
-    const t = window.setInterval(() => setNow(performance.now()), 1000);
+    const t = window.setInterval(() => {
+      const at = performance.now();
+      setNow(at);
+      // every line at rest is gone
+      if (at - newest > Math.max(LINE_MS, TEAM_LINE_MS) + 1000) window.clearInterval(t);
+    }, 1000);
     return () => window.clearInterval(t);
   }, [open, newest]);
 
@@ -391,10 +406,11 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   if (backTo !== null) while (backEnd < restAll.length && restAll[backEnd].id <= backTo) backEnd++;
   // a held page is always a full one when there are lines enough
   const heldEnd = Math.max(backEnd, Math.min(restLines, restAll.length));
+  const chatHidden = chatRestHidden(onlyWhenTyping, inGame, open, false);
   const chatShown = !open
     ? backTo !== null
       ? restAll.slice(Math.max(0, heldEnd - restLines), heldEnd)
-      : restAll.filter((e) => e.id > putAway && (now - e.at < (e.kind === "team" ? TEAM_LINE_MS : LINE_MS))).slice(-restLines)
+      : restAll.filter((e) => e.id > putAway && !(chatHidden && isPlayerChat(e)) && now - e.at < (e.kind === "team" ? TEAM_LINE_MS : LINE_MS)).slice(-restLines)
     : isConsole
       ? []
       : needle

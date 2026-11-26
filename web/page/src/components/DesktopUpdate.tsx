@@ -2,6 +2,7 @@
 // so a match is never interrupted. The game does the work (src/tron/gDesktopUpdate.cpp).
 import { useEffect, useState } from "react";
 import { t } from "../i18n";
+import { releaseName } from "../desktopVersion";
 import { hostUpdateCheck, hostUpdateNow, hostUpdateRollbackSeen, isDesktop, onHostUpdate, type HostUpdateStatus } from "../aa/host/interface";
 
 function useUpdateStatus(): HostUpdateStatus | null {
@@ -10,13 +11,18 @@ function useUpdateStatus(): HostUpdateStatus | null {
   return status;
 }
 
-function statusLine(status: HostUpdateStatus | null): string {
+export function statusLine(status: HostUpdateStatus | null): string {
   if (!status || !status.managed || status.phase === "nokeys") return t("settings.update.none");
-  if (status.phase === "ready" && status.ready) return t("settings.update.ready", { release: "desktop." + status.ready });
+  if (status.phase === "ready" && status.ready) return t("settings.update.ready", { release: releaseName(status.ready) });
   if (status.phase === "checking") return t("settings.update.checking");
-  if (status.phase === "failed") return t("settings.update.failed", { error: status.error ?? "" });
-  if (status.phase === "offline") return t("settings.update.offline", { release: status.release ?? "" });
-  return t("settings.update.current", { release: status.release ?? "" });
+  // a failed check still says which release this is (a player asked for it has only this row)
+  if (status.phase === "failed")
+    return (
+      (status.release ? t("settings.update.current", { release: releaseName(status.release) }) + " " : "") +
+      t("settings.update.failed", { error: status.error ?? "" })
+    );
+  if (status.phase === "offline") return t("settings.update.offline", { release: releaseName(status.release ?? "") });
+  return t("settings.update.current", { release: releaseName(status.release ?? "") });
 }
 
 export function DesktopUpdateStatus() {
@@ -41,7 +47,7 @@ export function DesktopUpdateNotice() {
   if (status.rolledBack) {
     return (
       <div className="update-notice" id="update-notice" role="status">
-        <span>{t("settings.update.rolledBack", { release: "desktop." + status.rolledBack })}</span>
+        <span>{t("settings.update.rolledBack", { release: releaseName(status.rolledBack) })}</span>
         <button className="st-act" type="button" onClick={hostUpdateRollbackSeen}>
           {t("settings.update.ok")}
         </button>
@@ -51,7 +57,7 @@ export function DesktopUpdateNotice() {
   if (status.phase === "ready" && status.ready && status.ready !== readySeen) {
     return (
       <div className="update-notice" id="update-notice" role="status">
-        <span>{t("settings.update.ready", { release: "desktop." + status.ready })}</span>
+        <span>{t("settings.update.ready", { release: releaseName(status.ready) })}</span>
         <button className="st-act" type="button" onClick={() => setReadySeen(status.ready ?? 0)}>
           {t("settings.update.ok")}
         </button>

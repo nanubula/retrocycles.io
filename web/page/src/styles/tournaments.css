@@ -1453,7 +1453,6 @@ div.tn-add { display: flex; flex-direction: column; gap: calc(14 * var(--u)); }
 }
 .ym-vs + .duel-say { margin-top: calc(12 * var(--u)); }
 .ym .ym-interrupted { color: var(--waiting); }
-.ym-moving { color: var(--ink-rest); }
 .ym-error { color: var(--waiting); }
 
 /* a captain's USE BACKUP: the other captain's vote said above it */
@@ -1623,7 +1622,6 @@ div.tn-add { display: flex; flex-direction: column; gap: calc(14 * var(--u)); }
   .ym-vote .duel-act { margin-top: 0; min-width: 0; flex: 0 0 auto; }
   .ym-help { margin-top: 10px; padding-top: 8px; }
 }
-.ym-moving.is-low { color: var(--waiting); font-weight: 600; }
 
 /* ---- the tournament scoreboard and its bars ----
    The Scoreboard's window and rows (boards.css), with no board tabs: a block per team, its header a

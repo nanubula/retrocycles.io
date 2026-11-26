@@ -42,7 +42,7 @@ configure() { # folder, options...
 }
 
 # --- the client ---
-configure "$OUT/build" --enable-sdl3 --enable-gles --enable-music
+configure "$OUT/build" --enable-sdl3 --enable-gles --enable-music --enable-freetype
 # -k: every error of a build in one go (a run on a Mac runner is dear), the server's too
 errors() { grep -E "error:|Error [0-9]|undefined|ld: " make.log | sort -u | head -80; tail -5 make.log; }
 broken=0
@@ -83,7 +83,7 @@ bundle() { # folder, name, classic 0|1
   cp "$W/s/desktop/desktop.cfg" "$A/Resources/config/desktop.cfg"
   if [ -n "$PAGE" ] && [ -f "$PAGE/index.html" ]; then rm -rf "$A/Resources/data/page"; cp -R "$PAGE" "$A/Resources/data/page"; fi
   [ "$3" = 1 ] && cp "$W/s/desktop/classic/classic.cfg" "$A/Resources/config/classic.cfg"
-  sed -e "s|@NAME@|$2|g" -e "s|@EXECUTABLE@|armagetronad|g" -e "s|@IDENTIFIER@|io.retrocycles.desktop.game|g" -e "s|@VERSION@|$RELEASE|g" \
+  sed -e "s|@NAME@|$2|g" -e "s|@EXECUTABLE@|armagetronad|g" -e "s|@IDENTIFIER@|io.retrocycles.desktop.game|g" -e "s|@VERSION@|$(bash "$W/s/desktop/release/version.sh" name $(( RELEASE / 100 * 100 )))|g" -e "s|@BUILD@|$RELEASE|g" \
     "$W/s/desktop/mac/Info.plist.in" > "$A/Info.plist"
   cp "$W/retrocycles.icns" "$A/Resources/retrocycles.icns"
   # the updater keeps no links (make_package.py): the bundle has plain files only

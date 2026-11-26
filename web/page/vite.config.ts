@@ -101,10 +101,10 @@ function serveWasmDist(): Plugin {
 // The Tournaments page's paths (src/platform/tournaments.ts), served as the platform's Caddyfile
 // serves them: /tournaments, /tournaments/<slug>, /tournaments/team/<token> and the team
 // pages /tournaments/teams/<slug> are the page (index.html), and so is a replay share link
-// /replay/<token>, and a clip's link /clip/<token> (Clips v1); the page's relative URLs under them (its
+// /replay/<token>, a clip's link /clip/<token> (Clips v1) and a pickup match's /pickup/<id>; the page's relative URLs under them (its
 // scripts, the client's files, platform.json) are the root's files. A trailing slash goes (it would move those URLs one level down).
 function tournamentPaths(): Plugin {
-  const PAGE = /^\/(?:tournaments(?:\/teams?)?(?:\/[\w-]+)?|replay\/[\w-]{32}|clip\/[\w-]{8,64})$/;
+  const PAGE = /^\/(?:tournaments(?:\/teams?)?(?:\/[\w-]+)?|replay\/[\w-]{32}|clip\/[\w-]{8,64}|pickup\/\d{1,18})$/;
   const rewrite = (req: { url?: string }, res: import("node:http").ServerResponse, next: () => void) => {
     const url = req.url || "";
     const at = url.indexOf("?");
@@ -118,7 +118,7 @@ function tournamentPaths(): Plugin {
     }
     if (PAGE.test(path)) req.url = "/" + query;
     else {
-      const file = /^\/(?:tournaments\/(?:teams?\/)?|replay\/|clip\/)(.+)$/.exec(path);
+      const file = /^\/(?:tournaments\/(?:teams?\/)?|replay\/|clip\/|pickup\/)(.+)$/.exec(path);
       if (file) req.url = "/" + file[1] + query;
     }
     next();

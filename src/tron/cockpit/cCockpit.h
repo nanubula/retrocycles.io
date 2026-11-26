@@ -29,8 +29,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //! @file
 //! @brief the 0.4 HUD: a cockpit file's widgets, drawn over each player's view (COCKPIT_FILE)
 //!
-//! COCKPIT_FILE names one of the cockpit files that come with the game (cCockpitFiles.cpp); empty, the
-//! classic HUD (gHud.cpp) draws instead.
+//! COCKPIT_FILE names one of the cockpit files that come with the game (cCockpitFiles.cpp) or one in the cockpit folder of
+//! the user data (cCockpitImportedFolder: the old installs' own files, which the settings import copies there); empty, the
+//! classic HUD (gHud.cpp) draws instead. A file from the folder reads the same way, with the same widgets and data sources.
 
 #ifndef ARMAGETRON_COCKPIT_H
 #define ARMAGETRON_COCKPIT_H
@@ -51,11 +52,17 @@ class ePlayerNetID;
 class gCycle;
 class cXmlNode;
 
-//! the name COCKPIT_FILE takes for name: name itself for a file that comes with the game, "" for "",
-//! else the default file (Anonymous/standard-0.0.1.aacockpit.xml)
+//! the name COCKPIT_FILE takes for name: name itself for a file that comes with the game, the folder's name of the file in the
+//! cockpit folder (the case may differ), "" for "", else the default file (Anonymous/standard-0.0.1.aacockpit.xml)
 tString cCockpitFileName(tString const &name);
-//! the names of the files that come with the game, the default first
-std::vector<tString> cCockpitFileNames();
+//! the names of the files that come with the game, the default first, then those in the cockpit folder (folder false: none of those)
+std::vector<tString> cCockpitFileNames(bool folder = true);
+//! the cockpit folder: cockpits/ in the user data folder; "" with no user data folder
+tString cCockpitImportedFolder();
+//! the names of the files in the cockpit folder, by their path in it (tSettingsImport::FindUserCockpits), read once;
+//! Refresh reads the folder again. None in the browser
+std::vector<tString> const &cCockpitImportedFileNames();
+void cCockpitImportedRefresh();
 //! the file's title for a menu
 tString cCockpitFileTitle(tString const &name);
 //! the file COCKPIT_FILE names now, and setting it (through cCockpitFileName)
@@ -88,7 +95,8 @@ public:
     explicit cCockpit(cockpit_type type);
     ~cCockpit();
 
-    //! reads a cockpit file that comes with the game; false if name is none of them
+    //! reads a cockpit file that comes with the game or one of the cockpit folder; false if name is none of them or the
+    //! file does not read
     bool ProcessCockpit(tString const &name);
 
     void SetPlayer(ePlayer *player); //!< sets the player the currently rendered viewport belongs to
@@ -109,6 +117,8 @@ public:
 
     //! the widgets the file has, as parsed (for tests)
     size_t WidgetCount() const { return m_Widgets.size(); }
+    //! the game data sources the widgets read, as parsed (for tests)
+    size_t SourceCount() const { return m_SourceCount; }
 
     static int Count(); //!< the cockpits there are
 private:
@@ -119,6 +129,7 @@ private:
     gCycle *m_FocusCycle;
     gCycle const *m_SpawnCycle; //!< the cycle m_SpawnDir belongs to
     eCoord m_SpawnDir;
+    size_t m_SourceCount; //!< the sources Source gave
     std::vector<std::unique_ptr<cWidget::Base> > m_Widgets;
     std::multimap<int, cWidget::Base *> m_EventHandlers;
 

@@ -32,6 +32,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tCallback.h"
 #include "tCallbackString.h"
 
+#include <string>
+#include <vector>
+
 typedef enum {
     ArmageTron_Desktop=0,ArmageTron_320_200,ArmageTron_Min=ArmageTron_320_200, ArmageTron_320_240,ArmageTron_400_300,
     ArmageTron_512_384,ArmageTron_640_480,ArmageTron_800_600,
@@ -78,6 +81,8 @@ public:
     bool				useSDL;
     bool				checkErrors;
     rVSync              vSync;          // whether to wait for vsync
+    int                 displayIndex;   // the display fullscreen takes, a place in SDL's list; 0: the window's display
+    int                 refreshRate;    // the refresh rate fullscreen asks for, Hz; 0: the display's own rate
     REAL				aspect;			// aspect ratio of pixels ( width/height )
 
     rScreenSettings(rResolution r,
@@ -88,6 +93,39 @@ public:
 };
 
 bool sr_DesktopScreensizeSupported();
+
+//! the place in the display list that fullscreen takes (ARMAGETRON_DISPLAY_INDEX): the chosen one while a display is
+//! there, else -1, the display the window is on. 0 is that too.
+int sr_FullscreenDisplayIndex( int chosen, int displayCount );
+//! whether fullscreen needs a display mode for the chosen refresh rate (ARMAGETRON_REFRESH_RATE): a rate set, and more
+//! than 1 Hz away from the rate the display runs at now (59 and 60 are 59.94)
+bool sr_RefreshRateNeedsMode( int chosen, float desktopRate );
+//! whether fullscreen takes a display mode: NATIVE_FULLSCREEN_EXCLUSIVE (exclusive), or a chosen rate that needs one
+bool sr_FullscreenUsesMode( bool exclusive, int chosen, float desktopRate );
+
+//! a display mode's size and rate, as the rates list reads them
+struct rModeRate
+{
+    int w, h;
+    float rate;
+};
+//! the rates (Hz, rounded, sorted, each once) of the modes of size w x h; none of that size (or no size): the rates of
+//! all the modes
+std::vector< int > sr_ModeRates( std::vector< rModeRate > const & modes, int w, int h );
+
+//! a display as the page's settings list it (rSDL3.cpp; the desktop client only)
+struct rDisplayInfo
+{
+    int index;              // the place in SDL's list, as ARMAGETRON_DISPLAY_INDEX says it
+    std::string name;
+    bool main;              // the system's main display
+    bool window;            // the game's window is on it now
+    int rate;               // the rate it runs at now, Hz
+    std::vector< int > rates; // the rates its display modes have at fullscreen's size (ARMAGETRON_SCREENMODE), Hz
+};
+#if !defined(DEDICATED) && !defined(__EMSCRIPTEN__) && defined(AA_SDL3)
+std::vector< rDisplayInfo > sr_Displays();
+#endif
 
 extern rScreenSettings currentScreensetting;
 extern rScreenSettings lastSuccess;

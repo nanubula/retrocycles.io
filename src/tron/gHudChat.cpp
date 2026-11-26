@@ -73,7 +73,7 @@ bool FeedUp()
 {
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
     if ( gInterfaceIsPage( gInterface_Hud ) )
-        return true;
+        return gHudFeedOn();
 #endif
     return gHudFeedUp();
 }
@@ -120,6 +120,12 @@ REAL Unit( REAL W )
     return std::max( REAL( .8 ), std::min( REAL( 1.25 ), .000651f * W ) );
 }
 
+//! the left edge of the box's inside (chat.css .chat: its words end up where the feed's are at the right)
+REAL InnerLeft( REAL W, REAL u )
+{
+    return std::max( REAL( 4 ), .05f * W - 46 * u - 1 ) + 1 + 16 * u;
+}
+
 //! the lines' top: the box's (chat.css .chat, top 3.4vh), its border and padding
 REAL LinesTop( REAL H, REAL u )
 {
@@ -134,13 +140,16 @@ REAL Draw( Shown const & shown, gChatLine const * const * lines )
     // the page's --u (faces.css :root) and the box (chat.css .chat): its left edge, top, width, padding and line
     REAL const u = Unit( W );
     REAL const box = std::max( 440 * u, std::min( .3f * W, 640 * u ) );
-    REAL const left = .0773f * W - 27 * u + 1 + 16 * u;
+    REAL const left = InnerLeft( W, u );
     REAL const inner = box - 2 * 16 * u - 2;
     // the strip's padding (.chat-strip), and the line's (.chat-line) and the gap between lines (.chat-lines)
     REAL const padX = 10 * u, padTop = 2 * u, padBottom = 1 * u;
 
-    TextPass text;
-    text.shadow = false;
+    // no bar behind a line: the words carry the feed's outline; a label's caps stand on their block
+    TextPass text, tags;
+    text.outline = true;
+    tags.shadow = false;
+    REAL const edge = std::max( REAL( 1.25 ), 1.7f * u );
     glDisable( GL_TEXTURE_2D );
     glEnable( GL_BLEND );
     glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
@@ -166,12 +175,9 @@ REAL Draw( Shown const & shown, gChatLine const * const * lines )
         std::vector< gChatRow > const rows = gChatWrap( spans, inner - 2 * padX, [&runs]( size_t s, unsigned char c ) { return float( runs[s].Advance( c ) ); }, 4 * u );
 
         y += padTop;
-        Colour const strip = Rgb( 4, 6, 9, .74f * alpha );
         for ( size_t r = 0; r < rows.size(); ++r )
         {
             REAL const baseline = y + r * lineHeight + ( lineHeight - ascent - descent ) * .5f + ascent;
-            // the strip: square, tight to the words, on every row of a wrapped line
-            canvas.Rect( left, baseline - ascent - padTop, rows[r].width + 2 * padX, ascent + descent + padTop + padBottom, strip );
             for ( size_t p = 0; p < rows[r].pieces.size(); ++p )
             {
                 gChatPlaced const & piece = rows[r].pieces[p];
@@ -181,9 +187,11 @@ REAL Draw( Shown const & shown, gChatLine const * const * lines )
                 {
                     // team chat's label: a block of the channel's colour round dark caps, as tall as the words
                     REAL const tagPad = 4 * u;
-                    canvas.Rect( left + padX + piece.x - tagPad, baseline - ascent + 1 * u, run.Width() + 2 * tagPad, ascent + descent - 2 * u, Hex( spans[piece.span].colour, alpha ) );
+                    REAL const tx = left + padX + piece.x - tagPad, ty = baseline - ascent + 1 * u, tw = run.Width() + 2 * tagPad, th = ascent + descent - 2 * u;
+                    canvas.Rect( tx - edge, ty - edge, tw + 2 * edge, th + 2 * edge, Rgb( 4, 6, 9, .92f * alpha ) );
+                    canvas.Rect( tx, ty, tw, th, Hex( spans[piece.span].colour, alpha ) );
                     // its caps in the block's middle (Akshar's cap height about .68 em)
-                    text.Add( run, left + padX + piece.x, baseline + ( descent - ascent ) * .5f + .34f * run.size, Rgb( 5, 8, 12, alpha ) );
+                    tags.Add( run, left + padX + piece.x, baseline + ( descent - ascent ) * .5f + .34f * run.size, Rgb( 5, 8, 12, alpha ) );
                     continue;
                 }
                 text.Add( run, left + padX + piece.x, baseline, Hex( spans[piece.span].colour, alpha ) );
@@ -194,6 +202,7 @@ REAL Draw( Shown const & shown, gChatLine const * const * lines )
 
     RenderEnd();
     text.Draw( canvas, u );
+    tags.Draw( canvas, u );
     glColor4f( 1, 1, 1, 1 );
     // the gap after the last line is no part of the list
     return y - 3 * u;
@@ -379,7 +388,7 @@ struct Well
         u = Unit( W );
         // the box (.chat; the console's wider, .chat.is-open.is-console), its border and padding: the well fills it
         REAL const box = shown.console ? std::max( 620 * u, std::min( .44f * W, 820 * u ) ) : std::max( 440 * u, std::min( .3f * W, 640 * u ) );
-        left = .0773f * W - 27 * u + 1 + 16 * u;
+        left = InnerLeft( W, u );
         width = box - 2 * 16 * u - 2;
         top = shown.top;
         height = 50 * u;
@@ -702,9 +711,9 @@ void gHudChatDraw( int width, int height )
     sg_linesFoot = -1;
     if ( width <= 0 || height <= 0 || !sr_glOut || !gHudChatActive() )
         return;
-    // the console full screen or scrolled back shows every line itself; a page sheet over the game hides them, as the
-    // page's lines step aside for it
-    if ( !sr_con.AtRest() )
+    // the console scrolled back shows every line itself (rConsole::s_linesHidden); a page sheet over the game hides
+    // them, as the page's lines step aside for it
+    if ( sr_con.ScrolledBack() )
         return;
     // the score table the game draws stands in the same corner: the lines make way while it is up (boards.css)
     if ( gHudScoresShown() )
@@ -716,7 +725,8 @@ void gHudChatDraw( int width, int height )
     double const now = tRealSysTimeFloat();
     // while a line is typed the lines stay and the events show, as in the page's open panel (it keeps every line)
     bool const typing = sg_typed.text != NULL;
-    std::vector< size_t > const rest = gChatAtRest( sg_lines, now, typing ? 1e30 : LINE_SECONDS, REST_LINES, typing || !FeedUp(), typing ? 0 : TEAM_LINE_SECONDS );
+    // the players' chat shows only while a line is typed (CHAT_ONLY_WHEN_TYPING); the other lines still show
+    std::vector< size_t > const rest = gChatAtRest( sg_lines, now, typing ? 1e30 : LINE_SECONDS, REST_LINES, typing || !FeedUp(), typing ? 0 : TEAM_LINE_SECONDS, !se_ChatHidden() );
     if ( rest.empty() )
         return;
 

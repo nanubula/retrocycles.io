@@ -47,8 +47,11 @@ export function buildName(): "opt" | "debug" {
 }
 
 export async function loadClient(canvas: HTMLCanvasElement, hooks: LoadHooks): Promise<Aa> {
+  // the engine's status line (every 5 s: fps, frame time, draw counts) is for the test drivers and ?build=debug, not
+  // every player's console
+  const statusToConsole = navigator.webdriver === true || buildName() === "debug";
   const log = (text: string) => {
-    console.log(text);
+    if (statusToConsole || !text.startsWith("BROWSER: status ")) console.log(text);
     hooks.onLog(text);
   };
 

@@ -1,2 +1,3 @@
 # The platform's challenge public keys that a release trusts, oldest first, base64url (desktop/integrity/README.md).
-# Empty until the maintainer makes the key. A build without a key refuses every challenge, so a release from this file runs no challenges.
+# The platform holds the private key. A build with no key here answers no hello and no challenge.
+khT9IxLN_MlcL5lODixfe5NUsxYYHgDN0Vqx4Jzh1UI

@@ -7,6 +7,7 @@ export const tournaments = {
   "tour.lane.in": "{name} {when}",
   "tour.lane.checkIn": "Check-in aberto",
   "tour.lane.live": "{name} ao vivo agora",
+  "tour.lane.results": "{name}: resultados",
 
   // the event's state
   "tour.chip.registration": "Inscrições abertas",
@@ -299,8 +300,6 @@ export const tournaments = {
   "tour.ym.nextNoTime": "Sua próxima partida: {team}.",
   "tour.ym.ready": "Sua partida está pronta em {room}.",
   "tour.ym.readyNoRoom": "Sua partida está pronta. A sala ainda não foi definida.",
-  "tour.ym.movingIn": "Mudando você em {seconds} s.",
-  "tour.ym.movingAfter": "Mudando você depois desta rodada.",
   "tour.ym.left": "Você saiu da sua partida. Volte agora.",
   "tour.ym.betweenAt": "Próxima: {team} às {time}.",
   "tour.ym.betweenNext": "Próxima: {team}.",
@@ -509,6 +508,19 @@ export const tournaments = {
   "tour.watch.act": "Assistir ao vivo",
   "tour.watch.sub": "{event}  {a} x {b}",
   "tour.watch.noRoom": "Você não pode assistir a esta partida pela página agora. Tente quando estiver ao vivo.",
+  "tour.watch.full": "Todos os lugares para assistir a esta partida estão ocupados. Tente de novo em um minuto.",
+  "tour.watch.unavailable": "A sala da partida não responde agora. Tente de novo em um minuto.",
+  "tour.watch.failed": "Não foi possível entrar para assistir à partida.",
+  "tour.watch.lost": "A conexão com a partida terminou.",
+  "tour.watch.delay": "Você assiste com um atraso de cerca de um segundo.",
+  "tour.watch.desktopNoAddress": "O cliente para desktop não tem endereço para assistir a esta partida. Assista em retrocycles.io.",
+  "tour.ym.watch": "Assistir",
+  "tour.ym.err.notIn": "Não foi possível entrar na sala da partida.",
+  "tour.ym.err.lost": "A conexão com a sala da partida terminou.",
+  "tour.fail.newBuild": "Há uma versão nova da página. Recarregue a página e tente de novo.",
+  "tour.fail.again": "Tentar de novo",
+  "tour.fail.reload": "Recarregar",
+  "tour.fail.close": "Fechar",
 
   // the room's ready check over the game
   "tour.ready.head": "Checagem de prontos",

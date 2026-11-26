@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- The download page of the desktop game, Retrocycles. Unlisted (src/legal/config.ts): built with
+     noindex, not in the documents' navigation or the sitemap, and not in the desktop game's own
+     page folder (desktop/win/build_page.sh). tools/legal-pages.ts fills in the release line, the
+     systems' columns and the install steps from the releases on GitHub (src/legal/download.ts); the
+     page reads without script, and src/legal/downloadPage.ts picks the visitor's system and brings
+     the release up to date in the browser. A game's download page in the home screen's world
+     (src/legal/download.css). -->
+<html lang="en">
+<head>
+<!--rc:head-->
+<link rel="stylesheet" href="/src/legal/download.css">
+<link rel="preload" href="/poster/scene.avif" as="image" type="image/avif" fetchpriority="high">
+<title>Download Retrocycles for Windows, macOS and Linux</title>
+<meta name="description" content="Download Retrocycles, the free lightcycle game, for Windows, macOS and Linux.">
+</head>
+<body class="dl" data-doc="download">
+<!--rc:os-icons-->
+<div class="dl-arena" aria-hidden="true"><picture><source srcset="/poster/scene.avif" type="image/avif"><img src="/poster/scene.webp" alt="" decoding="async"></picture></div>
+<header class="dl-top">
+<a class="dl-mark" href="../">Retrocycles</a>
+<a class="dl-cell" href="../">Play<span class="dl-cell-more">&nbsp;in the browser</span></a>
+</header>
+<main class="dl-main" id="main">
+<section class="dl-hero">
+<h1 class="dl-title">Download Retrocycles</h1>
+<div class="dl-line">
+<p class="dl-sub">Free for Windows, macOS and Linux.</p>
+<!--rc:download-->
+</div>
+<p class="dl-phone" id="dl-phone" hidden>The desktop game is for computers. On this device, <a href="../">play in the browser</a>.</p>
+</section>
+
+<section class="dl-systems" id="systems" aria-labelledby="systems-head">
+<h2 class="dl-hide" id="systems-head">Downloads</h2>
+<!--rc:systems-->
+</section>
+
+<section class="dl-why" aria-labelledby="why-head">
+<h2 class="dl-hide" id="why-head">Why the desktop game</h2>
+<dl class="dl-facts">
+<div><dt>Better performance</dt><dd>The game draws straight to your graphics card, with no browser in between. Frame rates are higher, and there is less delay between your keys and your cycle.</dd></div>
+<div><dt>Every server</dt><dd>The desktop game also joins the community servers that a browser cannot join.</dd></div>
+<div><dt>Tournament anti-cheat</dt><dd>Tournament rooms can check that each player has the official game. The check looks at the game only, never at your other programs or files.</dd></div>
+</dl>
+</section>
+
+<!--rc:firststart-->
+</main>
+<!--rc:foot-->
+<script type="module" src="/src/legal/downloadPage.ts"></script>
+</body>
+</html>

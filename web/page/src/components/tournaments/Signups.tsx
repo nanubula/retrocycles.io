@@ -38,51 +38,6 @@ export function RatingTag({ r, compact = false }: { r: Rating | null | undefined
   );
 }
 
-// ---- the team blocks ---------------------------------------------------------------------------
-
-// Every sign-up that counts as a square, in blocks of a team each: a full block plays, the first block that is not
-// full is the next team, its empty squares the places still open. The line under it says it in words.
-export function TeamBlocks({ e, big = false }: { e: TournamentDetail; big?: boolean }) {
-  const cut = e.cut;
-  const signups = e.signups ?? [];
-  if (!cut) return null;
-  const groups = signupGroups(signups, cut);
-  const more = moreForNextTeam(cut);
-  const mine = e.me?.signupId ?? null;
-  const blocks = groups;
-  return (
-    <div className={"f4-blocks" + (big ? " is-big" : "")}>
-      <ol className="f4-blocks-row" aria-label={t("f4a.blocks.label")}>
-        {blocks.map((g) => (
-          <li key={g.n} className={"f4-block" + (g.playing ? " is-in" : " is-next")}>
-            <span className="f4-block-cells" aria-hidden="true">
-              {g.rows.map((s) => (
-                <span key={s.id} className={"f4-cell" + (s.id === mine ? " is-me" : "") + (s.captain ? " is-captain" : "")} />
-              ))}
-              {Array.from({ length: g.missing }, (_, i) => (
-                <span key={"o" + i} className="f4-cell is-open" />
-              ))}
-            </span>
-            <span className="f4-block-key">{g.playing ? t("f4a.blocks.team", { from: (g.n - 1) * cut.teamSize + 1, to: g.n * cut.teamSize }) : t("f4a.blocks.next")}</span>
-            <span className="vh">{g.playing ? t("f4a.blocks.full") : t("f4a.blocks.open", { n: g.missing })}</span>
-          </li>
-        ))}
-      </ol>
-      <p className="f4-blocks-say">
-        <span className="f4-blocks-play">{cut.teams > 0 ? t("f4a.blocks.play", { n: cut.playing, teams: cut.teams, size: cut.teamSize }) : t("f4a.blocks.noTeam", { size: cut.teamSize })}</span>
-        {!cut.locked && more !== null && more > 0 && <span className="f4-blocks-more">{cut.basis === "checked_in" ? t("f4a.blocks.moreIn", { n: more, team: cut.teams + 1 }) : t("f4a.blocks.more", { n: more, team: cut.teams + 1 })}</span>}
-      </p>
-      {big && (
-        <p className="f4-blocks-key" aria-hidden="true">
-          <span className="f4-key"><span className="f4-cell is-captain" />{t("f4a.blocks.keyCaptain")}</span>
-          {mine && <span className="f4-key"><span className="f4-cell is-me" />{t("f4a.blocks.keyYou")}</span>}
-          <span className="f4-key"><span className="f4-cell is-open" />{t("f4a.blocks.keyOpen")}</span>
-        </p>
-      )}
-    </div>
-  );
-}
-
 // ---- the PLAYERS tab ---------------------------------------------------------------------------
 
 // THAT'S ME on a row: a visitor with no place in the list can ask for a pasted name; the organizer decides
@@ -181,7 +136,6 @@ export function SignupList({ e, claim = null }: { e: TournamentDetail; claim?: R
           {t("f4a.cell.players")}
           <span className="tn-h-count">{t("f4a.list.count", { n: signups.length })}</span>
         </h3>
-        <TeamBlocks e={e} big />
         <p className="tn-hint">{cut?.locked ? t("f4a.list.locked") : cut?.basis === "checked_in" ? t("f4a.list.basisIn") : t("f4a.list.basisAll", { size: cut?.teamSize ?? 6 })}</p>
         {canAsk && <p className="tn-hint">{t("f4a.ask.hint")}</p>}
         {claim?.error}

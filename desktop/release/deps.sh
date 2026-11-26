@@ -16,3 +16,8 @@ CURL_CONFIGURE="--enable-static --disable-shared \
 # libxml2: no catalogs (the game never uses one, and libxml2 would ask the resource loader, gParser.cpp, for one at every
 # map), no iconv (the built-in encodings), no Python
 XML_CONFIGURE="--enable-static --disable-shared --without-python --without-iconv --without-catalog"
+# FreeType: the TrueType text (FONT_TYPE, src/render/rFontTTF.cpp), static, with no other library (no compressed fonts,
+# no PNG glyphs, no HarfBuzz). Also built by desktop/mac/build_deps_mac.sh, the same version.
+FT_VER=2.15.0
+FT_SUM=93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
+FT_CONFIGURE="--enable-static --disable-shared --without-zlib --without-bzip2 --without-png --without-harfbuzz --without-brotli"

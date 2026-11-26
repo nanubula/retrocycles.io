@@ -3,7 +3,7 @@
 // rooms (and moderated community servers) recorded, read from the platform (platform/playerReplays.ts),
 // and the sessions this device recorded (localGamesModel.ts), newest first. A game in both shows once:
 // the room's copy, which can be shared.
-import type { LocalSession } from "./localGamesModel";
+import { cutMatches, type LocalSession, type SessionMatch } from "./localGamesModel";
 import type { PickupMatch } from "./pickupModel";
 
 // ---- the platform's answers (README "Player replays") -----------------------------------------
@@ -13,7 +13,7 @@ export interface ServerSession {
   id: number;
   serverId: string;
   server: string; // the server's name on the platform
-  source: "official" | "community" | string;
+  source: "official" | "community" | "saved" | string; // saved: from players' own recordings
   mode: string | null; // the room's platform mode (qp-ffa, qp-fort, private-sumo, ...)
   map: string | null;
   startedAt: number; // unix seconds
@@ -22,6 +22,7 @@ export interface ServerSession {
   score: number | null;
   roundsWon?: number | null; // the rounds the player's team won; null: no round says who won
   kept?: boolean; // the player keeps its rounds past 7 days
+  confidence?: number | null; // saved: the fewest players whose recordings agree on one of its rounds
 }
 
 export interface ServerPlayer {
@@ -153,6 +154,66 @@ export function mergeSessions(server: ServerSession[], local: LocalSession[], pi
   for (const l of local) if (!hidden.has(l.id)) out.push({ at: l.startedAt, e: { kind: "local", key: localKey(l.id), s: l } });
   for (const p of pickup) out.push({ at: p.m.startedAt * 1000, e: { kind: "pickup", key: pickupKey(p.m.id), p } });
   return out.sort((a, b) => b.at - a.at).map((x) => x.e);
+}
+
+// ---- sessions of pickup matches, and the matches of a room's session ------------------------------
+
+// pickup matches played in a row in one room: one row, its matches under it. Their log says nothing of leaving, so the
+// session ends at a game elsewhere or at a longer pause (the teams are picked between two matches)
+export interface PickupVisit {
+  kind: "visit";
+  key: string; // of its first match: it stays when the next match comes
+  items: Extract<RecentEntry, { kind: "pickup" }>[]; // in the order played
+}
+
+export type RecentRow = RecentEntry | PickupVisit;
+
+export const PICKUP_GAP_S = 30 * 60;
+
+// the list's rows: the entries (newest first) with each run of pickup matches in one room as one row
+export function recentRows(entries: RecentEntry[]): RecentRow[] {
+  const out: RecentRow[] = [];
+  let run: PickupVisit["items"] = []; // newest first
+  const flush = () => {
+    if (run.length > 1) out.push({ kind: "visit", key: "visit-" + run[run.length - 1].p.m.id, items: [...run].reverse() });
+    else out.push(...run);
+    run = [];
+  };
+  for (const e of entries) {
+    const before = run[run.length - 1];
+    if (e.kind === "pickup") {
+      if (before && !(before.p.m.room === e.p.m.room && before.p.m.mode === e.p.m.mode && before.p.m.startedAt - e.p.m.endedAt <= PICKUP_GAP_S)) flush();
+      run.push(e);
+    } else {
+      flush();
+      out.push(e);
+    }
+  }
+  flush();
+  return out;
+}
+
+// the matches of a room's session: the room numbers them; in Quick Play a round is a whole match
+export function serverMatches(rounds: ServerRound[], mode: string | null): SessionMatch[] {
+  const each = serverModeOf(mode) === "deathmatch";
+  return cutMatches(rounds, (r, b) => each || r.match !== b.match || (r.round !== null && b.round !== null && r.round <= b.round)).map(([first, count], i) => {
+    const rs = rounds.slice(first, first + count);
+    const last = rs[rs.length - 1];
+    const scored = [...rs].reverse().find((r) => r.score !== null);
+    const told = rs.some((r) => typeof r.won === "boolean");
+    return {
+      n: i + 1,
+      first,
+      rounds: count,
+      at: rs[0].startedAt * 1000,
+      seconds: Math.max(0, last.endedAt - rs[0].startedAt),
+      score: scored ? scored.score : null,
+      won: told ? rs.filter((r) => r.won).length : null,
+      watched: false,
+      cut: false,
+      players: Math.max(...rs.map((r) => r.players.length))
+    };
+  });
 }
 
 // how many device sessions the list shows as the room's copy

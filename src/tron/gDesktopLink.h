@@ -17,8 +17,8 @@ GNU General Public License for more details.
 #ifndef ArmageTron_GDESKTOPLINK_H
 #define ArmageTron_GDESKTOPLINK_H
 
-/* The desktop client's links: retrocycles://clip/<token>, retrocycles://replay/<token> and the Tournaments paths
-   (retrocycles://tournaments[/team|/teams][/<slug>]). The system hands one to the launcher (desktop/launcher/launcher.c),
+/* The desktop client's links: retrocycles://clip/<token>, retrocycles://replay/<token>, retrocycles://pickup/<match> and
+   the Tournaments paths (retrocycles://tournaments[/team|/teams][/<slug>]). The system hands one to the launcher (desktop/launcher/launcher.c),
    which gives the page's path to the running game (gDesktopLinkWin32.cpp) or starts the game with --open <path>; the
    page goes there (web/page/src/desktopRoute.ts). A link is input from anywhere: only these routes pass, with tokens of
    A-Z a-z 0-9 _ - and their lengths, no query, no fragment, no other character. Plain C: the launcher has no C++. */

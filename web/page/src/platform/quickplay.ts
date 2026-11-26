@@ -19,6 +19,7 @@ import { DISCORD_INSTANCE, throughProxy } from "../discord";
 import type { DuelView, PrivateRoomAnswer, QuickPlayAnswer } from "./types";
 import { t } from "../i18n";
 import { isDesktop } from "../aa/host/interface";
+import { watchRefusal } from "./watch";
 import { alertArrival } from "../alerts";
 
 // how long the page keeps asking while every room is full, and the pause bounds
@@ -43,11 +44,12 @@ export interface MatchTarget {
   sub: string;
 }
 
-// a match to watch (WATCH LIVE): the connecting screen's line
+// a match to watch (WATCH LIVE): the connecting screen's line; `failed`: the relays this watch could not use
 export interface WatchTarget {
   slug: string;
   matchId: string;
   sub: string;
+  failed?: string[];
 }
 
 export type JoinTarget =
@@ -60,8 +62,8 @@ export type JoinTarget =
 
 // what the finding step shows; `friend`: the name of the friend being joined
 export type FindingPhase =
-  | { phase: "asking"; invite?: boolean; friend?: string; reroute?: boolean; duel?: "create" | "accept" | "room"; match?: boolean } // the request is out (for the invited room; `reroute`: the last room did not answer; a duel's step; my tournament match's room)
-  | { phase: "waiting"; until: number; full: boolean; invite?: boolean; friend?: string; duel?: boolean; match?: boolean } // every room (the invited one) full, or the platform failed: asking again at `until` (ms)
+  | { phase: "asking"; invite?: boolean; friend?: string; reroute?: boolean; duel?: "create" | "accept" | "room"; match?: boolean; watch?: boolean } // the request is out (for the invited room; `reroute`: the last room did not answer; a duel's step; my tournament match's room; a match to watch)
+  | { phase: "waiting"; until: number; full: boolean; invite?: boolean; friend?: string; duel?: boolean; match?: boolean; watch?: boolean } // every room (the invited one) full, or the platform failed: asking again at `until` (ms)
   | { phase: "found"; room: string } // the room's name; connecting next
   | { phase: "signing" } // a Discord launch: Discord is still signing the player in (before any asking)
   // a new duel link (on the clipboard when `copied`), until someone opens it or `until` (ms) passes
@@ -639,35 +641,59 @@ async function findMatch(signal: AbortSignal, onPhase: (phase: FindingPhase) => 
   return null;
 }
 
-// a match watched (WATCH LIVE): the room's way in for a spectator; the connect then watches (App: SPECTATOR_MODE_1)
+// a match watched (WATCH LIVE): a spectator's way in, to the room or a relay of it; the connect then watches with no login
+// (App). No session is needed or made. Full, or no answer: asked again for about a minute. A relay this watch could not use
+// is not taken again: the platform is asked until it names another one, or the room
 async function findWatch(signal: AbortSignal, onPhase: (phase: FindingPhase) => void, target: WatchTarget): Promise<FoundRoom | null> {
-  await sessionUser();
-  const state = platformState();
-  if (state.mode !== "platform") throw new FindFailure(t("connect.fail.platformGone"));
-  onPhase({ phase: "asking", match: true });
-  let answer;
-  try {
-    answer = await watchMatch(state.apiUrl, target.slug, target.matchId);
-  } catch (e) {
-    if (!(e instanceof PlatformError)) throw new FindFailure(String(e));
-    const raw = e.problem.error;
-    const code = typeof raw === "string" && raw ? raw : e.code;
-    if (code === "no_room" || e.status === 409) throw new FindFailure(t("tour.watch.noRoom"), false, false, true);
-    if (code === "not_found" || e.status === 404) throw new FindFailure(t("tour.ym.err.notFound"), false, false, true);
-    throw new FindFailure(e.message);
+  await platformSession();
+  const deadline = Date.now() + FIND_TIMEOUT_MS;
+  while (!signal.aborted) {
+    const state = platformState();
+    if (state.mode !== "platform") throw new FindFailure(t("connect.fail.platformGone"));
+    onPhase({ phase: "asking", watch: true });
+    let wait = ERROR_RETRY_S * 1000;
+    let full = false;
+    try {
+      const answer = await watchMatch(state.apiUrl, target.slug, target.matchId);
+      if (signal.aborted) return null;
+      if (typeof answer?.signalUrl !== "string" || typeof answer.serverId !== "string") throw new FindFailure(t("connect.fail.malformed"));
+      if (!target.failed?.includes(answer.serverId)) {
+        onPhase({ phase: "found", room: answer.name });
+        const server: ServerEntry = {
+          name: answer.name,
+          url: answer.signalUrl,
+          description: "",
+          serverId: answer.serverId,
+          // the desktop client plays over UDP: the answer's address, else the board's for this server
+          udpAddress: answer.udpAddress || (isDesktop() ? await boardUdpAddress(answer.serverId) : undefined),
+          tourWatch: { slug: target.slug, matchId: target.matchId, relay: answer.relay === true }
+        };
+        return { server, reservationId: "", roomId: answer.serverId, region: answer.region ?? "", sub: target.sub };
+      }
+      console.info("watch: " + answer.serverId + " again, which did not answer before; asking again");
+    } catch (e) {
+      if (e instanceof FindFailure) throw e;
+      if (!(e instanceof PlatformError)) throw new FindFailure(String(e));
+      const raw = e.problem.error;
+      const why = watchRefusal(e.status, typeof raw === "string" && raw ? raw : e.code);
+      if (why === "no_room") throw new FindFailure(t("tour.watch.noRoom"), false, false, true);
+      if (why === "not_found") throw new FindFailure(t("tour.ym.err.notFound"), false, false, true);
+      if (why === null) throw new FindFailure(e.message);
+      full = why === "full";
+      wait = Math.min(MAX_RETRY_S, Math.max(MIN_RETRY_S, e.retryAfter ?? ERROR_RETRY_S)) * 1000;
+      console.info("platform: no place to watch (" + e.message + "), asking again in " + wait / 1000 + " s");
+    }
+    if (Date.now() + wait > deadline) throw new FindFailure(t(full ? "tour.watch.full" : "tour.watch.unavailable"), true, full, true);
+    onPhase({ phase: "waiting", until: Date.now() + wait, full, watch: true });
+    await sleep(wait, signal);
   }
-  if (signal.aborted) return null;
-  if (typeof answer?.signalUrl !== "string" || typeof answer.serverId !== "string") throw new FindFailure(t("connect.fail.malformed"));
-  onPhase({ phase: "found", room: answer.name });
-  const server: ServerEntry = {
-    name: answer.name,
-    url: answer.signalUrl,
-    description: "",
-    serverId: answer.serverId,
-    platformLogin: answer.platformLogin === true ? true : undefined,
-    tourWatch: { slug: target.slug, matchId: target.matchId }
-  };
-  return { server, reservationId: "", roomId: answer.serverId, region: answer.region ?? "", sub: target.sub };
+  return null;
+}
+
+// a listed server's UDP address on the platform's board (an older platform's watch answer has none)
+async function boardUdpAddress(serverId: string): Promise<string | undefined> {
+  const listed = (await platformServers())?.find((s) => s.serverId === serverId);
+  return listed?.lobby?.udpAddress ?? listed?.udpAddress;
 }
 
 // a match join's refusal by the contract's code (its `error`, else the problem's code, else the status)

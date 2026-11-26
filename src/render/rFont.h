@@ -63,6 +63,58 @@ protected:
 
 // **********************************************+
 
+//! FONT_TYPE, with 0.4's numbers. 0: the bitmap fonts (textures/font.png, font_s.png). 1 to 6 are 0.4's FreeType types;
+//! a build with FreeType (AA_FREETYPE, the desktop client) draws all of them the same way, from glyph textures of the
+//! TrueType font (FONT_FILE in textures/, or FONT_FILE_CUSTOM with USE_CUSTOM_FONT 1). LINE_HEIGHT divides the glyph size.
+enum rFontType
+{
+    rFontType_Bitmap   = 0, //!< 0.4: the old font
+    rFontType_Pixmap   = 1,
+    rFontType_Bitmap04 = 2,
+    rFontType_Texture  = 3, //!< 0.4's default
+    rFontType_Polygon  = 4,
+    rFontType_Outline  = 5,
+    rFontType_Extruded = 6
+};
+
+//! true for the FONT_TYPE values that draw with the TrueType font
+bool sr_FontTypeIsTrueType( int type );
+
+//! a TrueType font's measures, in font units (FreeType's FT_Face fields)
+struct rTrueTypeFace
+{
+    int unitsPerEm = 0;
+    int height = 0;        //!< from one baseline to the next
+    int ascender = 0;
+    int descender = 0;     //!< below the baseline: zero or less
+    int widestAdvance = 0; //!< the widest of the characters 32 to 126
+};
+
+//! how a TrueType font fills one character cell of rTextField, in screen pixels
+struct rTrueTypeCell
+{
+    int ppemX = 0;         //!< the glyph size FreeType draws at, across
+    int ppemY = 0;         //!< and up
+    REAL baseline = 0;     //!< the baseline under the top of the cell
+};
+
+//! the glyph size for a cell: the font's line height is the cell's height divided by lineHeight (LINE_HEIGHT, as in 0.4),
+//! and the widest character fits the cell's width. The space from ascender to descender sits in the middle of the cell.
+rTrueTypeCell sr_TrueTypeCell( rTrueTypeFace const & face, REAL cellWidth, REAL cellHeight, REAL lineHeight );
+
+//! the baseline under the top of a cell cellHeight pixels high for glyphs of ppemY: the ascender to descender band in
+//! the middle of the cell
+REAL sr_TrueTypeBaseline( rTrueTypeFace const & face, int ppemY, REAL cellHeight );
+
+//! a glyph size rounded down to one of a few sizes, so that text of many sizes (the center messages) shares textures:
+//! the same up to 24, then in steps of no more than a twelfth of the size
+int sr_TrueTypeSizeStep( int ppem );
+
+//! the top left pixel of a glyph's bitmap: the glyph's advance in the middle of the cell, on the cell's baseline.
+//! cellLeft and cellTop are in pixels from the left and from the top of the screen.
+void sr_TrueTypeGlyphPlace( rTrueTypeCell const & cell, REAL cellLeft, REAL cellTop, REAL cellWidth,
+                            REAL advance, int bitmapLeft, int bitmapTop, int & x, int & y );
+
 // maybe make this a child of std::ostream...
 class rTextField{
     tString buffer;       // buffer where we store stuff before we print it
@@ -105,6 +157,9 @@ public:
 
     //! FONT_SHARP: the large font for all text, also for small characters
     static bool SharpFont();
+
+    //! FONT_TYPE says TrueType, and this build draws it: the font has loaded
+    static bool SmoothFont();
 
     virtual ~rTextField(); // for future extensions (buffered console?)
 

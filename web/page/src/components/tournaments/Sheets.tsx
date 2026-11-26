@@ -140,6 +140,9 @@ const ERR: Record<string, PlainKey> = {
   not_in_pool: "f4a.err.notInPool",
   paused: "f4a.err.paused",
   draft_roster: "f4a.err.draftRoster",
+  claim_pending: "f4a.err.claimPending",
+  claim_request_open: "f4a.err.claimRequestOpen",
+  no_claim_request: "f4a.err.noClaimRequest",
   failed: "tour.err.failed"
 };
 

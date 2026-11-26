@@ -1,7 +1,8 @@
 // Clips: the rules with no storage, no fetch and no React, so the tests run them
 // alone (tests/clips.test.ts). A clip is a pointer into one round: the round, from and to (seconds on
 // the round file's clock), the camera, a title. The platform keeps the round while a clip uses it.
-// - The window: 1 to 60 seconds; CLIP in the viewer starts on the last 12 seconds up to now.
+// - The window: 1 to 60 seconds; CLIP in the viewer starts on the last seconds up to now, as many
+//   as the clip key keeps in a game (Settings, SECONDS KEPT).
 // - The platform's answers are read here (readClips, readClipInfo, readTronstats): a field of the
 //   wrong kind is left out, a clip without its token or times is dropped.
 // - The camera (Clips v2, as tronstats clips have it: one camera for the whole clip): FOLLOW a player (its
@@ -11,7 +12,6 @@
 
 export const CLIP_MIN = 1;
 export const CLIP_MAX = 60;
-export const CLIP_DEFAULT = 12;
 export const TITLE_MAX = 80;
 export const DEVICE_ROUND_MAX = 2 * 1024 * 1024; // a device round's upload (.rcgr)
 
@@ -31,17 +31,31 @@ export interface ClipCamera {
   fov?: number; // SPOT: degrees
 }
 
-export type ClipKind = "room" | "pickup" | "device";
+export type ClipKind = "room" | "pickup" | "device" | "tournament";
 
 // where a clip comes from, as POST /v1/clips takes it
 export type ClipOrigin =
   | { kind: "room"; roundId: number }
   | { kind: "pickup"; matchId: string; round: number }
+  | { kind: "tournament"; file: string } // the round's fileUrl (tournamentOrigin)
   | { kind: "device"; mode: string | null; server: string; startedAt: number; bytes: () => Promise<ArrayBuffer | null> };
 
 export interface ClipWindow {
   from: number;
   to: number;
+}
+
+// a tournament clip's match: its two teams (as the event has them now) and their rosters' names
+export interface ClipTeam {
+  name: string;
+  tag: string;
+  colour: string; // #rrggbb
+  roster: string[];
+}
+
+export interface ClipMatch {
+  a: ClipTeam;
+  b: ClipTeam;
 }
 
 // GET /v1/me/clips: one of the player's clips
@@ -75,8 +89,11 @@ export interface ClipInfo {
   startedAt: number | null;
   place: string;
   pack: string | null; // the pack's version (?v=)
-  round: { roundId: number } | { pickup: { matchId: string; round: number } } | null;
-  participant: boolean; // the platform says the viewer played the round (not in the contract: false unless told)
+  round: { roundId: number } | { pickup: { matchId: string; round: number } } | { tournament: { file: string } } | null;
+  match: ClipMatch | null; // a tournament clip's teams; null for any other clip, and when the event shows none
+  // the clip's pack is its window only, and the whole round is still there (GET .../round) or gone. null: an older
+  // platform, whose clip pack is the whole round
+  rest: boolean | null;
 }
 
 // GET /v1/me/tronstats-clips
@@ -103,11 +120,11 @@ export interface TronstatsClips {
 const tenth = (x: number) => Math.round(x * 10) / 10;
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
 
-// CLIP pressed at `now` in a round of `length` seconds: the last 12 s up to now (at least 1 s, inside the round)
-export function defaultWindow(now: number, length: number): ClipWindow {
+// CLIP pressed at `now` in a round of `length` seconds: the last `seconds` up to now (at least 1 s, inside the round)
+export function defaultWindow(now: number, length: number, seconds: number): ClipWindow {
   const len = Math.max(0, length);
   const to = clamp(Math.max(now, Math.min(len, CLIP_MIN)), 0, len);
-  const from = Math.max(0, to - CLIP_DEFAULT);
+  const from = Math.max(0, to - seconds);
   return fitWindow({ from, to }, len);
 }
 
@@ -144,6 +161,24 @@ export function shiftWindow(w: ClipWindow, d: number, length: number): ClipWindo
 
 export function clipSeconds(w: ClipWindow): number {
   return Math.max(0, tenth(w.to - w.from));
+}
+
+// the viewer's track for a clip alone: its length, the time in it, and the events inside it, from the clip's start
+export function clipTrack<E extends { t: number }>(w: ClipWindow, time: number, events: readonly E[]): { length: number; time: number; events: E[] } {
+  const length = clipSeconds(w);
+  return {
+    length,
+    time: Math.max(0, Math.min(length, time - w.from)),
+    events: events.filter((e) => e.t >= w.from && e.t <= w.to).map((e) => ({ ...e, t: e.t - w.from }))
+  };
+}
+
+// where a round's record begins to move: its first cycle's first state. 0 unless the recording player joined well after
+// the start (their record has the cycles standing still until then)
+export function recordLead(paths: ReadonlyMap<number, readonly number[]> | null | undefined): number {
+  let first = Infinity;
+  for (const p of paths?.values() ?? []) if (p.length) first = Math.min(first, p[0]);
+  return Number.isFinite(first) && first > 5 ? tenth(first) : 0;
 }
 
 // the preview's loop: where the clock goes when it leaves the window (null: it stays)
@@ -197,7 +232,16 @@ export function clipBody(origin: ClipOrigin, w: ClipWindow, camera: ClipCamera, 
   const base = { from: w.from, to: w.to, camera, title: cleanTitle(title) };
   if (origin.kind === "room") return { room: { roundId: origin.roundId }, ...base };
   if (origin.kind === "pickup") return { pickup: { matchId: matchIdValue(origin.matchId), round: origin.round }, ...base };
+  if (origin.kind === "tournament") return { tournament: { file: origin.file }, ...base };
   return { device: { mode: origin.mode, server: origin.server, startedAt: origin.startedAt }, ...base };
+}
+
+// a tournament replay's round as POST /v1/clips takes it: its fileUrl (/tournament-replays/<folder>/<name>/<file>; a live
+// event's round has the address of its place in its game's pack), from the root whatever the platform's address before
+// it; null: not a tournament round's file (a chat, a pack, another viewer's round)
+export function tournamentOrigin(fileUrl: string): ClipOrigin | null {
+  const m = /^(?:https?:\/\/[^/]+)?(\/tournament-replays\/[^/?#]+\/[^/?#]+\/[^/?#]+)$/.exec(fileUrl);
+  return m && !/\.(?:rcgp|jsonl)$/.test(m[1]) ? { kind: "tournament", file: m[1] } : null;
 }
 
 // ---- the answers ----------------------------------------------------------------------------------
@@ -205,7 +249,7 @@ export function clipBody(origin: ClipOrigin, w: ClipWindow, camera: ClipCamera, 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const idOf = (v: unknown): string | null => (typeof v === "string" && v ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : null);
-const kindOf = (v: unknown): ClipKind | null => (v === "room" || v === "pickup" || v === "device" ? v : null);
+const kindOf = (v: unknown): ClipKind | null => (v === "room" || v === "pickup" || v === "device" || v === "tournament" ? v : null);
 
 export function readCamera(v: unknown): ClipCamera {
   const o = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
@@ -250,6 +294,22 @@ export function readClips(v: unknown): MyClip[] {
   return list.map(readClip).filter((c): c is MyClip => c !== null);
 }
 
+const PLAIN_TEAM_COLOUR = "#2b333f"; // a team with no colour of its own (marks.ts PLAIN_COLOUR)
+
+function readClipTeam(v: unknown): ClipTeam | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const name = str(o.name);
+  const colour = str(o.colour);
+  if (!name) return null;
+  return {
+    name,
+    tag: str(o.tag) ?? "",
+    colour: colour && /^#[0-9a-f]{6}$/i.test(colour) ? colour : PLAIN_TEAM_COLOUR,
+    roster: Array.isArray(o.roster) ? o.roster.filter((x): x is string => typeof x === "string") : []
+  };
+}
+
 export function readClipInfo(v: unknown): ClipInfo | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
@@ -262,7 +322,9 @@ export function readClipInfo(v: unknown): ClipInfo | null {
     const p = r.pickup && typeof r.pickup === "object" ? (r.pickup as Record<string, unknown>) : null;
     const matchId = p ? idOf(p.matchId) : null;
     const n = p ? num(p.round) : null;
+    const tour = r.tournament && typeof r.tournament === "object" ? str((r.tournament as Record<string, unknown>).file) : null;
     if (matchId && n !== null) round = { pickup: { matchId, round: n } };
+    else if (tour) round = { tournament: { file: tour } };
     else if (roundId !== null) round = { roundId };
   }
   return {
@@ -277,8 +339,17 @@ export function readClipInfo(v: unknown): ClipInfo | null {
     place: str(o.place) ?? "",
     pack: idOf(o.pack),
     round,
-    participant: o.participant === true
+    match: readClipMatch(o.match),
+    rest: typeof o.rest === "boolean" ? o.rest : null
   };
+}
+
+// both teams, or none: one known side would name the other by its record
+function readClipMatch(v: unknown): ClipMatch | null {
+  if (!v || typeof v !== "object") return null;
+  const a = readClipTeam((v as Record<string, unknown>).a);
+  const b = readClipTeam((v as Record<string, unknown>).b);
+  return a && b ? { a, b } : null;
 }
 
 const TRONSTATS = /^https:\/\/tronstats\.gg\//;
@@ -326,6 +397,7 @@ export interface ClipDraft {
   server: string; // its name
   address: string; // the signalling URL
   self: string | null; // the player's name then (colour codes taken out): FOLLOW's first choice
+  round?: number | null; // this device's recording of the round: its unixTime (else the round is found by the press)
 }
 
 // the stored list read back: drafts of the wrong shape and old ones left out, newest first, at most DRAFT_MAX
@@ -341,7 +413,7 @@ export function readDrafts(v: unknown, now: number): ClipDraft[] {
     const seconds = num(o.seconds);
     if (!id || at === null || gameTime === null || seconds === null || seconds <= 0) continue;
     if (at > now + 60_000 || now - at > DRAFT_DAYS * 86_400_000) continue;
-    out.push({ id, at, gameTime, seconds, kind: o.kind === "device" ? "device" : "room", serverId: str(o.serverId), server: str(o.server) ?? "", address: str(o.address) ?? "", self: str(o.self) });
+    out.push({ id, at, gameTime, seconds, kind: o.kind === "device" ? "device" : "room", serverId: str(o.serverId), server: str(o.server) ?? "", address: str(o.address) ?? "", self: str(o.self), ...(num(o.round) !== null ? { round: num(o.round) } : {}) });
   }
   return out.sort((p, q) => q.at - p.at).slice(0, DRAFT_MAX);
 }
@@ -358,6 +430,33 @@ export function roundAtPress(rounds: readonly { startedAt: number; endedAt: numb
   };
   const exact = pick(0, 0);
   return exact >= 0 ? exact : pick(1000, 3000);
+}
+
+// what the clip key says in a game (components/ClipNote.tsx). gt: the game time; since: the game time from which the game
+// is recorded (the round's start where our rooms record it), null: it is not recorded now
+export type ClipSay =
+  | { kind: "kept"; seconds: number; short: "round" | "recording" | null; last?: boolean } // short: fewer than asked, the round or the recording is younger; last: the end of the round before
+  | { kind: "wait" } // recorded, but no round runs
+  | { kind: "off" } // not recorded: the key again turns the recording on
+  | { kind: "on" }; // turned on
+
+export function clipSay(gt: number | null, recorded: boolean, since: number | null, seconds: number): ClipSay {
+  if (!recorded) return { kind: "off" };
+  if (gt === null || since === null || gt - Math.max(0, since) < CLIP_MIN) return { kind: "wait" };
+  // from the round's GO: the countdown is recorded too, but is no part of the round to the player
+  const have = gt - Math.max(0, since);
+  if (have >= seconds) return { kind: "kept", seconds, short: null };
+  return { kind: "kept", seconds: Math.max(1, Math.floor(have)), short: since < 1 ? "round" : "recording" };
+}
+
+// the key in the first moments of a round (or in its countdown) means the end of the round before, where a few seconds ago
+// one ended that is recorded
+export const LAST_ROUND_MS = 12_000;
+// recording: a round is recorded now (between two rounds none is, and gt is still the old round's)
+export function clipLastRound(gt: number | null, recording: boolean, ended: { start: number; end: number; at: number } | null, now: number, seconds: number): ClipSay | null {
+  if (!ended || now - ended.at > LAST_ROUND_MS || (recording && gt !== null && gt >= 3)) return null;
+  const have = ended.end - Math.max(0, ended.start);
+  return have >= CLIP_MIN ? { kind: "kept", seconds: Math.min(seconds, Math.max(1, Math.floor(have))), short: null, last: true } : null;
 }
 
 // the draft's window on its round's clock: up to the press (game time less the record's start), its seconds before

@@ -81,6 +81,7 @@ export interface Standing {
   pointsAgainst: number;
   diff: number;
   rank: number;
+  drawn?: number; // two-game matches: matches drawn 1-1; won and lost then count games
   qualifies: boolean;
 }
 
@@ -214,6 +215,7 @@ export interface TournamentDetail extends TournamentSummary {
   signups?: Signup[];
   cut?: Cut | null;
   draft?: Draft | null;
+  replays?: MatchReplayCount[]; // a live event's matches with replays (the room recordings, published per game); an archive event: history.replays
 }
 
 // the organiser's announcement: plain text, up to 280 characters; a new or cleared
@@ -345,8 +347,9 @@ export interface MatchJoin {
   address: string | null; // host:port (null: a listed server with no UDP address known)
 }
 
-// POST /v1/tournaments/{slug}/matches/{id}/watch (any session, guests too): a spectator's
-// way into a ready or live match's room. No ticket and no address (409 no_room for a bare-address room)
+// POST /v1/tournaments/{slug}/matches/{id}/watch (any caller, no session needed): a spectator's
+// way into a ready or live match's room. No ticket (409 no_room for a bare-address room). `relay`: the server is
+// a relay of the room (absent from an older platform: the room itself); udpAddress, host:port for the desktop client
 export interface MatchWatch {
   serverId: string;
   name: string;
@@ -354,6 +357,8 @@ export interface MatchWatch {
   region: string | null;
   platformLogin: boolean;
   spectator: true;
+  relay?: boolean;
+  udpAddress?: string | null;
 }
 
 // the platform's refusals (a problem's `code`, also in `error`), by status:
@@ -489,6 +494,8 @@ export interface ReplayRecording {
   // every published round (compact) and the chat in one file (platform/replayPack.ts); null or
   // missing: none, the rounds' own files then
   packUrl?: string | null;
+  // fetched only when one of its rounds is asked for (a clip's whole round): not read ahead, not queued
+  later?: boolean;
   rounds: ReplayRound[];
   // the match's game wins this recording shows (its match games only), the match's side a and b;
   // null: not known

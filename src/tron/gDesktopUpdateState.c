@@ -33,6 +33,15 @@ int gUpdParseRelease( char const * text )
     return ParseNumber( text + 8 );
 }
 
+char const * gUpdReleaseName( int release, char * out, int size )
+{
+    char rebuild[8] = "";
+    if ( release % 100 != 0 )
+        snprintf( rebuild, sizeof( rebuild ), ".%d", release % 100 );
+    snprintf( out, (size_t)size, "%d.%d.%d%s%s", release / 1000000, release / 10000 % 100, release / 100 % 100, rebuild, release < 1000000 ? " beta" : "" );
+    return out;
+}
+
 int gUpdParseReleaseFile( char const * text, char * package, int package_size )
 {
     char const * end;

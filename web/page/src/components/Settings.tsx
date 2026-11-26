@@ -17,12 +17,14 @@ import { isTextField, moveFocus } from "../keyboard";
 import { keyLabel } from "../keys";
 import { applyReview, applyUndo, copyText, isStock, readPaste, stockText, type Review, type Undo } from "../settings/cfg";
 import { CLASSIC_START_VALUES, CLASSIC_VALUES, lookOf, MODERN_VALUES, noteLook } from "../settings/classicLook";
-import { CLASSIC_HUD_VALUES, setAliveCount, setHudStyle, setRubberGlow, useAliveCount, useHudStyle, useRubberGlow } from "../settings/hudStyle";
-import { CLASSIC_HUD_OPTIONS, HUD_029, classicHudChoice, classicHudValues, is04 } from "../settings/hudChoice";
-import { isDesktop } from "../aa/host/interface";
+import { setMenuBackground, useMenuBackground } from "../settings/menuBackground";
+import { CLASSIC_HUD_VALUES, setAliveCount, setHudStyle, setKillFeed, setRubberGlow, useAliveCount, useHudStyle, useKillFeed, useRubberGlow } from "../settings/hudStyle";
+import { HUD_029, classicHudChoice, classicHudOptions, classicHudValues, is04 } from "../settings/hudChoice";
+import { hostCockpitsCheck, isDesktop, onHostCockpits, onHostDisplays, type HostCockpit, type HostDisplay } from "../aa/host/interface";
+import { DISPLAY_AUTO, RATE_AUTO, displayChoice, displayOptions, refreshChoice, refreshOptions } from "../settings/displayChoice";
 import { COMMUNITY_LOGIN_KEY, type CommunityChoice } from "../platform/communityLogin";
 import { DesktopUpdateStatus } from "./DesktopUpdate";
-import { CAMERA_PRESETS, GLANCE_029, GLANCE_04, LAYOUT_ACTIONS, LAYOUTS, layoutOf, presetOf, type Layout } from "../settings/presets";
+import { CAMERA_PRESETS, GLANCE_029, GLANCE_HELD, LAYOUT_ACTIONS, LAYOUTS, layoutOf, presetOf, type Layout } from "../settings/presets";
 import { ALL_ROWS, actionWords, INSTANT_CHATS, optionText, REFERENCE_SPEED, rowOf, pitchFromTilt, TAB_ROWS, TABS, tiltFromPitch, TOUCH_ROWS, TOUCH_TABS, type Option, type Placed, type Row, type SliderRow, type TabId } from "../settings/schema";
 import { en, LANGS, setLang, t, useLang, type Lang, type PlainKey } from "../i18n";
 import { touchPrimary } from "../compact";
@@ -346,7 +348,19 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   const value = (n: string) => store.get(n).value;
   const hudStyle = useHudStyle();
   const glowOn = useRubberGlow();
+  const menuBg = useMenuBackground();
   const aliveOn = useAliveCount();
+  const feedOn = useKillFeed();
+  // the 0.4 HUD files the desktop client has (its own and the player's imported ones); the game reads its folder again
+  // as the sheet opens, for a file put there by hand
+  const [cockpits, setCockpits] = useState<HostCockpit[] | null>(null);
+  useEffect(() => {
+    if (isDesktop()) hostCockpitsCheck();
+    return onHostCockpits(setCockpits);
+  }, []);
+  // the displays the desktop client has, for fullscreen's display and refresh rate
+  const [displays, setDisplays] = useState<HostDisplay[] | null>(null);
+  useEffect(() => onHostDisplays(setDisplays), []);
   // a 0.4 HUD draws: CLASSIC on the desktop client with COCKPIT_FILE set
   const hud04 = hudStyle === "classic" && isDesktop() && is04(value("COCKPIT_FILE"));
 
@@ -367,7 +381,9 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
 
   const resetRow = (row: Row) => {
     if (row.kind === "rubber-glow") return setRubberGlow(true);
+    if (row.kind === "menu-background") return setMenuBackground("highlights");
     if (row.kind === "alive-count") return setAliveCount(false);
+    if (row.kind === "kill-feed") return setKillFeed(true);
     const stock = stockText(row);
     if (stock !== null) setRow(row, stock);
   };
@@ -573,6 +589,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     if (which === "hud") {
       setRubberGlow(true);
       setAliveCount(false);
+      setKillFeed(true);
     }
     // the clip settings (page settings of this device); the recording and its space stay as the player set them
     if (which === "replays") {
@@ -697,7 +714,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
 
   const renderRow = (p: Placed, where: ReactNode): ReactNode => {
     const row = p.row;
-    if (row.showWhen && value(row.showWhen.name) !== row.showWhen.value) return null;
+    if (row.showWhen && (value(row.showWhen.name) === row.showWhen.value) === !!row.showWhen.not) return null;
     if (row.desktopOnly && !isDesktop()) return null;
     // the game's own readouts: only under CLASSIC; MODERN draws its own
     if (row.classicHud && hudStyle !== "classic") return null;
@@ -1133,10 +1150,32 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
           </RowShell>
         );
       // MODERN's rubber warning glow (settings/hudStyle.ts): a page choice, on by default
+      // what plays behind the home menu (settings/menuBackground.ts): a page choice, the highlights by default
+      case "menu-background":
+        return (
+          <RowShell {...common} changed={menuBg !== "highlights"} onReset={() => setMenuBackground("highlights")}>
+            <Segment
+              id={row.id}
+              options={[
+                { value: "highlights", label: t("settings.opt.highlights") },
+                { value: "scene", label: t("settings.opt.scene") }
+              ]}
+              value={menuBg}
+              onChange={(x) => setMenuBackground(x === "scene" ? "scene" : "highlights")}
+            />
+          </RowShell>
+        );
       case "rubber-glow":
         return (
           <RowShell {...common} changed={!glowOn} onReset={() => setRubberGlow(true)}>
             <Switch id={row.id} on={glowOn} onChange={setRubberGlow} />
+          </RowShell>
+        );
+      // MODERN's kill feed (settings/hudStyle.ts): a page choice, on by default; off, its events show in the chat
+      case "kill-feed":
+        return (
+          <RowShell {...common} changed={!feedOn} onReset={() => setKillFeed(true)}>
+            <Switch id={row.id} on={feedOn} onChange={setKillFeed} />
           </RowShell>
         );
       // MODERN's alive count (settings/hudStyle.ts): a page choice, off by default
@@ -1151,7 +1190,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         const now = classicHudChoice(value("COCKPIT_FILE"));
         return (
           <RowShell {...common} key={row.id} changed={now !== HUD_029} onReset={() => store.setMany(classicHudValues(HUD_029))}>
-            <Choice id={row.id} options={shownOptions(CLASSIC_HUD_OPTIONS)} value={now} onChange={(x) => store.setMany(classicHudValues(x))} />
+            <Choice id={row.id} options={shownOptions(classicHudOptions(cockpits, value("COCKPIT_FILE")))} value={now} onChange={(x) => store.setMany(classicHudValues(x))} />
           </RowShell>
         );
       }
@@ -1220,12 +1259,13 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
             </button>
           </RowShell>
         );
-      // the 0.4 client's glance: on is all three of GLANCE_04 at once, off puts back the 0.2.9 values
-      case "glance-04": {
-        const on = Object.entries(GLANCE_04).every(([k, v]) => Number(value(k)) === Number(v));
+      // the held glance: on is all three of GLANCE_HELD at once, off puts back the 0.2.9 values
+      case "glance-held": {
+        const on = Object.entries(GLANCE_HELD).every(([k, v]) => Number(value(k)) === Number(v));
+        const off = greyed(row);
         return (
-          <RowShell {...common}>
-            <Switch id={row.id} on={on} onChange={(x) => store.setMany(Object.entries(x ? GLANCE_04 : GLANCE_029))} />
+          <RowShell {...common} disabled={!!off} note={off}>
+            <Switch id={row.id} on={on} disabled={!!off} onChange={(x) => store.setMany(Object.entries(x ? GLANCE_HELD : GLANCE_029))} />
           </RowShell>
         );
       }
@@ -1249,6 +1289,23 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
             />
           </RowShell>
         );
+      // fullscreen's display and refresh rate on the desktop client (settings/displayChoice.ts); the game applies them at once
+      case "fullscreen-display": {
+        const now = displayChoice(value("ARMAGETRON_DISPLAY_INDEX"));
+        return (
+          <RowShell {...common} changed={now !== DISPLAY_AUTO} onReset={() => store.set("ARMAGETRON_DISPLAY_INDEX", DISPLAY_AUTO)}>
+            <Choice id={row.id} options={shownOptions(displayOptions(displays, now))} value={now} onChange={(x) => store.set("ARMAGETRON_DISPLAY_INDEX", x)} />
+          </RowShell>
+        );
+      }
+      case "refresh-rate": {
+        const now = refreshChoice(value("ARMAGETRON_REFRESH_RATE"));
+        return (
+          <RowShell {...common} changed={now !== RATE_AUTO} onReset={() => store.set("ARMAGETRON_REFRESH_RATE", RATE_AUTO)}>
+            <Choice id={row.id} options={shownOptions(refreshOptions(displays, value("ARMAGETRON_DISPLAY_INDEX"), now))} value={now} onChange={(x) => store.set("ARMAGETRON_REFRESH_RATE", x)} />
+          </RowShell>
+        );
+      }
       case "audio":
         // sound off closes the device, which also reads "none"
         if ((audio !== "suspended" && audio !== "none") || value("SOUND_QUALITY") === "0") return null;

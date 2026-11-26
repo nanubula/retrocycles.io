@@ -16,6 +16,7 @@ export interface PickupTeam {
   won: boolean;
   players: string[]; // in-game names
   stats?: PlayerStats[]; // the details' answer only; absent for old matches
+  color?: string; // "#rrggbb": a team named after its one player (sumobar), their cycle's colour as the replay draws it
 }
 
 // a player's match in numbers (GET /v1/replays/pickup/{id}: match.teams[].stats)
@@ -61,7 +62,7 @@ export interface PickupDetail {
 
 export type PickupMode = "fort" | "tst" | "sbt";
 
-// the filter's modes in their order; sumobar only shows when the list has one (pickupModesShown)
+// the filter's modes in their order
 export const PICKUP_MODES: PickupMode[] = ["fort", "tst", "sbt"];
 
 // a match's mode as one of the filter's, from the platform's word for it (fort, qp-fort, fortress, ...)
@@ -74,15 +75,48 @@ export function pickupModeOf(mode: string | null | undefined): PickupMode | null
   return null;
 }
 
-// the filter's tabs: fortress and team sumo always; sumobar once a list showed one (`seen`: the tabs do
-// not move with a filter, a search or a failed read), or while it is chosen
-export function hasSumobar(matches: PickupMatch[]): boolean {
-  return matches.some((m) => pickupModeOf(m.mode) === "sbt");
+// ---- a match's link --------------------------------------------------------------------------
+
+// the match of a match link's path (/pickup/<id>, also under /2/), else null
+export function pickupIdOf(path: string): string | null {
+  const m = /\/pickup\/(\d{1,18})\/?$/.exec(path);
+  return m ? m[1] : null;
 }
 
-export function pickupModesShown(seen: boolean, chosen: PickupMode | null): PickupMode[] {
-  const sbt = seen || chosen === "sbt";
-  return PICKUP_MODES.filter((m) => m !== "sbt" || sbt);
+// A moment of a match in its link: ?round=<n>&t=<seconds> (round n counts from 1; t the second of that round).
+// round: the viewer's round (from 0). Null when the address has no moment or a bad one.
+export function pickupMomentOf(search: string): { round: number; t: number } | null {
+  const q = new URLSearchParams(search);
+  const r = q.get("round");
+  const s = q.get("t");
+  if (r === null && s === null) return null;
+  const round = r === null ? 1 : /^\d{1,3}$/.test(r) ? Number(r) : 0;
+  const t = s === null ? 0 : /^\d{1,5}$/.test(s) ? Number(s) : -1;
+  return round >= 1 && t >= 0 ? { round: round - 1, t } : null;
+}
+
+// the link's query for a moment (round: the viewer's, from 0)
+export function pickupMomentQuery(round: number, t: number): string {
+  return "?round=" + (Math.max(0, Math.floor(round)) + 1) + "&t=" + Math.max(0, Math.floor(t));
+}
+
+// the address's query without a moment (the other parameters as written)
+export function withoutMoment(search: string): string {
+  if (!search || search === "?") return "";
+  const kept = search.slice(1).split("&").filter((part) => part !== "" && !/^(round|t)(=|$)/.test(part));
+  return kept.length ? "?" + kept.join("&") : "";
+}
+
+// A cycle's colour for text on the dark page: its light lifted to where the darkest reads (4.5 to 1 and
+// more on the page's night), the hue as it is. A colour that is light enough stays.
+export function inkOf(color: string): string {
+  const n = parseInt(color.slice(1), 16);
+  const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const lin = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  const light = (c: number[]) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  let c = rgb;
+  for (let f = 0.05; light(c) < 0.24 && f <= 1; f += 0.05) c = rgb.map((v) => Math.round(v + (255 - v) * f));
+  return "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
 }
 
 // ---- the request ------------------------------------------------------------------------------
@@ -127,6 +161,8 @@ function readTeam(v: unknown): PickupTeam | null {
   if (name === null) return null;
   const players = Array.isArray(t.players) ? t.players.map((p) => (typeof p === "string" ? p : str(obj(p).name))).filter((p): p is string => !!p) : [];
   const team: PickupTeam = { name, score: num(t.score), won: t.won === true, players };
+  const color = str(t.color);
+  if (color && /^#[0-9a-f]{6}$/i.test(color)) team.color = color;
   if (Array.isArray(t.stats)) {
     const stats = t.stats
       .map((x): PlayerStats | null => {
@@ -283,26 +319,6 @@ export function nameHas(name: string, query: string): boolean {
   return !!q && plain(name).toLowerCase().includes(q);
 }
 
-// A team's names in a row's space: the searched player first, then the others in order, as many as
-// fit in `budget` letters (each name counts its letters and 2 for the gap); the rest as a count. At
-// least one name always shows.
-export function namesLine(players: string[], budget: number, query = ""): { shown: string[]; more: number } {
-  const hit = players.filter((p) => nameHas(p, query));
-  const order = [...hit, ...players.filter((p) => !hit.includes(p))];
-  const shown: string[] = [];
-  let used = 0;
-  for (const p of order) {
-    const len = Math.min(plain(p).length, 20) + (shown.length ? 2 : 0);
-    // room for the name, and for "+N" after it when names are left; the last name may take the room
-    // that "+1" would (a count of one name says less than the name)
-    const left = order.length - shown.length - 1;
-    if (shown.length && used + len + (left ? 4 : 0) > budget + (left ? 0 : 4)) break;
-    shown.push(p);
-    used += len;
-  }
-  return { shown, more: order.length - shown.length };
-}
-
 // the first page to show at first: My games when the player has games, else Pickup matches; a section
 // the player chose in this session stays (CLIPS too)
 export type Section = "mine" | "pickup" | "clips";
@@ -386,19 +402,23 @@ export function stripShares(lengths: number[], least = 0.35): number[] {
   return raw.map((r, i) => (small[i] ? floor : bigTotal > 0 ? (r / bigTotal) * left : floor));
 }
 
-// The names on a row: the winning (else the leading) team's players, then a searched player from
-// another team after them (with their team, so the row can say which); the rest as a count. As
-// namesLine, in `budget` letters: the other team's searched player always shows.
-export function rowNames(teams: PickupTeam[], budget: number, query = ""): { shown: { name: string; team: string }[]; more: number } {
-  const order = finishOrder(teams);
-  const lead = order[0];
-  if (!lead) return { shown: [], more: 0 };
-  const hits = order.slice(1).flatMap((t) => t.players.filter((p) => nameHas(p, query)).map((name) => ({ name, team: t.name })));
-  const room = hits.reduce((a, h) => a + Math.min(plain(h.name).length, 20) + 2, 0);
-  const all = order.reduce((a, t) => a + t.players.length, 0);
-  const line = namesLine(lead.players, Math.max(8, budget - room), query);
-  const shown = [...line.shown.map((name) => ({ name, team: lead.name })), ...hits];
-  return { shown, more: all - shown.length };
+// How a row lays its teams out: two teams a line each with all their players; three teams or more a
+// column each; a free for all (sumobar: no team has more than one player) the players by place.
+export type RowShape = "lines" | "columns" | "places";
+
+export function rowShape(teams: PickupTeam[]): RowShape {
+  if (teams.length <= 2) return "lines";
+  return teams.every((t) => t.players.length <= 1) ? "places" : "columns";
+}
+
+// the places of teams in finishing order; equal scores share a place (the winner keeps the first)
+export function placesOf(order: PickupTeam[]): number[] {
+  const out: number[] = [];
+  order.forEach((t, i) => {
+    const prev = order[i - 1];
+    out.push(prev && !prev.won && t.score !== null && t.score === prev.score ? out[i - 1] : i + 1);
+  });
+  return out;
 }
 
 // a team's players in the details: by points, the most first (no points: last, in the team's order)

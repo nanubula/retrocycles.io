@@ -4,8 +4,12 @@
 // MATCHES (PickupMatches.tsx: public replays of our pickup rooms, with no sign-in; FIND a player in the
 // plate). The section chosen last stays for the browser session; at first My games when the player has
 // games, else Pickup matches. While the platform has pickup replays off (404) there are no sections.
-// MY GAMES: the player's own games in one list, newest first, one row a session (the
-// rounds played in a row on one server), and the focused session's details at the right:
+// MY GAMES: the player's own games in one list, newest first, one row a session (one visit to a
+// server: until the player leaves it or goes to another; pickup matches: in a row in one room,
+// recentModel.ts recentRows), and the focused row's details at the right. A session of more than one
+// match opens onto its matches, in the order played (the row or its arrow; Right and Left): a match's
+// row shows its own result, and its details watch from it. Where every match is one round (Quick
+// Play) the matches are counted and won, not the rounds (localGamesModel.ts oneRoundEach):
 // - Games our rooms recorded (tier 1, platform/playerReplays.ts): only the players of a round see them,
 //   for 7 days. Their details read the rounds from the platform (each round's winner, YOU WON when
 //   it was the player's team, its length and the player's score), WATCH plays the session's pack, SHARE makes a share link of the
@@ -24,6 +28,8 @@
 // - WATCH plays in the replay viewer of the tournament history (tournaments/history/Replay.tsx, its
 //   `local` form) on this page; BACK there comes back here. The chat of the room's games is their
 //   public chat, for their players; a share link has no chat.
+// - A pickup match's link opened (`match`, the /pickup/<id> path, App): the viewer on the match as WATCH
+//   plays it, over PICKUP MATCHES (BACK goes to the list); a link that does not work says so.
 // - A share link opened (`shared`, the /replay/<token> path, App): the viewer on the link's game with
 //   no sign-in, BACK goes into the game; a dead link says so calmly, with a way into the game.
 // - The line is always in the home menu. The context line: the tabs (with the
@@ -43,32 +49,33 @@
 //   room's game past 7 days (429 kept_full: one calm line with the cap), DOWNLOAD saves its record
 //   (.rcgp).
 // - Keys (App hands them here first): Up/Down move along the rows (the details follow), Home / End,
-//   Enter watches; Esc is App's (on a phone it closes the details first). In the viewer, its own keys.
+//   Right opens a session and goes into it, Left goes out and closes it, Enter watches; Esc is App's (on a phone it closes the details first). In the viewer, its own keys.
 // - A phone: the board alone; a row opens its details full width, BACK goes to the list.
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ReplayEngine, GraphicsSettings } from "../platform/replay";
 import type { ReplayPack } from "../platform/replayPack";
 import type { TourSource } from "../platform/tournaments";
 import { deleteAll, deleteSession, roundBytes, setKeep, setRecordOn, useLocalSessions, useRecordPrefs, type LocalRound, type LocalSession } from "../platform/localGames";
 import { platformState, subscribePlatform } from "../platform/session";
 import { Switch } from "./settings/controls";
-import { summaryOf, youWon } from "../platform/localGamesModel";
-import { mergeSessions, pickupKey, roundResult, serverModeOf, serverSeconds, type RecentEntry, type ReplayShare, type ServerRound, type ServerSession } from "../platform/recentModel";
+import { localMatches, oneRoundEach, summaryOf, youWon, type SessionMatch } from "../platform/localGamesModel";
+import { mergeSessions, pickupKey, recentRows, roundResult, serverMatches, serverModeOf, serverSeconds, type PickupVisit, type RecentEntry, type RecentRow, type ReplayShare, type ServerRound, type ServerSession, type ServerSessionDetail, type RoundResult } from "../platform/recentModel";
 import { PlatformError } from "../platform/client";
-import { isGone, loadShared, shareLink, useServerGames, useSessionDetail, type ServerGames } from "../platform/playerReplays";
-import { laterViewer, oneRecording, packViewer, viewerEvent, viewerSource } from "../platform/recentViewer";
+import { isGone, loadShared, shareLink, useServerGames, useSessionDetails, type ServerGames, type SessionDetails } from "../platform/playerReplays";
+import { clipViewer, laterViewer, oneRecording, packViewer, viewerEvent, viewerSource } from "../platform/recentViewer";
 import { clockText } from "../platform/history";
 import { Replay, type ReplayHandle } from "./tournaments/history/Replay";
 import { Colored, stripColors } from "./Colored";
 import { Icon } from "./Icons";
 import { num, t, type PlainKey } from "../i18n";
-import { MatchDetails, PickupMatches, pickupModeWord, type PickupHandle } from "./PickupMatches";
-import { LIVE_PICKUP, usePickupList } from "../platform/pickupReplays";
-import { dayGroups, firstSection, shownSection, type PickupFilter, type PickupMatch, type PickupMode, type Section } from "../platform/pickupModel";
+import { MatchDetails, PickupMatches, Scoreline, pickupModeWord, type PickupHandle } from "./PickupMatches";
+import { LIVE_PICKUP, pickupLink, usePickupList } from "../platform/pickupReplays";
+import { dayGroups, firstSection, pickupIdOf, pickupMomentOf, shownSection, withoutMoment, type PickupFilter, type PickupMatch, type PickupMode, type Section } from "../platform/pickupModel";
 import { recordTeamColour } from "./tournaments/history/replay/pure";
 import { ClipsSection, type ClipsHandle } from "./ClipsSection";
 import { clipLink, clipOfSave, isKeptFull, LIVE_CLIPS, saveFile, useClips, type ClipsApi } from "../platform/clips";
-import { CLIP_EMBED, clipOutLink, fullPageLink } from "../links";
+import { CLIP_EMBED, EMBED, clipOutLink, fullPageLink, pageRoot } from "../links";
+import { isDesktop } from "../aa/host/interface";
 import { fileStem, type ClipInfo, type ClipOrigin, type MyClip, type TronstatsClip } from "../platform/clipsModel";
 import type { ClipHost, ClipPlay } from "./tournaments/history/Replay";
 import { removeDraft, useDrafts, type ClipDraft } from "../platform/liveClips";
@@ -88,6 +95,9 @@ interface RecentGamesProps {
   onSignIn(): void; // the sign-in, for the room's games
   shared?: string | null; // a share link's token: the page plays that link's game (the share view)
   clip?: string | null; // a clip link's token: the page plays that clip (ClipView)
+  match?: string | null; // a pickup match link's id: the page plays that match once it is read
+  onMatch?(): void; // it plays: the link is done with
+  onMatchLeft?(): void; // its viewer is closed
 }
 
 type Tab = "games" | "links";
@@ -96,7 +106,7 @@ type Watch =
   | { kind: "local"; id: string; round: number }
   | { kind: "server"; id: number; round: number }
   | { kind: "link"; token: string }
-  | { kind: "pickup"; m: PickupMatch; round: number }
+  | { kind: "pickup"; m: PickupMatch; round: number; t?: number } // t: from that second of the round (a link's moment)
   | { kind: "clip"; c: MyClip } // one of the player's clips, as its link plays it
   | { kind: "tronstats"; c: TronstatsClip }; // a tronstats clip from our copy of its pickup match
 
@@ -108,6 +118,25 @@ function rememberedSection(): string | null {
     return sessionStorage.getItem(SECTION_KEY);
   } catch {
     return null;
+  }
+}
+
+// the newest draft the player has seen on this page (its press, ms)
+const DRAFTS_SEEN_KEY = "rc.clipDraftsSeen";
+
+function seenDrafts(): number {
+  try {
+    return Number(localStorage.getItem(DRAFTS_SEEN_KEY)) || 0;
+  } catch {
+    return Infinity;
+  }
+}
+
+function saveSeenDrafts(at: number): void {
+  try {
+    localStorage.setItem(DRAFTS_SEEN_KEY, String(at));
+  } catch {
+    /* not remembered */
   }
 }
 
@@ -195,8 +224,10 @@ interface RowFacts {
   at: number; // ms
   seconds: number;
   rounds: number;
+  matches: number; // 1 where they are not known
+  each: boolean; // every match is one round: the matches are counted and won
   score: number | null;
-  won: number | null; // the rounds the player's team won; null: no round says who won
+  won: number | null; // the rounds (each: the matches) the player's team won; null: no round says who won
   watched: boolean; // the player only watched
   kept: boolean;
 }
@@ -212,11 +243,12 @@ function Result({ f, big = false }: { f: RowFacts; big?: boolean }) {
           <>
             <span className="rg-youwon">{t("recent.result.youWon")}</span>
             <span className="rg-of">
-              {t("recent.result.of", { won: num(f.won), n: num(f.rounds) })} <span className="rg-of-word">{t("recent.result.rounds", { n: f.rounds })}</span>
+              {t("recent.result.of", { won: num(f.won), n: num(f.each ? f.matches : f.rounds) })}{" "}
+              <span className="rg-of-word">{f.each ? t("recent.result.matches", { n: f.matches }) : t("recent.result.rounds", { n: f.rounds })}</span>
             </span>
           </>
         ) : f.won === 0 ? (
-          <span className="rg-result-quiet">{t("recent.result.none")}</span>
+          <span className="rg-result-quiet">{f.each ? t("recent.result.noMatches") : t("recent.result.none")}</span>
         ) : null}
       </span>
       {f.score !== null && !f.watched && (
@@ -228,7 +260,33 @@ function Result({ f, big = false }: { f: RowFacts; big?: boolean }) {
   );
 }
 
-function factsOf(e: RecentEntry, mixed: boolean): RowFacts {
+// the matches of a session (none known: a room's rounds not read yet)
+function matchesOf(e: RecentEntry, details: SessionDetails): SessionMatch[] {
+  if (e.kind === "local") return localMatches(e.s);
+  if (e.kind === "pickup") return [];
+  const d = details.get(e.s.id);
+  return d && d !== "failed" ? serverMatches(d.rounds, e.s.mode) : [];
+}
+
+function factsOf(e: RecentRow, mixed: boolean, details: SessionDetails): RowFacts {
+  if (e.kind === "visit") {
+    const first = e.items[0].p.m;
+    const last = e.items[e.items.length - 1].p.m;
+    return {
+      name: first.room,
+      mode: pickupModeWord(first.mode),
+      where: t("replays.pickup"),
+      at: first.startedAt * 1000,
+      seconds: Math.max(0, last.endedAt - first.startedAt),
+      rounds: e.items.reduce((a, x) => a + x.p.m.rounds, 0),
+      matches: e.items.length,
+      each: true,
+      score: null,
+      won: e.items.filter((x) => x.p.won).length,
+      watched: false,
+      kept: false
+    };
+  }
   if (e.kind === "pickup") {
     // a pickup match: public (as in Pickup matches), always kept
     const m = e.p.m;
@@ -239,6 +297,8 @@ function factsOf(e: RecentEntry, mixed: boolean): RowFacts {
       at: m.startedAt * 1000,
       seconds: Math.max(0, m.endedAt - m.startedAt),
       rounds: m.rounds,
+      matches: 1,
+      each: false,
       score: null,
       won: null,
       watched: false,
@@ -247,6 +307,8 @@ function factsOf(e: RecentEntry, mixed: boolean): RowFacts {
   }
   if (e.kind === "server") {
     const s = e.s;
+    const ms = matchesOf(e, details);
+    const quick = serverModeOf(s.mode) === "deathmatch" && s.rounds > 1; // known before the rounds are read
     return {
       name: s.server,
       mode: modeWord(serverModeOf(s.mode)),
@@ -254,6 +316,8 @@ function factsOf(e: RecentEntry, mixed: boolean): RowFacts {
       at: s.startedAt * 1000,
       seconds: serverSeconds(s),
       rounds: s.rounds,
+      matches: quick ? s.rounds : Math.max(1, ms.length),
+      each: quick || oneRoundEach(ms),
       score: s.score,
       won: typeof s.roundsWon === "number" ? s.roundsWon : null,
       watched: false,
@@ -261,6 +325,7 @@ function factsOf(e: RecentEntry, mixed: boolean): RowFacts {
     };
   }
   const sum = summaryOf(e.s);
+  const ms = localMatches(e.s);
   const watched = e.s.rounds.length > 0 && e.s.rounds.every((r) => r.spectating);
   const told = e.s.rounds.some((r) => !r.spectating && r.winner && r.team);
   return {
@@ -270,11 +335,141 @@ function factsOf(e: RecentEntry, mixed: boolean): RowFacts {
     at: e.s.startedAt,
     seconds: sum.seconds,
     rounds: sum.rounds,
+    matches: Math.max(1, ms.length),
+    each: oneRoundEach(ms),
     score: sum.score,
     won: told ? e.s.rounds.filter(youWon).length : null,
     watched,
     kept: e.s.keep
   };
+}
+
+// "5 matches", else "8 rounds": the second line of a row's length
+function countWords(f: Pick<RowFacts, "matches" | "rounds">): string {
+  return f.matches > 1 ? t("recent.matches", { n: f.matches }) : t("pickup.rounds", { n: f.rounds });
+}
+
+// ---- a session's matches -----------------------------------------------------------------------
+
+// a row under an open session: one of its matches, or a pickup match of a pickup session
+type Child = { id: string; kind: "match"; m: SessionMatch } | { id: string; kind: "pickup"; e: PickupVisit["items"][number] };
+
+const matchId = (key: string, n: number) => key + "#" + n;
+
+function childrenOf(row: RecentRow, details: SessionDetails): Child[] {
+  if (row.kind === "visit") return row.items.map((e) => ({ id: e.key, kind: "pickup", e }));
+  if (row.kind === "pickup") return [];
+  const ms = matchesOf(row, details);
+  if (ms.length > 1) return ms.map((m) => ({ id: matchId(row.key, m.n), kind: "match", m }));
+  return [];
+}
+
+// does it open: it has more than one match (a room's Quick Play session is known to before its rounds are read)
+function opens(row: RecentRow, details: SessionDetails): boolean {
+  if (row.kind === "visit") return true;
+  if (row.kind === "server" && serverModeOf(row.s.mode) === "deathmatch" && row.s.rounds > 1) return details.get(row.s.id) !== "failed";
+  return childrenOf(row, details).length > 1;
+}
+
+// a round's result in words: YOU WON, or the winner with its team's colour
+function RoundWords({ result, watched = false, cut = false }: { result: RoundResult | null; watched?: boolean; cut?: boolean }) {
+  if (watched) return <>{t("recent.d.watchedRound")}</>;
+  if (!result) return <>{cut ? t("recent.d.cut") : ""}</>;
+  if (result.kind === "you") return <>{t("recent.d.youWon")}</>;
+  if (result.kind === "place") return <>{t("recent.d.place", { place: num(result.place), of: num(result.of) })}</>;
+  return (
+    <>
+      {teamSwatch(result.team)}
+      {t("recent.d.wonBy", { team: stripColors(result.team) })}
+    </>
+  );
+}
+
+function localResult(r: LocalRound): RoundResult | null {
+  return youWon(r) ? { kind: "you" } : r.winner ? { kind: "team", team: r.winner } : null;
+}
+
+// a round as the details list it
+interface RoundLine {
+  key: string;
+  i: number; // its place in the session
+  result: RoundResult | null;
+  watched: boolean;
+  cut: boolean;
+  seconds: number;
+  score: number | null;
+  shareId: number | null; // a room's round: its link
+}
+
+function localLines(s: LocalSession): RoundLine[] {
+  return s.rounds.map((r, i) => ({ key: r.serial + ":" + r.unixTime, i, result: localResult(r), watched: r.spectating, cut: !!r.cut, seconds: r.length, score: r.spectating ? null : r.score, shareId: null }));
+}
+
+function serverLines(rounds: ServerRound[]): RoundLine[] {
+  return rounds.map((r, i) => ({ key: String(r.id), i, result: roundResult(r), watched: false, cut: false, seconds: Math.max(0, r.endedAt - r.startedAt), score: r.score, shareId: r.id }));
+}
+
+// a match's result: its one round's, else how many of its rounds the player's team won
+function MatchResult({ m, line, big = false }: { m: SessionMatch; line: RoundLine | null; big?: boolean }) {
+  if (m.rounds > 1 || !line)
+    return <Result f={{ name: "", mode: null, where: null, at: m.at, seconds: m.seconds, rounds: m.rounds, matches: 1, each: false, score: m.score, won: m.won, watched: m.watched, kept: false }} big={big} />;
+  const you = line.result?.kind === "you" && !line.watched;
+  return (
+    <span className={"rg-result" + (big ? " is-big" : "")}>
+      <span className="rg-result-top">
+        {(line.watched || line.result || line.cut) && (
+          <span className={you ? "rg-youwon" : "rg-wonby"}>
+            <RoundWords result={line.result} watched={line.watched} cut={line.cut} />
+          </span>
+        )}
+      </span>
+      {m.score !== null && !m.watched && (
+        <span className="rg-result-score">
+          {t("recent.result.score")} <span className="rg-result-n">{num(m.score)}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+// the rounds in the details, pressed to watch from there: under a head for each match; where every match is one round, the
+// matches themselves
+function RoundList({ lines, matches, canWatch, onWatch, onShare }: { lines: RoundLine[]; matches: SessionMatch[]; canWatch: boolean; onWatch(i: number): void; onShare?(id: number, n: number): void }) {
+  const each = oneRoundEach(matches);
+  const heads = matches.length > 1 && !each;
+  return (
+    <ol className="sb-roster rg-rounds">
+      {lines.map((r) => {
+        const m = matches.find((x) => r.i >= x.first && r.i < x.first + x.rounds);
+        const n = each ? r.i + 1 : r.i - (m?.first ?? 0) + 1;
+        return (
+          <Fragment key={r.key}>
+            {heads && m && m.first === r.i && (
+              <li className="rg-round-head">
+                <span>{t("recent.d.match", { n: m.n })}</span>
+                <span className="rg-round-head-at">{timeWords(m.at)}</span>
+              </li>
+            )}
+            <li className={r.shareId !== null ? "rg-round-line" : undefined}>
+              <button type="button" className="rg-round" disabled={!canWatch} onClick={() => onWatch(r.i)}>
+                <span className="rg-round-n">{each ? t("recent.d.match", { n }) : t("recent.d.round", { n })}</span>
+                <span className={"rg-round-won" + (r.result?.kind === "you" && !r.watched ? " is-you" : "")}>
+                  <RoundWords result={r.result} watched={r.watched} cut={r.cut} />
+                </span>
+                <span className="rg-round-len">{clockText(r.seconds)}</span>
+                <span className="rg-round-score">{r.score === null ? "" : num(r.score)}</span>
+              </button>
+              {r.shareId !== null && onShare && (
+                <button type="button" className="rg-round-share" aria-label={t("recent.shareRound", { n })} title={t("recent.shareRound", { n })} onClick={() => onShare(r.shareId as number, n)}>
+                  <Icon name="link" />
+                </button>
+              )}
+            </li>
+          </Fragment>
+        );
+      })}
+    </ol>
+  );
 }
 
 // ---- the viewer's side ------------------------------------------------------------------------
@@ -311,7 +506,7 @@ function localSource(s: LocalSession, bytes: (session: string, serial: number) =
 
 // ---- copying a link ---------------------------------------------------------------------------
 
-async function copyText(text: string, field: HTMLInputElement | null): Promise<boolean> {
+export async function copyText(text: string, field: HTMLInputElement | null): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -327,9 +522,16 @@ async function copyText(text: string, field: HTMLInputElement | null): Promise<b
   }
 }
 
+const PHONE = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(max-width: 760px)") : ({ matches: false } as MediaQueryList);
+
+const roundsOf = (details: SessionDetails, id: number): ServerRound[] | null => {
+  const d = details.get(id);
+  return d && d !== "failed" ? d.rounds : null;
+};
+
 // ---- the page ---------------------------------------------------------------------------------
 
-export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(function RecentGames({ open, engine, graphics = null, onBack, onSettings, onSignIn, shared = null, clip = null }, ref) {
+export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(function RecentGames({ open, engine, graphics = null, onBack, onSettings, onSignIn, shared = null, clip = null, match = null, onMatch, onMatchLeft }, ref) {
   const stored = useLocalSessions();
   const prefs = useRecordPrefs();
   const platform = useSyncExternalStore(subscribePlatform, platformState);
@@ -348,16 +550,16 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
   const mixed = entries.some((e) => e.kind === "server") && entries.some((e) => e.kind === "local");
   const [tab, setTab] = useState<Tab>("games");
   const [focus, setFocus] = useState<string | null>(null);
+  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set());
   const [linkFocus, setLinkFocus] = useState<string | null>(null);
   const [detail, setDetail] = useState(false); // a phone: the details instead of the list
   const [watch, setWatch] = useState<Watch | null>(null);
   const [sure, setSure] = useState<"one" | "all" | "link" | null>(null);
-  // the clip key's drafts from games (Clips v2): the one opened in the viewer, and why one did not open
-  const drafts = useDrafts();
   const [draftOpen, setDraftOpen] = useState<ClipDraft | null>(null);
   const [draftNote, setDraftNote] = useState<{ id: string; text: string } | null>(null);
   const [sharing, setSharing] = useState<Sharing | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const wasOn = useRef<string | null>(null); // the row pressed last
   const listRef = useRef<HTMLElement | null>(null);
   const setList = useCallback((el: HTMLElement | null) => {
     listRef.current = el;
@@ -383,7 +585,11 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
   const clipsApi = LIVE_CLIPS;
   const who = platform.mode === "platform" && platform.user ? platform.user.id : null;
   const clips = useClips(clipsApi, open && !shared && !clip, who);
-  const clipsShown = clips.status === "ready" || clips.status === "signedOut" || clips.status === "failed";
+  // the clip key's drafts from games (Clips v2): the one opened in the viewer, and why one did not open
+  const drafts = useDrafts();
+  // drafts show with the platform's clips off too: they are on this device
+  const clipsOn = clips.status === "ready" || clips.status === "signedOut" || clips.status === "failed";
+  const clipsShown = clipsOn || drafts.length > 0;
   const clipSignedIn = clips.status !== "signedOut" && platform.mode === "platform" && !!platform.user;
   // the section shows once the platform answered with matches or an error other than off (404)
   const [pickupSeen, setPickupSeen] = useState(false);
@@ -392,6 +598,32 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
   }, [pickup.list.status]);
   const pickupShown = pickupSeen && pickup.list.status !== "off";
 
+  // a pickup match's link: the match read, then the viewer on it as from the list
+  const [linkFail, setLinkFail] = useState<"dead" | "limited" | "failed" | null>(null);
+  const [linkTries, setLinkTries] = useState(0);
+  const linked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open || !match) return;
+    let gone = false;
+    setLinkFail(null);
+    pickupSource.detail({ id: match }).then(
+      ({ match: m }) => {
+        if (gone) return;
+        linked.current = m.id;
+        setChosen("pickup");
+        setPickFocus(m.id);
+        // the link's moment (?round=&t=), else the match from its start
+        const at = pickupMomentOf(location.search);
+        setWatch({ kind: "pickup", m, round: at?.round ?? 0, t: at?.t ?? 0 });
+        onMatch?.();
+      },
+      (e: unknown) => !gone && setLinkFail(isGone(e) ? "dead" : e instanceof PlatformError && e.status === 429 ? "limited" : "failed")
+    );
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, match, linkTries, pickupSource]);
   const mineWaiting = list === null || (server.status === "loading" && !local.length);
   // the section: the one chosen in this session, else My games when the player has games
   const [chosen, setChosen] = useState<Section | null>(() => rememberedSection() as Section | null);
@@ -401,6 +633,16 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
   useEffect(() => {
     if (!chosen && sectionsShown && !mineWaiting) setChosen(firstSection(rememberedSection(), entries.length > 0, pickupShown));
   }, [chosen, sectionsShown, pickupShown, mineWaiting, entries.length]);
+  // clips made in a game since Replays was last open: the page opens on them
+  useEffect(() => {
+    if (!open || shared || clip) return;
+    const newest = drafts.reduce((a, d) => Math.max(a, d.at), 0);
+    if (newest > seenDrafts()) {
+      setChosen("clips");
+      saveSeenDrafts(newest);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   const pickSection = useCallback((x: Section) => {
     setChosen(x);
     rememberSection(x);
@@ -409,12 +651,35 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
   }, []);
 
   const linksTab = serverOn && tab === "links";
-  const now = entries.find((e) => e.key === focus) ?? entries[0] ?? null;
+  const sessions = useMemo(() => recentRows(entries), [entries]);
+  // a room's session: its rounds are read where the list cannot say how many matches it has (the newest ones), and for the
+  // focused and the open ones
+  const wanted = useMemo(
+    () => entries.flatMap((e) => (e.kind === "server" ? [e.s] : [])).filter((s, i) => (i < 12 && s.rounds > 1 && serverModeOf(s.mode) !== "deathmatch") || (focus ?? "").split("#")[0] === "server-" + s.id || openRows.has("server-" + s.id) || (!focus && i === 0)),
+    [entries, focus, openRows]
+  );
+  const details = useSessionDetails(server, wanted);
+  // the rows as they show: each session, the matches under an open one
+  const flat = useMemo(
+    () => sessions.flatMap((row): { id: string; row: RecentRow; child: Child | null }[] => [{ id: row.key, row, child: null }, ...(openRows.has(row.key) && opens(row, details) ? childrenOf(row, details).map((child) => ({ id: child.id, row, child })) : [])]),
+    [sessions, openRows, details]
+  );
+  // the focused row; a match whose session is closed: the session
+  const at = flat.find((x) => x.id === focus) ?? (focus ? flat.find((x) => !x.child && (focus.startsWith(x.id + "#") || (x.row.kind === "visit" && x.row.items.some((e) => e.key === focus)))) : undefined) ?? flat[0] ?? null;
+  const now: RecentRow | null = at ? (at.child?.kind === "pickup" ? at.child.e : at.row) : null;
+  const nowMatch = at?.child?.kind === "match" ? at.child.m : null;
+  const setOpen = useCallback((key: string, open: boolean) => setOpenRows((x) => {
+    if (x.has(key) === open) return x;
+    const next = new Set(x);
+    if (open) next.add(key);
+    else next.delete(key);
+    return next;
+  }), []);
   const link = shares.find((s) => s.token === linkFocus) ?? shares[0] ?? null;
   const used = local.reduce((a, s) => a + s.size, 0);
   const canWatch = !!engine;
-  const rows = linksTab ? shares.map((s) => s.token) : entries.map((e) => e.key);
-  const nowRow = linksTab ? link?.token ?? null : now?.key ?? null;
+  const rows = linksTab ? shares.map((s) => s.token) : flat.map((x) => x.id);
+  const nowRow = linksTab ? link?.token ?? null : at?.id ?? null;
 
   // the links tab goes when the platform has no replays for this player
   useEffect(() => {
@@ -422,16 +687,17 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
   }, [serverOn, tab]);
   // a deleted row's focus goes to the first
   useEffect(() => {
-    if (focus && !entries.some((e) => e.key === focus)) setFocus(entries[0]?.key ?? null);
-  }, [entries, focus]);
+    const key = focus?.split("#")[0];
+    if (key && !entries.some((e) => e.key === key) && !sessions.some((x) => x.key === key)) setFocus(sessions[0]?.key ?? null);
+  }, [entries, sessions, focus]);
   useEffect(() => setSure(null), [nowRow, tab]);
   useEffect(() => {
-    if (sharing && sharing.key !== now?.key) setSharing(null);
-  }, [now?.key, sharing]);
+    if (sharing && sharing.key !== nowRow) setSharing(null);
+  }, [nowRow, sharing]);
 
   // the first focus once the page shows: the focused row, else the empty state's act
   useEffect(() => {
-    if (!open || watch || shared || clip) return;
+    if (!open || watch || shared || clip || match) return;
     const timer = window.setTimeout(() => {
       if (rootRef.current?.contains(document.activeElement)) return;
       const root = rootRef.current;
@@ -439,7 +705,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
       first?.focus({ preventScroll: true });
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [open, watch, list, server.status, tab, shared, section, pickup.list.status]);
+  }, [open, watch, list, server.status, tab, shared, match, section, pickup.list.status]);
 
   const focusRow = useCallback(
     (id: string) => {
@@ -451,8 +717,12 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
   );
 
   const startWatch = useCallback(
-    (e: RecentEntry, round = 0) => {
+    (e: RecentRow, round = 0) => {
       if (!canWatch) return;
+      if (e.kind === "visit") {
+        setWatch({ kind: "pickup", m: e.items[0].p.m, round });
+        return;
+      }
       if (e.kind === "local") {
         if (e.s.rounds.length) setWatch({ kind: "local", id: e.s.id, round });
       } else if (e.kind === "pickup") setWatch({ kind: "pickup", m: e.p.m, round });
@@ -461,17 +731,49 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
     [canWatch]
   );
 
+  // the address follows a pickup match in the viewer (/pickup/<id>, the match's link: it can be copied from the address
+  // bar), and goes back to the page's own when the viewer closes. A moment the link had goes once it plays (the
+  // share button copies the moment now). Not in an embed or the desktop client (its folder has no such path)
+  const addressed = useRef(false);
+  useEffect(() => {
+    if (EMBED || isDesktop()) return;
+    const id = open && watch?.kind === "pickup" ? watch.m.id : null;
+    if (id) {
+      addressed.current = true;
+      const to = pageRoot() + "pickup/" + id + withoutMoment(location.search) + location.hash;
+      if (to !== location.pathname + location.search + location.hash) history.replaceState(history.state, "", to);
+    } else if (addressed.current) {
+      addressed.current = false;
+      if (pickupIdOf(location.pathname)) history.replaceState(history.state, "", pageRoot() + withoutMoment(location.search) + location.hash);
+    }
+  }, [open, watch]);
+  // the address goes back with the page too (Esc, HOME)
+  useEffect(
+    () => () => {
+      if (addressed.current && pickupIdOf(location.pathname)) history.replaceState(history.state, "", pageRoot() + withoutMoment(location.search) + location.hash);
+    },
+    []
+  );
+
   const backFromWatch = useCallback(() => {
     const was = watch;
     setWatch(null);
     setDraftOpen(null);
     if (!was) return;
+    if (linked.current) {
+      linked.current = null;
+      onMatchLeft?.();
+    }
     if (was.kind === "pickup" && section === "mine") window.setTimeout(() => focusRow(pickupKey(was.m.id)), 60);
     else if (was.kind === "pickup") window.setTimeout(() => pickupRef.current?.focusList(), 60);
     else if (was.kind === "clip" || was.kind === "tronstats") window.setTimeout(() => clipsRef.current?.focusList(), 60);
     else if (was.kind === "link") window.setTimeout(() => focusRow(was.token), 60);
-    else window.setTimeout(() => focusRow(was.kind === "local" ? "local-" + was.id : "server-" + was.id), 60);
-  }, [watch, focusRow, section]);
+    else {
+      // the row it was started from: the session's, or one of its matches'
+      const key = was.kind === "local" ? "local-" + was.id : "server-" + was.id;
+      window.setTimeout(() => focusRow(focus?.split("#")[0] === key ? focus : key), 60);
+    }
+  }, [watch, focusRow, section, focus, onMatchLeft]);
 
   // SHARE: the link made, then shown in the details
   const share = useCallback(
@@ -511,10 +813,10 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
     ref,
     () => ({
       key(e: KeyboardEvent) {
-        if (watch || shared || clip) {
+        if (watch || shared || clip || match) {
           if (replayRef.current) return replayRef.current.key(e);
           // a share link's message: Esc goes into the game, as BACK does
-          if ((shared || clip) && e.key === "Escape") {
+          if ((shared || clip || match) && e.key === "Escape") {
             e.preventDefault();
             onBack();
             return true;
@@ -539,16 +841,33 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
         }
         const inList = !!listRef.current?.contains(document.activeElement);
         if (!inList || !rows.length) return false;
-        const at = Math.max(0, rows.indexOf(nowRow ?? ""));
+        const here = Math.max(0, rows.indexOf(nowRow ?? ""));
         let to = -1;
-        if (e.key === "ArrowDown") to = Math.min(rows.length - 1, at + 1);
-        else if (e.key === "ArrowUp") to = Math.max(0, at - 1);
+        // a session's matches, as in a tree: Right opens it, then goes in; Left goes out, then closes it
+        if (!linksTab && at && (e.key === "ArrowRight" || e.key === "ArrowLeft") && !e.ctrlKey && !e.altKey && !e.metaKey) {
+          const isOpen = openRows.has(at.row.key) && opens(at.row, details);
+          if (e.key === "ArrowRight" && !at.child && opens(at.row, details)) {
+            e.preventDefault();
+            if (!isOpen) setOpen(at.row.key, true);
+            else if (here + 1 < rows.length && flat[here + 1].child) focusRow(rows[here + 1]);
+            return true;
+          }
+          if (e.key === "ArrowLeft" && (at.child || isOpen)) {
+            e.preventDefault();
+            if (at.child) focusRow(at.row.key);
+            else setOpen(at.row.key, false);
+            return true;
+          }
+          return false;
+        }
+        if (e.key === "ArrowDown") to = Math.min(rows.length - 1, here + 1);
+        else if (e.key === "ArrowUp") to = Math.max(0, here - 1);
         else if (e.key === "Home") to = 0;
         else if (e.key === "End") to = rows.length - 1;
         else if (e.key === "Enter") {
           e.preventDefault();
           if (linksTab && link && canWatch) setWatch({ kind: "link", token: link.token });
-          else if (!linksTab && now) startWatch(now);
+          else if (!linksTab && now) startWatch(now, nowMatch ? nowMatch.first : 0);
           return true;
         }
         if (to < 0) return false;
@@ -557,7 +876,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
         return true;
       }
     }),
-    [watch, shared, clip, section, detail, nowRow, rows, focusRow, linksTab, link, now, canWatch, startWatch, onBack]
+    [watch, shared, clip, match, section, detail, nowRow, rows, focusRow, linksTab, link, now, nowMatch, at, flat, openRows, details, setOpen, canWatch, startWatch, onBack]
   );
 
   // a draft opens on the round that ran at its press: the room's copy (the session of that room then, its round then),
@@ -583,25 +902,24 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
     }
     for (const s of local) {
       if (d.address && s.address && s.address !== d.address) continue;
-      const i = roundAtPress(s.rounds.map((r) => ({ startedAt: r.unixTime * 1000, endedAt: r.unixTime * 1000 + r.length * 1000 })), d.at);
+      const i = d.round ? s.rounds.findIndex((r) => r.unixTime === d.round) : roundAtPress(s.rounds.map((r) => ({ startedAt: r.unixTime * 1000, endedAt: r.unixTime * 1000 + r.length * 1000 })), d.at);
       if (i >= 0) {
         setDraftOpen(d);
         setWatch({ kind: "local", id: s.id, round: i });
         return;
       }
     }
-    setDraftNote({ id: d.id, text: t("clips.draft.notYet") });
+    setDraftNote({ id: d.id, text: t(d.kind === "room" ? "clips.draft.notYet" : "clips.draft.gone") });
   };
 
   // CLIP in the viewer: the host saves through the platform and puts the new clip in the list
-  const clipsOn = clipsShown;
   const hostOf = (origin: ClipHost["origin"], place: string, mode: string | null, startedAt: number | null, players: string[]): ClipHost | null =>
-    clipsOn
+    clipsShown
       ? {
           signedIn: clipSignedIn,
           signIn: onSignIn,
           origin,
-          save: async (o, w, camera, title) => {
+          save: !clipsOn ? null : async (o, w, camera, title) => {
             const made = await clipsApi.save(o, w, camera, title);
             clips.changed({ saved: clipOfSave(made, { kind: o.kind, title, from: w.from, to: w.to, camera, mode, startedAt, place, players, pickupMatchId: o.kind === "pickup" ? o.matchId : null }) });
             return { link: clipLink(made.token) };
@@ -640,11 +958,11 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
       const host = hostOf(origin, room, m.mode ?? null, m.startedAt ?? null, []);
       if (watch.kind === "pickup")
         // the pickup pack: its public chat, and the names it links
-        return { key: id, ...viewerEvent(id, room, m.mode ?? null, (m.startedAt ?? 0) * 1000), source: laterViewer(pack, id, true, true), title: [room, pickupModeWord(m.mode ?? null)], round: watch.round, shades: true, clip: host };
+        return { key: id, ...viewerEvent(id, room, m.mode ?? null, (m.startedAt ?? 0) * 1000), source: laterViewer(pack, id, true, true), title: [room, pickupModeWord(m.mode ?? null)], round: watch.round, t: watch.t ?? 0, shades: true, clip: host, link: (round: number, t: number) => pickupLink(String(m.id), { round, t }) };
       const c = watch.c;
       const pk = c.pickup!;
       // the camera on the clip's player, as tronstats shows it (else the auto camera)
-      const play: ClipPlay = { win: { from: pk.from, to: pk.to }, camera: c.focus ? { cam: "follow", name: c.focus } : { cam: "auto" }, title: c.title, by: null, whole: true };
+      const play: ClipPlay = { win: { from: pk.from, to: pk.to }, camera: c.focus ? { cam: "follow", name: c.focus } : { cam: "auto" }, title: c.title, by: null };
       return { key: id + "-ts-" + c.id, ...viewerEvent(id, room, c.mode, (c.createdAt ?? 0) * 1000), source: laterViewer(pack, id, true, true), title: [pickupModeWord(c.mode)], round: Math.max(0, pk.round - 1), shades: true, clip: host, play };
     }
     if (watch.kind === "clip") return null;
@@ -662,10 +980,11 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
     return { key: id, ...viewerEvent(id, stripColors(l.server), l.mode, l.startedAt * 1000), source: laterViewer(pack, id, false), title: [stripColors(l.server), modeWord(serverModeOf(l.mode))], round: 0, clip: hostOf(roomOrigin(pack), stripColors(l.server), l.mode, l.startedAt, []) };
     // the sources stay for one watch: a new list read does not start the viewer again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [watch, clipsOn, clipSignedIn]);
+  }, [watch, clipsOn, clipsShown, clipSignedIn]);
 
   if (shared) return <SharedView token={shared} engine={engine} graphics={graphics} onLeave={onBack} handle={replayRef} />;
   if (clip) return <ClipView token={clip} api={clipsApi} engine={engine} graphics={graphics} onLeave={onBack} handle={replayRef} />;
+  if (match && !watch) return <MatchLink state={linkFail} onRetry={() => setLinkTries((n) => n + 1)} onLeave={onBack} />;
   if (watch?.kind === "clip") return <ClipView token={watch.c.token} api={clipsApi} engine={engine} graphics={graphics} onLeave={backFromWatch} handle={replayRef} own />;
 
   if (watch && viewer)
@@ -676,7 +995,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
           e={viewer.e}
           matchId={viewer.key}
           rec={0}
-          at={viewer.round > 0 ? { round: viewer.round, t: 0 } : undefined}
+          at={viewer.round > 0 || ("t" in viewer && (viewer.t ?? 0) > 0) ? { round: viewer.round, t: "t" in viewer ? viewer.t ?? 0 : 0 } : undefined}
           source={viewer.source}
           engine={engine}
           graphics={graphics}
@@ -688,6 +1007,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
             shades: "shades" in viewer && !!viewer.shades,
             clip: viewer.clip,
             play: "play" in viewer ? viewer.play : null,
+            link: "link" in viewer ? viewer.link : null,
             draft: draftOpen && (watch.kind === "server" || watch.kind === "local") ? { gameTime: draftOpen.gameTime, seconds: draftOpen.seconds, self: draftOpen.self, onSaved: () => removeDraft(draftOpen.id) } : null
           }}
         />
@@ -820,7 +1140,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
                   }}
                 >
                   {x === "games" ? t("recent.tab.games") : t("recent.tab.links")}
-                  <span className="sb-tab-n">{num(x === "games" ? entries.length : shares.length)}</span>
+                  <span className="sb-tab-n">{num(x === "games" ? sessions.length : shares.length)}</span>
                 </button>
               ))}
             </div>
@@ -944,8 +1264,8 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
               <>
                 {server.status === "failed" && <p className="rg-off-say">{t("recent.serverFailed")}</p>}
                 {!on && entries.some((e) => e.kind === "local") && <p className="rg-off-say">{t("recent.offSome")}</p>}
-                <div className="rg-list" ref={setList} role="listbox" aria-label={t("recent.list")}>
-                  {dayGroups(entries, (e) => factsOf(e, mixed).at).map((g) => {
+                <div className="rg-list" ref={setList} role="tree" aria-label={t("recent.list")}>
+                  {dayGroups(sessions, (e) => factsOf(e, mixed, details).at).map((g) => {
                     const head = dayHead(g);
                     return (
                       <div key={g.day} className="rg-day" role="group" aria-label={head}>
@@ -953,18 +1273,28 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
                           {head}
                         </div>
                         {g.items.map((e) => {
-                          const f = factsOf(e, mixed);
-                          const isOn = e.key === now?.key;
+                          const f = factsOf(e, mixed, details);
+                          const isOn = e.key === nowRow;
+                          const can = opens(e, details);
+                          const isOpen = can && openRows.has(e.key);
+                          const kids = isOpen ? childrenOf(e, details) : [];
+                          const lines = kids.length && e.kind === "local" ? localLines(e.s) : kids.length && e.kind === "server" ? serverLines(roundsOf(details, e.s.id) ?? []) : [];
                           return (
+                            <Fragment key={e.key}>
                             <div
-                              key={e.key}
                               data-id={e.key}
-                              className={"rg-row rg-game" + (isOn ? " is-on" : "")}
-                              role="option"
+                              className={"rg-row rg-game" + (isOn ? " is-on" : "") + (isOpen ? " is-open" : "")}
+                              role="treeitem"
+                              aria-level={1}
                               aria-selected={isOn}
+                              aria-expanded={can ? isOpen : undefined}
                               tabIndex={isOn ? 0 : -1}
                               onFocus={() => setFocus(e.key)}
-                              onClick={() => {
+                              onClick={(ev) => {
+                                // a press opens the session, a press on the open focused one closes it; on a phone the row
+                                // goes to the details, its arrow opens it
+                                if (can && ev.detail < 2 && !PHONE.matches) setOpen(e.key, !(isOpen && wasOn.current === e.key));
+                                wasOn.current = e.key;
                                 setFocus(e.key);
                                 setDetail(true);
                               }}
@@ -987,12 +1317,67 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
                                   </span>
                                 )}
                               </span>
-                              <Result f={f} />
+                              {e.kind === "pickup" ? <Scoreline teams={e.p.m.teams} /> : <Result f={f} />}
                               <span className="pk-len">
                                 <span className="pk-clock">{clockText(f.seconds)}</span>
-                                <span className="pk-rounds">{t("pickup.rounds", { n: f.rounds })}</span>
+                                <span className="pk-rounds">{countWords(f)}</span>
                               </span>
+                              {can ? (
+                                <span
+                                  className="rg-fold"
+                                  aria-hidden="true"
+                                  title={isOpen ? t("recent.fold.close") : t("recent.fold.open")}
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    setOpen(e.key, !isOpen);
+                                    wasOn.current = e.key;
+                                    setFocus(e.key);
+                                  }}
+                                  onDoubleClick={(ev) => ev.stopPropagation()}
+                                >
+                                  <Icon name="chevron" />
+                                </span>
+                              ) : null}
                             </div>
+                            {kids.length > 0 && (
+                              <div className="rg-matches" role="group">
+                                {kids.map((c, k) => {
+                                  const on = c.id === nowRow;
+                                  const start = () => (c.kind === "pickup" ? startWatch(c.e) : startWatch(e, c.m.first));
+                                  return (
+                                    <div
+                                      key={c.id}
+                                      data-id={c.id}
+                                      className={"rg-row rg-game rg-match" + (on ? " is-on" : "")}
+                                      role="treeitem"
+                                      aria-level={2}
+                                      aria-posinset={k + 1}
+                                      aria-setsize={kids.length}
+                                      aria-selected={on}
+                                      tabIndex={on ? 0 : -1}
+                                      onFocus={() => setFocus(c.id)}
+                                      onClick={() => {
+                                        wasOn.current = c.id;
+                                        setFocus(c.id);
+                                        setDetail(true);
+                                      }}
+                                      onDoubleClick={start}
+                                    >
+                                      <span className="pk-at">
+                                        <span className="pk-time">{timeWords(c.kind === "pickup" ? c.e.p.m.startedAt * 1000 : c.m.at)}</span>
+                                      </span>
+                                      <span className="rg-name rg-match-n">{t("recent.d.match", { n: k + 1 })}</span>
+                                      {c.kind === "pickup" ? <Scoreline teams={c.e.p.m.teams} /> : <MatchResult m={c.m} line={lines[c.m.first] ?? null} />}
+                                      <span className="pk-len">
+                                        <span className="pk-clock">{clockText(c.kind === "pickup" ? c.e.p.m.endedAt - c.e.p.m.startedAt : c.m.seconds)}</span>
+                                        {(c.kind === "pickup" || c.m.rounds > 1) && <span className="pk-rounds">{t("pickup.rounds", { n: c.kind === "pickup" ? c.e.p.m.rounds : c.m.rounds })}</span>}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            </Fragment>
                           );
                         })}
                       </div>
@@ -1017,12 +1402,29 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
                 onUnsure={() => setSure(null)}
               />
             )
+          ) : nowMatch && at && (at.row.kind === "local" || at.row.kind === "server") ? (
+            <SessionMatchDetails
+              key={at.id}
+              name={at.row.kind === "local" ? serverName(at.row.s) : at.row.s.server}
+              mode={at.row.kind === "local" ? modeWord(at.row.s.mode) : modeWord(serverModeOf(at.row.s.mode))}
+              m={nowMatch}
+              lines={(at.row.kind === "local" ? localLines(at.row.s) : serverLines(roundsOf(details, at.row.s.id) ?? [])).slice(nowMatch.first, nowMatch.first + nowMatch.rounds)}
+              canWatch={canWatch}
+              onWatch={(round) => startWatch(at.row, round)}
+            />
+          ) : now?.kind === "visit" ? (
+            <VisitDetails
+              key={now.key}
+              v={now}
+              canWatch={canWatch}
+              onWatch={(m) => canWatch && setWatch({ kind: "pickup", m, round: 0 })}
+            />
           ) : now?.kind === "server" ? (
             <ServerDetails
               key={now.key}
+              detail={details.get(now.s.id) ?? null}
               s={now.s}
               alsoHere={!!now.local}
-              games={server}
               canWatch={canWatch}
               sharing={sharing && sharing.key === now.key ? sharing : null}
               onWatch={(round) => startWatch(now, round)}
@@ -1079,6 +1481,99 @@ function Facts({ items }: { items: [string, ReactNode][] }) {
   );
 }
 
+const NO_DETAILS: SessionDetails = new Map();
+
+function RoundsHead({ matches, rounds }: { matches: number; rounds: number }) {
+  return (
+    <h4 className="sb-roster-h">
+      {matches > 1 ? t("recent.d.matchesHead") : t("recent.d.roundsHead")} <span className="sb-roster-n">{num(matches > 1 ? matches : rounds)}</span>
+    </h4>
+  );
+}
+
+interface SessionMatchDetailsProps {
+  name: string;
+  mode: string | null;
+  m: SessionMatch;
+  lines: RoundLine[]; // its rounds
+  canWatch: boolean;
+  onWatch(round: number): void; // the round's place in the session
+}
+
+// one match of a session: its result, its rounds, WATCH from its first one. KEEP, DELETE and SHARE are the session's
+function SessionMatchDetails({ name, mode, m, lines, canWatch, onWatch }: SessionMatchDetailsProps) {
+  return (
+    <div className="sb-d rg-d">
+      <h3 className="sb-d-h">
+        <Colored text={name} />
+      </h3>
+      <p className="rg-d-sub">{[t("recent.d.match", { n: m.n }), mode, whenWords(m.at)].filter(Boolean).map((x, i) => <span key={i}>{x}</span>)}</p>
+      <div className="rg-d-result">
+        <MatchResult m={m} line={lines[0] ?? null} big />
+        <p className="rg-d-facts">
+          <span>{clockText(m.seconds)}</span>
+          {m.rounds > 1 && <span>{t("pickup.rounds", { n: m.rounds })}</span>}
+          {m.players > 0 && <span>{t("recent.d.players", { n: m.players })}</span>}
+        </p>
+      </div>
+      <div className="sb-d-body rg-d-body">
+        {m.rounds > 1 && (
+          <>
+            <RoundsHead matches={1} rounds={m.rounds} />
+            <RoundList lines={lines} matches={[m]} canWatch={canWatch} onWatch={onWatch} />
+          </>
+        )}
+      </div>
+      <div className="sb-d-acts rg-d-acts">
+        {!canWatch && <p className="sb-d-why">{t("recent.noPlayer")}</p>}
+        <button type="button" className="sb-join rg-watch-act pk-watch" disabled={!canWatch} onClick={() => onWatch(m.first)}>
+          {t("recent.watchMatch", { n: m.n })}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// a pickup session: what the player's teams won, and its matches, pressed to watch
+function VisitDetails({ v, canWatch, onWatch }: { v: PickupVisit; canWatch: boolean; onWatch(m: PickupMatch): void }) {
+  const f = factsOf(v, false, NO_DETAILS);
+  return (
+    <div className="sb-d rg-d">
+      <h3 className="sb-d-h">
+        <Colored text={f.name} />
+      </h3>
+      <p className="rg-d-sub">{[f.mode, whenWords(f.at), f.where].filter(Boolean).map((x, i) => <span key={i}>{x}</span>)}</p>
+      <div className="rg-d-result">
+        <Result f={f} big />
+        <p className="rg-d-facts">
+          <span>{clockText(f.seconds)}</span>
+          <span>{countWords(f)}</span>
+        </p>
+      </div>
+      <div className="sb-d-body rg-d-body">
+        <RoundsHead matches={v.items.length} rounds={f.rounds} />
+        <ol className="sb-roster rg-rounds">
+          {v.items.map((e, i) => (
+            <li key={e.key}>
+              <button type="button" className="rg-round rg-visit-match" disabled={!canWatch} onClick={() => onWatch(e.p.m)}>
+                <span className="rg-round-n">{t("recent.d.match", { n: i + 1 })}</span>
+                <Scoreline teams={e.p.m.teams} />
+                <span className="rg-round-len">{clockText(e.p.m.endedAt - e.p.m.startedAt)}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div className="sb-d-acts rg-d-acts">
+        {!canWatch && <p className="sb-d-why">{t("recent.noPlayer")}</p>}
+        <button type="button" className="sb-join rg-watch-act pk-watch" disabled={!canWatch} onClick={() => onWatch(v.items[0].p.m)}>
+          {t("recent.watchMatch", { n: 1 })}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface LocalDetailsProps {
   s: LocalSession;
   canWatch: boolean;
@@ -1093,6 +1588,7 @@ function LocalDetails({ s, canWatch, sure, onWatch, onKeep, onDelete, onUnsure }
   const sum = summaryOf(s);
   const mode = modeWord(s.mode);
   const watched = s.rounds.every((r) => r.spectating);
+  const matches = localMatches(s);
   return (
     <div className="sb-d rg-d">
       <h3 className="sb-d-h">
@@ -1100,34 +1596,18 @@ function LocalDetails({ s, canWatch, sure, onWatch, onKeep, onDelete, onUnsure }
       </h3>
       <p className="rg-d-sub">{[mode, whenWords(s.startedAt)].filter(Boolean).map((x, i) => <span key={i}>{x}</span>)}</p>
       <div className="rg-d-result">
-        <Result f={factsOf({ kind: "local", key: "", s }, false)} big />
+        <Result f={factsOf({ kind: "local", key: "", s }, false, NO_DETAILS)} big />
         <p className="rg-d-facts">
           <span>{clockText(sum.seconds)}</span>
-          <span>{t("pickup.rounds", { n: sum.rounds })}</span>
+          <span>{countWords({ matches: matches.length, rounds: sum.rounds })}</span>
           <span>{sizeWords(s.size)}</span>
         </p>
       </div>
       <p className="sb-d-quiet">{watched ? t("recent.d.watched") : s.self ? t("recent.d.as", { name: stripColors(s.self) }) : null}</p>
 
       <div className="sb-d-body rg-d-body">
-        <h4 className="sb-roster-h">
-          {t("recent.d.roundsHead")} <span className="sb-roster-n">{num(s.rounds.length)}</span>
-        </h4>
-        <ol className="sb-roster rg-rounds">
-          {s.rounds.map((r: LocalRound, i) => (
-            <li key={r.serial + ":" + r.unixTime}>
-              <button type="button" className="rg-round" disabled={!canWatch} onClick={() => onWatch(i)}>
-                <span className="rg-round-n">{t("recent.d.round", { n: i + 1 })}</span>
-                <span className={"rg-round-won" + (youWon(r) ? " is-you" : "")}>
-                  {!r.spectating && r.winner && teamSwatch(r.winner)}
-                  {r.spectating ? t("recent.d.watchedRound") : youWon(r) ? t("recent.d.youWon") : r.winner ? t("recent.d.wonBy", { team: stripColors(r.winner) }) : ""}
-                </span>
-                <span className="rg-round-len">{clockText(r.length)}</span>
-                <span className="rg-round-score">{r.score === null || r.spectating ? "" : num(r.score)}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
+        <RoundsHead matches={matches.length} rounds={s.rounds.length} />
+        <RoundList lines={localLines(s)} matches={matches} canWatch={canWatch} onWatch={onWatch} />
       </div>
 
       <div className="sb-d-acts rg-d-acts">
@@ -1155,7 +1635,7 @@ interface ServerDetailsProps {
   onDownload(): Promise<void>;
   s: ServerSession;
   alsoHere: boolean; // the device holds the same game
-  games: ServerGames;
+  detail: ServerSessionDetail | "failed" | null; // its rounds; null: not read yet
   canWatch: boolean;
   sharing: Sharing | null;
   onWatch(round: number): void;
@@ -1164,8 +1644,7 @@ interface ServerDetailsProps {
   onUnshare(token: string): Promise<void>;
 }
 
-function ServerDetails({ s, alsoHere, games, canWatch, sharing, onWatch, onShare, onShareDone, onUnshare, keep, onKeep, onDownload }: ServerDetailsProps) {
-  const detail = useSessionDetail(games, s.id);
+function ServerDetails({ s, alsoHere, detail, canWatch, sharing, onWatch, onShare, onShareDone, onUnshare, keep, onKeep, onDownload }: ServerDetailsProps) {
   const [keepSay, setKeepSay] = useState<string | null>(null);
   const [keeping, setKeeping] = useState(false);
   const [getting, setGetting] = useState<"busy" | "failed" | null>(null);
@@ -1190,6 +1669,8 @@ function ServerDetails({ s, alsoHere, games, canWatch, sharing, onWatch, onShare
     );
   };
   const rounds: ServerRound[] | null = detail && detail !== "failed" ? detail.rounds : null;
+  const matches = rounds ? serverMatches(rounds, s.mode) : [];
+  const f = factsOf({ kind: "server", key: "", s, local: null }, false, detail ? new Map([[s.id, detail]]) : NO_DETAILS);
   const mode = modeWord(serverModeOf(s.mode));
   return (
     <div className="sb-d rg-d">
@@ -1202,65 +1683,40 @@ function ServerDetails({ s, alsoHere, games, canWatch, sharing, onWatch, onShare
         ))}
       </p>
       <div className="rg-d-result">
-        <Result f={factsOf({ kind: "server", key: "", s, local: null }, false)} big />
+        <Result f={f} big />
         <p className="rg-d-facts">
           <span>{clockText(serverSeconds(s))}</span>
-          <span>{t("pickup.rounds", { n: s.rounds })}</span>
+          <span>{countWords(f)}</span>
           <span>{keep ? t("recent.d.keptUntil") : t("recent.d.until", { day: dayWords(s.startedAt * 1000 + RETENTION_MS) })}</span>
         </p>
       </div>
       <p className="sb-d-quiet">
-        {s.source === "community" ? t("recent.d.fromCommunity") : t("recent.d.fromRoom")} {alsoHere ? t("recent.d.alsoHere") : null}
+        {s.source === "saved"
+          ? (s.confidence ?? 1) > 1
+            ? t("recent.d.fromSavedMany", { n: num(s.confidence ?? 1) })
+            : t("recent.d.fromSaved")
+          : s.source === "community"
+            ? t("recent.d.fromCommunity")
+            : t("recent.d.fromRoom")}{" "}
+        {alsoHere ? (s.source === "saved" ? t("recent.d.alsoHereSaved") : t("recent.d.alsoHere")) : null}
       </p>
 
       <div className={"sb-d-body rg-d-body" + (sharing ? " is-folded" : "")}>
-        <h4 className="sb-roster-h">
-          {t("recent.d.roundsHead")} <span className="sb-roster-n">{num(s.rounds)}</span>
-        </h4>
+        <RoundsHead matches={f.matches} rounds={s.rounds} />
         {sharing ? null : detail === "failed" ? (
           <p className="sb-d-quiet">{t("recent.d.roundsFailed")}</p>
+        ) : rounds ? (
+          <RoundList lines={serverLines(rounds)} matches={matches} canWatch={canWatch} onWatch={onWatch} onShare={(id, n) => onShare({ roundId: id }, n)} />
         ) : (
           <ol className="sb-roster rg-rounds">
-            {(rounds ?? Array.from({ length: Math.min(s.rounds, 6) }, () => null)).map((r, i) => {
-              if (!r)
-                return (
-                  <li key={"wait" + i}>
-                    <span className="rg-round is-wait">
-                      <span className="rg-round-n">{t("recent.d.round", { n: i + 1 })}</span>
-                      <span className="rg-round-won sb-dash">–</span>
-                    </span>
-                  </li>
-                );
-              const result = roundResult(r);
-              return (
-                <li key={r.id} className="rg-round-line">
-                  <button type="button" className="rg-round" disabled={!canWatch} onClick={() => onWatch(i)}>
-                    <span className="rg-round-n">{t("recent.d.round", { n: i + 1 })}</span>
-                    <span className={"rg-round-won" + (result?.kind === "you" ? " is-you" : "")}>
-                      {result?.kind === "team" && teamSwatch(result.team)}
-                      {!result
-                        ? ""
-                        : result.kind === "you"
-                          ? t("recent.d.youWon")
-                          : result.kind === "team"
-                            ? t("recent.d.wonBy", { team: stripColors(result.team) })
-                            : t("recent.d.place", { place: num(result.place), of: num(result.of) })}
-                    </span>
-                    <span className="rg-round-len">{clockText(Math.max(0, r.endedAt - r.startedAt))}</span>
-                    <span className="rg-round-score">{r.score === null ? "" : num(r.score)}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="rg-round-share"
-                    aria-label={t("recent.shareRound", { n: i + 1 })}
-                    title={t("recent.shareRound", { n: i + 1 })}
-                    onClick={() => onShare({ roundId: r.id }, i + 1)}
-                  >
-                    <Icon name="link" />
-                  </button>
-                </li>
-              );
-            })}
+            {Array.from({ length: Math.min(s.rounds, 6) }, (_, i) => (
+              <li key={"wait" + i}>
+                <span className="rg-round is-wait">
+                  <span className="rg-round-n">{f.each ? t("recent.d.match", { n: i + 1 }) : t("recent.d.round", { n: i + 1 })}</span>
+                  <span className="rg-round-won sb-dash">–</span>
+                </span>
+              </li>
+            ))}
           </ol>
         )}
       </div>
@@ -1553,6 +2009,54 @@ function SharedView({ token, engine, graphics, onLeave, handle }: SharedViewProp
   );
 }
 
+// ---- a pickup match's link opened -------------------------------------------------------------
+
+// the link's match before it plays: one line while it is read, else what went wrong and the way on
+function MatchLink({ state, onRetry, onLeave }: { state: "dead" | "limited" | "failed" | null; onRetry(): void; onLeave(): void }) {
+  const actRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (state) window.setTimeout(() => actRef.current?.focus({ preventScroll: true }), 120);
+  }, [state]);
+  return (
+    <div className="sb rg rg-shared" id="recent-games">
+      <button className="sb-home" type="button" aria-label={t("connect.browser.home")} tabIndex={-1} onClick={onLeave} />
+      <button className="sb-back" type="button" aria-keyshortcuts="Escape" onClick={onLeave}>
+        <Icon name="arrow-left" className="sb-back-icon" />
+        {t("connect.browser.back")}
+      </button>
+      <header className="sb-plate">
+        <h2 className="sb-h">{t("recent.sv.title")}</h2>
+      </header>
+      <div className="sb-main rg-main rg-shared-main">
+        <section className="sb-board rg-board">
+          {state === null ? (
+            <div className="sb-none rg-none">
+              <p className="sb-none-say" role="status">
+                {t("recent.sv.loading")}
+              </p>
+            </div>
+          ) : (
+            <div className="sb-none rg-none">
+              <h3 className="sb-none-h">{state === "dead" ? t("recent.sv.deadH") : state === "limited" ? t("pickup.limitedH") : t("recent.sv.failedH")}</h3>
+              <p className="sb-none-say">{state === "dead" ? t("pickup.d.gone") : state === "limited" ? t("pickup.limitedSay") : t("recent.sv.failedSay")}</p>
+              <div className="rg-none-acts">
+                {state !== "dead" && (
+                  <button ref={actRef} type="button" className="sb-act" onClick={onRetry}>
+                    {t("recent.sv.retry")}
+                  </button>
+                )}
+                <button ref={state === "dead" ? actRef : undefined} type="button" className={"sb-act" + (state === "dead" ? "" : " is-quiet")} onClick={onLeave}>
+                  {t("recent.sv.play")}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
 // ---- a clip's link opened ---------------------------------------------------------------------
 
 interface ClipViewProps {
@@ -1566,8 +2070,7 @@ interface ClipViewProps {
 }
 
 // the clip's one round in the viewer, its window in a loop with its camera, its title and maker; WATCH
-// THE WHOLE ROUND for a pickup match's clip, and for a room's when the platform says the viewer played
-// it. No sign-in. A dead link says so calmly, with a way into the game
+// THE REST OF THE ROUND for every clip (a clip's file is its whole round). No sign-in. A dead link says so calmly, with a way into the game
 export function ClipView({ token, api, engine, graphics, onLeave, handle, own = false }: ClipViewProps) {
   const [got, setGot] = useState<{ info: ClipInfo; pack: ReplayPack } | "dead" | "limited" | "failed" | null>(null);
   const [tries, setTries] = useState(0);
@@ -1596,12 +2099,15 @@ export function ClipView({ token, api, engine, graphics, onLeave, handle, own = 
     const { info, pack } = got;
     const id = "clip-" + token;
     const pickup = info.kind === "pickup";
-    // a pickup clip: its public chat and the names the pack links; a room's or a device's: no chat
-    const { source, startedAt } = packViewer(pack, id, pickup, pickup);
+    // a pickup clip: its public chat and the names the pack links; a tournament's: the names and the sides, as in the
+    // event's replay; a room's or a device's: no chat
+    const tour = info.kind === "tournament";
+    // the whole round (WATCH THE REST) when the platform still has it; an older platform's pack is the whole round
+    const { source, startedAt } = clipViewer(pack, id, pickup, pickup || tour, tour, info.rest ? () => api.round(token) : null);
     const place = stripColors(info.place) || t("clip.untitled");
     const mode = info.kind === "pickup" ? pickupModeWord(info.mode) : modeWord(serverModeOf(info.mode)) ?? modeWord(info.mode);
-    const play: ClipPlay = { win: { from: info.from, to: info.to }, camera: info.camera, title: info.title, by: info.by ? stripColors(info.by) : null, whole: pickup || info.participant, token };
-    return { id, source, ...viewerEvent(id, place, info.mode, info.startedAt ? info.startedAt * 1000 : startedAt), title: [place, mode], play, shades: pickup };
+    const play: ClipPlay = { win: { from: info.from, to: info.to }, camera: info.camera, title: info.title, by: info.by ? stripColors(info.by) : null, token, noRest: info.rest === false };
+    return { id, source, ...viewerEvent(id, place, info.mode, info.startedAt ? info.startedAt * 1000 : startedAt), title: [place, mode], play, shades: pickup, match: info.match };
   }, [got, token]);
 
   if (viewer)
@@ -1617,7 +2123,7 @@ export function ClipView({ token, api, engine, graphics, onLeave, handle, own = 
           graphics={graphics}
           go={onLeave}
           handle={handle}
-          local={{ title: viewer.title.filter(Boolean).join("   "), back: onLeave, shades: viewer.shades, play: viewer.play,
+          local={{ title: viewer.title.filter(Boolean).join("   "), back: onLeave, shades: viewer.shades, play: viewer.play, match: viewer.match,
             app: own || CLIP_EMBED === token ? undefined : "retrocycles://clip/" + token,
             embed: CLIP_EMBED === token ? { out: clipOutLink(token) } : null }}
         />

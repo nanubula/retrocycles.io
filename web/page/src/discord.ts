@@ -16,7 +16,7 @@ import type { DiscordSDK } from "@discord/embedded-app-sdk";
 import { useSyncExternalStore } from "react";
 import { DISCORD } from "./links";
 import { hintLang, t } from "./i18n";
-import { customIdOf, launchOf, type SharedLaunch } from "./platform/clipShare";
+import { launchOf, type SharedLaunch } from "./platform/clipShare";
 
 const query = new URLSearchParams(location.search);
 
@@ -280,19 +280,6 @@ export const DISCORD_SHARED_ROOM: string | null = (() => {
 // a share link's custom_id for a clip or a replay link ("clip-<token>", "replay-<token>": platform/clipShare.ts): the
 // launch opens straight into it (App.tsx), not into Quick Play
 export const DISCORD_SHARED_LINK: SharedLaunch | null = DISCORD ? launchOf(query.get("custom_id")) : null;
-
-// shares a clip into a Discord channel or DM with Discord's own sheet (shareLink): the link opens the Activity on the
-// clip. false where Discord does not offer it (an older client) or the player closes it
-export async function discordShareClip(token: string): Promise<boolean> {
-  const client = await discordSdk();
-  if (!client) return false;
-  try {
-    return (await client.commands.shareLink({ message: t("clip.discordMessage"), custom_id: customIdOf("clip", token) })).success;
-  } catch (e) {
-    console.info("discord: no clip share (" + String(e instanceof Error ? e.message : e) + ")");
-    return false;
-  }
-}
 
 // invite to this launch (Discord's own dialog: the friends who accept land in the same room);
 // where Discord does not offer it (a DM, no permission), a link that opens the Activity in the

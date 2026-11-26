@@ -583,6 +583,8 @@ export function startDesktop(module: EmscriptenModule): void {
       case "_session":
       case "_signin":
       case "_context":
+      case "_cockpits":
+      case "_displays":
         return; // interface.ts
       case "state":
         setState(json);

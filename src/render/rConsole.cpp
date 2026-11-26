@@ -37,7 +37,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 rConsole::rConsole()
         :currentTop(0),currentIn(0),
-        lastCustomTimeout(-20),height(8),timeout(2),
+        lastCustomTimeout(-20),holding(false),height(8),timeout(2),
         fullscreen(0),autoDisplayAtSwap(1),
 autoDisplayAtNewline(0){
     RegisterBetterConsole(this);
@@ -126,11 +126,12 @@ tConsole & rConsole::DoPrint(const tString &s){
             if (*c=='\n'){
                 // a line something else shows (the game feed) is left out at rest
                 bool const lineQuiet = s_quietLine && (*s_quietLine)(lines[currentIn]);
-                if (lineQuiet || Quiet(currentIn))
+                char const flags = (lineQuiet ? quietLine : 0) | (s_printingChat ? chatLine : 0);
+                if (flags || (currentIn < int(quiet.size()) && quiet[currentIn]))
                 {
                     if (int(quiet.size()) <= currentIn)
                         quiet.resize(currentIn+1, 0);
-                    quiet[currentIn] = lineQuiet;
+                    quiet[currentIn] = flags;
                 }
                 if (currentIn<=currentTop+1 && !(lineQuiet && AtRest()))
                     lastTimeout=tSysTimeFloat()+4;
@@ -174,10 +175,39 @@ tConsole & rConsole::DoPrint(const tString &s){
 }
 
 bool (*rConsole::s_quietLine)(tString const & line) = NULL;
+bool (*rConsole::s_chatHidden)() = NULL;
+bool (*rConsole::s_linesHidden)() = NULL;
+bool rConsole::s_printingChat = false;
+
+bool rConsole::Quiet(int i) const
+{
+    if (i < 0 || i >= int(quiet.size()) || !quiet[i])
+        return false;
+    return (quiet[i] & quietLine) || ((quiet[i] & chatLine) && s_chatHidden && (*s_chatHidden)());
+}
+
+void rConsole::Hold(bool hold)
+{
+    if (hold && !holding)
+    {
+        // back from the newest line until the lines that show at rest fill the console's height
+        int const rows = Height();
+        while (currentTop > 0 && Shown(currentTop - 1, currentIn) <= rows)
+            currentTop--;
+    }
+    if (!hold && holding)
+        lastTimeout = tSysTimeFloat();
+    holding = hold;
+}
 
 bool rConsole::AtRest() const
 {
-    return !fullscreen && lastCustomTimeout < tSysTimeFloat() - 15;
+    return !fullscreen && !ScrolledBack();
+}
+
+bool rConsole::ScrolledBack() const
+{
+    return lastCustomTimeout >= tSysTimeFloat() - 15;
 }
 
 int rConsole::Shown(int from, int to) const

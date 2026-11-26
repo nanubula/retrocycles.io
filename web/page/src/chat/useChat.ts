@@ -14,6 +14,7 @@ import { t } from "../i18n";
 import { decodeGameText, hasWide } from "./text";
 import { appendEntry, isMe, note, sortChat, stripCodes, sortConsole, toRuns, type ChatEntry, type ChatEvent, type Run } from "./sort";
 import { filterChat } from "./filter";
+import { createChatStore, type ChatStore } from "./store";
 
 // how many lines the room keeps (the open overlay scrolls through them)
 const KEEP = 200;
@@ -34,7 +35,8 @@ export interface ChatSocial {
 }
 
 export interface ChatView {
-  entries: ChatEntry[];
+  // the room's lines (store.ts)
+  store: ChatStore;
   // muted names, lower case (lines from them are left out, their events stay)
   mutes: ReadonlySet<string>;
   // sends a typed line; false when the client refused it (not in the game yet)
@@ -80,7 +82,7 @@ export function filterEntry(e: ChatEntry): ChatEntry {
 // filtered: a server that is not ours (community, Direct Connect): its lines go through the
 // page's own chat filter
 export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf8: boolean, social: ChatSocial | null = null, filtered = false): ChatView {
-  const [entries, setEntries] = useState<ChatEntry[]>([]);
+  const [store] = useState(createChatStore);
   const [mutes, setMutes] = useState<ReadonlySet<string>>(() => new Set());
   const playersRef = useRef(players);
   playersRef.current = players;
@@ -97,18 +99,18 @@ export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf
   const foldSaid = useRef(false);
 
   const add = useCallback((e: ChatEntry) => {
-    setEntries((list) => appendEntry(list, e, KEEP));
-  }, []);
+    store.set((list) => appendEntry(list, e, KEEP));
+  }, [store]);
 
   // a new game is a new room: its own lines and its own mutes
   useEffect(() => {
     if (!active) return;
-    setEntries([]);
+    store.set(() => []);
     setMutes(new Set());
     pending.current = [];
     lastWhisper.current = null;
     foldSaid.current = false;
-  }, [active]);
+  }, [active, store]);
 
   useEffect(() => {
     if (!aa || !active) return;
@@ -253,13 +255,5 @@ export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf
     [add]
   );
 
-  return { entries, mutes, send, mute, addDirect };
-}
-
-// the lines the overlay shows: a muted player's chat is left out, their events stay. Muted by
-// name for this room (`mutes`), or through the platform (`mutedIds`: the network ids of the
-// room's players whose user this player muted)
-export function audible(entries: ChatEntry[], mutes: ReadonlySet<string>, mutedIds: ReadonlySet<number> = new Set()): ChatEntry[] {
-  if (!mutes.size && !mutedIds.size) return entries;
-  return entries.filter((e) => !(e.from && !e.from.local && (mutes.has(lower(e.from.name)) || (e.from.id !== null && mutedIds.has(e.from.id)))));
+  return { store, mutes, send, mute, addDirect };
 }

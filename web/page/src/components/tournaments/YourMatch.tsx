@@ -4,8 +4,8 @@
 // solid one first, lined ones after, a quiet one last. Over a game it takes no focus and no keys
 // (the acts take the pointer only); on the home screen and the pages its acts are in the Tab order.
 //   scheduled     "Your next match: Paradigm, at 19:30."
-//   ready         "Your match is ready on NJ Tournament 1." GO TO MATCH, BACKUP ROOM, CALL ORGANISER
-//   elsewhere     the same over another game, "Moving you in 30 s.": GO NOW, NOT YET
+//   ready         "Your match is ready on NJ Tournament 1." GO TO MATCH, WATCH, BACKUP ROOM, CALL ORGANISER
+//   elsewhere     the same over another game: GO NOW, NOT YET
 //   disconnected  "You left your match. Your place is held." REJOIN
 //   between       "Next: wtf at 20:15. You are 2nd." STANDINGS
 //   done          "Your team finished 3rd." WATCH THE FINAL (while the final is on, or after it)
@@ -22,7 +22,6 @@ import { desktopDownloadUrl, localTime, utcTime, zonedTime } from "../../platfor
 import { etaLines, type EtaLine } from "../../platform/matchDay";
 import { onDesktop } from "../../platform/tournaments";
 import type { PlayerInput, TournamentDetail } from "../../platform/tournamentTypes";
-import { useSecondsLeft } from "../Duel";
 import { TeamMark } from "./parts";
 import { AnnounceLine } from "./Announce";
 import { AddPlayerForm, type AddResult } from "./AddPlayer";
@@ -33,8 +32,6 @@ export interface YourMatchProps {
   home?: boolean; // no game holds the keys: the acts are in the Tab order
   busy?: boolean;
   error?: string | null; // a failed act, in plain words (a failed join says so under the menu, as any connect)
-  until?: number | null; // elsewhere: when the move is due (ms)
-  afterRound?: boolean; // elsewhere: the time is up, the move waits for the round's end
   desktop?: boolean; // the desktop client: COPY ADDRESS too
   copied?: boolean;
   helping?: boolean; // CALL ORGANISER's sheet is open
@@ -48,6 +45,7 @@ export interface YourMatchProps {
   inline?: boolean; // in the Tournaments page's flow, not floating
   onFold?(): void; // floating on the home screen or a page: FOLD (to YourMatchChip)
   onGo(other: boolean): void; // GO TO MATCH / GO NOW / REJOIN (the active room), BACKUP ROOM / MAIN ROOM (the other)
+  onWatch?(): void; // WATCH my own match (a spectator with no login); absent: no way
   onNotYet(): void;
   onCall(): void;
   onSendHelp(text: string, aboutMatch: boolean): Promise<string | null>; // null when sent, else the words
@@ -145,9 +143,7 @@ export function panelSay(p: MatchPanel): string {
 }
 
 export function YourMatch(props: YourMatchProps) {
-  const { panel: p, home = false, busy = false, error, until = null, afterRound, desktop, copied, helping, inline = false, onFold } = props;
-  // the move's seconds, said in the sentence ("Moving you in 26 s."), amber for the last ten
-  const left = useSecondsLeft(p.kind === "elsewhere" && until !== null && !afterRound ? until : null);
+  const { panel: p, home = false, busy = false, error, desktop, copied, helping, inline = false, onFold } = props;
   const stop = home ? 0 : -1;
   const ready = p.kind === "ready" || p.kind === "elsewhere" || p.kind === "disconnected" ? p : null;
   const head = p.label ? p.event + "  " + matchLabel(p.label) : p.event;
@@ -160,6 +156,9 @@ export function YourMatch(props: YourMatchProps) {
       {label}
     </button>
   );
+
+  // WATCH: second to GO TO MATCH, not over another game (its two acts ask for an answer)
+  const watchAct = ready && p.kind !== "elsewhere" && ready.active && props.onWatch ? act("ym-watch", t("tour.ym.watch"), props.onWatch) : null;
 
   if (helping) return <HelpSheet panel={p} home={home} inline={inline} onSend={props.onSendHelp} onClose={props.onCloseHelp} />;
   if (props.adding && props.onAddPlayer) return <AddSheet home={home} inline={inline} onAdd={props.onAddPlayer} search={props.onFindPlayer ?? null} onClose={() => props.onCloseAdd?.()} />;
@@ -193,7 +192,6 @@ export function YourMatch(props: YourMatchProps) {
       {ready && ready.activeIs === "backup" && <p className="duel-format">{t("tour.ym.onBackup")}</p>}
       {ready?.presence && <PresenceLine p={ready.presence} stop={stop} />}
       {barred && p.kind !== "done" && <p className="duel-foot ym-desktop">{t("tour.desktop.panel")}</p>}
-      {p.kind === "elsewhere" && !barred && <p className={"duel-foot ym-moving" + (left !== null && left <= 10 ? " is-low" : "")}>{afterRound ? t("tour.ym.movingAfter") : t("tour.ym.movingIn", { seconds: left ?? 30 })}</p>}
       {ready && !ready.canJoin && <p className="duel-foot">{t("tour.ym.claimFirst")}</p>}
       {eta && <p className="duel-foot ym-eta">{eta}</p>}
       </div>
@@ -204,8 +202,10 @@ export function YourMatch(props: YourMatchProps) {
             <a className="duel-act is-solid" id="ym-download" href={desktopDownloadUrl()} target="_blank" rel="noopener" tabIndex={stop}>
               {t("tour.desktop.download")}
             </a>
+            {watchAct}
           </div>
         )}
+        {ready && !ready.canJoin && watchAct && <div className="duel-acts">{watchAct}</div>}
         {ready && ready.canJoin && !barred && (
           <div className="duel-acts">
             {p.kind === "elsewhere" && (
@@ -216,6 +216,7 @@ export function YourMatch(props: YourMatchProps) {
             )}
             {p.kind === "disconnected" && act("ym-rejoin", t("tour.ym.rejoin"), () => props.onGo(false), " is-solid", !ready.active)}
             {p.kind === "ready" && act("ym-go", t("tour.ym.go"), () => props.onGo(false), " is-solid", !ready.active)}
+            {watchAct}
             {p.kind !== "elsewhere" && ready.other && act("ym-other", ready.otherIs === "backup" ? t("tour.ym.backupRoom") : t("tour.ym.mainRoom"), () => props.onGo(true))}
           </div>
         )}
@@ -383,6 +384,11 @@ export function MatchReady(props: YourMatchProps & { onNotNow(): void }) {
           {ready.canJoin && !barred && (
             <button ref={go} className="duel-act is-solid ym-take-go" type="button" id="ym-go" disabled={busy || !ready.active} onClick={() => props.onGo(false)}>
               {left ? t("tour.ym.rejoin") : t("tour.ym.go")}
+            </button>
+          )}
+          {ready.active && props.onWatch && (
+            <button className="duel-act ym-take-later" type="button" id="ym-watch" disabled={busy} onClick={props.onWatch}>
+              {t("tour.ym.watch")}
             </button>
           )}
           <button className="duel-act ym-take-later" type="button" id="ym-not-now" onClick={props.onNotNow}>

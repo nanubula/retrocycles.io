@@ -3,8 +3,12 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <string>
+#include <utility>
+#include "tConfiguration.h"
 
 #ifndef WIN32
 #include <fcntl.h>
@@ -28,11 +32,36 @@ Kind Lookup_( std::string const & name )
     return Kind_Unknown;
 }
 
-Result Run( std::string const & text, bool utf8 = false )
+// knows the settings Defaults04 writes, one of them as a setting user.cfg does not keep
+Kind Lookup04_( std::string const & name )
+{
+    if ( name == "CAMERA_GLANCE_MODE" )
+        return Kind_Unsaved;
+    for ( auto const & setting : Defaults04() )
+        if ( name == setting.first )
+            return Kind_Saved;
+    return Lookup_( name );
+}
+
+Kind AllSaved_( std::string const & )
+{
+    return Kind_Saved;
+}
+
+int Count( std::vector< std::string > const & lines, std::string const & name )
+{
+    int n = 0;
+    for ( std::string const & line : lines )
+        if ( line.compare( 0, name.size() + 1, name + " " ) == 0 )
+            ++n;
+    return n;
+}
+
+Result Run( std::string const & text, bool utf8 = false, Lookup const & lookup = Lookup_ )
 {
     std::istringstream in( text );
     Result result;
-    ReadLines( in, utf8, Lookup_, result );
+    ReadLines( in, utf8, lookup, result );
     return result;
 }
 
@@ -97,22 +126,299 @@ TEST_SUITE("tSettingsImport")
         CHECK( ConfigKind( "SINCLUDE" ) == Kind_Command );
         CHECK( ConfigKind( "SAY" ) == Kind_Command );
         CHECK( ConfigKind( "RINCLUDE" ) == Kind_Command );
-        CHECK( ConfigKind( "CAMERA_GLANCE_RETURN" ) == Kind_Unsaved );
+        CHECK( ConfigKind( "CAMERA_GLANCE_ANGULAR_VELOCITY" ) == Kind_Unsaved );
+        CHECK( ConfigKind( "CAMERA_GLANCE_RETURN" ) == Kind_Saved );
         CHECK( ConfigKind( "FILTER_COLOR_STRINGS" ) == Kind_Saved );
         CHECK( ConfigKind( "NO_SUCH_THING" ) == Kind_Unknown );
 
         std::istringstream in( "INCLUDE cam.cfg\nRINCLUDE http://example.invalid/x.cfg\nSINCLUDE a.cfg\nSAY hello\n"
-                               "CAMERA_GLANCE_RETURN 0\nFILTER_COLOR_STRINGS 1\n" );
+                               "CAMERA_GLANCE_ANGULAR_VELOCITY 3\nFILTER_COLOR_STRINGS 1\n" );
         Result result;
         ReadLines( in, false, ConfigKind, result );
         CHECK( result.saved.size() == 1 );
         CHECK( Has( result.saved, "FILTER_COLOR_STRINGS 1" ) );
         CHECK( result.unsaved.size() == 1 );
-        CHECK( Has( result.unsaved, "CAMERA_GLANCE_RETURN 0" ) );
+        CHECK( Has( result.unsaved, "CAMERA_GLANCE_ANGULAR_VELOCITY 3" ) );
         CHECK( Has( result.commands, "INCLUDE" ) );
         CHECK( Has( result.commands, "RINCLUDE" ) );
         CHECK( Has( result.commands, "SINCLUDE" ) );
         CHECK( Has( result.commands, "SAY" ) );
+    }
+
+    TEST_CASE("a 0.4 file without a line gets 0.4's default; with one, its own value")
+    {
+        Result result = Run( "SHOW_FPS 1\n", true );
+        Fill04Defaults( Lookup04_, result );
+        CHECK( Has( result.unsaved, "CAMERA_GLANCE_MODE 2" ) );
+        CHECK( Has( result.saved, "CAMERA_GLANCE_TAKEOVER 0" ) );
+        for ( auto const & setting : Defaults04() )
+            CHECK( Count( result.saved, setting.first ) + Count( result.unsaved, setting.first ) == 1 );
+
+        Result own = Run( "CAMERA_GLANCE_MODE 0\nSHOW_FPS 1\n", true, Lookup04_ );
+        Fill04Defaults( Lookup04_, own );
+        CHECK( Has( own.unsaved, "CAMERA_GLANCE_MODE 0" ) );
+        CHECK( Count( own.unsaved, "CAMERA_GLANCE_MODE" ) == 1 );
+        CHECK( Has( own.saved, "CAMERA_GLANCE_TAKEOVER 0" ) );
+
+        // a name the game does not know gets no line
+        Result unknown = Run( "SHOW_FPS 1\n", true );
+        Fill04Defaults( Lookup_, unknown );
+        CHECK( unknown.saved.size() == 1 );
+        CHECK( unknown.unsaved.empty() );
+    }
+
+    TEST_CASE("0.4's names, colors and highlighting: the file's value, else 0.4's default")
+    {
+        Result result = Run( "FADEOUT_NAME_OPACITY 0.5\nENABLE_NAME_HILIGHTING 0\n", true, Lookup04_ );
+        Fill04Defaults( Lookup04_, result );
+        CHECK( Has( result.saved, "FADEOUT_NAME_OPACITY 0.5" ) );
+        CHECK( Has( result.saved, "ENABLE_NAME_HILIGHTING 0" ) );
+        CHECK( Has( result.saved, "DISPLAY_COLORED_NAMES_OVER_CYCLES 1" ) );
+        for ( char const * name : { "FADEOUT_NAME_OPACITY", "ENABLE_NAME_HILIGHTING", "DISPLAY_COLORED_NAMES_OVER_CYCLES" } )
+            CHECK( Count( result.saved, name ) == 1 );
+
+        Result none = Run( "SHOW_FPS 1\n", true, Lookup04_ );
+        Fill04Defaults( Lookup04_, none );
+        CHECK( Has( none.saved, "FADEOUT_NAME_OPACITY 0.75" ) );
+        CHECK( Has( none.saved, "ENABLE_NAME_HILIGHTING 1" ) );
+        CHECK( Has( none.saved, "DISPLAY_COLORED_NAMES_OVER_CYCLES 1" ) );
+    }
+
+#ifndef DEDICATED
+    // display settings: the server build does not have them
+    TEST_CASE("0.4's settings start with this game's look, and an import copies them by name")
+    {
+        // this game's defaults (0.4's differ for the first three; the others are the same)
+        std::pair< char const *, char const * > const ours[] = {
+            { "DISPLAY_COLORED_NAMES_OVER_CYCLES", "0" }, { "FADEOUT_NAME_OPACITY", "1" }, { "ENABLE_NAME_HILIGHTING", "0" },
+            { "CHAT_LAYER", "0.5" }, { "UPPER_SKY_HEIGHT", "100" }, { "LOWER_SKY_HEIGHT", "50" }, { "UPPER_SKY_SCALE", "1" },
+            { "UPPER_SKY_RED", "0.5" }, { "UPPER_SKY_GREEN", "0.5" }, { "UPPER_SKY_BLUE", "1" },
+        };
+        tConfItemBase::tConfItemMap const & items = tConfItemBase::GetConfItemMap();
+        for ( auto const & setting : ours )
+        {
+            CAPTURE( setting.first );
+            auto const found = items.find( tString( setting.first ) );
+            REQUIRE( found != items.end() );
+            std::ostringstream value;
+            found->second->WriteVal( value );
+            CHECK( std::stod( value.str() ) == doctest::Approx( std::stod( setting.second ) ) );
+            CHECK( ConfigKind( setting.first ) == Kind_Saved );
+        }
+
+        std::istringstream in( "CHAT_LAYER 0.8\nUPPER_SKY_HEIGHT 120\nLOWER_SKY_HEIGHT 40\nUPPER_SKY_SCALE 0.25\nUPPER_SKY_RED 1\n" );
+        Result result;
+        ReadLines( in, true, ConfigKind, result );
+        for ( char const * line : { "CHAT_LAYER 0.8", "UPPER_SKY_HEIGHT 120", "LOWER_SKY_HEIGHT 40", "UPPER_SKY_SCALE 0.25", "UPPER_SKY_RED 1" } )
+            CHECK( Has( result.saved, line ) );
+    }
+#endif
+
+    TEST_CASE("0.4's text: the file's FONT_TYPE, else 0.4's TrueType texture font")
+    {
+        Result result = Run( "FONT_TYPE 0\nLINE_HEIGHT 1.2\n", true, ConfigKind );
+        Fill04Defaults( ConfigKind, result );
+        CHECK( Has( result.saved, "FONT_TYPE 0" ) );
+        CHECK( Has( result.saved, "LINE_HEIGHT 1.2" ) );
+        CHECK( Count( result.saved, "FONT_TYPE" ) == 1 );
+
+        Result none = Run( "SHOW_FPS 1\n", true, ConfigKind );
+        Fill04Defaults( ConfigKind, none );
+        CHECK( Has( none.saved, "FONT_TYPE 3" ) );
+
+        // 0.2.8 and 0.2.9 files get no 0.4 defaults
+        Result old = Run( "SHOW_FPS 1\n", false, ConfigKind );
+        CHECK( Count( old.saved, "FONT_TYPE" ) == 0 );
+    }
+
+    TEST_CASE("0.4's own font file comes along only if the file is there")
+    {
+        std::string const text = "USE_CUSTOM_FONT 1\nFONT_FILE_CUSTOM C:/Fonts/my font.ttf\nFONT_FILE Armagetronad.ttf\n";
+        std::string asked;
+        Result there = Run( text, true, ConfigKind );
+        KeepCustomFontIfThere( there, [&]( std::string const & path ) { asked = path; return true; } );
+        CHECK( asked == "C:/Fonts/my font.ttf" );
+        CHECK( Has( there.saved, "USE_CUSTOM_FONT 1" ) );
+        CHECK( Has( there.saved, "FONT_FILE_CUSTOM C:/Fonts/my font.ttf" ) );
+
+        Result gone = Run( text, true, ConfigKind );
+        KeepCustomFontIfThere( gone, []( std::string const & ) { return false; } );
+        CHECK( Count( gone.saved, "USE_CUSTOM_FONT" ) == 0 );
+        CHECK( Count( gone.saved, "FONT_FILE_CUSTOM" ) == 0 );
+        CHECK( Has( gone.saved, "FONT_FILE Armagetronad.ttf" ) );
+
+        // no file named: USE_CUSTOM_FONT goes too
+        Result empty = Run( "USE_CUSTOM_FONT 1\nFONT_FILE_CUSTOM \n", true, ConfigKind );
+        KeepCustomFontIfThere( empty, []( std::string const & ) { return true; } );
+        CHECK( Count( empty.saved, "USE_CUSTOM_FONT" ) == 0 );
+    }
+
+    TEST_CASE("the font settings have 0.4's names, user.cfg keeps them, and this game starts with the bitmap font")
+    {
+        std::pair< char const *, char const * > const ours[] = {
+            { "FONT_TYPE", "0" }, { "LINE_HEIGHT", "1" }, { "FONT_FILE", "Armagetronad.ttf" }, { "FONT_FILE_CUSTOM", "" },
+            { "USE_CUSTOM_FONT", "0" },
+        };
+        tConfItemBase::tConfItemMap const & items = tConfItemBase::GetConfItemMap();
+        for ( auto const & setting : ours )
+        {
+            CAPTURE( setting.first );
+            auto const found = items.find( tString( setting.first ) );
+            REQUIRE( found != items.end() );
+            std::ostringstream value;
+            found->second->WriteVal( value );
+            std::string written = value.str();
+            while ( !written.empty() && ( written.back() == ' ' || written.back() == '\n' ) )
+                written.pop_back();
+            CHECK( written == setting.second );
+            CHECK( ConfigKind( setting.first ) == Kind_Saved );
+        }
+    }
+
+#ifndef DEDICATED
+    // screen and sound settings: the server build does not have them
+    TEST_CASE("0.4's fullscreen display, refresh rate and own engine volume: copied as they are, the LAST_ pair stays out")
+    {
+        // this game's defaults: 0.4's for the display and the rate; 1 for the own engine (0.4: 0.25, in a mix that
+        // keeps all engines together as loud as one, so the import writes no default)
+        std::pair< char const *, char const * > const ours[] = {
+            { "ARMAGETRON_DISPLAY_INDEX", "0" }, { "ARMAGETRON_REFRESH_RATE", "0" }, { "SOUND_SELF_FACTOR", "1" },
+        };
+        tConfItemBase::tConfItemMap const & items = tConfItemBase::GetConfItemMap();
+        for ( auto const & setting : ours )
+        {
+            CAPTURE( setting.first );
+            auto const found = items.find( tString( setting.first ) );
+            REQUIRE( found != items.end() );
+            std::ostringstream value;
+            found->second->WriteVal( value );
+            CHECK( std::stod( value.str() ) == doctest::Approx( std::stod( setting.second ) ) );
+            CHECK( ConfigKind( setting.first ) == Kind_Saved );
+            CHECK( !IsMachineState( setting.first ) );
+        }
+        CHECK( IsMachineState( "ARMAGETRON_LAST_DISPLAY_INDEX" ) );
+        CHECK( IsMachineState( "ARMAGETRON_LAST_REFRESH_RATE" ) );
+        CHECK( IsMachineState( "ARMAGETRON_CHOSEN_DISPLAY_INDEX" ) );
+
+        std::istringstream in( "ARMAGETRON_DISPLAY_INDEX 1\nARMAGETRON_LAST_DISPLAY_INDEX 1\nARMAGETRON_REFRESH_RATE 144\n"
+                               "ARMAGETRON_LAST_REFRESH_RATE 144\nSOUND_SELF_FACTOR 0.5\n" );
+        Result result;
+        ReadLines( in, true, ConfigKind, result );
+        Fill04Defaults( ConfigKind, result );
+        for ( char const * line : { "ARMAGETRON_DISPLAY_INDEX 1", "ARMAGETRON_REFRESH_RATE 144", "SOUND_SELF_FACTOR 0.5" } )
+            CHECK( Has( result.saved, line ) );
+        CHECK( Count( result.saved, "SOUND_SELF_FACTOR" ) == 1 );
+
+        // 0.4 saves its default 0.25 too: that one stays out, this game's own default stays
+        for ( char const * line : { "SOUND_SELF_FACTOR 0.25\n", "SOUND_SELF_FACTOR 0.250000\n", "SOUND_SELF_FACTOR .25\n" } )
+        {
+            CAPTURE( line );
+            std::istringstream stock( line );
+            Result skipped;
+            ReadLines( stock, true, ConfigKind, skipped );
+            CHECK( Count( skipped.saved, "SOUND_SELF_FACTOR" ) == 0 );
+            CHECK( skipped.unknown.empty() );
+            // the report says so
+            CHECK( skipped.selfVolumeDefault );
+            Install install;
+            install.root = "/old";
+            install.file = "/old/var/user_3_1_utf8.cfg";
+            install.version = "0.4";
+            CHECK( Report( install, skipped ).find( "SOUND_SELF_FACTOR 0.25 (0.4's default): kept this game's own engine volume" ) != std::string::npos );
+        }
+        CHECK_FALSE( result.selfVolumeDefault );
+        // an old file's line is not 0.4's
+        std::istringstream old( "SOUND_SELF_FACTOR 0.25\n" );
+        Result fromOld;
+        ReadLines( old, false, ConfigKind, fromOld );
+        CHECK( Has( fromOld.saved, "SOUND_SELF_FACTOR 0.25" ) );
+        CHECK( Has( result.machine, "ARMAGETRON_LAST_DISPLAY_INDEX" ) );
+        CHECK( Has( result.machine, "ARMAGETRON_LAST_REFRESH_RATE" ) );
+
+        // a 0.4 file without the lines gets none: the game's own defaults stay
+        std::istringstream bare( "SHOW_FPS 1\n" );
+        Result none;
+        ReadLines( bare, true, ConfigKind, none );
+        Fill04Defaults( ConfigKind, none );
+        for ( char const * name : { "ARMAGETRON_DISPLAY_INDEX", "ARMAGETRON_REFRESH_RATE", "SOUND_SELF_FACTOR" } )
+            CHECK( Count( none.saved, name ) + Count( none.unsaved, name ) == 0 );
+    }
+#endif
+
+    TEST_CASE("the version of a UTF-8 file: 0.4 gets 0.4's defaults, 0.3 those it has, others none")
+    {
+        CHECK( IsVersion04( "0.4" ) );
+        CHECK( IsVersion04( "0.4.0" ) );
+        CHECK( IsVersion04( "0.4.0_alpha_z1234" ) );
+        CHECK_FALSE( IsVersion04( "0.3.1" ) );
+        CHECK_FALSE( IsVersion04( "0.2.8" ) );
+        CHECK( IsVersion03( "0.3.1_pre" ) );
+        CHECK( IsVersion03( "0.3" ) );
+        CHECK_FALSE( IsVersion03( "0.4.0" ) );
+
+        // 0.3 has the same glance, names and text defaults; names fade by opacity only since 0.4
+        Result from03 = Run( "SHOW_FPS 1\n", true, Lookup04_ );
+        Fill04Defaults( Lookup04_, from03, true );
+        CHECK( Count( from03.saved, "FADEOUT_NAME_OPACITY" ) == 0 );
+        CHECK( Has( from03.unsaved, "CAMERA_GLANCE_MODE 2" ) );
+        CHECK( Has( from03.saved, "FONT_TYPE 3" ) );
+        CHECK( Has( from03.saved, "DISPLAY_COLORED_NAMES_OVER_CYCLES 1" ) );
+    }
+
+    TEST_CASE("the report says which HUD the standard one replaces")
+    {
+        // the name COCKPIT_FILE takes: the file's own for those this game has, else the standard file
+        auto const taken = []( std::string const & name )
+            {
+                return name == "Anonymous/standard-0.0.1.aacockpit.xml" || name == "vov/mine.aacockpit.xml" ? name
+                       : std::string( "Anonymous/standard-0.0.1.aacockpit.xml" );
+            };
+        Result replaced = Run( "COCKPIT_FILE wrtlprnft/wrtlprnft-0.0.1.aacockpit.xml\n", true, AllSaved_ );
+        CHECK( ReplacedHudNote( replaced, taken ) == "The HUD file wrtlprnft/wrtlprnft-0.0.1.aacockpit.xml is not in this game. The standard HUD replaces it.\n" );
+        // the last line counts
+        Result twice = Run( "COCKPIT_FILE Z-Man/x.aacockpit.xml\nCOCKPIT_FILE vov/mine.aacockpit.xml\n", true, AllSaved_ );
+        CHECK( ReplacedHudNote( twice, taken ).empty() );
+        // the standard file, the classic HUD (no file) or no line at all: nothing to say
+        CHECK( ReplacedHudNote( Run( "COCKPIT_FILE Anonymous/standard-0.0.1.aacockpit.xml\n", true, AllSaved_ ), taken ).empty() );
+        CHECK( ReplacedHudNote( Run( "COCKPIT_FILE \n", true, AllSaved_ ), taken ).empty() );
+        CHECK( ReplacedHudNote( Run( "SHOW_FPS 1\n", true, AllSaved_ ), taken ).empty() );
+        // the same name in another case is the file
+        CHECK( ReplacedHudNote( Run( "COCKPIT_FILE VOV/Mine.aacockpit.xml\n", true, AllSaved_ ), [&]( std::string const & )
+            { return std::string( "vov/mine.aacockpit.xml" ); } ).empty() );
+    }
+
+    TEST_CASE("Latin-1 to UTF-8 and back")
+    {
+        std::string const latin1 = "f\xF6nt \xE9t\xE9 \xFF.ttf";
+        std::string const utf8 = Utf8FromLatin1( latin1 );
+        CHECK( utf8 == "f\xC3\xB6nt \xC3\xA9t\xC3\xA9 \xC3\xBF.ttf" );
+        CHECK( Latin1FromUtf8( utf8 ) == latin1 );
+        CHECK( Utf8FromLatin1( "plain.ttf" ) == "plain.ttf" );
+    }
+
+    TEST_CASE("the 0.4 defaults are settings of this game that user.cfg keeps")
+    {
+        for ( auto const & setting : Defaults04() )
+        {
+            CAPTURE( setting.first );
+#ifdef DEDICATED
+            // the server build has no names over the cycles: those defaults are unknown there
+            Kind const kind = ConfigKind( setting.first );
+            CHECK( ( kind == Kind_Saved || kind == Kind_Unknown ) );
+#else
+            CHECK( ConfigKind( setting.first ) == Kind_Saved );
+#endif
+        }
+
+        // the import writes a default only for a setting this build has
+        Result result;
+        Fill04Defaults( ConfigKind, result );
+        CHECK( result.unsaved.empty() );
+        for ( std::string const & line : result.saved )
+        {
+            CAPTURE( line );
+            CHECK( ConfigKind( line.substr( 0, line.find( ' ' ) ) ) == Kind_Saved );
+        }
     }
 
     TEST_CASE("key maps of both forms")
@@ -185,7 +491,84 @@ TEST_SUITE("tSettingsImport")
         CHECK( result.otherLines == 1 );
     }
 
+    TEST_CASE("the HUD files that come with 0.4 are not the player's own")
+    {
+        // upstream resource/proto/AATeam and the build's resource/included
+        for ( char const * stock : { "Anonymous/standard-0.0.1.aacockpit.xml", "AATeam/classic.aacockpit.xml",
+                                     "AATeam/lucifer-0.0.1.aacockpit.xml", "AATeam/wrtlprnft-0.0.1.aacockpit.xml",
+                                     "AATeam/tutorials/empty.aacockpit.xml", "AATeam/tutorials/spartanic.aacockpit.xml",
+                                     "wrtlprnft/classic-0.0.1.aacockpit.xml", "wrtlprnft/testfile-0.0.3.aacockpit.xml",
+                                     "wrtlprnft/wrtlprnft-0.0.1.aacockpit.xml", "Lucifer/sick/Playroom-0.0.3.aacockpit.xml",
+                                     "Lucifer/sick/playroom-0.0.3.aacockpit.xml", "Z-Man/personal-0.0.1.aacockpit.xml",
+                                     "Z-Man/tutorial/empty-0.0.1.aacockpit.xml", "Z-Man/tutorial/spartanic-0.0.1.aacockpit.xml" } )
+        {
+            CAPTURE( stock );
+            CHECK( IsCockpitName( stock ) );
+            CHECK( IsStockCockpit( stock ) );
+        }
+        for ( char const * own : { "vov/mine-0.0.1.aacockpit.xml", "Lucifer/mine.aacockpit.xml", "Anonymous/other-1.aacockpit.xml", "mine.aacockpit.xml" } )
+        {
+            CAPTURE( own );
+            CHECK( IsCockpitName( own ) );
+            CHECK_FALSE( IsStockCockpit( own ) );
+        }
+        for ( char const * bad : { "", ".aacockpit.xml", "../x.aacockpit.xml", "a/../x.aacockpit.xml", "/etc/x.aacockpit.xml",
+                                   "a//x.aacockpit.xml", "a\\x.aacockpit.xml", "C:x.aacockpit.xml", "a b.aacockpit.xml", "x.xml",
+                                   ".hidden/x.aacockpit.xml", "x.aacockpit.xml/" } )
+        {
+            CAPTURE( bad );
+            CHECK_FALSE( IsCockpitName( bad ) );
+        }
+    }
+
 #ifndef WIN32
+    TEST_CASE("the player's own HUD files in resource/ and resource/automatic/, read only")
+    {
+        char dir[] = "/tmp/rc-cockpit-testXXXXXX";
+        REQUIRE( mkdtemp( dir ) != nullptr );
+        std::string const root( dir );
+        std::vector< std::string > folders = { "/var", "/resource", "/resource/vov", "/resource/automatic", "/resource/automatic/vov",
+                                               "/resource/automatic/Someone", "/resource/automatic/AATeam", "/resource/included",
+                                               "/resource/included/Me", "/resource/Z-Man", "/resource/Z-Man/tutorial" };
+        for ( std::string const & folder : folders )
+            REQUIRE( mkdir( ( root + folder ).c_str(), 0700 ) == 0 );
+        std::ofstream( ( root + "/var/user.cfg" ).c_str() ) << "PLAYER_1 Me\n";
+        std::vector< std::string > files = { "/resource/vov/mine-0.0.1.aacockpit.xml", "/resource/automatic/vov/MINE-0.0.1.aacockpit.xml",
+                                             "/resource/automatic/Someone/theirs-0.1.aacockpit.xml",
+                                             "/resource/automatic/AATeam/classic.aacockpit.xml", "/resource/included/Me/x.aacockpit.xml",
+                                             "/resource/Z-Man/tutorial/spartanic-0.0.1.aacockpit.xml", "/resource/vov/notes.txt",
+                                             "/resource/vov/empty.aacockpit.xml", "/resource/vov/big.aacockpit.xml" };
+        for ( std::string const & file : files )
+        {
+            std::ofstream out( ( root + file ).c_str() );
+            if ( file.find( "empty" ) != std::string::npos )
+                continue;
+            out << "<Resource type=\"aacockpit\"/>\n";
+            if ( file.find( "big" ) != std::string::npos )
+                out << std::string( cockpitBytesMax, ' ' );
+        }
+        for ( std::string const & folder : folders )
+            REQUIRE( chmod( ( root + folder ).c_str(), 0500 ) == 0 );
+
+        Install install;
+        REQUIRE( Inspect( root, install ) );
+        // the downloaded copy first (as 0.4 reads it), names in any case once; none of 0.4's, none in included/, none empty or too large
+        REQUIRE( install.cockpits.size() == 2 );
+        CHECK( install.cockpits[0].name == "Someone/theirs-0.1.aacockpit.xml" );
+        CHECK( install.cockpits[0].from == root + "/resource/automatic/Someone/theirs-0.1.aacockpit.xml" );
+        CHECK( install.cockpits[1].name == "vov/MINE-0.0.1.aacockpit.xml" );
+        CHECK( install.cockpits[1].from == root + "/resource/automatic/vov/MINE-0.0.1.aacockpit.xml" );
+
+        for ( std::string const & folder : folders )
+            chmod( ( root + folder ).c_str(), 0700 );
+        for ( std::string const & file : files )
+            std::remove( ( root + file ).c_str() );
+        std::remove( ( root + "/var/user.cfg" ).c_str() );
+        for ( auto folder = folders.rbegin(); folder != folders.rend(); ++folder )
+            rmdir( ( root + *folder ).c_str() );
+        rmdir( root.c_str() );
+    }
+
     TEST_CASE("the newest form of a folder wins and nothing is written there")
     {
         char dir[] = "/tmp/rc-import-testXXXXXX";
@@ -215,9 +598,12 @@ TEST_SUITE("tSettingsImport")
         CHECK( install.player == "Newer" );
         CHECK( install.autoexecs.size() == 1 );
 
-        Result const result = Read( install, Lookup_ );
+        Result const result = Read( install, Lookup04_ );
         CHECK( Has( result.saved, "SHOW_FPS 1" ) );
         CHECK( result.unsaved.size() == 1 );
+        // 0.2.8 and 0.2.9 files get no 0.4 defaults
+        for ( auto const & setting : Defaults04() )
+            CHECK( Count( result.saved, setting.first ) + Count( result.unsaved, setting.first ) == 0 );
 
         chmod( ( root + "/var" ).c_str(), 0700 );
         chmod( ( root + "/config" ).c_str(), 0700 );
@@ -230,6 +616,116 @@ TEST_SUITE("tSettingsImport")
 
         Install none;
         CHECK_FALSE( Inspect( root, none ) );
+    }
+
+    TEST_CASE("a 0.4 folder: the file's own lines, the autoexec.cfg's, then 0.4's defaults for the others")
+    {
+        char dir[] = "/tmp/rc-import-testXXXXXX";
+        REQUIRE( mkdtemp( dir ) != nullptr );
+        std::string const root( dir );
+        REQUIRE( mkdir( ( root + "/config" ).c_str(), 0700 ) == 0 );
+        std::string const file = root + "/config/user_3_1_utf8.cfg", autoexec = root + "/config/autoexec.cfg";
+        std::ofstream( file.c_str() ) << "SHOW_FPS 1\n";
+        std::ofstream( autoexec.c_str() ) << "CAMERA_GLANCE_MODE 1\n";
+
+        Install install;
+        REQUIRE( Inspect( root, install ) );
+        CHECK( install.utf8 );
+        Result const result = Read( install, Lookup04_ );
+        CHECK( Has( result.saved, "SHOW_FPS 1" ) );
+        CHECK( Has( result.unsaved, "CAMERA_GLANCE_MODE 1" ) );
+        CHECK( Count( result.unsaved, "CAMERA_GLANCE_MODE" ) == 1 );
+        CHECK( Has( result.saved, "CAMERA_GLANCE_TAKEOVER 0" ) );
+
+        std::remove( file.c_str() );
+        std::remove( autoexec.c_str() );
+        rmdir( ( root + "/config" ).c_str() );
+        rmdir( root.c_str() );
+    }
+
+    TEST_CASE("a 0.3 folder: 0.3's defaults only; a UTF-8 file of another version: none")
+    {
+        char dir[] = "/tmp/rc-import-testXXXXXX";
+        REQUIRE( mkdtemp( dir ) != nullptr );
+        std::string const root( dir );
+        REQUIRE( mkdir( ( root + "/config" ).c_str(), 0700 ) == 0 );
+        std::string const file = root + "/config/user_3_1_utf8.cfg";
+        std::ofstream( file.c_str() ) << "SHOW_FPS 1\nSAVED_IN_VERSION 0.3.1_pre\n";
+
+        Install install;
+        REQUIRE( Inspect( root, install ) );
+        CHECK( install.version == "0.3.1_pre" );
+        Result const result = Read( install, Lookup04_ );
+        CHECK( Has( result.unsaved, "CAMERA_GLANCE_MODE 2" ) );
+        CHECK( Count( result.saved, "FADEOUT_NAME_OPACITY" ) == 0 );
+
+        std::ofstream( file.c_str() ) << "SHOW_FPS 1\nSAVED_IN_VERSION 0.5.0\n";
+        Install later;
+        REQUIRE( Inspect( root, later ) );
+        Result const none = Read( later, Lookup04_ );
+        for ( auto const & setting : Defaults04() )
+            CHECK( Count( none.saved, setting.first ) + Count( none.unsaved, setting.first ) == 0 );
+
+        std::remove( file.c_str() );
+        rmdir( ( root + "/config" ).c_str() );
+        rmdir( root.c_str() );
+    }
+
+    TEST_CASE("0.4's own font file with a name in UTF-8 is found where the file system has it")
+    {
+        char dir[] = "/tmp/rc-import-testXXXXXX";
+        REQUIRE( mkdtemp( dir ) != nullptr );
+        std::string const root( dir );
+        REQUIRE( mkdir( ( root + "/config" ).c_str(), 0700 ) == 0 );
+        // the file system has the UTF-8 bytes; the line in user_3_1_utf8.cfg too
+        std::string const font = root + "/f\xC3\xB6nt.ttf";
+        std::ofstream( font.c_str() ) << "x";
+        std::string const file = root + "/config/user_3_1_utf8.cfg";
+        std::ofstream( file.c_str() ) << "USE_CUSTOM_FONT 1\nFONT_FILE_CUSTOM " << font << "\n";
+
+        Install install;
+        REQUIRE( Inspect( root, install ) );
+        Result const result = Read( install, ConfigKind );
+        // the game's lines are Latin-1
+        CHECK( Has( result.saved, "FONT_FILE_CUSTOM " + root + "/f\xF6nt.ttf" ) );
+        CHECK( Has( result.saved, "USE_CUSTOM_FONT 1" ) );
+
+        std::remove( font.c_str() );
+        std::remove( file.c_str() );
+        rmdir( ( root + "/config" ).c_str() );
+        rmdir( root.c_str() );
+    }
+
+    TEST_CASE("the player's own HUD files: no link to a folder is followed, and cockpits/ has no 0.4 folder rules")
+    {
+        char dir[] = "/tmp/rc-cockpit-testXXXXXX";
+        REQUIRE( mkdtemp( dir ) != nullptr );
+        std::string const root( dir );
+        for ( char const * folder : { "/resource", "/resource/vov", "/outside", "/cockpits", "/cockpits/automatic", "/cockpits/included",
+                                      "/cockpits/z-man", "/cockpits/vov" } )
+            REQUIRE( mkdir( ( root + folder ).c_str(), 0700 ) == 0 );
+        for ( char const * file : { "/resource/vov/mine.aacockpit.xml", "/outside/far.aacockpit.xml", "/cockpits/automatic/a.aacockpit.xml",
+                                    "/cockpits/included/i.aacockpit.xml", "/cockpits/z-man/z.aacockpit.xml", "/cockpits/vov/mine.aacockpit.xml",
+                                    "/cockpits/vov/MINE.aacockpit.xml", "/cockpits/vov/notes.txt" } )
+            std::ofstream( ( root + file ).c_str() ) << "<Resource type=\"aacockpit\"/>\n";
+        REQUIRE( symlink( ( root + "/outside" ).c_str(), ( root + "/resource/linked" ).c_str() ) == 0 );
+        REQUIRE( symlink( ( root + "/outside" ).c_str(), ( root + "/cockpits/linked" ).c_str() ) == 0 );
+
+        std::vector< CockpitFile > const resource = FindCockpits( root + "/resource" );
+        REQUIRE( resource.size() == 1 );
+        CHECK( resource[0].name == "vov/mine.aacockpit.xml" );
+
+        std::vector< CockpitFile > const own = FindUserCockpits( root + "/cockpits" );
+        REQUIRE( own.size() == 4 );
+        CHECK( own[0].name == "automatic/a.aacockpit.xml" );
+        CHECK( own[0].from == root + "/cockpits/automatic/a.aacockpit.xml" );
+        CHECK( own[1].name == "included/i.aacockpit.xml" );
+        // one of the names that differ only in case
+        CHECK( ( own[2].name == "vov/MINE.aacockpit.xml" || own[2].name == "vov/mine.aacockpit.xml" ) );
+        CHECK( own[3].name == "z-man/z.aacockpit.xml" );
+
+        std::string const command = "rm -rf '" + root + "'";
+        CHECK( std::system( command.c_str() ) == 0 );
     }
 #endif
 }

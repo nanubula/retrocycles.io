@@ -27,10 +27,10 @@
 //   BACK goes to its list, and there is no share link, no series and no saved teams.
 // - Clips: where the host gives `local.clip` (Replays: the player's games, pickup
 //   matches), the clip key (F8 unless the player chose another) or the CLIP button opens the CLIP panel (replay/ClipPanel.tsx): the window on the
-//   timeline (the last 12 s up to now at first; two handles, 1 to 60 s), the camera as it is now, a title, SAVE, then the link; the preview loops the
+//   timeline (the last seconds up to now at first, as many as the clip key keeps; two handles, 1 to 60 s), the camera as it is now, a title, SAVE, then the link; the preview loops the
 //   window while the panel is open, and a new round closes it. `local.play` is a clip's link: its
-//   window loops with its camera, its title and maker over the play, WATCH THE WHOLE ROUND where the
-//   host allows it. `local.draft` (the clip key in a game, platform/liveClips.ts): the CLIP panel opens on the round
+//   window loops with its camera, its title and maker over the play, WATCH THE REST OF THE ROUND. A
+//   clip's file is its whole round. `local.draft` (the clip key in a game, platform/liveClips.ts): the CLIP panel opens on the round
 //   with the window up to the press. DOWNLOAD VIDEO (both) records the game's canvas while the window plays once at
 //   real time (platform/clipVideo.ts).
 // - The viewer keeps the keyboard focus (data-aa-keys="page" on the whole screen), so the game reads
@@ -50,20 +50,20 @@ import type { TourView } from "../../../platform/tournaments";
 import { gameText, matchOf, useReplays } from "./MatchView";
 import { roundWord } from "./Knockout";
 import { PLAIN_COLOUR, archiveLook } from "./marks";
-import { eventsOfChat, foldHoles, withConsole, withKillPoints, eventsOfPack, factsOfInfo, liveScore, manyTeams, posAt, recordTeamColour, seriesOf, shownName, sideMap, sidesOf, teamColumns, teamTint, type RoundFacts, type Side, type Who } from "./replay/model";
+import { eventsOfChat, foldHoles, leadingTeams, withConsole, withKillPoints, eventsOfPack, factsOfInfo, liveScore, manyTeams, posAt, recordTeamColour, seriesOf, shownName, sideMap, sidesOf, teamColumns, teamTint, type RoundFacts, type Side, type Who } from "./replay/model";
 import { GLIDE, ORBIT_SPIN, isSumo, pathBounds, planShots, shotAt, splitSpec, wideSpec, zoneBack, zoneOrbit, type Shot } from "./replay/director";
 import { ChatBox, Feed, Glyph, Roster, ScoreBug, Settings, TeamRosters, TeamsBug, Timeline, type Look } from "./replay/parts";
 import { loadPrefs, savePrefs, type Cam, type Layer, type Prefs } from "./replay/prefs";
 import { cannotBuild } from "./replay/pure";
 import { ClipEmbed } from "../../ClipEmbed";
-import { DiscordShare } from "./replay/DiscordShare";
 
-import { ClipPanel, VideoLine, type ClipSave, type ClipTeam, type VideoState } from "./replay/ClipPanel";
-import { CLIP_CAMS, VIDEO_FPS, clipCameraOf, defaultWindow, draftWindow, fileStem, loopSeek, VIDEO_RES, type VideoChoice, type VideoRes, type ClipCam, type ClipCamera, type ClipOrigin, type ClipWindow } from "../../../platform/clipsModel";
+import { ClipCopy, ClipTitle, ClipVideo } from "./replay/ClipTools";
+import { ClipPanel, type ClipSave, type ClipTeam, type VideoState } from "./replay/ClipPanel";
+import { CLIP_CAMS, VIDEO_FPS, clipCameraOf, clipTrack, defaultWindow, recordLead, draftWindow, fileStem, loopSeek, VIDEO_RES, type VideoChoice, type VideoRes, type ClipCam, type ClipCamera, type ClipMatch, type ClipOrigin, type ClipWindow } from "../../../platform/clipsModel";
 import { stripColors } from "../../Colored";
 import { NoVideoHere, VideoCancelled, canRenderVideo, recordCanvas, renderVideo, videoFormat, videoSupport as videoSupport_, type CanvasRecorder } from "../../../platform/clipVideo";
 import { DesktopVideoCancelled, DesktopVideoFailed, cancelDesktopVideo, desktopVideo, renderDesktopVideo, saveDesktopVideo } from "../../../platform/desktopVideo";
-import { saveFile } from "../../../platform/clips";
+import { clipLink, saveFile } from "../../../platform/clips";
 import { comboLabel, isCombo } from "../../../platform/clipKey";
 import { clipVideo, useClipPrefs } from "../../../platform/clipPrefs";
 import { isDesktop } from "../../../aa/host/interface";
@@ -87,12 +87,14 @@ interface ReplayProps {
   // calls back(), there is no share link and no series, and the score bar shows the record's two teams
   // (none in a round of more or fewer teams)
   local?: LocalReplay;
+  clip?: ClipHost | null; // CLIP in a match's replay: the host saves clips of these rounds (tourClips.ts)
 }
 
 export interface LocalReplay {
   title: string;
   back(): void;
   shades?: boolean; // each team's cycles in shades of its colour (REPLAY_SHADES): records whose teammates share one
+  match?: ClipMatch | null; // a tournament clip's teams: the two sides have their names, marks, colours and rosters
   clip?: ClipHost | null; // CLIP: the host saves clips of these rounds
   play?: ClipPlay | null; // a clip: its window loops with its camera
   // the clip card's player (with play; components/ClipEmbed.tsx): no layer of the viewer, the embed's own marks over
@@ -103,6 +105,9 @@ export interface LocalReplay {
   // a link's own retrocycles:// address (a clip's, a share's): one quiet link beside BACK opens it in the desktop
   // client (src/tron/gDesktopLink.h). Not in the desktop client itself, not on a touch device
   app?: string;
+  // the share button's link to this moment (a pickup match's: /pickup/<id>?round=<n>&t=<s>); none: no share button.
+  // round: the reel item's round
+  link?: ((round: number, t: number) => string) | null;
 }
 
 // what the CLIP panel needs from the page around the viewer
@@ -111,7 +116,8 @@ export interface ClipHost {
   signIn(): void;
   // the round a reel item's file is, as POST /v1/clips takes it; null: this round cannot be clipped
   origin(fileUrl: string): Promise<ClipOrigin | null>;
-  save(origin: ClipOrigin, w: ClipWindow, camera: ClipCamera, title: string): Promise<{ link: string }>;
+  // null: the platform has no clips (the panel then makes videos only)
+  save: ((origin: ClipOrigin, w: ClipWindow, camera: ClipCamera, title: string) => Promise<{ link: string }>) | null;
 }
 
 // a clip as its link plays it
@@ -120,12 +126,13 @@ export interface ClipPlay {
   camera: ClipCamera;
   title: string;
   by: string | null;
-  whole: boolean; // WATCH THE WHOLE ROUND is offered
-  token?: string; // the clip link's token: SHARE TO DISCORD (replay/DiscordShare.tsx)
+  token?: string; // the clip link's token: COPY LINK (replay/ClipTools.tsx)
+  noRest?: boolean; // the clip's whole round is gone: no WATCH THE REST OF THE ROUND
 }
 
 const CAMS: Cam[] = ["auto", "follow", "orbit", "free", "wide", "split"];
 const CRASH_EASE = 1.1; // seconds the auto camera takes to settle on a crash from the chase
+const STAY_OUT = 2.5; // seconds a clip's player may be out before the rest of the round leaves them
 const CRASH_LEAD = 0.1; // and how long before the death it starts (the game's camera jolts at a crash)
 const CAM_KEY: Record<Cam, PlainKey> = {
   auto: "hist.rp.cam.auto",
@@ -165,7 +172,8 @@ function keysWith(clipKey: string | null): [string, PlainKey][] {
   return [...KEYS_BASE.slice(0, at), [comboLabel(clipKey), "hist.rp.k.clip"], ...KEYS_BASE.slice(at)];
 }
 
-const roundKey = (s: ReplayState) => s.serial + ":" + s.unixTime;
+// a round as the client plays it: its serial and start, and its length (a clip's file is its round cut short, with the same serial)
+const roundKey = (s: ReplayState) => s.serial + ":" + s.unixTime + ":" + Math.round(s.length * 10);
 const DOCK_REST = 2600; // ms without a move before the dock folds away
 const FLY_KEYS = new Set(["w", "a", "s", "d", "q", "e", "shift"]);
 
@@ -173,7 +181,7 @@ function fullscreenNow(): boolean {
   return !!(document.fullscreenElement || (document as Document & { webkitFullscreenElement?: Element | null }).webkitFullscreenElement);
 }
 
-export function Replay({ e: event, matchId, rec, at, source, engine, graphics = null, go, handle, local }: ReplayProps) {
+export function Replay({ e: event, matchId, rec, at, source, engine, graphics = null, go, handle, local, clip = null }: ReplayProps) {
   // the teams in the game's colours, not their own (archiveLook)
   const e = useMemo(() => archiveLook(event), [event]);
   const m = matchOf(e, matchId);
@@ -206,7 +214,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   const refusedKey = useRef<string | null>(null); // the round the client built but cannot play, once said
   const rootRef = useRef<HTMLDivElement>(null);
   // CLIP: the panel, its window, camera, title, the save and the video
-  const host = local?.clip ?? null;
+  const host = local?.clip ?? clip;
   const play = local?.play ?? null;
   const [clipOpen, setClipOpen] = useState(false);
   const [clipWin, setClipWin] = useState<ClipWindow>({ from: 0, to: 12 });
@@ -214,7 +222,13 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   const [clipTitle, setClipTitle] = useState("");
   const [clipSave, setClipSave] = useState<ClipSave>({ state: "draft" });
   const [clipOrigin, setClipOrigin] = useState<ClipOrigin | null | undefined>(undefined); // undefined: not known yet
-  const [whole, setWhole] = useState(false); // a clip's link: the whole round plays
+  const [whole, setWhole] = useState(false); // a clip: the rest of its round plays, out of its window
+  const [framed, setFramed] = useState(false); // a clip: its first picture is up
+  const [inClip, setInClip] = useState(false); // and the round that plays is the clip's own
+  const clipAt = useRef<{ i: number } | null>(null); // the clip's place in the reel
+  const restAt = useRef<number | null>(null); // the clock the whole round of a clip is asked at, until it shows there
+  const clipBack = useRef(false); // BACK TO THE CLIP from another round, until the clip's shows
+  const [videoOpen, setVideoOpen] = useState(false); // a clip's DOWNLOAD VIDEO, its choices
   const [video, setVideo] = useState<VideoState>(null);
   const [videoChoice, setVideoChoice] = useState<VideoChoice>(clipVideo); // DOWNLOAD VIDEO's resolution and size limit (Settings: the first choice)
   const [videoSupport, setVideoSupport] = useState<Record<VideoRes, boolean> | null>(null);
@@ -267,7 +281,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   );
   useEffect(() => {
     packs.current = new Map();
-    index?.recordings.forEach((_, r) => void packOf(r));
+    index?.recordings.forEach((x, r) => !x.later && void packOf(r));
   }, [index, packOf]);
 
   // the round file of a reel item, as bytes: from its recording's pack, else its own file
@@ -281,6 +295,9 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
     [reel, source, packOf]
   );
 
+  // a round of a later recording (a clip's whole round): read and queued only once it is asked for
+  const isLater = useCallback((i: number) => !!index?.recordings[reel[i]?.rec ?? -1]?.later, [index, reel]);
+  const laterOn = cur !== null && isLater(cur);
   // every round's facts, read from its file once the first round plays (replayInfo), with the pack's
   // tronstats plays of the round
   const started = cur !== null;
@@ -291,7 +308,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
       const out = new Map<number, RoundFacts>();
       for (let i = 0; i < reel.length && !gone; i++) {
         const url = reel[i].fileUrl;
-        if (!url) continue;
+        if (!url || (isLater(i) && !laterOn)) continue;
         try {
           const bytes = await fetchItem(i);
           if (!bytes || gone) continue;
@@ -321,14 +338,14 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
     return () => {
       gone = true;
     };
-  }, [engine, reel, m, started, fetchItem, packOf]);
+  }, [engine, reel, m, started, fetchItem, packOf, laterOn]);
 
   // queue the round after `i` (it plays when this one ends)
   const queueAfter = useCallback(
     (i: number) => {
       if (!engine) return;
       const n = nextPlayable(reel, i);
-      if (n === null || queued.current === n) return;
+      if (n === null || queued.current === n || isLater(n)) return;
       queued.current = n;
       fetchItem(n).then(
         (bytes) => {
@@ -347,6 +364,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
 
   // play reel item i: the first one starts the replay, a later one is queued and the clock runs to
   // the round's end, so the player moves on to it at once
+  const firstAt = useRef(0); // where the first round starts: a clip's window, a shared moment
   const playItem = useCallback(
     async (i: number, still: () => boolean = () => true) => {
       if (!engine || !reel[i]?.fileUrl) return;
@@ -362,7 +380,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
         // the client refuses a replay while it is still starting up: the first round tries again for up to 30 s
         for (let tries = 0; ; tries++) {
           refusal.current = null;
-          if (engine.load(bytes)) break;
+          if (engine.load(bytes, firstAt.current)) break;
           const busy = !live && (refusal.current ?? "").includes("refused") && tries < 60;
           if (!busy) {
             want.current = null;
@@ -393,19 +411,21 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   // moment: its round, from its time
   const atRound = at?.round ?? -1;
   const atTime = at?.t ?? 0;
+  const playFrom = play?.win.from ?? null;
   useEffect(() => {
     if (!engine || !reel.length || engine.state()) return;
     const shared = atRound >= 0 ? reel.findIndex((x) => x.rec === rec && x.round === atRound && x.fileUrl) : -1;
     const first = shared >= 0 ? shared : startItem(reel, rec);
     if (first === null) return;
     seekOnShow.current = shared >= 0 && atTime > 0 ? { i: shared, t: atTime } : null;
+    firstAt.current = playFrom ?? Math.max(0, shared >= 0 ? atTime : 0);
     let still = true;
     lastKey.current = null;
     void playItem(first, () => still);
     return () => {
       still = false;
     };
-  }, [engine, reel, rec, atRound, atTime, playItem]);
+  }, [engine, reel, rec, atRound, atTime, playFrom, playItem]);
 
   useEffect(() => engine?.onError((text) => void (refusal.current = text)), [engine]);
 
@@ -434,8 +454,9 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
         // a shared moment's round shows: on to its time
         const seek = seekOnShow.current;
         if (seek && seek.i === now) {
-          // below 0: from the round's end
-          engine.seek(seek.t < 0 ? Math.max(0, s.length + seek.t) : Math.min(seek.t, s.length));
+          // below 0: from the round's end. The first round began there (load)
+          const to = seek.t < 0 ? Math.max(0, s.length + seek.t) : Math.min(seek.t, s.length);
+          if (seek.pause || s.time < to - 0.05 || s.time > to + 1) engine.seek(to);
           if (seek.pause) engine.pause();
         }
         seekOnShow.current = null;
@@ -451,7 +472,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
 
   const item: ReelItem | null = cur !== null ? reel[cur] ?? null : null;
 
-  // the window that loops: the CLIP panel's while it is open, else a clip link's (until the whole round)
+  // the window that loops: the CLIP panel's while it is open, else a clip link's (until the rest of its round)
   const loopWin: ClipWindow | null = clipOpen ? clipWin : play && !whole ? play.win : null;
   const videoJob = useRef<{ rec: CanvasRecorder | null; timer: number; speed: number; cancelled: boolean } | null>(null);
   const lastTime = useRef(0);
@@ -480,7 +501,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   const share = async () => {
     if (!item) return;
     const time = Math.floor(engine?.state()?.time ?? 0);
-    const url = replayLink(e.slug, matchId, item.rec, item.round, time);
+    const url = local?.link ? local.link(item.round, time) : replayLink(e.slug, matchId, item.rec, item.round, time);
     const say = (text: string) => {
       setShared(text);
       window.clearTimeout(sayTimer.current);
@@ -504,11 +525,13 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   useEffect(() => () => window.clearTimeout(sayTimer.current), []);
   const recording = item && index ? index.recordings[item.rec] : null;
   useEffect(() => {
-    if (!item || !recording?.chatUrl || chats[item.rec] !== undefined) return;
+    // the lines come from the recording's pack when it carries them (a live event's recording has a pack and no chat
+    // file of its own: its game lines give the kills' points, the bases and the round's win)
+    if (!item || !recording || (!recording.chatUrl && !recording.packUrl) || chats[item.rec] !== undefined) return;
     const r = item.rec;
     const url = recording.chatUrl;
     packOf(r)
-      .then((pack) => pack?.chat ?? source.chat(url))
+      .then((pack) => pack?.chat ?? (url ? source.chat(url) : []))
       .then(
         (lines) => setChats((x) => ({ ...x, [r]: lines })),
         () => setChats((x) => ({ ...x, [r]: "failed" }))
@@ -517,14 +540,20 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
 
   // the record's teams of this round as the match's sides
   const teamNamesKey = (rs?.teams ?? []).map((x) => x.id + "=" + x.name).join(";");
-  // a local session's sides: the record's two teams of the round, by id (no match names them)
+  // a local session's sides: the teams of its match (a tournament clip), else the record's two teams of the round,
+  // by id (no match names them)
+  const localMatch = local?.match ?? null;
   const localSides = useMemo(() => {
     if (!local) return null;
+    if (localMatch) {
+      const of = (side: Side): TeamRef => ({ id: "clip-" + side, name: localMatch[side].name, tag: localMatch[side].tag, colour: localMatch[side].colour });
+      return { a: of("a"), b: of("b") };
+    }
     const two = [...(rs?.teams ?? [])].sort((p, q) => p.id - q.id);
     const ref = (x: { id: number; name: string }): TeamRef => ({ id: "rec-" + x.id, name: x.name, tag: "", colour: PLAIN_COLOUR });
     return two.length === 2 ? { a: ref(two[0]), b: ref(two[1]) } : { a: null, b: null };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [local, teamNamesKey]);
+  }, [local, localMatch, teamNamesKey]);
   const sideA = localSides ? localSides.a : m?.a;
   const sideB = localSides ? localSides.b : m?.b;
   const sideOf = useMemo(
@@ -551,9 +580,10 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   // the names the viewer shows: the merged players (the pack's links, the side's roster), or as recorded
   const links = item ? packInfo[item.rec]?.names ?? null : null;
   const rosters = useMemo(() => {
+    if (localMatch) return { a: localMatch.a.roster, b: localMatch.b.roster };
     const of = (id: string | undefined) => (id ? e.teams.find((x) => x.id === id)?.roster.map((r) => r.name) ?? [] : []);
     return { a: of(m?.a?.id), b: of(m?.b?.id) };
-  }, [e.teams, m]);
+  }, [e.teams, m, localMatch]);
   const ownColour = useMemo(() => new Map((rs?.players ?? []).map((p) => [p.id, p.color] as const)), [rs?.players]);
   // with shades (pickup records): each player's shade as the engine draws their cycle, kept for the round (a player
   // who left keeps theirs in the feed and the marks)
@@ -627,6 +657,14 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   const chatState = item ? chats[item.rec] : undefined;
   const allLines = item && chatState && chatState !== "failed" ? chatState : null;
   const factsNow = cur !== null ? facts.get(cur) ?? null : null;
+  // a round the recording player joined late: nothing moves before they came, so the bar and the play begin there
+  const lead = useMemo(() => recordLead(factsNow?.paths), [factsNow]);
+  const skipsLead = !!rs && !rs.loading && lead > 0 && rs.time < lead - 0.25 && drag === null;
+  useEffect(() => {
+    // the engine's clock now: a seek asked for since this state (a shared moment, the rest of a clip) is not undone
+    const now = engine?.state()?.time ?? 0;
+    if (skipsLead && !videoJob.current && now < lead - 0.25) engine?.seek(lead);
+  }, [skipsLead, lead, engine]);
   const events = useMemo(() => {
     const chat = allLines && rs ? eventsOfChat(allLines, rs.serial, rs.start, rs.players, sideOf, rs.teams) : [];
     if (factsNow) return withConsole(factsNow.events, chat, factsNow.winner, item?.end === "cut" ? null : factsNow.length);
@@ -720,11 +758,13 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   // the operator: puts the camera the mode wants on the play, and the auto plan's shot as the clock
   // reaches it (a glide between related shots, else a cut)
   const applied = useRef<{ key: string; t: number } | null>(null);
+  const stay = useRef<number | null>(null); // the rest of a clip's round: its player still followed, until another camera is chosen
   const orbitFrom = useRef<{ k: string; t: number } | null>(null); // the orbit camera's start: its round and base, the time
   const roundNow = rs ? roundKey(rs) : "";
   useEffect(() => {
     // while a video is drawn the camera is the one it began with (the seek to the window's start places it again)
-    if (!engine || !rs || rs.loading || videoJob.current) return;
+    // and while a clip's whole round comes, under the cover (it shows its start a moment before the clock it is asked at)
+    if (!engine || !rs || rs.loading || videoJob.current || restAt.current !== null) return;
     const last = applied.current;
     const jumped = !!last && Math.abs(rs.time - last.t) > 1.5;
     const put = (key: string, spec: ReplayViewSpec, blend: number) => {
@@ -750,7 +790,8 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
         put(key + ":crash", { mode: "pose", eye, target: [crash.x, crash.y, 0.5] }, playedOn ? CRASH_EASE : 0);
       } else applied.current = { key: key + ":crash", t: rs.time };
     };
-    // the game's custom camera on a cycle (the stock one while a clip's camera holds: engine.stockCamera)
+    // the game's custom camera on a cycle (in a replay the game's one fixed camera, not the player's own settings:
+    // eCamera.cpp, the same for every viewer and every clip)
     const followGame = (key: string, id: number | null) => {
       if (last?.key !== key || jumped || (id !== null && rs.follow !== id && rs.players.some((p) => p.id === id && p.alive))) {
         applied.current = { key, t: rs.time };
@@ -759,16 +800,22 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
         if (rs.camera !== "custom") engine.camera("custom");
       } else applied.current = { key, t: rs.time };
     };
-    if (clipView?.cam === "follow" && clipFollowId !== null) {
+    const stays = !clipView && cam === "follow" ? stay.current : null;
+    if (stays !== null || (clipView?.cam === "follow" && clipFollowId !== null)) {
       // FOLLOW: the game's follow camera on the one cycle, from the window's start again at each loop; where the cycle
       // dies the camera holds on the crash to the window's end (the game's would go to another cycle), and a respawned
       // cycle is followed again
-      const id = clipFollowId;
+      const id = stays ?? clipFollowId;
+      if (id === null) return;
       const key = roundNow + ":clip-follow:" + id;
       const crashed = canView ? crashSpot(id, rs.time) : null;
       const alive = rs.players.some((p) => p.id === id && p.alive);
       const crash = crashed && rs.time >= crashed.t - CRASH_LEAD && !(alive && rs.time > crashed.t + 0.5) ? crashed : null;
-      if (crash) holdCrash(key, crash);
+      // past the clip's end: a followed player who stays out leaves the play to the AUTO camera
+      if (stays !== null && !alive && (!crash || rs.time > crash.t + STAY_OUT)) {
+        stay.current = null;
+        setCam("auto");
+      } else if (crash) holdCrash(key, crash);
       else followGame(key, id);
       return;
     }
@@ -821,14 +868,9 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
     }
   }, [engine, rs, cam, plan, canView, orbitTargets, orbitAt, roundNow, wide, split, crashSpot, clipView, clipFollowId, clipOpen]);
 
-  // a clip's camera is the same for everyone: the stock custom camera (not the player's own Settings) while it holds
-  const clipHolds = !!clipView;
-  useEffect(() => {
-    engine?.stockCamera?.(clipHolds);
-  }, [engine, clipHolds]);
-
   const chooseCam = (c: Cam) => {
     applied.current = null;
+    stay.current = null;
     if (c === "orbit" && cam === "orbit") setOrbitAt((x) => x + 1);
     setCam(c);
     if (c === "follow" && engine && rs) {
@@ -889,10 +931,10 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
 
   const act = {
     toggle: () => (rs?.playing ? engine?.pause() : engine?.play()),
-    seekBy: (d: number) => rs && engine?.seek(Math.max(0, Math.min(rs.length, rs.time + d))),
+    seekBy: (d: number) => rs && engine?.seek(Math.max(lead, Math.min(rs.length, rs.time + d))),
     step: (d: number) => engine?.step(d),
     speed: (up: boolean) => engine?.speed(speedStep(rs?.speed ?? 1, up)),
-    start: () => engine?.seek(0),
+    start: () => engine?.seek(lead),
     end: () => rs && engine?.seek(rs.length),
     round: (d: number, at?: number, pause = false) => {
       if (cur === null) return;
@@ -906,16 +948,19 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
     cycle: (d: number) => {
       if (clipView) return;
       if (cam !== "follow") chooseCam("follow");
+      stay.current = null;
       engine?.camera(d > 0 ? "next" : "prev");
     },
     follow: (id: number) => {
       if (clipView) return;
       if (cam !== "follow") chooseCam("follow");
+      stay.current = null;
       engine?.follow(id);
     },
     gameCam: () => {
       if (clipView) return;
       if (cam !== "follow") chooseCam("follow");
+      stay.current = null;
       engine?.camera("mode");
     }
   };
@@ -972,8 +1017,9 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   const camPlayerNow = (): number | null => (!rs ? null : cam === "auto" && canView ? shotAt(plan, rs.time)?.player ?? null : cam === "auto" || cam === "follow" ? rs.follow : null);
   const openClip = (at?: ClipWindow, follow?: number | null) => {
     if (!host || !engine || !rs || rs.loading || !item?.fileUrl) return;
-    const w = at ?? defaultWindow(rs.time, rs.length);
+    const w = at ?? defaultWindow(rs.time, rs.length, clipPrefs.before);
     setMenu(null);
+    setVideoOpen(false);
     setClipWin(w);
     // FOLLOW the cycle on camera now, else the first player
     setClipCamera(followOf(follow ?? camPlayerNow() ?? playersInOrder(rs)[0]?.id ?? null));
@@ -1041,7 +1087,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
     return clipCameraOf("spot", { eye: s?.eye, target: s?.look });
   };
   const saveClip = async () => {
-    if (!host || !host.signedIn || clipSave.state === "saving") return;
+    if (!host || !host.save || !host.signedIn || clipSave.state === "saving") return;
     setClipSave({ state: "saving" });
     let origin = clipOrigin;
     if (origin === undefined && item?.fileUrl) origin = await host.origin(item.fileUrl).catch(() => null);
@@ -1225,25 +1271,84 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [local?.draft, rs, cur]);
 
-  // a clip's link: once its round shows, the window's start and the clip's camera (another round shown
-  // later plays whole)
-  const playSet = useRef<string | null>(null);
+  // a clip: its round begins at the window's start (load), or goes there once it shows; another round shown later plays
+  // whole, with no window, until BACK TO THE CLIP
   useEffect(() => {
-    if (!play || !engine || !rs || rs.loading) return;
-    const k = roundKey(rs);
-    if (playSet.current === k) return;
-    if (playSet.current) {
-      playSet.current = k;
-      setWhole(true);
+    if (!play || !engine || !rs || rs.loading || cur === null) return;
+    if (!clipAt.current) {
+      clipAt.current = { i: cur };
+      setInClip(true);
+      if (rs.time < play.win.from - 0.05 || rs.time > play.win.to) engine.seek(play.win.from);
+      lastTime.current = play.win.from;
       return;
     }
-    playSet.current = k;
-    engine.seek(play.win.from);
-    lastTime.current = play.win.from;
+    const here = cur === clipAt.current.i || isLater(cur);
+    setInClip(here);
+    if (!here) {
+      stay.current = null; // the next round's players may have other ids
+      setWhole(true);
+    }
+    if (here && clipBack.current) {
+      clipBack.current = false;
+      setWhole(false);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [play, engine, rs]);
+  }, [play, engine, rs, cur]);
 
-  const docked = awake || !!menu || drag !== null || clipOpen || recordingVideo;
+  // a clip opens under a dark cover until its camera is on its player (the game's camera starts on the round's first
+  // cycle, and the poll needs a moment to put the clip's): then the clip from its start
+  const opened = useRef(0);
+  useEffect(() => {
+    if (!play || framed || !engine || !rs || rs.loading || !clipAt.current) return;
+    if (!opened.current) opened.current = performance.now();
+    const on = !!applied.current && (clipFollowId === null || rs.follow === clipFollowId);
+    // the clip's whole round asked for: once it shows at the clock asked
+    const swapped = restAt.current === null || (cur !== null && isLater(cur) && Math.abs(rs.time - restAt.current) < 1);
+    if ((!on || !swapped) && performance.now() - opened.current < 1500) return;
+    restAt.current = null;
+    if (rs.time > play.win.from + 0.05 && cur === clipAt.current.i && !whole) engine.seek(play.win.from);
+    lastTime.current = play.win.from;
+    setFramed(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [play, engine, rs, framed, clipFollowId]);
+
+  // WATCH THE REST OF THE ROUND: the play goes on from where it is, out of the window, with the viewer's cameras (a
+  // followed player stays followed through their deaths, so nothing cuts); and back: the clip from its start
+  const watchRest = () => {
+    setVideoOpen(false);
+    if (clipView?.cam === "follow" && clipFollowId !== null) {
+      stay.current = clipFollowId;
+      setCam("follow");
+    }
+    setWhole(true);
+    engine?.play();
+    // the clip's own file ends with its window: the whole round, at the clock it is at
+    const rest = reel.findIndex((_, i) => isLater(i));
+    if (rest >= 0 && rs && cur !== rest) {
+      setFramed(false);
+      opened.current = 0;
+      restAt.current = rs.time;
+      seekOnShow.current = { i: rest, t: rs.time };
+      void playItem(rest);
+    }
+  };
+  const watchClip = () => {
+    if (!play || !engine) return;
+    applied.current = null;
+    stay.current = null;
+    if (inClip) {
+      setWhole(false);
+      engine.seek(play.win.from);
+      lastTime.current = play.win.from;
+      engine.play();
+    } else if (clipAt.current) {
+      clipBack.current = true;
+      seekOnShow.current = { i: clipAt.current.i, t: play.win.from };
+      void playItem(clipAt.current.i);
+    }
+  };
+
+  const docked = awake || !!menu || drag !== null || clipOpen || videoOpen || recordingVideo;
 
   handle.current = {
     key(ev: KeyboardEvent) {
@@ -1298,6 +1403,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
       switch (k) {
         case "Escape":
           if (clipOpen) closeClip();
+          else if (videoOpen) setVideoOpen(false);
           else if (menu) setMenu(null);
           else if (chatOpen) setChatOpen(false);
           else if (clean) setClean(false);
@@ -1440,6 +1546,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
     return (
       <div className="rp is-clip-embed is-resting" ref={rootRef} tabIndex={-1} data-aa-keys="page" aria-label={play.title || t("clip.untitled")} role="region">
         <div className="rp-stage" aria-hidden="true" />
+        <div className={"rp-opening" + (framed ? " is-off" : "")} aria-hidden="true" />
         {(loading || error || failed) && (
           <div className="rp-wait" role="status">
             {waitSay}
@@ -1448,6 +1555,16 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
         <ClipEmbed title={play.title || local.title} by={play.by} href={local.embed.out} />
       </div>
     );
+  // a clip's own file holds its one round: no round steps, no rounds
+  const oneRound = !!play && reel.filter((_, i) => !isLater(i)).length < 2;
+  // a clip alone in the dock (its own length and clock), until the rest of its round or a new clip of it is chosen
+  const track = !!play && !whole && !clipOpen;
+  const barWin: ClipWindow | null = track && play ? play.win : lead > 0 && length > lead ? { from: lead, to: length } : null;
+  const bar = barWin ? clipTrack(barWin, time, shownEvents) : { length, time, events: shownEvents };
+  const barFrom = barWin?.from ?? 0;
+  const onBar = (w: ClipWindow): ClipWindow => ({ from: Math.max(0, w.from - barFrom), to: w.to - barFrom });
+  // a clip of a room or a device has no chat in its record: no chat to open
+  const noChat = !!play && !allLines?.length;
   const camWords = CAMS.filter((c) => canView || c === "auto" || c === "follow" || c === "free").map((c) => ({ v: c, word: CAMS.indexOf(c) + 1 + "  " + t(CAM_KEY[c]), say: c === "free" ? t("hist.rp.freeHint") : undefined }));
 
   return (
@@ -1460,12 +1577,15 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
       role="region"
       style={{ "--rp-scale": String(prefs.scale) } as CSSProperties}
       onPointerMove={wake}
+      // a tap on a touch screen moves no pointer: the press brings the dock out too
+      onPointerDown={wake}
       onPointerLeave={(ev) => {
         if (ev.pointerType === "mouse") rest();
       }}
     >
       {recordingVideo && <div className="rp-render-veil" aria-hidden="true" />}
       <div className="rp-stage" onPointerDown={onStageDown} onPointerMove={onStageMove} onPointerUp={onStageUp} onPointerCancel={onStageUp} onDoubleClick={toggleFull} aria-hidden="true" />
+      {play && <div className={"rp-opening" + (framed ? " is-off" : "")} aria-hidden="true" />}
 
       {(loading || error || failed) && (
         <div className="rp-wait" role="status">
@@ -1488,7 +1608,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
 
       {/* the split view: a line between the halves (the stands name each base) */}
       {splitOn && <div className="rp-split" aria-hidden="true" />}
-      {show("bug") && many && <TeamsBug teams={many} label={label} nameOf={playerLook} />}
+      {show("bug") && many && <TeamsBug teams={leadingTeams(many)} label={label} nameOf={playerLook} />}
       {show("bug") && !many && (!local || !!localSides?.a) && <ScoreBug sides={sides} score={score} series={series} label={label} />}
 
       {show("feed") && <Feed events={shownEvents} now={time} sides={sides} look={look} />}
@@ -1506,11 +1626,11 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
         </>
       )}
 
-      {show("chat") && (
+      {show("chat") && !noChat && (
         <ChatBox
           lines={lines}
           speaker={chatSpeakerLook}
-          state={recording && !recording.chatUrl ? "none" : chatState === "failed" ? "failed" : chatState === undefined ? "loading" : "ready"}
+          state={recording && !recording.chatUrl && !recording.packUrl ? "none" : chatState === "failed" ? "failed" : chatState === undefined ? "loading" : "ready"}
           open={chatOpen}
           serial={rs?.serial ?? -1}
           gameTime={rs?.gameTime ?? 0}
@@ -1519,21 +1639,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
         />
       )}
 
-      {play && !clean && (
-        <div className="rp-cliptag" role="group" aria-label={t("clip.panel")}>
-          <h1 className="rp-cliptag-title">{play.title || t("clip.untitled")}</h1>
-          {play.by && <p className="rp-cliptag-by">{t("clip.by", { name: play.by })}</p>}
-          <div className="rp-cliptag-acts">
-            {play.whole && (
-              <button type="button" className="rp-clip-btn" onClick={() => setWhole((x) => !x)} disabled={recordingVideo}>
-                {whole ? t("clip.again") : t("clip.whole")}
-              </button>
-            )}
-            {play.token && <DiscordShare token={play.token} />}
-          </div>
-          {canVideo && !whole && <VideoLine video={video} choice={frameByFrame ? videoNow : null} support={videoSupport} onChoice={setVideoChoice} onVideo={() => void runVideo(play.win, play.title)} onCancel={cancelVideo} seconds={play.win.to - play.win.from} />}
-        </div>
-      )}
+      {play && !clean && <ClipTitle title={play.title} by={play.by} />}
 
       {clean && <p className="rp-clean-say">{t("hist.rp.hiddenSay")}</p>}
       {!clean && note && <p className="rp-clean-say is-note">{note}</p>}
@@ -1548,29 +1654,30 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
         onFocus={wake}
       >
         <Timeline
-          length={length}
-          time={time}
-          events={shownEvents}
+          length={bar.length}
+          time={bar.time}
+          events={bar.events}
           marks={!clean && prefs.layers.marks}
           sides={sides}
-          partial={partialHere}
+          partial={!track && partialHere}
           look={look}
-          onDrag={setDrag}
-          onSeek={(to) => engine?.seek(to)}
+          onDrag={(to) => setDrag(to === null ? null : to + barFrom)}
+          onSeek={(to) => engine?.seek(to + barFrom)}
           clip={
             clipOpen
               ? {
-                  win: clipWin,
+                  win: onBar(clipWin),
                   // a handle moved: the picture at it, paused (the range in the panel plays the window again)
-                  onWindow: (w, edge) => {
+                  onWindow: (b, edge) => {
+                    const w = { from: b.from + barFrom, to: b.to + barFrom };
                     setClipWin(w);
                     engine?.pause();
                     engine?.seek(w[edge]);
                     lastTime.current = w[edge];
                   }
                 }
-              : loopWin
-                ? { win: loopWin }
+              : play && whole && inClip
+                ? { win: onBar(play.win) }
                 : null
           }
         />
@@ -1588,21 +1695,25 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
                 </svg>
               )}
             </button>
-            <button type="button" className="rp-icon-btn" onClick={() => act.round(-1)} disabled={!rs} aria-label={t("hist.rp.prevRound")} aria-keyshortcuts="[" title={t("hist.rp.prevRound") + "  ["}>
-              <Glyph name="prev" />
-            </button>
+            {!track && !oneRound && (
+              <button type="button" className="rp-icon-btn" onClick={() => act.round(-1)} disabled={!rs} aria-label={t("hist.rp.prevRound")} aria-keyshortcuts="[" title={t("hist.rp.prevRound") + "  ["}>
+                <Glyph name="prev" />
+              </button>
+            )}
             <button type="button" className="rp-icon-btn" onClick={() => act.seekBy(-5)} disabled={!rs} aria-label={t("hist.rv.back5")} aria-keyshortcuts="ArrowLeft" title={t("hist.rv.back5") + "  ←"}>
               <Glyph name="back" />
             </button>
             <button type="button" className="rp-icon-btn" onClick={() => act.seekBy(5)} disabled={!rs} aria-label={t("hist.rv.on5")} aria-keyshortcuts="ArrowRight" title={t("hist.rv.on5") + "  →"}>
               <Glyph name="on" />
             </button>
-            <button type="button" className="rp-icon-btn" onClick={() => act.round(1)} disabled={!rs} aria-label={t("hist.rp.nextRound")} aria-keyshortcuts="]" title={t("hist.rp.nextRound") + "  ]"}>
-              <Glyph name="next" />
-            </button>
+            {!track && !oneRound && (
+              <button type="button" className="rp-icon-btn" onClick={() => act.round(1)} disabled={!rs} aria-label={t("hist.rp.nextRound")} aria-keyshortcuts="]" title={t("hist.rp.nextRound") + "  ]"}>
+                <Glyph name="next" />
+              </button>
+            )}
             <span className="rp-clock" aria-hidden="true">
-              <span className="rp-clock-now">{clockText(time)}</span>
-              <span className="rp-clock-len">{clockText(length)}</span>
+              <span className="rp-clock-now">{clockText(bar.time)}</span>
+              <span className="rp-clock-len">{clockText(bar.length)}</span>
             </span>
             {(rs?.speed ?? 1) !== 1 && (
               <button type="button" className="rp-speed-tag" onClick={() => setMenu("view")} aria-label={t("hist.rv.speed") + " " + speedText(rs?.speed ?? 1)} title={t("hist.rv.speed")}>
@@ -1611,37 +1722,62 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
             )}
           </span>
 
-          <ol className="rp-plate rp-strip" aria-label={t("hist.rv.rounds")}>
-            {games.map((g) => (
-              <li key={g.key} className={"rp-game" + (asideRole(g.role) ? " is-aside" : "") + (g === groupNow ? " is-now" : "")}>
-                <span className="rp-game-h">{g.label}</span>
-                <span className="rp-cells">
-                  {g.items.map((x, k) => {
-                    const f = facts.get(x.index);
-                    const won = f?.winner ?? null;
-                    const say = t("hist.rv.roundSay", { game: g.label, n: k + 1 }) + (won ? ". " + t("hist.rp.wonBy", { team: sides[won].name }) : "") + (x.item.partial ? ". " + t("hist.rv.partShort") : "");
-                    return (
-                      <button
-                        key={x.index}
-                        type="button"
-                        className={"rp-cell" + (x.index === cur ? " is-on" : "") + (x.item.partial ? " is-part" : "") + (won ? " is-won" : "")}
-                        style={won ? ({ "--side": sides[won].colour } as CSSProperties) : undefined}
-                        disabled={!x.item.fileUrl}
-                        aria-current={x.index === cur ? "true" : undefined}
-                        aria-label={say}
-                        title={say}
-                        onClick={() => void playItem(x.index)}
-                      >
-                        {k + 1}
-                      </button>
-                    );
-                  })}
-                </span>
-              </li>
-            ))}
-          </ol>
+          {/* a clip: the rest of its round in the rounds' place, and there the way back to the clip */}
+          <div className="rp-mid">
+            {play && !clipOpen && (!play.noRest || whole) && (
+              <button type="button" className="rp-clip-open rp-whole" onClick={whole ? watchClip : watchRest} disabled={recordingVideo || !rs || rs.loading}>
+                {whole ? t("clip.toClip") : t("clip.rest")}
+              </button>
+            )}
+            {!track && !oneRound && (
+            <ol className="rp-plate rp-strip" aria-label={t("hist.rv.rounds")}>
+              {games.map((g) => (
+                <li key={g.key} className={"rp-game" + (asideRole(g.role) ? " is-aside" : "") + (g === groupNow ? " is-now" : "")}>
+                  <span className="rp-game-h">{g.label}</span>
+                  <span className="rp-cells">
+                    {g.items.map((x, k) => {
+                      const f = facts.get(x.index);
+                      const won = f?.winner ?? null;
+                      const say = t("hist.rv.roundSay", { game: g.label, n: k + 1 }) + (won ? ". " + t("hist.rp.wonBy", { team: sides[won].name }) : "") + (x.item.partial ? ". " + t("hist.rv.partShort") : "");
+                      return (
+                        <button
+                          key={x.index}
+                          type="button"
+                          className={"rp-cell" + (x.index === cur ? " is-on" : "") + (x.item.partial ? " is-part" : "") + (won ? " is-won" : "")}
+                          style={won ? ({ "--side": sides[won].colour } as CSSProperties) : undefined}
+                          disabled={!x.item.fileUrl}
+                          aria-current={x.index === cur ? "true" : undefined}
+                          aria-label={say}
+                          title={say}
+                          onClick={() => void playItem(x.index)}
+                        >
+                          {k + 1}
+                        </button>
+                      );
+                    })}
+                  </span>
+                </li>
+              ))}
+            </ol>
+            )}
+          </div>
 
           <span className="rp-plate rp-tools">
+            {play?.token && <ClipCopy link={clipLink(play.token)} />}
+            {track && canVideo && (
+              <button
+                type="button"
+                className={"rp-clip-open" + (videoOpen || recordingVideo ? " is-on" : "")}
+                onClick={() => (setMenu(null), setVideoOpen((x) => !x))}
+                disabled={recordingVideo}
+                aria-expanded={videoOpen || recordingVideo}
+                aria-label={t("clip.v.download")}
+                title={t("clip.v.download")}
+              >
+                <Glyph name="download" />
+                <span className="rp-clip-open-word">{t("clip.v.head")}</span>
+              </button>
+            )}
             {host && (
               <button
                 type="button"
@@ -1658,10 +1794,10 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
                 {clipKey && <span className="rp-kc">{comboLabel(clipKey)}</span>}
               </button>
             )}
-            <button type="button" className={"rp-icon-btn" + (show("chat") && chatOpen ? " is-on" : "")} onClick={() => (prefs.layers.chat ? setChatOpen((x) => !x) : (setLayer("chat", true), setChatOpen(true)))} aria-pressed={prefs.layers.chat && chatOpen} aria-label={chatOpen ? t("hist.rp.chatClose") : t("hist.rp.chatOpen")} aria-keyshortcuts="C" title={t("hist.rv.chat") + "  C"}>
+            {!noChat && <button type="button" className={"rp-icon-btn" + (show("chat") && chatOpen ? " is-on" : "")} onClick={() => (prefs.layers.chat ? setChatOpen((x) => !x) : (setLayer("chat", true), setChatOpen(true)))} aria-pressed={prefs.layers.chat && chatOpen} aria-label={chatOpen ? t("hist.rp.chatClose") : t("hist.rp.chatOpen")} aria-keyshortcuts="C" title={t("hist.rv.chat") + "  C"}>
               <Glyph name="chat" />
-            </button>
-            {!local && (
+            </button>}
+            {(!local || local.link) && (
               <span className="rp-share">
                 <button type="button" className="rp-icon-btn" onClick={() => void share()} aria-label={t("hist.rp.share")} title={t("hist.rp.share")}>
                   <Glyph name="share" />
@@ -1673,7 +1809,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
                 )}
               </span>
             )}
-            <button type="button" className={"rp-icon-btn" + (menu ? " is-on" : "")} onClick={() => (setMenu((x) => (x ? null : "view")), clipOpen && closeClip())} aria-expanded={!!menu} aria-label={t("hist.rp.settings")} title={t("hist.rp.settings")}>
+            <button type="button" className={"rp-icon-btn" + (menu ? " is-on" : "")} onClick={() => (setMenu((x) => (x ? null : "view")), setVideoOpen(false), clipOpen && closeClip())} aria-expanded={!!menu} aria-label={t("hist.rp.settings")} title={t("hist.rp.settings")}>
               <Glyph name="gear" />
             </button>
             <button type="button" className={"rp-icon-btn" + (clean ? " is-on" : "")} onClick={() => setClean((x) => !x)} aria-pressed={clean} aria-label={clean ? t("hist.rp.show") : t("hist.rp.hide")} aria-keyshortcuts="H" title={(clean ? t("hist.rp.show") : t("hist.rp.hide")) + "  H"}>
@@ -1697,8 +1833,9 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
             title={clipTitle}
             onTitle={setClipTitle}
             save={clipSave}
+            canSave={!!host.save}
             signedIn={host.signedIn}
-            names={clipOrigin?.kind !== "pickup"}
+            names={clipOrigin?.kind !== "pickup" && clipOrigin?.kind !== "tournament"}
             onSave={() => void saveClip()}
             onSignIn={host.signIn}
             onCopy={copyClip}
@@ -1717,6 +1854,18 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
             }}
             onClose={closeClip}
             clipKey={clipKey}
+          />
+        )}
+        {play && track && (videoOpen || recordingVideo) && (
+          <ClipVideo
+            onClose={() => setVideoOpen(false)}
+            video={video}
+            choice={frameByFrame ? videoNow : null}
+            support={videoSupport}
+            onChoice={setVideoChoice}
+            onVideo={() => void runVideo(play.win, play.title)}
+            onCancel={cancelVideo}
+            seconds={play.win.to - play.win.from}
           />
         )}
         {menu && (

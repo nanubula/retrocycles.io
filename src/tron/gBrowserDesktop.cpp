@@ -47,6 +47,7 @@ GNU General Public License for more details.
 #include "gDesktopNet.h"
 #include "gDesktopUpdate.h"
 #include "gSettingsImport.h"
+#include "cockpit/cCockpit.h"
 #include "nNetwork.h"
 #include "nServerInfo.h"
 #include "nSocket.h"
@@ -70,8 +71,14 @@ GNU General Public License for more details.
 
 #include "thirdparty/nlohmann/json.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <deque>
+#ifdef __APPLE__
+#include <memory>
+#include <mutex>
+#include <thread>
+#endif
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -236,6 +243,8 @@ struct gDesktopState
     int masterScene = 0;            // the attract scene that ran before, started again after it
     double nextMaster = 0, masterFetchAt = -1, masterQueryFrom = 0;
     std::string lastBindings, lastTeams;
+    std::string lastCockpits; // the HUD files the page has (_cockpits)
+    std::string lastDisplays; // the displays the page has (_displays)
     std::string lastReplay = "null"; // the replay state the page has (_replay)
     double nextReplay = 0;
     std::deque< std::string > inbox;
@@ -294,6 +303,28 @@ bool gInterfaceChatModern()
 bool gInterfaceScoresModern()
 {
     return sg_interfaceScores == 2;
+}
+
+// the classic console's lines over a game: only the classic chat has them (INTERFACE_CHAT 0, or 1 with no page). The
+// page's chat (1) and the game's lines in the page's look (2) show the chat themselves; the console line (the console
+// key) and a console scrolled back still show the lines. TEXT_OUT is on from the start (gDesktopTextOutStart)
+static bool sg_consoleLinesHidden()
+{
+    return se_PlayerNetIDs.Len() > 0 && !se_ConsoleLineOpen() && ( gInterfaceChatModern() || gInterfaceIsPage( gInterface_Chat ) );
+}
+
+namespace
+{
+struct gConsoleLinesHook
+{
+    gConsoleLinesHook() { rConsole::s_linesHidden = &sg_consoleLinesHidden; }
+};
+gConsoleLinesHook const sg_consoleLinesHook;
+}
+
+void gDesktopTextOutStart()
+{
+    sr_textOut = true;
 }
 
 std::string gDesktopRoomName()
@@ -635,7 +666,7 @@ static void ApplyInterface()
 // the page's messages
 // *******************************************************************************************
 
-// FULLSCREEN or WINDOW_BORDERLESS came from the page: the window changes at the next frame
+// FULLSCREEN, WINDOW_BORDERLESS or fullscreen's display or refresh rate came from the page: the window changes at the next frame
 static bool sg_windowChanged = false;
 
 static void ReopenPage( bool inGame )
@@ -661,6 +692,8 @@ static void Boot()
     sg.appReadyBy = tRealSysTimeFloat() + 5;
     sg.lastBindings.clear();
     sg.lastTeams.clear();
+    sg.lastCockpits.clear();
+    sg.lastDisplays.clear();
     sg.lastReplay = "null";
     sg.nextReplay = 0;
     gBrowserApiReady();
@@ -723,15 +756,87 @@ static std::string SessionKey()
 #endif
 }
 
+#ifdef __APPLE__
+/* macOS: the store's read runs on a thread of its own. A build signed ad hoc is a new program to the login keychain at each
+   release, so an update's first read waits until the player answers the system's question (SecurityAgent's dialog, shown
+   above the game). The game keeps running meanwhile; the page waits for "_session" as it always does. */
+struct gSessionRead
+{
+    std::mutex lock;
+    bool done = false, found = false;
+    std::string token;
+};
+static std::shared_ptr< gSessionRead > sg_sessionReading;
+static double sg_sessionReadStart = 0;
+static bool sg_sessionReadSlow = false;
+#endif
+
+static void PostSession()
+{
+    PostNow( "_session", nlohmann::json( { { "token", sg.session } } ).dump() );
+}
+
 static void ReadSession()
 {
-    if ( !sg.sessionRead )
+    if ( sg.sessionRead )
     {
-        sg.sessionRead = true;
-        if ( !tCredentialStore::Load( SessionKey(), sg.session ) )
-            sg.session.clear();
+        PostSession();
+        return;
     }
-    PostNow( "_session", nlohmann::json( { { "token", sg.session } } ).dump() );
+#ifdef __APPLE__
+    if ( sg_sessionReading )
+        return; // answered when the read ends
+    std::shared_ptr< gSessionRead > const read = std::make_shared< gSessionRead >();
+    sg_sessionReading = read;
+    sg_sessionReadStart = tRealSysTimeFloat();
+    sg_sessionReadSlow = false;
+    std::string const key = SessionKey();
+    std::thread( [read, key]() {
+        std::string token;
+        bool const found = tCredentialStore::Load( key, token );
+        std::lock_guard< std::mutex > hold( read->lock );
+        read->found = found;
+        read->token = token;
+        read->done = true;
+    } ).detach();
+#else
+    sg.sessionRead = true;
+    if ( !tCredentialStore::Load( SessionKey(), sg.session ) )
+        sg.session.clear();
+    PostSession();
+#endif
+}
+
+// every frame: the end of a read of the store that runs on its own thread (macOS)
+static void SessionReadFrame()
+{
+#ifdef __APPLE__
+    if ( !sg_sessionReading )
+        return;
+    gSessionRead & read = *sg_sessionReading;
+    {
+        std::lock_guard< std::mutex > hold( read.lock );
+        if ( !read.done )
+        {
+            if ( !sg_sessionReadSlow && tRealSysTimeFloat() - sg_sessionReadStart > 2 )
+            {
+                sg_sessionReadSlow = true;
+                gBrowserLog( "device session: the keychain waits for the player (macOS asks whether this build may read the saved sign-in)" );
+            }
+            return;
+        }
+        // a sign-in or sign-out while the read waited is newer than what the store held
+        if ( !sg.sessionRead )
+        {
+            sg.sessionRead = true;
+            sg.session = read.found ? read.token : std::string();
+        }
+    }
+    sg_sessionReading.reset();
+    if ( sg_sessionReadSlow )
+        gBrowserLog( "device session: the keychain answered" );
+    PostSession();
+#endif
 }
 
 //! gIntegrityClient.cpp: the registration's rate limit counts per account. Empty until the page has read the session, or if nobody signed in.
@@ -943,6 +1048,8 @@ static void Receive( std::string const & text )
         gDesktopUpdateRejoinTaken();
     else if ( name == "host_net_check" )
         gDesktopNet::CheckSoon();
+    else if ( name == "host_cockpits_check" )
+        cCockpitImportedRefresh();
     else if ( name == "host_update_check" )
         gDesktopUpdateCheckNow();
     else if ( name == "host_update_seen" )
@@ -988,7 +1095,7 @@ static void Receive( std::string const & text )
     {
         gSettingsImportCounts const c = gSettingsImportRun( args[0] );
         PushChanges( "" );
-        Post( "_importDone", nlohmann::json( { { "ok", c.ok }, { "version", c.version }, { "settings", c.settings }, { "keys", c.keys }, { "secrets", c.secrets }, { "machine", c.machine }, { "unknown", c.unknown }, { "copied", c.copied } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) );
+        Post( "_importDone", nlohmann::json( { { "ok", c.ok }, { "version", c.version }, { "settings", c.settings }, { "keys", c.keys }, { "secrets", c.secrets }, { "machine", c.machine }, { "unknown", c.unknown }, { "copied", c.copied }, { "cockpits", c.cockpits } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) );
     }
     else if ( name == "host_import_undo" )
     {
@@ -1042,7 +1149,8 @@ static void Receive( std::string const & text )
                 for ( char & c : upper )
                     c = static_cast< char >( toupper( static_cast< unsigned char >( c ) ) );
                 PushChanges( upper );
-                if ( upper == "FULLSCREEN" || upper == "WINDOW_BORDERLESS" )
+                if ( upper == "FULLSCREEN" || upper == "WINDOW_BORDERLESS" || upper == "ARMAGETRON_DISPLAY_INDEX" ||
+                     upper == "ARMAGETRON_REFRESH_RATE" )
                     sg_windowChanged = true;
                 if ( upper.compare( 0, 10, "INTERFACE_" ) == 0 )
                     gBrowserApiApplyParts();
@@ -1290,6 +1398,52 @@ static void CrashAskFrame()
     }
 }
 
+// the 0.4 HUD files COCKPIT_FILE takes (cCockpit.h): those that come with the game, then those of the cockpit folder, with
+// their titles. At the page's boot, and again when the folder has other files (an import copied some in, or the page
+// asked for a new look at the folder: host_cockpits_check, as the Settings sheet opens)
+static void CockpitsFrame()
+{
+    static std::vector< tString > folder;
+    if ( !sg.pageReady || ( !sg.lastCockpits.empty() && folder == cCockpitImportedFileNames() ) )
+        return;
+    folder = cCockpitImportedFileNames();
+    nlohmann::json files = nlohmann::json::array();
+    std::vector< tString > const builtIn = cCockpitFileNames( false );
+    for ( tString const & name : cCockpitFileNames() )
+    {
+        bool const own = std::find( builtIn.begin(), builtIn.end(), name ) != builtIn.end();
+        files.push_back( { { "file", static_cast< char const * >( name ) }, { "title", static_cast< char const * >( cCockpitFileTitle( name ) ) }, { "builtIn", own } } );
+    }
+    // a file name or title that is not UTF-8 must not stop the list: bad bytes become U+FFFD
+    std::string const json = nlohmann::json( { { "files", files } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace );
+    if ( json == sg.lastCockpits )
+        return;
+    sg.lastCockpits = json;
+    PostNow( "_cockpits", json );
+}
+
+// the displays for fullscreen (ARMAGETRON_DISPLAY_INDEX) with their refresh rates (ARMAGETRON_REFRESH_RATE). At the page's
+// boot, and again when a display comes, goes or changes (looked at every 2 s)
+static void DisplaysFrame()
+{
+#if SDL_VERSION_ATLEAST( 3, 0, 0 )
+    static double nextLook = 0;
+    double const now = tRealSysTimeFloat();
+    if ( !sg.pageReady || ( !sg.lastDisplays.empty() && now < nextLook ) )
+        return;
+    nextLook = now + 2;
+    nlohmann::json displays = nlohmann::json::array();
+    for ( rDisplayInfo const & display : sr_Displays() )
+        displays.push_back( { { "index", display.index }, { "name", display.name }, { "main", display.main }, { "window", display.window }, { "rate", display.rate }, { "rates", display.rates } } );
+    // a display name SDL got wrong must not stop the list: bad bytes become U+FFFD
+    std::string const json = nlohmann::json( { { "displays", displays } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace );
+    if ( json == sg.lastDisplays )
+        return;
+    sg.lastDisplays = json;
+    PostNow( "_displays", json );
+#endif
+}
+
 // *******************************************************************************************
 // the frame
 // *******************************************************************************************
@@ -1348,9 +1502,12 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
     ApplyInterface();
     MasterFrame();
     SignInFrame();
+    SessionReadFrame();
     UpdateStatusFrame();
     NetFrame();
     CrashAskFrame();
+    CockpitsFrame();
+    DisplaysFrame();
 
     // hidden: the game's state still goes to a page that may have to offer the teams
     if ( !sg.pageReady || ( !sg.visible && !LocalTeamless() ) )

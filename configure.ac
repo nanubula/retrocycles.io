@@ -279,6 +279,12 @@ dnl defined here, outside the client-only part, so dedicated server builds confi
 AM_CONDITIONAL(ENABLE_GLES, test x$enable_gles = xyes && test x$build_regular != xfalse)
 AM_CONDITIONAL(ENABLE_SDL3, test x$enable_sdl3 = xyes && test x$build_regular != xfalse)
 
+AC_ARG_ENABLE(freetype,
+	AC_HELP_STRING([--enable-freetype],
+		[draw the game's text from a TrueType font with FreeType when FONT_TYPE asks for it (the desktop client; default=disabled)]),,
+enable_freetype=no)
+AM_CONDITIONAL(ENABLE_FREETYPE, test x$enable_freetype = xyes && test x$build_regular != xfalse)
+
 AC_ARG_ENABLE(sysinstall,
 	AC_HELP_STRING([--enable-sysinstall],
 		[will install configuration files to /etc/armagetron and create a user if possible (default=enabled)]),,
@@ -982,6 +988,17 @@ if test x$enable_gles = xyes && test x$build_regular != xfalse; then
 fi
 
 dnl *************************************************
+dnl         FreeType (--enable-freetype)
+dnl *************************************************
+
+if test x$enable_freetype = xyes && test x$build_regular != xfalse; then
+    dnl FREETYPE_LIBS: only the programs with the client's text link it (src/Makefile.am)
+    PKG_CHECK_MODULES([FREETYPE], [freetype2], [
+        CPPFLAGS="$CPPFLAGS $FREETYPE_CFLAGS -DAA_FREETYPE"
+        ], [AC_MSG_ERROR([--enable-freetype needs FreeType (freetype2)])])
+fi
+
+dnl *************************************************
 dnl         GL
 dnl *************************************************
 
@@ -1412,6 +1429,7 @@ echo "     Build with Krawall authentication support: $enable_krawall"
 echo "     Use dirty SDL initialization: $enable_dirty"
 echo "     Use SDL2: $enable_sdl2"
 echo "     Use SDL3: $enable_sdl3"
+echo "     FreeType text: $enable_freetype"
 echo "     Call sysinstall: $enable_sysinstall"
 if test "$enable_uninstall" = "yes" &&
    test "$external_uninstall_cmd" != ""; then

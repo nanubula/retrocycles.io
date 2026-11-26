@@ -214,12 +214,13 @@ void RoundBuilder::ZoneGone( float t, uint16_t id )
         }
 }
 
-int RoundBuilder::NewLife( uint16_t player )
+int RoundBuilder::NewLife( uint16_t player, bool riding )
 {
     if ( !Count() )
         return -1;
     Life life;
     life.player = player;
+    life.riding = riding;
     life.serial = uint32_t( lives_.size() + 1 );
     life.seq = seq_++;
     lives_.push_back( std::move( life ) );
@@ -233,6 +234,14 @@ void RoundBuilder::LifeSync( int life, Sync const & sync )
     lives_[ life ].syncs.push_back( sync );
 }
 
+void RoundBuilder::DropLife( int life )
+{
+    if ( life < 0 || size_t( life ) >= lives_.size() )
+        return;
+    lives_[ life ].syncs.clear();
+    lives_[ life ].walls.clear();
+}
+
 void RoundBuilder::LifeWall( int life, WallStart const & wall )
 {
     if ( life < 0 || size_t( life ) >= lives_.size() || !Count() )
@@ -243,11 +252,12 @@ void RoundBuilder::LifeWall( int life, WallStart const & wall )
     lives_[ life ].walls.push_back( wall );
 }
 
-void RoundBuilder::SetupDone( float t )
+void RoundBuilder::SetupDone( float t, bool joined )
 {
     if ( setupDone_ )
         return;
     setupDone_ = true;
+    joined_ = joined;
     setupT_ = t;
     setupSeq_ = seq_++;
 }
@@ -268,6 +278,8 @@ bool RoundBuilder::Finish( float endT, uint16_t winnerTeam, std::vector< uint8_t
                            void * turnData, BuildStats * statsOut )
 {
     events_.clear();
+    for ( DeathCredit & c : credits_ )
+        c.used = false;
     BuildStats stats;
     if ( !ok_ )
     {
@@ -335,6 +347,53 @@ bool RoundBuilder::Finish( float endT, uint16_t winnerTeam, std::vector< uint8_t
         if ( syncs.empty() )
             continue;
         ++stats.lives;
+
+        // a cycle that rode before the recording began: its walls up to the first sync, back as far as each one ends
+        // where the next one starts (the last where the sync is), make the trail that stands when the recording begins
+        bool riding = false;
+        if ( life.riding )
+        {
+            std::vector< WallStart > before;
+            for ( WallStart const & w : life.walls )
+                if ( w.distance < syncs.front().distance - 1e-3f && w.t <= syncs.front().t )
+                    before.push_back( w );
+            std::stable_sort( before.begin(), before.end(), []( WallStart const & a, WallStart const & b ) { return a.distance < b.distance; } );
+            size_t from = before.size();
+            Vec end = syncs.front().pos;
+            float endDistance = syncs.front().distance;
+            while ( from > 0 )
+            {
+                WallStart const & w = before[ from - 1 ];
+                float const len = std::sqrt( w.dir.x * w.dir.x + w.dir.y * w.dir.y );
+                if ( len < 1e-6f )
+                    break;
+                float const along = ( endDistance - w.distance ) / len;
+                if ( Dist( Vec( w.pos.x + w.dir.x * along, w.pos.y + w.dir.y * along ), end ) > .5f )
+                    break;
+                end = w.pos;
+                endDistance = w.distance;
+                --from;
+            }
+            if ( from < before.size() )
+            {
+                // the walls that turn (a wall in the direction of the one before it is no turn)
+                int turned = 0;
+                for ( size_t k = from + 1; k < before.size(); ++k )
+                    if ( !SameDir( before[ k - 1 ].dir, before[k].dir ) )
+                        ++turned;
+                WallStart const & w = before[ from ];
+                Sync start = syncs.front();
+                start.t = w.t;
+                start.pos = w.pos;
+                start.dir = w.dir;
+                start.distance = w.distance;
+                start.turns = uint16_t( std::max( 0, int( syncs.front().turns ) - turned ) );
+                start.lastTurn = w.pos;
+                start.rubber = start.malus = 0;
+                syncs.insert( syncs.begin(), start );
+                riding = true;
+            }
+        }
 
         Sync const & first = syncs.front();
         std::vector< Step > steps;
@@ -464,10 +523,10 @@ bool RoundBuilder::Finish( float endT, uint16_t winnerTeam, std::vector< uint8_t
         Event se;
         se.type = Ev_Spawn;
         se.cycle = spawn;
-        if ( life.seq < setupSeq_ )
+        if ( life.seq < setupSeq_ || ( riding && first.t < setupT_ ) )
         {
             setupSpawns.push_back( se );
-            if ( first.t < setupT )
+            if ( !joined_ && first.t < setupT )
                 setupT = first.t;
         }
         else

@@ -7,14 +7,14 @@
 #      /dist/symbols/armagetronad: the game before strip, for desktop/release/symbolize.sh (a CI artifact, never in a package)
 # UPDATE_KEYS_FILE: the key list to embed, default desktop/release/update-keys.txt of the source
 # CHALLENGE_KEYS_FILE, BUILD_L2_INC, BUILD_SHUFFLE_SEED, SHUFFLE_LINK: see desktop/win/build_client_win.sh
-# Cache: /out/deps (libcurl, libxml2 static), if a volume is mounted at /out
+# Cache: /out/deps (libcurl, libxml2, FreeType static), if a volume is mounted at /out
 set -e
 J=${JOBS:-8}; D=/out/deps
 rm -rf /tmp/s && mkdir -p /tmp/s
 tar -C /tmp/s -xf /src.tar
 cd /tmp/s
 grep -rIlZ $'\r' . | xargs -0 -r sed -i 's/\r$//'
-# libcurl and libxml2: the same versions as the Windows client
+# libcurl, libxml2 and FreeType: the same versions as the Windows client
 . /tmp/s/desktop/release/deps.sh
 # fetch <url> <file> <sha256>: the file, or the build stops
 fetch() {
@@ -54,6 +54,15 @@ if [ ! -f $D/.libxml2-$XML_VER ]; then
   cd /tmp/deps
 fi
 
+if [ ! -f $D/.freetype-$FT_VER ]; then
+  fetch https://download.savannah.gnu.org/releases/freetype/freetype-$FT_VER.tar.xz freetype-$FT_VER.tar.xz $FT_SUM; tar xJf freetype-$FT_VER.tar.xz; cd freetype-$FT_VER
+  rm -rf $D/lib/libfreetype.* $D/lib/pkgconfig/freetype2.pc $D/include/freetype2
+  ./configure --prefix=$D $FT_CONFIGURE CFLAGS="-O2 $HARDEN" > /tmp/ft.log 2>&1 || { tail -30 /tmp/ft.log; exit 1; }
+  make -j$J > /tmp/ftmake.log 2>&1 && make install > /tmp/fti.log 2>&1 || { tail -30 /tmp/ftmake.log; exit 1; }
+  touch $D/.freetype-$FT_VER
+  cd /tmp/deps
+fi
+
 cd /tmp/s
 python3 desktop/release/embed_keys.py "${UPDATE_KEYS_FILE:-desktop/release/update-keys.txt}" src/tron/gDesktopUpdateKeys.inc
 python3 desktop/release/embed_integrity_keys.py "${CHALLENGE_KEYS_FILE:-desktop/release/challenge-keys.txt}" src/tron/gIntegrityKeys.inc
@@ -68,10 +77,11 @@ sh bootstrap.sh > /tmp/bootstrap.log 2>&1 || { tail -30 /tmp/bootstrap.log; exit
 # system's libcurl (gDesktopUpdateFetch.cpp), and that one must not bind to this copy, nor the system's GnuTLS to this nettle.
 rm -rf /tmp/b && mkdir -p /tmp/b && cd /tmp/b
 /tmp/s/configure --prefix=/ --disable-sysinstall --disable-useradd \
-  --disable-etc --disable-desktop --disable-uninstall --disable-games --disable-master --enable-sdl3 --enable-gles --enable-music --enable-curl \
+  --disable-etc --disable-desktop --disable-uninstall --disable-games --disable-master --enable-sdl3 --enable-gles --enable-music --enable-curl --enable-freetype \
   XML2_CFLAGS="-I$D/include/libxml2" XML2_LIBS="$D/lib/libxml2.a -lz -lm" \
   LIBCURL_CFLAGS="-I$D/include -DCURL_STATICLIB" LIBCURL_LIBS="$D/lib/libcurl.a $D/lib/libnettle.a -lgnutls -lz" \
-  LDFLAGS="-Wl,--exclude-libs,libcurl.a:libxml2.a:libnettle.a -Wl,--build-id" CXXFLAGS="-O2 -g1" > /tmp/configure.log 2>&1 || { tail -40 /tmp/configure.log; exit 1; }
+  FREETYPE_CFLAGS="-I$D/include/freetype2" FREETYPE_LIBS="$D/lib/libfreetype.a" \
+  LDFLAGS="-Wl,--exclude-libs,libcurl.a:libxml2.a:libnettle.a:libfreetype.a -Wl,--build-id" CXXFLAGS="-O2 -g1" > /tmp/configure.log 2>&1 || { tail -40 /tmp/configure.log; exit 1; }
 grep -q "^#define LIBCURL_PROTOCOL_HTTP 1" config.h || { echo "the client was configured without libcurl"; exit 1; }
 : > /tmp/make.log
 # SHUFFLE_LINK=1: the libraries first, their members in the seed's order, then the program
@@ -89,9 +99,9 @@ strip -o $P/armagetronad "$exe"
 # the crash reports name the GNU build id (src/tron/gCrashCapture.cpp): the stripped game and the kept one have the same
 readelf -n $P/armagetronad | grep -q "Build ID" || { echo "the client has no GNU build id"; exit 1; }
 rm -rf /dist/symbols && mkdir -p /dist/symbols && cp "$exe" /dist/symbols/armagetronad
-# libcurl, libxml2 and nettle are inside, and none of their symbols is exported
-! objdump -p $P/armagetronad | grep -qE "NEEDED +lib(curl|xml2|nettle|icu)" || { echo "the client needs a shared libcurl, libxml2, nettle or ICU"; exit 1; }
-! nm -D --defined-only $P/armagetronad | grep -qE " (curl_|Curl_|xml|html|nettle_)" || { echo "the client exports libcurl, libxml2 or nettle symbols"; exit 1; }
+# libcurl, libxml2, nettle and FreeType are inside, and none of their symbols is exported
+! objdump -p $P/armagetronad | grep -qE "NEEDED +lib(curl|xml2|nettle|icu|freetype)" || { echo "the client needs a shared libcurl, libxml2, nettle, ICU or FreeType"; exit 1; }
+! nm -D --defined-only $P/armagetronad | grep -qE " (curl_|Curl_|xml|html|nettle_|FT_)" || { echo "the client exports libcurl, libxml2, nettle or FreeType symbols"; exit 1; }
 data=$(dirname "$(find /tmp/dest -type d -name textures | head -1)")
 cp -a "$data" $P/data
 conf=$(dirname "$(find /tmp/dest -type f -name settings.cfg | head -1)")

@@ -40,15 +40,6 @@ export const fort4all = {
   "f4a.rating.byOrganizer": "Pontuação definida pelo organizador",
 
   // the team blocks
-  "f4a.blocks.label": "Inscritos por equipe",
-  "f4a.blocks.team": "{from}–{to}",
-  "f4a.blocks.next": "Próxima equipe",
-  "f4a.blocks.full": "completa",
-  "f4a.blocks.open": { one: "1 vaga livre", other: "{n} vagas livres" },
-  "f4a.blocks.play": "{n} jogam: {teams} equipes de {size}",
-  "f4a.blocks.noTeam": "Ainda sem equipe: uma equipe precisa de {size} jogadores",
-  "f4a.blocks.more": { one: "Mais 1 inscrição forma a equipe {team}", other: "Mais {n} inscrições formam a equipe {team}" },
-  "f4a.blocks.moreIn": { one: "Mais 1 check-in forma a equipe {team}", other: "Mais {n} check-ins formam a equipe {team}" },
 
   // the PLAYERS tab
   "f4a.list.count": { one: "1 inscrito", other: "{n} inscritos" },
@@ -173,9 +164,6 @@ export const fort4all = {
   "f4a.board.yourTeam": "Sua equipe",
   "f4a.pool.yourTeam": "Sua equipe: {names}",
   "f4a.act.signUpNew": "Inscrever-se como novo jogador",
-  "f4a.blocks.keyCaptain": "Capitão",
-  "f4a.blocks.keyYou": "Você",
-  "f4a.blocks.keyOpen": "Vaga aberta",
   "f4a.chip.draftLive": "Draft ao vivo",
   "f4a.chip.draftPaused": "Draft pausado",
   "f4a.hero.pick": "Escolha {n} de {total}",
@@ -196,5 +184,10 @@ export const fort4all = {
   "f4a.ask.panelTitle": "Esperando o organizador",
   "f4a.ask.panelSay": "Você pediu a vaga de {name}. O organizador confere.",
   "f4a.ask.takeBack": "Retirar",
-  "f4a.ask.heroSay": "Você pediu o número {n} ({name}). O organizador confere."
+  "f4a.ask.heroSay": "Você pediu o número {n} ({name}). O organizador confere.",
+  "f4a.err.claimPending": "Outro jogador pediu esta vaga antes. O organizador decide.",
+  "f4a.err.claimRequestOpen": "Você já pediu outra vaga. Retire esse pedido primeiro.",
+  "f4a.err.noClaimRequest": "Não há pedido para retirar.",
+  "f4a.match.gameScore": "Jogo {n}: {score}",
+  "f4a.match.games": "{n} jogos até {limit}"
 } satisfies Translation<typeof En>;

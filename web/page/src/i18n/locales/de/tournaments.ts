@@ -7,6 +7,7 @@ export const tournaments = {
   "tour.lane.in": "{name} {when}",
   "tour.lane.checkIn": "Check-in offen",
   "tour.lane.live": "{name} jetzt live",
+  "tour.lane.results": "{name}: Ergebnisse",
 
   // the event's state
   "tour.chip.registration": "Anmeldung offen",
@@ -299,8 +300,6 @@ export const tournaments = {
   "tour.ym.nextNoTime": "Dein nächstes Match: {team}.",
   "tour.ym.ready": "Dein Match ist bereit auf {room}.",
   "tour.ym.readyNoRoom": "Dein Match ist bereit. Sein Raum steht noch nicht fest.",
-  "tour.ym.movingIn": "Wechsel in {seconds} s.",
-  "tour.ym.movingAfter": "Wechsel nach dieser Runde.",
   "tour.ym.left": "Du hast dein Match verlassen. Kehr jetzt zurück.",
   "tour.ym.betweenAt": "Als Nächstes: {team} um {time}.",
   "tour.ym.betweenNext": "Als Nächstes: {team}.",
@@ -509,6 +508,19 @@ export const tournaments = {
   "tour.watch.act": "Live zuschauen",
   "tour.watch.sub": "{event}  {a} gegen {b}",
   "tour.watch.noRoom": "Dieses Match kannst du jetzt nicht auf der Seite ansehen. Versuch es wieder, wenn es live ist.",
+  "tour.watch.full": "Alle Zuschauerplätze für dieses Match sind belegt. Versuch es in einer Minute noch einmal.",
+  "tour.watch.unavailable": "Der Match-Raum antwortet gerade nicht. Versuch es in einer Minute noch einmal.",
+  "tour.watch.failed": "Du konntest dem Match nicht zuschauen.",
+  "tour.watch.lost": "Die Verbindung zum Match wurde beendet.",
+  "tour.watch.delay": "Du schaust mit etwa einer Sekunde Verzögerung zu.",
+  "tour.watch.desktopNoAddress": "Der Desktop-Client hat keine Adresse, um dieses Match anzusehen. Sieh es dir auf retrocycles.io an.",
+  "tour.ym.watch": "Zuschauen",
+  "tour.ym.err.notIn": "Du konntest den Match-Raum nicht betreten.",
+  "tour.ym.err.lost": "Die Verbindung zum Match-Raum wurde beendet.",
+  "tour.fail.newBuild": "Es gibt eine neue Version der Seite. Lade die Seite neu und versuch es noch einmal.",
+  "tour.fail.again": "Noch einmal versuchen",
+  "tour.fail.reload": "Neu laden",
+  "tour.fail.close": "Schließen",
 
   // the room's ready check over the game
   "tour.ready.head": "Bereitschaftsprüfung",

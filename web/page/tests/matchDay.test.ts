@@ -2,7 +2,7 @@
 // the page follows its events (the list, one stream each, the reads), with mocked parts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyMatch, createFollow, etaLines, joinRetryIn, nextMatchHere, presenceOf, fold, isFolded, minutesTo, needsPoll, panelOf, pickPanel, placeOf, readyKey, type FollowDeps, type Where } from "../src/platform/matchDay.ts";
+import { applyMatch, createFollow, etaLines, nextMatchHere, presenceOf, fold, isFolded, minutesTo, needsPoll, panelOf, pickPanel, placeOf, readyKey, type FollowDeps, type Where } from "../src/platform/matchDay.ts";
 import type { Match, MatchRoom, Me, MyEvents, Stage, TeamRef, TournamentDetail } from "../src/platform/tournamentTypes.ts";
 
 const team = (id: string, name: string): TeamRef => ({ id, name, tag: id.toUpperCase().slice(0, 3), colour: "#3d7bff" });
@@ -465,6 +465,15 @@ test("minutesTo rounds and never goes below 0", () => {
   assert.equal(minutesTo(900, 1000 * 1000), 0);
 });
 
+test("in the match's room on another client: no panel; a page that left the room itself still gets REJOIN", () => {
+  const me = { matchId: "m2", rosterEntryId: "w1", presence: { room: "main" as const, inRoom: ["w3", "w1"], total: 4 } };
+  const e = event([match("m2", PDM, WTF, "ready", rooms)], me);
+  assert.equal(panelOf(e, HOME), null);
+  assert.equal(panelOf(e, OTHER_GAME), null);
+  assert.equal(panelOf(e, { ...HOME, wasIn: () => true })?.kind, "disconnected");
+  assert.equal(panelOf(event([match("m2", PDM, WTF, "ready", rooms)], { ...me, rosterEntryId: "w2" }), HOME)?.kind, "ready");
+});
+
 test("presenceOf: my team's names in the room and not yet, in roster order", () => {
   const e = event([match("m2", PDM, WTF, "ready", rooms)], { matchId: "m2", presence: { room: "main", inRoom: ["w3", "w1"], total: 4 } });
   e.teams = [{ ...WTF, seed: 1, checkedIn: true, waiting: false, notFull: false, captainName: "a", roster: ["a", "b", "c", "d"].map((n, i) => ({ id: "w" + i, name: n, role: "player" as const, claimed: true, isCaptain: i === 0 })) }];
@@ -489,13 +498,6 @@ test("nextMatchHere: my next match when it is ready or live in the room this gam
   assert.equal(nextMatchHere(e, "zz", "nj-t1"), null, "a match of another event");
   assert.equal(nextMatchHere(event([done, match("m2", WTF, SOUP, "scheduled", rooms)], { matchId: "m2" }), "m1", "nj-t1"), null, "not started yet");
   assert.equal(nextMatchHere(e, "m1", null), null, "an address room: not known");
-});
-
-test("joinRetryIn: at once the first time, then a minute after each try, three tries at most", () => {
-  assert.equal(joinRetryIn(undefined, 1000), 0);
-  assert.equal(joinRetryIn({ tries: 1, at: 1000 }, 31_000), 30_000);
-  assert.equal(joinRetryIn({ tries: 1, at: 1000 }, 61_000), 0);
-  assert.equal(joinRetryIn({ tries: 3, at: 1000 }, 999_000), -1);
 });
 
 test("the panel knows a desktop-only event (clients desktop); absent or any: not", () => {

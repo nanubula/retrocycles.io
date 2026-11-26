@@ -195,7 +195,7 @@ struct gNewWindow : gCom< ICoreWebView2NewWindowRequestedEventHandler >
 };
 
 /* The page's own deep links, as the site serves them (web/page/vite.config.ts tournamentPaths): a clip's link /clip/<token>,
-   a replay share link /replay/<token> and the Tournaments paths are the page. The folder mapping has no such files, so a
+   a replay share link /replay/<token>, a pickup match's /pickup/<id> and the Tournaments paths are the page. The folder mapping has no such files, so a
    navigation to one goes to index.html?route=<path> instead, and the page takes its path back before it starts
    (web/page/src/desktopRoute.ts). Empty: not such a path; else the address to go to */
 static std::wstring sg_DeepLink( std::wstring const & uri )
@@ -218,7 +218,7 @@ static std::wstring sg_DeepLink( std::wstring const & uri )
         return true;
     };
     bool deep = path == L"/tournaments";
-    static wchar_t const * const prefixes[] = { L"/tournaments/teams/", L"/tournaments/team/", L"/tournaments/", L"/replay/", L"/clip/" };
+    static wchar_t const * const prefixes[] = { L"/tournaments/teams/", L"/tournaments/team/", L"/tournaments/", L"/replay/", L"/clip/", L"/pickup/" };
     for ( wchar_t const * prefix : prefixes )
         if ( !deep && path.compare( 0, wcslen( prefix ), prefix ) == 0 )
         {

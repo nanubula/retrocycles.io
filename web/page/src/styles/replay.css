@@ -199,8 +199,8 @@ body.is-replay .status { display: none; }
   white-space: pre;
 }
 
-/* three teams or more (team sumo, sumobar): a cell a team in the record's order, the colour at its left
-   edge, the name, the points; five to eight teams in two rows */
+/* three teams or more (team sumo, sumobar, a free for all): a cell a team, four at most, the colour at its left
+   edge, the name, the points */
 .rp-tb-grid { display: grid; grid-template-columns: repeat(var(--per), minmax(0, auto)); max-width: 96vw; }
 .rp-tb {
   display: flex;
@@ -256,14 +256,16 @@ body.is-replay .status { display: none; }
 @keyframes rp-in {
   from { transform: translateX(calc(14 * var(--u))); opacity: 0; }
 }
-.rp-fd-name { max-width: calc(170 * var(--u)); overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-size: calc(18 * var(--u)); font-weight: 600; }
-.rp-fd.is-miss .rp-fd-verb { color: var(--ink-rest); }
+.rp-fd-name { color: var(--ink); font-size: calc(18 * var(--u)); font-weight: 600; }
+.rp-fd.is-miss .rp-fd-say { color: var(--ink-rest); }
 /* many teams' names wrap in the strip (sumobar: up to eight at one moment), never off the screen */
 .rp-fd.is-base { flex-wrap: wrap; justify-content: flex-end; row-gap: calc(4 * var(--u)); max-width: 100%; white-space: normal; height: auto; min-height: calc(44 * var(--u)); gap: calc(12 * var(--u)); background: var(--rp-ground); }
 .rp-fd-team { color: #fff; font-size: calc(20 * var(--u)); font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
-.rp-fd-verb { color: #dde3eb; font-size: calc(16 * var(--u)); font-weight: 500; }
-.rp-fd-pts.is-kill { color: #fff; font-weight: 700; }
-.rp-fd-pts { color: var(--ink-rest); font-size: calc(15 * var(--u)); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* one sentence per line, the words between the colored names; the names keep their own size */
+.rp-fd-say { min-width: 0; max-width: calc(560 * var(--u)); overflow: hidden; text-overflow: ellipsis; color: #dde3eb; font-size: calc(16 * var(--u)); font-weight: 500; }
+.rp-fd.is-base .rp-fd-say { max-width: none; }
+/* the points of every line: "+2" after a kill as after a base or a round */
+.rp-fd-pts { color: #fff; font-size: calc(15 * var(--u)); font-weight: 700; font-variant-numeric: tabular-nums; }
 .rp-fd.is-base .rp-fd-team, .rp-fd.is-win .rp-fd-team { font-size: calc(17 * var(--u)); letter-spacing: 0.04em; }
 .rp-fd.is-win { height: calc(44 * var(--u)); gap: calc(12 * var(--u)); background: var(--rp-ground); }
 
@@ -529,6 +531,21 @@ body.is-replay .status { display: none; }
 .rp-clip-open:hover:not(:disabled) { border-color: var(--ink-quiet); background: rgba(242, 244, 247, 0.12); color: #fff; }
 .rp-clip-open.is-on { border-color: #f2f4f7; background: rgba(242, 244, 247, 0.16); color: #fff; }
 .rp-clip-open:disabled { opacity: 0.35; cursor: default; }
+/* a clip's first moment, until its camera is on (Replay.tsx framed) */
+.rp-opening { position: absolute; inset: 0; background: #06080b; pointer-events: none; transition: opacity 180ms ease-out; }
+.rp-opening.is-off { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .rp-opening { transition: none; } }
+/* the bar's middle: the rounds, and a clip's WATCH THE REST OF THE ROUND */
+.rp-mid { display: flex; align-items: center; justify-content: center; gap: calc(10 * var(--u)); min-width: 0; max-width: 100%; }
+.rp-whole { height: calc(40 * var(--u)); margin: 0; padding: 0 calc(14 * var(--u)); background: rgba(6, 8, 11, 0.66); }
+/* two words in one place: the button keeps the longer one's width */
+.rp-swap { display: inline-grid; }
+.rp-swap > span { grid-area: 1 / 1; text-align: center; }
+.rp-swap > .is-off { visibility: hidden; }
+/* no clipboard: the link to copy by hand */
+.rp-share-say.rp-clip-byhand { padding: calc(8 * var(--u)); pointer-events: auto; }
+.rp-clip-byhand input { width: calc(380 * var(--u)); max-width: 70vw; height: calc(34 * var(--u)); padding: 0 calc(10 * var(--u)); border: 1px solid var(--cell-line); background: rgba(4, 6, 9, 0.6); color: var(--ink); font: inherit; letter-spacing: 0; text-transform: none; }
+.rp-clip-video .rp-video { margin-top: calc(14 * var(--u)); padding-top: 0; border-top: 0; }
 .rp-icon-btn.is-play .rp-glyph { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
 .rp-icon-btn.is-small { width: calc(30 * var(--u)); height: calc(30 * var(--u)); }
 .rp-icon-btn.is-small .rp-glyph { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
@@ -790,9 +807,6 @@ body.is-replay .status { display: none; }
 .rp-clip-link input::selection { background: #f2f4f7; color: #000; }
 .rp-clip-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: calc(6 * var(--u)); margin-top: calc(12 * var(--u)); }
 .rp-clip-link input { color: var(--ink-rest); text-overflow: ellipsis; }
-/* SHARE TO DISCORD under the link (replay/DiscordShare.tsx): quiet, the copy is the main act */
-.rp-clip-share { margin-top: calc(6 * var(--u)); }
-.rp-clip-discord.is-done { color: var(--ink); }
 .rp-clip-done { margin: 0; color: #fff; font-family: var(--font-label); font-size: calc(18 * var(--u)); font-weight: 600; letter-spacing: 0.02em; }
 
 /* the panel's buttons: square, outlined; the one act that matters is the ivory one */
@@ -845,24 +859,19 @@ body.is-replay .status { display: none; }
 .rp-video-bar { display: block; height: calc(3 * var(--u)); margin-top: calc(8 * var(--u)); background: rgba(142, 156, 176, 0.34); }
 .rp-video-bar i { display: block; height: 100%; background: #f2f4f7; transition: width 100ms linear; }
 
-/* a clip's link: its title and maker at the upper left, under the way back, on the play's ground */
+/* a finished clip: its title and maker as plain text under the way back, gone with it at rest; nothing to press */
 .rp-cliptag {
   position: absolute;
-  top: calc(72 * var(--u));
+  top: calc(74 * var(--u));
   left: var(--rp-edge);
-  width: max-content;
-  min-width: calc(260 * var(--u));
-  max-width: min(calc(460 * var(--u)), 40vw);
-  padding: calc(14 * var(--u)) calc(16 * var(--u)) calc(16 * var(--u));
-  border-top: calc(3 * var(--u)) solid #f2f4f7;
-  background: var(--rp-ground);
+  max-width: min(calc(440 * var(--u)), 36vw);
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(4, 6, 9, 0.95), 0 1px calc(10 * var(--u)) rgba(4, 6, 9, 0.75);
+  transition: opacity 240ms ease-out;
 }
-.rp-cliptag-title { margin: 0; color: #fff; font-family: var(--font-label); font-size: calc(26 * var(--u)); font-weight: 600; line-height: 1.15; letter-spacing: 0.01em; overflow-wrap: anywhere; text-wrap: balance; }
-.rp-cliptag-by { margin: calc(6 * var(--u)) 0 0; color: var(--ink-rest); font-family: var(--font-ui); font-size: calc(15 * var(--u)); }
-.rp-cliptag-acts { display: flex; flex-wrap: wrap; gap: calc(6 * var(--u)); margin-top: calc(14 * var(--u)); }
-.rp-cliptag-acts:empty { display: none; }
-.rp-cliptag-acts .rp-clip-btn { width: 100%; }
-.rp-cliptag .rp-clip-group { padding: 0; }
+.rp-cliptag-title { margin: 0; color: #fff; font-family: var(--font-label); font-size: calc(24 * var(--u)); font-weight: 600; line-height: 1.15; letter-spacing: 0.01em; overflow-wrap: anywhere; text-wrap: balance; }
+.rp-cliptag-by { margin: calc(4 * var(--u)) 0 0; color: var(--ink); font-family: var(--font-ui); font-size: calc(15 * var(--u)); }
+.rp.is-resting .rp-cliptag { opacity: 0; }
 .rp.is-chatting .rp-cliptag { display: none; }
 
 /* ---- narrower desktops ---------------------------------------------------------------------- */
@@ -894,7 +903,8 @@ body.is-replay .status { display: none; }
   /* clear of the way back at the left */
   .rp-fd.is-base { max-width: calc(100vw - 76px); min-height: 32px; }
   .rp-fd:nth-child(n + 4) { display: none; }
-  .rp-fd-name { font-size: 13px; max-width: 90px; }
+  .rp-fd-name { font-size: 13px; }
+  .rp-fd-say { max-width: 52vw; }
   .rp-fd-team { font-size: 14px; }
   .rp-fd.is-base { height: auto; min-height: 32px; }
   .rp-roster, .rp-rosters { display: none; }
@@ -904,9 +914,6 @@ body.is-replay .status { display: none; }
   .rp-tb-name { font-size: 12px; max-width: none; letter-spacing: 0; }
   .rp-tb-full { display: none; }
   .rp-tb-short { display: inline; }
-  /* two rows of teams: the way back and the feed under them */
-  .rp:has(.rp-tb-grid > :nth-child(5)) .rp-top,
-  .rp:has(.rp-tb-grid > :nth-child(5)) .rp-feed { top: 100px; }
   .rp-tb-score { font-size: 15px; min-width: 0; }
   .rp-chat { width: calc(100% - 16px); bottom: calc(var(--rp-dock) + 60px); }
   .rp-ln { font-size: 14px; }
@@ -934,9 +941,19 @@ body.is-replay .status { display: none; }
   .rp-clipwin-h { width: 28px; height: 40px; bottom: -6px; }
   .rp-clipwin-h.is-from { left: -14px; }
   .rp-clipwin-h.is-to { right: -14px; }
-  .rp-cliptag { top: 128px; left: 8px; right: 8px; width: auto; min-width: 0; max-width: none; padding: 10px 12px 12px; }
+  .rp-cliptag { top: 130px; left: 10px; right: 10px; max-width: none; }
   .rp-cliptag-title { font-size: 20px; }
   .rp-cliptag-by { font-size: 14px; }
+  .rp-mid { order: 3; flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; }
+  .rp-mid:empty { display: none; }
+  .rp-whole { height: 44px; }
+  .rp-clip-byhand input { height: 44px; font-size: 16px; }
+}
+
+/* a phone held sideways: no team lists either (the feed is where the right one was), three feed lines */
+@media (max-height: 480px) and (orientation: landscape) {
+  .rp-roster, .rp-rosters { display: none; }
+  .rp-fd:nth-child(n + 4) { display: none; }
 }
 
 @media (hover: none) {
@@ -946,5 +963,5 @@ body.is-replay .status { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .rp-fd, .rp-ln, .rp-menu, .rp-clip { animation: none; }
   .rp-rosters { transition: none; }
-  .rp-dock, .rp-top, .rp-chat-open, .rp-clean-say, .rp-track, .rp-track-done, .rp-track-hover { transition: none; }
+  .rp-dock, .rp-top, .rp-cliptag, .rp-chat-open, .rp-clean-say, .rp-track, .rp-track-done, .rp-track-hover { transition: none; }
 }

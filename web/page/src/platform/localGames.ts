@@ -1,12 +1,14 @@
 // Recent games: the player's own games, recorded by the client on this device when
-// they turn it on in Settings (off by default), kept in IndexedDB and never sent anywhere.
+// they turn it on in Settings (off by default), kept in IndexedDB.
 // - The choice and the size cap are page settings in localStorage (rc.recordGames, rc.recordCapMb):
 //   a device's choice, not the account's. The page gives it to the client as RECORD_LOCAL (never
 //   saved by the client) when the client is ready and whenever it changes; with 0 the client does
 //   no capture work at all.
-// - The client gives each finished round as a `recordRound` event (localGamesModel.ts), and while it
+// - The client gives each round as a `recordRound` event (localGamesModel.ts) when it ends or when the player leaves it,
+//   and what there is of it when the page hides (recordFlush: the tab may be closed next). While it
 //   records, each `chat` event says the round and its game time. Only public lines are kept
 //   (chat/sort.ts "say"), as the replay viewer's chat lines; team lines and whispers never.
+// - A signed-in player's rounds (not the chat) also go to the platform (savedGames.ts).
 // - Database rc-local-games: store `sessions` (LocalSession, without the files, so the list reads
 //   small) and store `rounds` (the round files, key "<session id>/<serial>").
 // - After each round the oldest sessions go until the whole fits in the cap; a kept session (KEEP)
@@ -16,7 +18,8 @@ import type { Aa } from "../aa/types";
 import type { ChatLine } from "./tournamentTypes";
 import { sortChat, type ChatEvent } from "../chat/sort";
 import { decodeGameText } from "../chat/text";
-import { CAP_CHOICES_MB, DEFAULT_CAP_MB, chatLineOf, overCap, placeRound, sessionSize, type LocalSession, type RecordRoundEvent } from "./localGamesModel";
+import { saveRound } from "./savedGames";
+import { CAP_CHOICES_MB, DEFAULT_CAP_MB, MatchWatch, chatLineOf, overCap, placeRound, sessionSize, type LocalSession, type RecordRoundEvent } from "./localGamesModel";
 
 export type { LocalSession, LocalRound } from "./localGamesModel";
 
@@ -208,7 +211,7 @@ function enforceCap(): Promise<void> {
   }).catch(() => undefined);
 }
 
-function decode(b64: string): Uint8Array | null {
+function decode(b64: string): Uint8Array<ArrayBuffer> | null {
   try {
     const bin = atob(b64);
     const out = new Uint8Array(bin.length);
@@ -232,9 +235,12 @@ export function keepRound(e: RecordRoundEvent, chat: ChatLine[], pageMode: strin
   return serial(async () => {
     const bytes = decode(e.bytes);
     if (!bytes || bytes.length < 8) return;
+    // signed in: to the platform too, rounds only
+    saveRound(e, bytes);
     const all = await listSessions();
     // a round after a reload of the page starts a session of its own only if it does not continue the last
-    const { session, serial: stored } = placeRound(all, e, chat, pageMode, newId);
+    const { session, serial: stored, kept } = placeRound(all, e, chat, pageMode, newId);
+    if (kept) return;
     const d = await db();
     const tx = d.transaction([SESSIONS, ROUNDS], "readwrite");
     tx.objectStore(ROUNDS).put(bytes.buffer, roundKey(session.id, stored));
@@ -275,6 +281,24 @@ export const HAS_GAMES_KEY = "rc.hasRecentGames";
 
 // ---- the recorder --------------------------------------------------------------------------
 
+// the last round that ended while this page recorded: the clip key in the countdown after it means its end
+export interface EndedRound {
+  unixTime: number;
+  start: number; // the round's game times
+  end: number;
+  at: number; // ms: when it ended
+}
+
+let endedRound: EndedRound | null = null;
+
+export function lastEndedRound(): EndedRound | null {
+  return endedRound;
+}
+
+// the visit to the server: from joining it to leaving it (a reload of the page leaves). A session in the list is one visit
+let visit: string | null = null;
+let visiting = false;
+
 interface RecorderContext {
   pageMode(): string | null; // the page's mode that put the player in the room (quick, fort, custom), else null
   // the room as the page joined it: its name (the client does not know it) and its address (the
@@ -297,11 +321,63 @@ export function useLocalRecorder(aa: Aa | null, ready: boolean, ctx: RecorderCon
     }
   }, [aa, ready, on]);
 
+  // the visit is followed with the recording off too: turned on in a game, it records the visit that runs
+  useEffect(() => {
+    if (!aa || !ready) return;
+    const follow = (s: { state?: string } | null) => {
+      if (s?.state === "playing") {
+        if (!visiting) visit = newId();
+        visiting = true;
+      } else if (s?.state === "disconnected" || s?.state === "idle" || s?.state === "connecting") visiting = false;
+    };
+    try {
+      follow(aa.getState());
+    } catch {
+      // not yet: the first state event says it
+    }
+    return aa.on("state", follow as never);
+  }, [aa, ready]);
+
   useEffect(() => {
     if (!aa || !ready || !on) return;
     // public lines by the round they came in; a round that never comes is dropped with the next one
     const lines = new Map<number, ChatLine[]>();
     let clock = 0;
+    // the room of the game that runs: a round the player leaves comes when the page has left the room already
+    let lastRoom = ctxRef.current.room();
+    const offState = aa.on("state", ((s: { state?: string }) => {
+      if (s?.state === "playing") lastRoom = ctxRef.current.room();
+    }) as never);
+    // which rounds begin a match, from the scores
+    const matches = new MatchWatch();
+    let matchVisit = visit;
+    const scoresNow = () => {
+      try {
+        return aa.getState().players;
+      } catch {
+        return [];
+      }
+    };
+    matches.scores(scoresNow(), Date.now());
+    const offPlayers = aa.on("players", ((e: { players?: { score?: number | null; teamScore?: number | null }[] }) => {
+      if (Array.isArray(e?.players)) matches.scores(e.players, Date.now());
+    }) as never);
+    const offRounds = aa.on("round", ((e: { state?: string }) => {
+      if (e?.state !== "started") {
+        matches.scores(scoresNow(), Date.now()); // a short round ends between two `players` events
+        return;
+      }
+      if (matchVisit !== visit) {
+        matchVisit = visit;
+        matches.reset();
+      }
+      matches.round(scoresNow(), Date.now());
+    }) as never);
+    // the page hides or closes with a round running: what there is of it
+    const flush = () => {
+      if (document.visibilityState === "hidden") aa.recordFlush?.();
+    };
+    document.addEventListener("visibilitychange", flush);
     const offChat = aa.on("chat", ((raw: ChatEvent & { gameTime?: number; recordRound?: number | null }) => {
       if (!raw || typeof raw.text !== "string" || typeof raw.recordRound !== "number") return;
       const e: ChatEvent = { ...raw, line: decodeGameText(raw.line ?? raw.text), text: decodeGameText(raw.text), name: raw.name === null ? null : decodeGameText(raw.name) };
@@ -315,9 +391,10 @@ export function useLocalRecorder(aa: Aa | null, ready: boolean, ctx: RecorderCon
     const offRound = aa.on("recordRound", ((e: RecordRoundEvent) => {
       if (!e || typeof e.bytes !== "string" || typeof e.serial !== "number") return;
       const chat = lines.get(e.serial) ?? [];
-      for (const k of [...lines.keys()]) if (k <= e.serial) lines.delete(k);
-      const room = ctxRef.current.room();
-      const named: RecordRoundEvent = { ...e, server: e.server || room?.name || "", address: e.address || room?.address || "" };
+      if (!e.running) for (const k of [...lines.keys()]) if (k <= e.serial) lines.delete(k);
+      if (e.ended !== false) endedRound = { unixTime: e.unixTime, start: e.start, end: e.end, at: Date.now() };
+      const room = ctxRef.current.room() ?? lastRoom;
+      const named: RecordRoundEvent = { ...e, server: e.server || room?.name || "", address: e.address || room?.address || "", visit, startsMatch: matches.starts };
       void keepRound(named, chat, ctxRef.current.pageMode()).then(
         () => {
           try {
@@ -330,6 +407,10 @@ export function useLocalRecorder(aa: Aa | null, ready: boolean, ctx: RecorderCon
       );
     }) as never);
     return () => {
+      document.removeEventListener("visibilitychange", flush);
+      offState();
+      offPlayers();
+      offRounds();
       offChat();
       offRound();
     };

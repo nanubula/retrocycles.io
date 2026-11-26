@@ -354,6 +354,9 @@ export function banText(ban: Banned): string {
 // so it is always for whoever is signed in right now. Failures are a console note,
 // never a reason not to connect, except a ban: that rejects with Banned.
 export async function loginTokenFor(server: ServerEntry): Promise<string | null> {
+  // a match watched: never a login, also signed in. The room then cannot place the viewer on a team, and the
+  // account's own game in another client goes on
+  if (server.tourWatch) return null;
   // the desktop client also logs in on trusted community servers; the browser only on official ones
   const trusted = isDesktop() && (server.moderated === true || server.lobby?.moderated === true);
   if ((!server.platformLogin && !trusted) || !server.serverId) return null;

@@ -41,6 +41,10 @@ void se_SoundExit();
 void se_SoundPause(bool p);
 void se_SoundMenu();
 
+//! asked by the mixer before each buffer: true leaves the game's sound effects out of it (the music plays on). Set
+//! by gReplay.cpp (REPLAY_SOUND); none: always mixed
+extern bool ( *se_effectsMuted )();
+
 //! locks sound while in existence.
 class eSoundLocker
 {

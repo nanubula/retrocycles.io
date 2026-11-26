@@ -2,7 +2,7 @@
 // (src/platform/localGamesModel.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { base64Size, chatLineOf, continues, modeOf, overCap, placeRound, summaryOf, youWon, SESSION_GAP_MS, type LocalRound, type LocalSession, type RecordRoundEvent } from "../src/platform/localGamesModel.ts";
+import { oneRoundEach, localMatches, MatchWatch, base64Size, chatLineOf, continues, modeOf, overCap, placeRound, summaryOf, youWon, SESSION_GAP_MS, type LocalRound, type LocalSession, type RecordRoundEvent } from "../src/platform/localGamesModel.ts";
 
 const T0 = 1_800_000_000; // seconds
 
@@ -149,4 +149,120 @@ test("youWon: the winning team is the player's own, colour codes aside; never wh
   assert.equal(youWon({ ...r, winner: null }), false);
   assert.equal(youWon({ ...r, team: null }), false);
   assert.equal(youWon({ ...r, spectating: true }), false);
+});
+
+test("a round that still runs is kept once, the longer one, and its end takes its place", () => {
+  const line = (round: number) => chatLineOf("say", { text: "Cycler: hi", playerId: 7, gameTime: 1, recordRound: round }, 0)!;
+  const a = placeRound([], ev({ end: 20, winner: null, joined: true, ended: false, running: true }), [line(1)], "quick", newId);
+  assert.equal(a.session.rounds[0].cut, true);
+  // more of it
+  const b = placeRound([a.session], ev({ end: 50, winner: null, ended: false, running: true, bytes: "QUJDREVGR0hJSg==" }), [line(1), line(1)], "quick", newId);
+  assert.equal(b.session.rounds.length, 1);
+  assert.equal(b.serial, 1);
+  assert.equal(b.session.rounds[0].length, 50);
+  assert.equal(b.session.rounds[0].size, 10);
+  assert.equal(b.session.chat.length, 2);
+  // less of it (late): nothing is written
+  assert.equal(placeRound([b.session], ev({ end: 20, ended: false }), [], "quick", newId).kept, true);
+  // its end
+  const c = placeRound([b.session], ev({ end: 60, ended: true }), [line(1), line(1), line(1)], "quick", newId);
+  assert.equal(c.session.rounds.length, 1);
+  assert.equal(c.session.rounds[0].cut, undefined);
+  assert.equal(c.session.rounds[0].winner, "Team blue");
+  assert.equal(c.session.chat.length, 3);
+  assert.equal(c.session.endedAt, (T0 + 60) * 1000);
+});
+
+test("a round left, then the room joined again: two rounds of one session", () => {
+  const a = placeRound([], ev({ end: 30, ended: false }), [], "quick", newId).session;
+  const b = placeRound([a], ev({ serial: 2, unixTime: T0 + 45, end: 90, start: 45, joined: true }), [], "quick", newId);
+  assert.equal(b.isNew, false);
+  assert.equal(b.session.rounds.length, 2);
+});
+
+test("a session is one visit: no gap ends it, leaving the server does, and the name of the room does not matter", () => {
+  const a = placeRound([], ev({ visit: "v1" }), [], "fort", newId).session;
+  assert.equal(a.visit, "v1");
+  // an hour later in the same visit, the room's name not known this time
+  const b = placeRound([a], ev({ serial: 2, unixTime: T0 + 3600, server: "", visit: "v1" }), [], "fort", newId);
+  assert.equal(b.isNew, false);
+  assert.equal(b.session.rounds.length, 2);
+  // left and back at once
+  const c = placeRound([b.session], ev({ serial: 3, unixTime: T0 + 3665, visit: "v2" }), [], "fort", newId);
+  assert.equal(c.isNew, true);
+  assert.notEqual(c.session.id, b.session.id);
+  // a late event of the first visit still goes to it
+  const d = placeRound([b.session, c.session], ev({ serial: 4, unixTime: T0 + 3662, visit: "v1" }), [], "fort", newId);
+  assert.equal(d.session.id, b.session.id);
+  // a round of which the visit is not known never goes into a visit
+  assert.equal(placeRound([b.session], ev({ serial: 5, unixTime: T0 + 3662 }), [], "fort", newId).isNew, true);
+});
+
+test("a visit's rounds are numbered by match; a running round keeps its number", () => {
+  let s = placeRound([], ev({ visit: "v" }), [], "fort", newId).session;
+  s = placeRound([s], ev({ serial: 2, unixTime: T0 + 65, visit: "v" }), [], "fort", newId).session;
+  s = placeRound([s], ev({ serial: 3, unixTime: T0 + 130, visit: "v", startsMatch: true, end: 20, ended: false, running: true }), [], "fort", newId).session;
+  s = placeRound([s], ev({ serial: 3, unixTime: T0 + 130, visit: "v", startsMatch: true }), [], "fort", newId).session;
+  assert.deepEqual(s.rounds.map((r) => r.match), [1, 1, 2]);
+  const ms = localMatches(s);
+  assert.deepEqual(ms.map((m) => [m.n, m.first, m.rounds]), [[1, 0, 2], [2, 2, 1]]);
+  assert.equal(oneRoundEach(ms), false);
+  // the score over the matches, each one's last
+  assert.equal(summaryOf(s).score, (s.rounds[1].score as number) + (s.rounds[2].score as number));
+});
+
+test("recorded before the matches were known: a Quick Play round is a match, else the session is one", () => {
+  const r = (i: number): LocalRound => ({ serial: i, unixTime: T0 + i * 500, map: "m", length: 480, winner: null, score: i, team: null, spectating: false, players: 6, size: 1 });
+  const quick = localMatches({ mode: "deathmatch", rounds: [r(1), r(2), r(3)] });
+  assert.equal(quick.length, 3);
+  assert.equal(oneRoundEach(quick), true);
+  assert.equal(localMatches({ mode: "fortress", rounds: [r(1), r(2), r(3)] }).length, 1);
+  assert.equal(oneRoundEach([{ rounds: 1 }]), false);
+});
+
+test("a match begins where the scores go back to 0 in a round's first seconds", () => {
+  const w = new MatchWatch();
+  const one = [{ score: 0, teamScore: 0 }, { score: 1, teamScore: 1 }];
+  const none = [{ score: 0, teamScore: 0 }, { score: 0, teamScore: 0 }];
+  w.round(none, 0);
+  assert.equal(w.starts, false); // the first round seen
+  w.scores(one, 60_000);
+  w.round(one, 70_000);
+  w.scores(one, 70_500);
+  assert.equal(w.starts, false); // the next round of the match
+  w.scores([{ score: 0, teamScore: 0 }, { score: 0, teamScore: 10 }], 71_000);
+  assert.equal(w.starts, false); // a team's own points stand
+  w.round(one, 100_000);
+  w.scores(none, 100_700); // the server's reset, a moment after
+  assert.equal(w.starts, true);
+  w.scores(one, 150_000);
+  assert.equal(w.starts, true);
+  w.round(one, 160_000);
+  w.scores(none, 190_000); // +1 and then -1 in play: no match
+  assert.equal(w.starts, false);
+  w.round(none, 200_000); // the reset came first
+  assert.equal(w.starts, true);
+  w.round(none, 260_000); // nobody scored: the match goes on
+  assert.equal(w.starts, false);
+  w.scores(one, 280_000);
+  w.reset();
+  w.round(none, 300_000); // another room
+  assert.equal(w.starts, false);
+});
+
+test("a saved game's upload facts: whole-number clocks and ids, no file, no page fields", async () => {
+  const { savedMeta } = await import("../src/platform/localGamesModel.ts");
+  const m = savedMeta(
+    { serial: 3, unixTime: 1764100000.6, map: "m", server: "S", address: "wss://x/signal/a", self: { id: 7, name: "vexa", score: 2.0, team: null, spectating: false }, start: 1.5, end: 90.25, winner: null, players: 4, bytes: "QUJD", joined: true, ended: false, visit: "v", startsMatch: true },
+    1764100123987
+  );
+  assert.equal(m.sentAt, 1764100123);
+  assert.equal(m.unixTime, 1764100001);
+  assert.equal(m.serial, 3);
+  assert.deepEqual(m.self, { id: 7, name: "vexa", score: 2, team: null, spectating: false });
+  assert.equal(m.joined, true);
+  assert.equal(m.ended, false);
+  assert.equal(m.start, 1.5);
+  for (const k of ["bytes", "visit", "startsMatch", "winner"]) assert.equal(k in m, false, k);
+  for (const k of ["sentAt", "unixTime", "serial", "players"]) assert.ok(Number.isInteger(m[k]), k);
 });

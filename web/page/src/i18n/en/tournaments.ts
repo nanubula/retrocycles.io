@@ -6,6 +6,7 @@ export const tournaments = {
   "tour.lane.in": "{name} {when}",
   "tour.lane.checkIn": "Check-in open",
   "tour.lane.live": "{name} live now",
+  "tour.lane.results": "{name} results",
 
   // the event's state
   "tour.chip.registration": "Registration open",
@@ -298,8 +299,6 @@ export const tournaments = {
   "tour.ym.nextNoTime": "Your next match: {team}.",
   "tour.ym.ready": "Your match is ready on {room}.",
   "tour.ym.readyNoRoom": "Your match is ready. Its room is not set yet.",
-  "tour.ym.movingIn": "Moving you in {seconds} s.",
-  "tour.ym.movingAfter": "Moving you after this round.",
   "tour.ym.left": "You left your match. Rejoin it now.",
   "tour.ym.betweenAt": "Next: {team} at {time}.",
   "tour.ym.betweenNext": "Next: {team}.",
@@ -509,6 +508,19 @@ export const tournaments = {
   "tour.watch.act": "Watch live",
   "tour.watch.sub": "{event}  {a} vs {b}",
   "tour.watch.noRoom": "You cannot watch this match from the page now. Try again when it is live.",
+  "tour.watch.full": "All the places to watch this match are taken. Try again in a minute.",
+  "tour.watch.unavailable": "The match room does not answer now. Try again in a minute.",
+  "tour.watch.failed": "You could not get in to watch the match.",
+  "tour.watch.lost": "The connection to the match ended.",
+  "tour.watch.delay": "You watch with a delay of about a second.",
+  "tour.watch.desktopNoAddress": "The desktop client has no address to watch this match. Watch it at retrocycles.io.",
+  "tour.ym.watch": "Watch",
+  "tour.ym.err.notIn": "You could not get into the match room.",
+  "tour.ym.err.lost": "The connection to the match room ended.",
+  "tour.fail.newBuild": "A new version of the page is out. Reload the page, then try again.",
+  "tour.fail.again": "Try again",
+  "tour.fail.reload": "Reload",
+  "tour.fail.close": "Close",
 
   // the room's ready check over the game
   "tour.ready.head": "Ready check",

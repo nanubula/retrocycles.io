@@ -57,8 +57,8 @@
 .rg-day:first-child .rg-day-h { padding-top: calc(14 * var(--u)); }
 
 .rg-row.pk-row {
-  grid-template-columns: calc(88 * var(--u)) minmax(0, 1fr) calc(100 * var(--u));
-  gap: calc(22 * var(--u));
+  grid-template-columns: calc(80 * var(--u)) minmax(0, 1fr) calc(88 * var(--u));
+  gap: calc(20 * var(--u));
   min-height: calc(80 * var(--u));
 }
 
@@ -68,11 +68,7 @@
 .pk-mode { font-size: calc(12 * var(--u)); line-height: 1.1; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rg-row.is-on .pk-time { color: var(--ink); }
 
-/* the result: the scoreline (and CLOSE) over the players */
-.pk-result { display: flex; flex-direction: column; gap: calc(9 * var(--u)); min-width: 0; }
-.pk-result-top { display: flex; align-items: baseline; gap: calc(18 * var(--u)); min-width: 0; }
-
-/* the length over the rounds */
+/* the length over the rounds, CLOSE under them */
 .pk-len { display: flex; flex-direction: column; align-items: flex-end; gap: calc(6 * var(--u)); text-align: right; }
 .pk-clock { font-size: calc(19 * var(--u)); line-height: 1; color: var(--ink-rest); font-variant-numeric: tabular-nums; }
 .pk-rounds { font-size: calc(12 * var(--u)); line-height: 1.1; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-quiet); white-space: nowrap; }
@@ -104,15 +100,46 @@
   color: var(--ink-rest);
 }
 
-/* the players: the winners first, the searched player in ink, the rest as a count */
-.pk-names { display: flex; align-items: baseline; gap: calc(14 * var(--u)); min-width: 0; white-space: nowrap; font-size: calc(16 * var(--u)); color: var(--ink-rest); }
-.pk-names-list { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-bottom: 0.3em; margin-bottom: -0.3em; }
-.pk-player + .pk-player { margin-left: calc(14 * var(--u)); }
+/* ---- a row's teams: every player, by team. The score is the team's colour, its players' names that colour
+   in ink (more ink for the winners); the team's name and its place in the row say the same ---- */
+
+.pk-teams { display: grid; min-width: 0; }
+.pk-team { --who: color-mix(in oklab, var(--team, var(--ink-rest)) 64%, var(--ink-rest)); min-width: 0; }
+.pk-team.is-lead { --who: color-mix(in oklab, var(--team, var(--ink)) 56%, var(--ink)); }
+.pk-team .pk-player { font-size: calc(16 * var(--u)); line-height: calc(22 * var(--u)); color: var(--who); white-space: nowrap; }
+.pk-team .pk-num { font-size: calc(24 * var(--u)); }
+.pk-team .pk-side-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-team.is-lead .pk-side-name { color: var(--ink); font-weight: 600; }
+.pk-team.is-trail .pk-side-name { color: var(--ink-quiet); }
+.pk-team.is-trail .pk-num { font-weight: 500; color: var(--team, var(--ink-rest)); }
+
+/* two teams: a line each; the names, the scores and the players in columns down the whole board */
+.pk-teams.is-lines { row-gap: calc(8 * var(--u)); }
+.is-lines .pk-team { display: grid; grid-template-columns: calc(108 * var(--u)) minmax(0, 1fr); align-items: baseline; gap: calc(20 * var(--u)); }
+.is-lines .pk-team-h { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: calc(8 * var(--u)); }
+.is-lines .pk-team-players { display: flex; flex-wrap: wrap; gap: 0 calc(16 * var(--u)); }
+
+/* three teams or more: a column each in finishing order, a name a line (the first has WON as well) */
+.pk-teams.is-columns { grid-template-columns: minmax(0, 1.22fr) repeat(3, minmax(0, 1fr)); gap: calc(14 * var(--u)) calc(16 * var(--u)); }
+.is-columns .pk-team { display: flex; flex-direction: column; gap: calc(5 * var(--u)); }
+.is-columns .pk-team-h { display: flex; align-items: baseline; gap: calc(8 * var(--u)); min-width: 0; white-space: nowrap; }
+.is-columns .pk-team-players { display: flex; flex-direction: column; min-width: 0; }
+.is-columns .pk-player { overflow: hidden; text-overflow: ellipsis; }
+
+/* a free for all: the players by place, four to a line */
+.pk-teams.is-places { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: calc(6 * var(--u)) calc(20 * var(--u)); }
+.is-places .pk-team { display: grid; grid-template-columns: calc(15 * var(--u)) minmax(0, 1fr) auto; align-items: baseline; gap: calc(6 * var(--u)); }
+.pk-place { font-size: calc(13 * var(--u)); color: var(--ink-quiet); font-variant-numeric: tabular-nums; }
+.is-places .pk-player { overflow: hidden; text-overflow: ellipsis; }
+.is-places .pk-num { font-size: calc(16 * var(--u)); font-weight: 400; }
+.is-places .is-lead .pk-num,
+.is-places .is-lead .pk-player { font-weight: 600; }
+.is-places .is-lead .pk-place { color: var(--ink); }
+
 /* the searched player: ink, weight and a line under the name in their team's colour */
-.pk-player.is-hit,
+.pk-team .pk-player.is-hit,
 .pk-d-names .is-hit,
 .pk-tm-table tr.is-hit .pk-tm-who { color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--team, var(--ink)); text-decoration-thickness: 2px; text-underline-offset: 0.24em; }
-.pk-more-n { flex: none; color: var(--ink-quiet); font-variant-numeric: tabular-nums; }
 .pk-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* the list's end: LOAD MORE, or a quiet line */
@@ -169,6 +196,23 @@
 .pk-top { margin-left: calc(8 * var(--u)); font-size: calc(11 * var(--u)); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-quiet); }
 .pk-tm-table tr.is-top td:last-child { color: var(--ink); font-weight: 600; }
 
+/* a free for all: the winner large, then the players by place */
+.pk-line.is-big.is-place { max-width: 100%; }
+.pk-line.is-big.is-place .pk-side { min-width: 0; }
+.pk-place-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(30 * var(--u)); line-height: 1.2; color: var(--ink-rest); }
+.pk-side.is-lead .pk-place-name { font-weight: 600; color: var(--ink); }
+.pk-tm-table.pk-place-table { margin: calc(4 * var(--u)) 0 calc(30 * var(--u)); }
+.pk-tm-table.pk-place-table thead th:nth-child(2),
+.pk-tm-table.pk-place-table thead th:nth-child(3) { width: calc(48 * var(--u)); }
+.pk-tm-table.pk-place-table thead th:last-child { width: calc(76 * var(--u)); }
+.pk-place-table .pk-place { display: inline-block; width: calc(26 * var(--u)); }
+.pk-place-table tbody tr { --who: color-mix(in oklab, var(--team, var(--ink-rest)) 64%, var(--ink-rest)); }
+.pk-place-table tr.is-won { --who: color-mix(in oklab, var(--team, var(--ink)) 56%, var(--ink)); }
+.pk-place-table .pk-tm-who { color: var(--who); }
+.pk-place-table td:last-child { color: var(--team, var(--ink-rest)); }
+.pk-place-table tr.is-won th { color: var(--ink); font-weight: 600; }
+.pk-place-table tr.is-top td:last-child { color: var(--team, var(--ink)); }
+
 /* no numbers (an old match): the names */
 .pk-d-names { display: flex; flex-wrap: wrap; gap: calc(4 * var(--u)) calc(16 * var(--u)); margin: calc(8 * var(--u)) 0 0; font-size: calc(16 * var(--u)); color: var(--ink-rest); }
 .pk-tm.is-won .pk-d-names { color: var(--ink); }
@@ -206,6 +250,9 @@
 .pk-d-fail { display: flex; align-items: baseline; gap: calc(18 * var(--u)); }
 .pk-d-fail .sb-d-quiet { margin-top: calc(12 * var(--u)); }
 .pk-watch { width: 100%; }
+.rg-d-row.pk-acts { grid-template-columns: minmax(0, 1fr) auto; }
+.pk-acts .sb-bookmark { height: auto; }
+.pk-link-well { grid-column: 1 / -1; }
 
 /* ---- narrow desktops --------------------------------------------------------------------- */
 
@@ -214,7 +261,17 @@
   .ry-sections { gap: calc(20 * var(--u)); padding-left: calc(24 * var(--u)); }
   .ry-section { font-size: calc(21 * var(--u)); }
   .rg-row.pk-row { grid-template-columns: calc(76 * var(--u)) minmax(0, 1fr) calc(84 * var(--u)); gap: calc(14 * var(--u)); }
+  /* the board is narrow beside the details: three players to a line */
+  .pk-teams.is-columns { column-gap: calc(10 * var(--u)); }
+  .pk-teams.is-places { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pk-line.is-big .pk-num { font-size: calc(48 * var(--u)); }
+}
+
+/* (narrower still: two teams or two players to a line) */
+@media (min-width: 761px) and (max-width: 1020px) {
+  .pk-teams.is-columns,
+  .pk-teams.is-places { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .is-columns .pk-team-players { flex-flow: row wrap; gap: 0 calc(14 * var(--u)); }
 }
 
 /* ---- a phone: the board alone, a match's details full width -------------------------------- */
@@ -234,13 +291,15 @@
 
   .rg-day-h { padding: 16px 0 7px 14px; font-size: 12px; }
   .rg-day:first-child .rg-day-h { padding-top: 10px; }
-  .rg-row.pk-row { grid-template-columns: 48px minmax(0, 1fr) 54px; gap: 10px; min-height: 64px; padding-top: 10px; padding-bottom: 10px; }
+  /* the time, the mode, the rounds and the length on one line; the teams under it, the row's full width */
+  .rg-row.pk-row { grid-template: "at len" auto "teams teams" auto / minmax(0, 1fr) auto; gap: 9px 12px; min-height: 64px; padding: 11px 10px 12px 14px; }
+  .pk-row > .pk-teams { grid-area: teams; }
+  .pk-row > .pk-at { grid-area: at; flex-direction: row; align-items: baseline; gap: 10px; }
+  .pk-row > .pk-len { grid-area: len; flex-direction: row-reverse; align-items: baseline; gap: 10px; }
   .pk-at, .pk-len { gap: 4px; }
   .pk-time, .pk-clock { font-size: 14px; }
   .pk-mode, .pk-rounds { font-size: 10px; letter-spacing: 0.08em; }
   .pk-mode { white-space: normal; }
-  .pk-result { gap: 6px; }
-  .pk-result-top { gap: 10px; }
   .pk-line-look { gap: 7px; }
   .pk-line.is-many .pk-line-look { gap: 12px; }
   .pk-side { gap: 5px; }
@@ -248,10 +307,21 @@
   .pk-num { font-size: 19px; }
   .pk-dash { font-size: 15px; }
   .pk-won, .pk-close { font-size: 10px; }
-  .pk-names { font-size: 13px; gap: 10px; }
-  .pk-player + .pk-player { margin-left: 10px; }
-  /* four teams: the scoreline takes two lines */
-  .pk-result-top { flex-wrap: wrap; row-gap: 6px; }
+  /* two teams or two players to a line */
+  .pk-team .pk-player { font-size: 14px; line-height: 19px; }
+  .pk-team .pk-num { font-size: 19px; }
+  .pk-teams.is-lines { row-gap: 10px; }
+  .is-lines .pk-team { grid-template-columns: 84px minmax(0, 1fr); gap: 12px; }
+  .is-lines .pk-team-h { gap: 6px; }
+  .is-lines .pk-team-players { gap: 0 12px; }
+  .pk-teams.is-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+  .is-columns .pk-team { gap: 3px; }
+  .is-columns .pk-team-players { flex-flow: row wrap; gap: 0 12px; }
+  .is-columns .pk-team-h { gap: 6px; }
+  .pk-teams.is-places { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 18px; }
+  .is-places .pk-team { grid-template-columns: 14px minmax(0, 1fr) auto; gap: 7px; }
+  .pk-place { font-size: 11px; }
+  .is-places .pk-num { font-size: 14px; }
   .pk-line.is-many .pk-line-look { flex-wrap: wrap; row-gap: 6px; }
   .pk-line.is-many:not(.is-big) .pk-num { font-size: 17px; }
   .pk-end { flex-wrap: wrap; gap: 10px; min-height: 64px; padding: 8px 10px 8px 14px; }
@@ -270,6 +340,9 @@
   .pk-tm-table thead th:nth-child(2),
   .pk-tm-table thead th:nth-child(3) { width: 34px; }
   .pk-tm-table thead th:nth-child(4) { width: 48px; }
+  .pk-place-name { font-size: 24px; }
+  .pk-tm-table.pk-place-table thead th:last-child { width: 64px; }
+  .pk-place-table .pk-place { width: 22px; }
   .pk-tm-table tbody tr { height: 34px; }
   .pk-tm-table tbody th { font-size: 15px; }
   .pk-tm-table td { font-size: 14px; }

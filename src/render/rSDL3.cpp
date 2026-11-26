@@ -23,7 +23,10 @@ GNU General Public License for more details.
 
 #include "rSDL.h"
 #include "rKeyOrigin.h"
+#include "rScreen.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string.h>
 
 #ifdef __APPLE__
@@ -357,10 +360,35 @@ bool sr_SDL3ExclusiveFullscreen = false;
 // off while the page may need to show (rScreen.cpp sr_ScreenFullscreenKind)
 bool sr_SDL3ExclusiveAllowed = true;
 
-// the display mode for w x h; no size (the desktop's resolution) is the desktop's own mode
-static bool sr_ExclusiveMode( int w, int h, SDL_DisplayMode & mode )
+// the display at a place in SDL's list of displays; 0 if there is none
+static SDL_DisplayID sr_DisplayAt( int index )
 {
-    SDL_DisplayID const display = SDL_GetPrimaryDisplay();
+    int count = 0;
+    SDL_DisplayID * displays = SDL_GetDisplays( &count );
+    if ( !displays )
+        return 0;
+    SDL_DisplayID const display = index >= 0 && index < count ? displays[ index ] : 0;
+    SDL_free( displays );
+    return display;
+}
+
+SDL_DisplayID sr_SDL3FullscreenDisplay( SDL_Window * window, SDL_Rect const * place )
+{
+    int count = 0;
+    SDL_free( SDL_GetDisplays( &count ) );
+    int const index = sr_FullscreenDisplayIndex( currentScreensetting.displayIndex, count );
+    SDL_DisplayID display = index >= 0 ? sr_DisplayAt( index ) : 0;
+    if ( !display && window )
+        display = SDL_GetDisplayForWindow( window );
+    if ( !display && place )
+        display = SDL_GetDisplayForRect( place );
+    return display ? display : SDL_GetPrimaryDisplay();
+}
+
+// the display mode for w x h on display at ARMAGETRON_REFRESH_RATE (the closest it has); no size (the desktop's resolution)
+// is the display's own size
+static bool sr_FullscreenMode( SDL_DisplayID display, int w, int h, SDL_DisplayMode & mode )
+{
     if ( w <= 0 || h <= 0 )
     {
         SDL_DisplayMode const * desktop = SDL_GetDesktopDisplayMode( display );
@@ -369,27 +397,63 @@ static bool sr_ExclusiveMode( int w, int h, SDL_DisplayMode & mode )
         w = desktop->w;
         h = desktop->h;
     }
-    return SDL_GetClosestFullscreenDisplayMode( display, w, h, 0.0f, false, &mode );
+    float const rate = currentScreensetting.refreshRate > 0 ? float( currentScreensetting.refreshRate ) : 0.0f;
+    return SDL_GetClosestFullscreenDisplayMode( display, w, h, rate, false, &mode );
+}
+
+// fullscreen with a display mode: NATIVE_FULLSCREEN_EXCLUSIVE, or a refresh rate the display does not run at now. Never
+// while the page may need to show
+static bool sr_TakesMode( SDL_DisplayID display )
+{
+    SDL_DisplayMode const * desktop = SDL_GetDesktopDisplayMode( display );
+    return sr_FullscreenUsesMode( sr_SDL3ExclusiveFullscreen, currentScreensetting.refreshRate, desktop ? desktop->refresh_rate : 0.0f );
+}
+
+static bool sr_WantsMode( SDL_DisplayID display )
+{
+    return sr_SDL3ExclusiveAllowed && sr_TakesMode( display );
+}
+
+bool sr_SDL3FullscreenTakesMode( SDL_Window * window )
+{
+    return sr_TakesMode( sr_SDL3FullscreenDisplay( window, NULL ) );
 }
 
 void sr_SDL3SetFullscreen( SDL_Window * window, int w, int h )
 {
+    SDL_DisplayID const display = sr_SDL3FullscreenDisplay( window, NULL );
+    // another display: out of fullscreen, to the middle of that display, then fullscreen there
+    if ( SDL_GetDisplayForWindow( window ) != display )
+    {
+        if ( SDL_GetWindowFlags( window ) & SDL_WINDOW_FULLSCREEN )
+        {
+            SDL_SetWindowFullscreen( window, false );
+            SDL_SyncWindow( window );
+        }
+        SDL_SetWindowPosition( window, SDL_WINDOWPOS_CENTERED_DISPLAY( display ), SDL_WINDOWPOS_CENTERED_DISPLAY( display ) );
+        SDL_SyncWindow( window );
+    }
     // SDL3's fullscreen is borderless unless the window has a display mode
     SDL_DisplayMode mode;
-    SDL_SetWindowFullscreenMode( window, sr_SDL3ExclusiveFullscreen && sr_SDL3ExclusiveAllowed && sr_ExclusiveMode( w, h, mode ) ? &mode : NULL );
+    bool const withMode = sr_WantsMode( display ) && sr_FullscreenMode( display, w, h, mode );
+    if ( !SDL_SetWindowFullscreenMode( window, withMode ? &mode : NULL ) && withMode )
+        SDL_SetWindowFullscreenMode( window, NULL );
     SDL_SetWindowFullscreen( window, true );
 }
 
 SDL_Window * sr_CreateWindow( char const * title, int x, int y, int w, int h, Uint32 flags )
 {
-    if ( ( flags & SDL_WINDOW_FULLSCREEN ) && sr_SDL3ExclusiveFullscreen && sr_SDL3ExclusiveAllowed )
+    if ( flags & SDL_WINDOW_FULLSCREEN )
     {
+        // x and y: SDL_WINDOWPOS_CENTERED_DISPLAY of the display to fill (rScreen.cpp)
+        SDL_DisplayID const display = SDL_WINDOWPOS_ISCENTERED( x ) && ( x & 0xFFFF ) ? SDL_DisplayID( x & 0xFFFF ) : SDL_GetPrimaryDisplay();
         SDL_DisplayMode mode;
-        if ( sr_ExclusiveMode( w, h, mode ) )
+        if ( sr_WantsMode( display ) && sr_FullscreenMode( display, w, h, mode ) )
         {
             SDL_Window * exclusive = SDL_CreateWindow( title, w, h, ( flags & ~SDL_WindowFlags( SDL_WINDOW_FULLSCREEN ) ) | SDL_WINDOW_HIDDEN );
             if ( exclusive )
             {
+                SDL_SetWindowPosition( exclusive, SDL_WINDOWPOS_CENTERED_DISPLAY( display ), SDL_WINDOWPOS_CENTERED_DISPLAY( display ) );
                 SDL_SetWindowFullscreenMode( exclusive, &mode );
                 SDL_SetWindowFullscreen( exclusive, true );
                 SDL_ShowWindow( exclusive );
@@ -397,15 +461,61 @@ SDL_Window * sr_CreateWindow( char const * title, int x, int y, int w, int h, Ui
                 return exclusive;
             }
         }
+        x = y = SDL_WINDOWPOS_CENTERED_DISPLAY( display );
     }
 #ifdef __APPLE__
     // Retina: the drawable has the display's pixels (Info.plist NSHighResolutionCapable, desktop/mac)
     flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #endif
-    SDL_Window * window = SDL_CreateWindow( title, w, h, flags );
-    if ( window && !( flags & SDL_WINDOW_FULLSCREEN ) )
-        SDL_SetWindowPosition( window, x, y );
+    // a fullscreen window fills the display its place is on
+    SDL_PropertiesID const props = SDL_CreateProperties();
+    SDL_SetStringProperty( props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title );
+    SDL_SetNumberProperty( props, SDL_PROP_WINDOW_CREATE_X_NUMBER, x );
+    SDL_SetNumberProperty( props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, y );
+    SDL_SetNumberProperty( props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, w );
+    SDL_SetNumberProperty( props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, h );
+    SDL_SetNumberProperty( props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, flags );
+    SDL_Window * window = SDL_CreateWindowWithProperties( props );
+    SDL_DestroyProperties( props );
     return window;
+}
+
+std::vector< rDisplayInfo > sr_Displays()
+{
+    std::vector< rDisplayInfo > list;
+    int count = 0;
+    SDL_DisplayID * displays = SDL_GetDisplays( &count );
+    if ( !displays )
+        return list;
+    SDL_DisplayID const primary = SDL_GetPrimaryDisplay();
+    SDL_DisplayID const windowDisplay = sr_window ? SDL_GetDisplayForWindow( sr_window ) : 0;
+    // fullscreen's size: ARMAGETRON_SCREENMODE, else (the desktop's resolution) each display's own size
+    rScreenSize size = currentScreensetting.res;
+    size.UpdateSize();
+    for ( int i = 0; i < count; ++i )
+    {
+        rDisplayInfo info;
+        info.index = i;
+        char const * name = SDL_GetDisplayName( displays[i] );
+        info.name = name ? name : "";
+        info.main = displays[i] == primary;
+        info.window = displays[i] == windowDisplay;
+        SDL_DisplayMode const * desktop = SDL_GetDesktopDisplayMode( displays[i] );
+        info.rate = desktop ? int( std::lround( desktop->refresh_rate ) ) : 0;
+        // the rates of the modes at fullscreen's size, else of all its modes (as 0.4's menu)
+        int modeCount = 0;
+        SDL_DisplayMode ** modes = SDL_GetFullscreenDisplayModes( displays[i], &modeCount );
+        std::vector< rModeRate > rates;
+        for ( int m = 0; modes && m < modeCount; ++m )
+            rates.push_back( rModeRate{ modes[m]->w, modes[m]->h, modes[m]->refresh_rate } );
+        SDL_free( modes );
+        int const w = size.width > 0 && size.height > 0 ? size.width : desktop ? desktop->w : 0;
+        int const h = size.width > 0 && size.height > 0 ? size.height : desktop ? desktop->h : 0;
+        info.rates = sr_ModeRates( rates, w, h );
+        list.push_back( info );
+    }
+    SDL_free( displays );
+    return list;
 }
 
 int sr_GetNumDisplayModes( int )

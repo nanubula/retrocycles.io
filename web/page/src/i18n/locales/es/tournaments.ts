@@ -7,6 +7,7 @@ export const tournaments = {
   "tour.lane.in": "{name} {when}",
   "tour.lane.checkIn": "Check-in abierto",
   "tour.lane.live": "{name} en vivo ahora",
+  "tour.lane.results": "{name}: resultados",
 
   // the event's state
   "tour.chip.registration": "Inscripción abierta",
@@ -299,8 +300,6 @@ export const tournaments = {
   "tour.ym.nextNoTime": "Tu próxima partida: {team}.",
   "tour.ym.ready": "Tu partida está lista en {room}.",
   "tour.ym.readyNoRoom": "Tu partida está lista. Su sala aún no está asignada.",
-  "tour.ym.movingIn": "Te movemos en {seconds} s.",
-  "tour.ym.movingAfter": "Te movemos después de esta ronda.",
   "tour.ym.left": "Saliste de tu partida. Vuelve ahora.",
   "tour.ym.betweenAt": "Siguiente: {team} a las {time}.",
   "tour.ym.betweenNext": "Siguiente: {team}.",
@@ -509,6 +508,19 @@ export const tournaments = {
   "tour.watch.act": "Ver en directo",
   "tour.watch.sub": "{event}  {a} vs {b}",
   "tour.watch.noRoom": "Ahora no puedes ver esta partida desde la página. Inténtalo cuando esté en directo.",
+  "tour.watch.full": "Todos los lugares para ver esta partida están ocupados. Inténtalo de nuevo en un minuto.",
+  "tour.watch.unavailable": "La sala de la partida no responde ahora. Inténtalo de nuevo en un minuto.",
+  "tour.watch.failed": "No se pudo entrar a ver la partida.",
+  "tour.watch.lost": "La conexión con la partida se ha cortado.",
+  "tour.watch.delay": "Ves la partida con un retraso de alrededor de un segundo.",
+  "tour.watch.desktopNoAddress": "El cliente de escritorio no tiene dirección para ver esta partida. Mírala en retrocycles.io.",
+  "tour.ym.watch": "Ver",
+  "tour.ym.err.notIn": "No se pudo entrar en la sala de la partida.",
+  "tour.ym.err.lost": "La conexión con la sala de la partida se ha cortado.",
+  "tour.fail.newBuild": "Hay una versión nueva de la página. Recárgala e inténtalo de nuevo.",
+  "tour.fail.again": "Intentar de nuevo",
+  "tour.fail.reload": "Recargar",
+  "tour.fail.close": "Cerrar",
 
   // the room's ready check over the game
   "tour.ready.head": "Comprobación de listos",

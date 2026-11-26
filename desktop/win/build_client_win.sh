@@ -11,7 +11,7 @@
 # SHUFFLE_LINK=1 (with BUILD_SHUFFLE_SEED): the members of the game's own libraries are linked in the order of the seed (off by default; the release workflow sets it)
 # TEST_BUILD=1: a test build (AA_DESKTOP_TEST_BUILD): it reads WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, for test runs. Never for a
 #   release: a release build ignores the variable (it can open a debug port).
-# Cache: /out/deps (zlib, libpng, libcurl, libxml2 static; SDL2/SDL3 + _image + _mixer mingw devel releases), so mount a volume at /out
+# Cache: /out/deps (zlib, libpng, libcurl, libxml2, FreeType static; SDL2/SDL3 + _image + _mixer mingw devel releases), so mount a volume at /out
 set -e
 export DEBIAN_FRONTEND=noninteractive
 H=x86_64-w64-mingw32; D=/out/deps; J=${JOBS:-8}
@@ -103,6 +103,14 @@ if [ ! -f $D/.libxml2-$XML_VER ]; then
   touch $D/.libxml2-$XML_VER
   cd /tmp/deps
 fi
+if [ ! -f $D/.freetype-$FT_VER ]; then
+  fetch https://download.savannah.gnu.org/releases/freetype/freetype-$FT_VER.tar.xz freetype-$FT_VER.tar.xz $FT_SUM; tar xJf freetype-$FT_VER.tar.xz; cd freetype-$FT_VER
+  rm -rf $D/lib/libfreetype.* $D/lib/pkgconfig/freetype2.pc $D/include/freetype2
+  ./configure --host=$H --prefix=$D $FT_CONFIGURE CFLAGS="-O2 $HARDEN" > /tmp/ft.log 2>&1 || { tail -30 /tmp/ft.log; exit 1; }
+  make -j$J > /tmp/ftmake.log 2>&1 && make install > /tmp/fti.log 2>&1 || { tail -30 /tmp/ftmake.log; exit 1; }
+  touch $D/.freetype-$FT_VER
+  cd /tmp/deps
+fi
 # the WebView2 SDK (NuGet), for its headers only. The loader is compiled in: desktop/win/webview2_loader
 WV2_VER=1.0.4314.35
 if [ ! -f $D/webview2/build/native/include/WebView2.h ]; then
@@ -147,7 +155,7 @@ sh bootstrap.sh > /tmp/bootstrap.log 2>&1 || { tail -30 /tmp/bootstrap.log; exit
 rm -rf /tmp/b && mkdir -p /tmp/b && cd /tmp/b
 PATH=$D/bin:$PATH PKG_CONFIG="pkg-config --static" PKG_CONFIG_LIBDIR=$D/lib/pkgconfig ZTHREAD_CONFIG=no ac_cv_path_ZTHREAD_CONFIG=no ac_cv_file__proc_self_maps=no \
   /tmp/s/configure --host=$H --build=x86_64-pc-linux-gnu --prefix=/ --disable-sysinstall --disable-useradd --disable-master \
-  --disable-uninstall --disable-desktop --disable-games --enable-curl --enable-sdl$SDL --enable-gles --enable-music \
+  --disable-uninstall --disable-desktop --disable-games --enable-curl --enable-sdl$SDL --enable-gles --enable-music --enable-freetype \
   CPPFLAGS="-I$D/include -I$D/include/libxml2 -DLIBXML_STATIC -DCURL_STATICLIB -I$D/webview2/build/native/include -I/tmp/s/desktop/win/webview2_loader -I/tmp/s/desktop/win/compat -DAA_WEBVIEW2$TEST_FLAGS -D_FORTIFY_SOURCE=2" LDFLAGS="-L$D/lib -static-libgcc -static-libstdc++ $HARDEN_LD $BUILD_ID_LD" LIBS="-lws2_32 -liphlpapi -lwinmm -ldcomp -lwinhttp -lole32 -loleaut32 -luuid -lshell32 -lmfplat -lmfreadwrite -lmfuuid $SSP" \
   CFLAGS="-g -O2 $HARDEN" CXXFLAGS="-O2 -g1 -std=gnu++17 $HARDEN" > /tmp/configure.log 2>&1 || { tail -40 /tmp/configure.log; cp config.log /out/; exit 1; }
 cp config.log /out/config.log
@@ -198,8 +206,9 @@ cp /tmp/s/desktop/classic/classic.cfg $P-classic/config/classic.cfg
 echo "imports:"; $H-objdump -p $P/armagetronad.exe | grep "DLL Name" | sort -u
 # the hardening is there: no libssp DLL, and DllCharacteristics with high entropy ASLR (0x20), ASLR (0x40) and DEP (0x100)
 ! $H-objdump -p $P/armagetronad.exe | grep -qi "DLL Name: libssp" || { echo "the exe needs libssp-0.dll"; exit 1; }
-# libcurl and libxml2 are linked static
-! $H-objdump -p $P/armagetronad.exe | grep -qiE "DLL Name: lib(curl|xml2)" || { echo "the exe needs a libcurl or libxml2 DLL"; exit 1; }
+# libcurl, libxml2 and FreeType are linked static
+! $H-objdump -p $P/armagetronad.exe | grep -qiE "DLL Name: lib(curl|xml2|freetype)" || { echo "the exe needs a libcurl, libxml2 or FreeType DLL"; exit 1; }
+grep -q "AA_FREETYPE" /tmp/b/src/Makefile || { echo "the client was configured without FreeType"; exit 1; }
 grep -q "^#define LIBCURL_PROTOCOL_HTTP 1" /tmp/b/config.h || { echo "the client was configured without libcurl"; exit 1; }
 dc=$($H-objdump -p $P/armagetronad.exe | awk '/^DllCharacteristics/ {print $2}')
 [ $(( 0x$dc & 0x160 )) = $(( 0x160 )) ] || { echo "DllCharacteristics $dc: ASLR or DEP is off"; exit 1; }

@@ -153,6 +153,9 @@ export function panelOf(e: TournamentDetail, where: Where): MatchPanel | null {
 
   if (m && side && LIVE_STATES.has(m.state)) {
     if (inMatchRoom(m, where)) return null; // the scoreboard has it
+    // I play there in another client (the room's heartbeat names my entry): nothing to ask here. A page that
+    // left the room itself still gets REJOIN at once (the heartbeat may still name me)
+    if (me.rosterEntryId && me.presence?.inRoom.includes(me.rosterEntryId) && !where.wasIn(m.id)) return null;
     const votes = m.backupVotes ?? { a: false, b: false };
     const gap = m.interrupted ?? null;
     const parts: ReadyParts = {
@@ -213,17 +216,6 @@ export function nextMatchHere(e: TournamentDetail, current: string, serverId: st
   const m = all.find((x) => x.id === id);
   if (!m || !LIVE_STATES.has(m.state)) return null;
   return [m.mainRoom, m.backupRoom].some((r) => r?.serverId === serverId) ? m.id : null;
-}
-
-// an automatic GO TO MATCH from the menu that did not get in (a join timeout): asked again after a minute,
-// three times at most. The wait left in ms, 0 now, -1 never
-export const JOIN_RETRY_MS = 60 * 1000;
-export const JOIN_TRIES = 3;
-
-export function joinRetryIn(was: { tries: number; at: number } | undefined, nowMs: number): number {
-  if (!was) return 0;
-  if (was.tries >= JOIN_TRIES) return -1;
-  return Math.max(0, was.at + JOIN_RETRY_MS - nowMs);
 }
 
 // ---- the estimate (Match.expectedAt and waitingOn) --------------------

@@ -1,16 +1,19 @@
 // The game feed (the HUD style MODERN, beside CycleHud): the room's events (kills, crashes, bases,
 // zones, rounds: chat/sort.ts kind "event") apart from the chat, at the top right, the way the
-// replay viewer shows them (tournaments/history/replay/parts.tsx Feed): one strip a line, the
-// newest on top, each gone FEED_MS after it came, the last second fading. The chat overlay at rest
+// replay viewer shows them (tournaments/history/replay/parts.tsx Feed): one line an event, the
+// newest on top, no bar behind it (the words carry a dark outline, hud.css), each gone FEED_MS after it came, fading at the end. The chat overlay at rest
 // leaves these lines out while the feed is up (App.tsx); its open panel keeps them (ALL, EVENTS).
 // Names in the colours of their sides (hudSides.ts: the team's colour, or the rider's own alone on
-// a team); a line where a rider of the player's own team went down (the player too) stands on a
-// dark red strip in a red line, so a lost teammate is seen without reading the names (no square of the rider's colour
-// before it). Takes no pointer, no focus.
-import { useEffect, useState } from "react";
+// a team); a line where a teammate went down has red words, so a lost teammate is seen without
+// reading the names (no square of the rider's colour before it). The player's own death is a plain line:
+// they know it. Settings > HUD turns the feed off (hudStyle.ts useKillFeed). Takes no pointer, no focus.
+//
+// It shares the main thread with the game: it renders when a line comes, when one goes, and with the players; the fade is
+// the style sheet's animation (hud.css feed-out), and the teams are asked for only with those renders.
+import { memo, useEffect, useState, type ReactNode } from "react";
 import type { Aa, AaPlayer, AaTeam } from "../aa/types";
-import type { ChatEntry } from "../chat/sort";
-import { isEvent } from "../chat/sort";
+import { isEvent, type ChatEntry } from "../chat/sort";
+import { useHeard, type ChatStore } from "../chat/store";
 import { Points, readable, Runs } from "./ChatOverlay";
 import { colourOf, downSide, hex15, sidesOf, type Sides } from "./hudSides";
 import { isDesktop } from "../aa/host/interface";
@@ -53,20 +56,45 @@ function FeedLine({ e, sides, teams }: { e: ChatEntry; sides: Sides; teams: AaTe
   );
 }
 
-export function GameFeed({ aa, entries, players, compact = false, touch = false }: { aa: Aa; entries: ChatEntry[]; players: AaPlayer[]; compact?: boolean; touch?: boolean }) {
-  const [now, setNow] = useState(() => performance.now());
-  const events = entries.filter(isEvent);
-  const newest = events.length ? events[events.length - 1].at : 0;
+// one line; its fade (hud.css feed-out) starts when the line is FEED_MS - FADE_MS old, counted from when it came up (a line that
+// comes back with the feed, after the menu, is older)
+const FADE_MS = 400;
+
+function FeedStrip({ e, ally, children }: { e: ChatEntry; ally: boolean; children: ReactNode }) {
+  const [delay] = useState(() => Math.round(FEED_MS - FADE_MS - (performance.now() - e.at)));
+  const named = !!e.parts?.some((p) => p.name);
+  return (
+    <li className={"feed-line" + (ally ? " is-ally" : "") + (named ? "" : " is-note")} style={{ animationDelay: "0ms, " + delay + "ms" }}>
+      {children}
+    </li>
+  );
+}
+
+interface GameFeedProps {
+  aa: Aa;
+  chat: ChatStore;
+  mutes: ReadonlySet<string>;
+  mutedIds: ReadonlySet<number>;
+  players: AaPlayer[];
+  compact?: boolean;
+  touch?: boolean;
+}
+
+export const GameFeed = memo(function GameFeed({ aa, chat, mutes, mutedIds, players, compact = false, touch = false }: GameFeedProps) {
+  const heard = useHeard(chat, mutes, mutedIds);
+  const [, setGone] = useState(0);
+  const now = performance.now();
+  const events = heard.filter(isEvent);
   const shown = events.filter((e) => now - e.at < FEED_MS).slice(compact ? -FEED_MAX_COMPACT : -FEED_MAX).reverse();
 
-  // a tick while lines are up, for the fade
-  const live = shown.length > 0 || performance.now() - newest < FEED_MS;
+  // the next line to go takes a render then
+  const oldest = shown.length ? shown[shown.length - 1].id : 0;
+  const goesAt = shown.length ? shown[shown.length - 1].at + FEED_MS : 0;
   useEffect(() => {
-    if (!live) return;
-    setNow(performance.now());
-    const timer = window.setInterval(() => setNow(performance.now()), 250);
-    return () => window.clearInterval(timer);
-  }, [live, newest]);
+    if (!oldest) return;
+    const timer = window.setTimeout(() => setGone((n) => n + 1), Math.max(0, goesAt - performance.now()) + 20);
+    return () => window.clearTimeout(timer);
+  }, [oldest, goesAt]);
 
   if (!shown.length) return null;
   // the teams change with the players (the "players" event, at most every half second)
@@ -87,16 +115,11 @@ export function GameFeed({ aa, entries, players, compact = false, touch = false 
 
   return (
     <ol className={"feed" + (touch ? " is-touch" : "") + (fps ? " has-fps" : "")} id="game-feed" aria-hidden="true">
-      {shown.map((e) => {
-        const down = downSide(e, sides);
-        const age = Math.min(1, Math.max(0, (now - e.at - (FEED_MS - 1000)) / 1000));
-        const named = !!e.parts?.some((p) => p.name);
-        return (
-          <li key={e.id} className={"feed-line" + (down ? " is-" + down + (down === "me" ? " is-ally" : "") : "") + (named ? "" : " is-note")} style={{ opacity: 1 - age }}>
-            <FeedLine e={e} sides={sides} teams={teams} />
-          </li>
-        );
-      })}
+      {shown.map((e) => (
+        <FeedStrip key={e.id} e={e} ally={downSide(e, sides) === "ally"}>
+          <FeedLine e={e} sides={sides} teams={teams} />
+        </FeedStrip>
+      ))}
     </ol>
   );
-}
+});

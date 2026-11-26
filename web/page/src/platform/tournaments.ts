@@ -28,8 +28,9 @@ export type TourView =
   | { kind: "match"; slug: string; matchId: string }
   | { kind: "replay"; slug: string; matchId: string; rec: number; round: number; at?: { round: number; t: number } }; // rec -1: where the match starts; at: a shared moment (the round in recording rec, seconds into it)
 
+// tournaments are always on with the platform (no feature flag)
 export function tournamentsOn(platform: PlatformState = platformState()): boolean {
-  return platform.mode === "platform" && platform.config.features.tournaments === true;
+  return platform.mode === "platform";
 }
 
 function apiUrl(): string {
@@ -362,10 +363,10 @@ export function useTournamentList(enabled: boolean, source: TourSource | null): 
   return list;
 }
 
-// the event the TOURNAMENTS lane speaks of: the live one, else the next upcoming one; null when
-// the platform lists neither (the lane is then not in the menu)
+// the event the TOURNAMENTS lane speaks of: the live one, else the next upcoming one, else the latest past one (the
+// lane is always in the menu while the platform lists any tournament); null when it lists none
 export function laneEventOf(list: TournamentList | undefined): TournamentSummary | null | undefined {
-  return list ? list.live[0] ?? list.upcoming[0] ?? null : undefined;
+  return list ? list.live[0] ?? list.upcoming[0] ?? list.past.find((p) => p.state === "finished") ?? list.past[0] ?? null : undefined;
 }
 
 // one event followed while `slug` is set: read once, then its public change stream (`changed`: read
@@ -400,6 +401,8 @@ export function useTourEvent(slug: string | null, source: TourSource | null): To
 export function laneLine(e: TournamentSummary, now = Date.now()): { text: string; live: boolean } {
   if (e.state === "live") return { text: t("tour.lane.live", { name: e.name }), live: true };
   if (e.state === "check_in") return { text: t("tour.lane.checkIn"), live: false };
+  if (e.state === "finished") return { text: t("tour.lane.results", { name: e.name }), live: false };
+  if (e.state === "cancelled") return { text: e.name, live: false };
   return { text: t("tour.lane.in", { name: e.name, when: untilWords(e.startsAt, now) }), live: false };
 }
 

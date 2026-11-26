@@ -35,9 +35,10 @@ function findingSay(finding: FindingPhase, now: number): string {
   if (finding.phase === "asking" && finding.duel) return t(finding.duel === "create" ? "connect.finding.duelCreate" : finding.duel === "accept" ? "connect.finding.duelAccept" : "connect.finding.duelRoom");
   if (finding.phase === "asking" && finding.reroute) return t("connect.finding.reroute");
   if (finding.phase === "asking" && finding.match) return t("connect.finding.match");
+  if (finding.phase === "asking" && finding.watch) return t("connect.finding.watch");
   if (finding.phase === "asking") return finding.friend ? t("connect.finding.friend", { name: finding.friend }) : finding.invite ? t("connect.finding.invite") : t("connect.finding.any");
   const seconds = Math.max(1, Math.ceil((finding.until - now) / 1000));
-  const why = !finding.full ? t("connect.finding.noResponse") : finding.match ? t("connect.finding.matchNotUp") : finding.duel ? t("connect.finding.duelFull") : finding.friend ? t("connect.finding.friendFull", { name: finding.friend }) : finding.invite ? t("connect.finding.inviteFull") : t("connect.finding.allFull");
+  const why = finding.watch ? t(finding.full ? "connect.finding.watchFull" : "connect.finding.watchNotUp") : !finding.full ? t("connect.finding.noResponse") : finding.match ? t("connect.finding.matchNotUp") : finding.duel ? t("connect.finding.duelFull") : finding.friend ? t("connect.finding.friendFull", { name: finding.friend }) : finding.invite ? t("connect.finding.inviteFull") : t("connect.finding.allFull");
   return t("connect.finding.retry", { why, seconds });
 }
 

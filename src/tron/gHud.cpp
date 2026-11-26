@@ -117,7 +117,7 @@ static REAL sg_CharWidth( REAL width, REAL height )
 // what the cached HUD text depends on beside its values: a change draws it again
 static REAL sg_HudTextKey()
 {
-    return sg_hudShape + ( rTextField::SharpFont() ? 100 : 0 );
+    return sg_hudShape + ( rTextField::SharpFont() ? 100 : 0 ) + ( rTextField::SmoothFont() ? 200 : 0 );
 }
 
 void GLmeter_subby(float value,float max, float locx, float locy, float size, const char * t,bool displayvalue = true, bool reverse = false, REAL r=.5, REAL g=.5, REAL b=1)

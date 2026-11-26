@@ -2,7 +2,7 @@
 // shown once, the mode words, a round's place (src/platform/recentModel.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mergeSessions, nameKey, placeOf, roundResult, sameGame, serverModeOf, heldCount, type ServerRound, type ServerSession } from "../src/platform/recentModel.ts";
+import { PICKUP_GAP_S, mergeSessions, nameKey, placeOf, recentRows, roundResult, sameGame, serverMatches, serverModeOf, heldCount, type MinePickup, type ServerRound, type ServerSession } from "../src/platform/recentModel.ts";
 import type { LocalSession } from "../src/platform/localGamesModel.ts";
 import type { PickupMatch } from "../src/platform/pickupModel.ts";
 
@@ -98,4 +98,26 @@ test("mergeSessions puts the player's pickup matches in the list by their start"
   assert.deepEqual(list.map((e) => e.key), ["local-x", "pickup-7", "server-1"]);
   // a pickup match never holds a device session (its rounds are not the device's)
   assert.equal(mergeSessions([], [loc("y", T0 + 610, T0 + 890)], [{ m, team: null, won: false }]).length, 2);
+});
+
+const pick = (id: string, start: number, end: number, room = "Fortress Pickup US", mode = "fort"): MinePickup => ({ m: { id, room, mode, startedAt: start, endedAt: end, rounds: 4, teams: [], source: "recorded", pack: null } as PickupMatch, team: null, won: false });
+
+test("pickup matches in a row in one room are one row, in the order played; another room, a longer pause or a game between ends it", () => {
+  const list = [pick("a", T0, T0 + 900), pick("b", T0 + 1500, T0 + 2400), pick("c", T0 + 3000, T0 + 3900), pick("d", T0 + 4000, T0 + 4600, "Team Sumo Pickup", "tst"), pick("e", T0 + 4700, T0 + 5600), pick("f", T0 + 5600 + PICKUP_GAP_S + 1, T0 + 9000)];
+  const rows = recentRows(mergeSessions([], [], list));
+  assert.deepEqual(rows.map((r) => r.key), ["pickup-f", "pickup-e", "pickup-d", "visit-a"]);
+  const v = rows[3];
+  assert.deepEqual(v.kind === "visit" && v.items.map((x) => x.p.m.id), ["a", "b", "c"]);
+  // a game on this device between two of them
+  const mixed = recentRows(mergeSessions([], [loc("x", T0 + 950, T0 + 1400, "Snake Survival")], list.slice(0, 2)));
+  assert.deepEqual(mixed.map((r) => r.key), ["pickup-b", "local-x", "pickup-a"]);
+});
+
+test("a room's session is cut into its matches by the room's numbers; in Quick Play each round is one", () => {
+  const r = (i: number, match: number | null, round: number | null, won: boolean | null = null): ServerRound => ({ id: i, serial: i, match, round, mode: null, map: null, startedAt: T0 + i * 100, endedAt: T0 + i * 100 + 90, score: i, won, players: [] });
+  const fort = serverMatches([r(0, 4, 2, true), r(1, 4, 3, false), r(2, 5, 1, true), r(3, 1, 1)], "qp-fort");
+  assert.deepEqual(fort.map((m) => [m.first, m.rounds, m.won, m.score]), [[0, 2, 1, 1], [2, 1, 1, 2], [3, 1, null, 3]]);
+  // the room restarted into a match of the same number
+  assert.equal(serverMatches([r(0, 1, 3), r(1, 1, 1)], "qp-fort").length, 2);
+  assert.equal(serverMatches([r(0, 1, 1), r(1, 1, 2)], "qp-ffa").length, 2);
 });

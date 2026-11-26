@@ -9,7 +9,7 @@ import type { ReplayState } from "../../../../aa/types";
 import type { GraphicsSettings } from "../../../../platform/replay";
 import { chatSpeaker, clockText } from "../../../../platform/history";
 import { stripCodes, toRuns } from "../../../../chat/sort";
-import { num, t, type PlainKey } from "../../../../i18n";
+import { num, t, tx, type PlainKey } from "../../../../i18n";
 import { TeamMark } from "../../parts";
 import type { ReplayEvent, Side, SideLook, SeriesView, TeamLook, Who } from "./model";
 import { moveEdge, type ClipWindow } from "../../../../platform/clipsModel";
@@ -124,17 +124,15 @@ export function ScoreBug({ sides, score, series, label }: { sides: Record<Side, 
   );
 }
 
-// three teams or more (team sumo, sumobar): one cell a team in the record's order, four to a row (five
-// to eight teams: two rows, the cells of a column one width), each with the team's colour at its left
-// edge, its name and its points; the round's label under them
+// three teams or more (team sumo, sumobar, a free for all): one cell a team, four at most (leadingTeams; the lists
+// have every team), each with the team's colour at its left edge, its name and its points; the round's label under them
 export function TeamsBug({ teams, label, nameOf }: { teams: TeamLook[]; label: string; nameOf(p: ReplayState["players"][number]): { name: string; colour: string } }) {
-  const per = teams.length > 4 ? Math.ceil(teams.length / 2) : teams.length;
   // a team of one player (sumobar) is named as its player, as in the lists
   const shown = (x: TeamLook) => (x.players.length === 1 ? nameOf(x.players[0]).name : null);
   const say = teams.map((x) => (shown(x) ?? x.name) + " " + x.score).join(", ");
   return (
     <div className="rp-bug is-many" role="group" aria-label={say}>
-      <div className="rp-tb-grid" style={{ "--per": per } as CSSProperties}>
+      <div className="rp-tb-grid" style={{ "--per": teams.length } as CSSProperties}>
         {teams.map((x) => (
           <div key={x.id} className="rp-tb" style={{ "--side": x.colour } as CSSProperties}>
             <span className="rp-bug-edge" aria-hidden="true" />
@@ -178,12 +176,63 @@ const PLAY: Partial<Record<ReplayEvent["kind"], { glyph: GlyphName }>> = {
   center: { glyph: "center" }
 };
 
-// the verb of a play's sentence: a hole for the teammate who went through it, else a hole of no use; a center
-// held or not
-function playVerb(e: ReplayEvent, through: boolean): PlainKey {
-  if (e.kind === "hole") return through ? "hist.rp.fd.holedFor" : "hist.rp.fd.holed";
-  if (e.kind === "cut") return "hist.rp.fd.cut";
-  return e.ok === false ? "hist.rp.fd.centerFailed" : "hist.rp.fd.centered";
+// one side of a feed line: a player, or teams (a side's, or each team's own when there are no sides)
+export type FeedRole = { player: Who } | { teams: { name: string; colour: string }[] };
+
+// a feed line, the same for every kind: who, a verb in the past tense, what (a player or a team), the points
+export interface FeedLine {
+  key: "hist.rp.fd.kill" | "hist.rp.fd.crash" | "hist.rp.fd.holeFor" | "hist.rp.fd.hole" | "hist.rp.fd.cut" | "hist.rp.fd.center" | "hist.rp.fd.centerMiss" | "hist.rp.fd.conquer" | "hist.rp.fd.conquerAny" | "hist.rp.fd.win";
+  who: FeedRole | null;
+  whom: FeedRole | null;
+  points: number | null;
+}
+
+// "Pip killed Wren +2", "KST conquered DLT's base +4", "KST won the round +6", "Marlo holed for Kestrel", "Wren crashed"
+export function feedLine(e: ReplayEvent, sides: Record<Side, SideLook>): FeedLine {
+  const points = e.points !== undefined ? e.points : null;
+  const player = (w: Who | null | undefined): FeedRole | null => (w ? { player: w } : null);
+  if (e.kind === "conquest" || e.kind === "win") {
+    const by = e.team ? sides[e.team] : null;
+    // teams without a side (three teams or more): each in its colour
+    const who: FeedRole = { teams: by ? [{ name: by.name, colour: by.colour }] : e.teams ?? [{ name: "?", colour: "" }] };
+    if (e.kind === "win") return { key: "hist.rp.fd.win", who, whom: null, points };
+    const lost = e.lost && e.lost !== e.team ? sides[e.lost] : null;
+    return lost ? { key: "hist.rp.fd.conquer", who, whom: { teams: [{ name: lost.name, colour: lost.colour }] }, points } : { key: "hist.rp.fd.conquerAny", who, whom: null, points };
+  }
+  if (e.kind === "cut") return { key: "hist.rp.fd.cut", who: player(e.actor), whom: player(e.target), points };
+  if (e.kind === "hole") {
+    // a hole for the teammate who went through it, else a hole of no use
+    const through = e.by && e.by.id !== e.actor?.id ? e.by : null;
+    return through ? { key: "hist.rp.fd.holeFor", who: player(e.actor), whom: player(through), points } : { key: "hist.rp.fd.hole", who: player(e.actor), whom: null, points };
+  }
+  if (e.kind === "center") return { key: e.ok === false ? "hist.rp.fd.centerMiss" : "hist.rp.fd.center", who: player(e.actor), whom: null, points };
+  // a crash of one's own (a suicide, a teammate's wall, a wall or the rim): the points of a teamkill are the
+  // killer's, so the line that names the one who crashed shows none
+  if (!e.actor || e.kind === "suicide" || e.kind === "teamkill" || e.kind === "death") return { key: "hist.rp.fd.crash", who: player(e.target), whom: null, points: null };
+  return { key: "hist.rp.fd.kill", who: player(e.actor), whom: player(e.target), points };
+}
+
+// the points as the line ends with them: "+4"; a loss with its own sign
+export const feedPoints = (n: number) => (n < 0 ? num(n) : t("hist.rp.fd.plus", { n: num(n) }));
+
+// a feed line as text (the timeline's marks)
+export function feedText(l: FeedLine, look: Look): string {
+  const text = (r: FeedRole | null) => (!r ? "" : "player" in r ? look(r.player).name : r.teams.map((x) => x.name).join(", "));
+  return t(l.key, { who: text(l.who), whom: text(l.whom) }) + (l.points !== null ? " " + feedPoints(l.points) : "");
+}
+
+function Role({ role, look }: { role: FeedRole | null; look: Look }) {
+  if (!role) return null;
+  if ("player" in role) return <Name who={role.player} look={look} />;
+  return (
+    <>
+      {role.teams.map((x, i) => (
+        <span key={i} className="rp-fd-team" style={{ color: x.colour || undefined }}>
+          {(i ? ", " : "") + x.name}
+        </span>
+      ))}
+    </>
+  );
 }
 
 export function Feed({ events, now, sides, look }: { events: ReplayEvent[]; now: number; sides: Record<Side, SideLook>; look: Look }) {
@@ -193,52 +242,12 @@ export function Feed({ events, now, sides, look }: { events: ReplayEvent[]; now:
       {shown.map((e) => {
         const age = now - e.t;
         const style = { "--age": String(Math.min(1, Math.max(0, (age - (FEED_HOLD - 1)) / 1))) } as CSSProperties;
-        const pts = e.points !== undefined ? <span className="rp-fd-pts">{e.points === 1 ? t("hist.rp.fd.point") : t("hist.rp.fd.points", { n: num(e.points) })}</span> : null;
-        // "Redemption round win for 6 points", "Paradigm conquer for 4 points"
-        if (e.kind === "conquest" || e.kind === "win") {
-          const by = e.team ? sides[e.team] : null;
-          // teams without a side (three teams or more): each in its colour
-          const names = by ? [{ name: by.name, colour: by.colour }] : e.teams ?? [{ name: "?", colour: "" }];
-          return (
-            <li key={e.key} className={"rp-fd is-" + (e.kind === "win" ? "win" : "base")} style={style}>
-              {names.map((x, i) => (
-                <span key={i} className="rp-fd-team" style={{ color: x.colour || undefined }}>
-                  {x.name}
-                </span>
-              ))}
-              <span className="rp-fd-verb">{e.kind === "win" ? t("hist.rp.fd.won") : t("hist.rp.fd.conquered")}</span>
-              {pts}
-            </li>
-          );
-        }
-        const play = PLAY[e.kind];
-        // tronstats' plays as sentences: "Pip holed for Kestrel", "juno cut Delta", "Marlo centered"
-        if (play) {
-          const through = e.kind === "hole" && e.by && e.by.id !== e.actor?.id ? e.by : null;
-          return (
-            <li key={e.key} className={"rp-fd is-play is-" + e.kind + (e.ok === false ? " is-miss" : "")} style={style}>
-              <Name who={e.actor} look={look} />
-              <span className="rp-fd-verb">{t(playVerb(e, !!through))}</span>
-              {e.kind === "cut" && <Name who={e.target} look={look} />}
-              {through && <Name who={through} look={look} />}
-            </li>
-          );
-        }
-        // a crash of one's own (a suicide, a teammate's wall, a wall or the rim): "B crashed"
-        if (!e.actor || e.kind === "suicide" || e.kind === "teamkill" || e.kind === "death") {
-          return (
-            <li key={e.key} className={"rp-fd is-" + e.kind} style={style}>
-              <Name who={e.target} look={look} />
-              <span className="rp-fd-verb">{t("hist.rp.fd.crashed")}</span>
-            </li>
-          );
-        }
+        const l = feedLine(e, sides);
+        const kind = e.kind === "conquest" ? "base" : PLAY[e.kind] ? "play is-" + e.kind : e.kind;
         return (
-          <li key={e.key} className={"rp-fd is-" + e.kind} style={style}>
-            <Name who={e.actor} look={look} />
-            <span className="rp-fd-verb">{t("hist.rp.fd.killed")}</span>
-            <Name who={e.target} look={look} />
-            {e.points !== undefined && <span className="rp-fd-pts is-kill">{t("hist.rp.fd.plus", { n: num(e.points) })}</span>}
+          <li key={e.key} className={"rp-fd is-" + kind + (e.ok === false ? " is-miss" : "")} style={style}>
+            <span className="rp-fd-say">{tx(l.key, { who: <Role role={l.who} look={look} />, whom: <Role role={l.whom} look={look} /> })}</span>
+            {l.points !== null && <span className="rp-fd-pts">{feedPoints(l.points)}</span>}
           </li>
         );
       })}
@@ -520,7 +529,6 @@ export function Timeline({
   const sideColour = (s: Side | null) => (s ? sides[s].colour : "var(--ink-rest)");
   // no side (three teams or more): the killer's own colour as the lists show it; a death without a killer the victim's
   const whoColour = (w: Who | null | undefined) => (w ? look(w).colour : "var(--ink-rest)");
-  const nm = (w: Who | null | undefined) => (w ? look(w).name : "");
   return (
     <div className={"rp-line" + (partial ? " is-part" : "")}>
       {marks && (
@@ -530,16 +538,7 @@ export function Timeline({
             const play = PLAY[e.kind];
             // a kill takes the killer's side, a play its team's; a death without a killer is quiet
             const side = base ? e.team : play ? e.team ?? e.actor?.side ?? null : e.actor?.side ?? null;
-            const what = base
-              ? (e.team ? sides[e.team].name + " " : e.teams ? e.teams.map((x) => x.name).join(", ") + " " : "") + t("hist.rp.fd.conquered") + (e.points !== undefined ? " " + t("hist.rp.fd.points", { n: num(e.points) }) : "")
-              : play
-                ? (() => {
-                    const through = e.kind === "hole" && e.by && e.by.id !== e.actor?.id ? e.by : null;
-                    return nm(e.actor) + " " + t(playVerb(e, !!through)) + (e.kind === "cut" && e.target ? " " + nm(e.target) : through ? " " + nm(through) : "");
-                  })()
-                : e.actor && e.kind !== "suicide" && e.kind !== "teamkill" && e.kind !== "death"
-                  ? nm(e.actor) + " " + t("hist.rp.fd.killed") + " " + nm(e.target)
-                  : nm(e.target) + " " + t("hist.rp.fd.crashed");
+            const what = feedText(feedLine(e, sides), look);
             // several teams' points at one moment: the mark in a band of each team's colour
             const bands = base && !side && e.teams && e.teams.length > 1 ? "linear-gradient(90deg, " + e.teams.map((x, i, all) => x.colour + " " + (i * 100) / all.length + "% " + ((i + 1) * 100) / all.length + "%").join(", ") + ")" : null;
             const cls = base ? " is-base" : play ? " is-play is-" + e.kind + (e.ok === false ? " is-miss" : "") : e.kind === "kill" ? " is-kill" : " is-death";

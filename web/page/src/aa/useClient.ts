@@ -2,7 +2,7 @@
 // `state` object and the `scene`, `error`, `menuOpen`, `chatOpen` (+ its prefill), `consoleOpen`, `round` and `players` events into React
 // state (and `authRequest`, until it is answered), toggles fullscreen on the `fullscreen` event, and polls the audio state. Everything the page knows about the client
 // comes through here.
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { attachLog } from "../chat/log";
 import { loadClient } from "./loader";
 import { ARENA_TEST, installArenaTest } from "../arenaTest";
@@ -74,6 +74,9 @@ const INITIAL_STATE: AaState = {
 };
 
 
+// how often the players' pings alone are news
+const PINGS_MS = 3000;
+
 export function useClient(canvas: HTMLCanvasElement | null): ClientView {
   const [view, setView] = useState<ClientView>({
     aa: null,
@@ -99,6 +102,8 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
     if (!canvas || started.current) return;
     started.current = true;
     let unsubscribe: Array<() => void> = [];
+    let playersKey = "";
+    let playersAt = 0;
     let audioTimer = 0;
 
     loadClient(canvas, {
@@ -129,7 +134,17 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
           // the game's TOGGLE_FULLSCREEN key (p by default): toggled here, at once, while the
           // key press's user activation still allows it (not through React state)
           aa.on("fullscreen", toggleFullscreen),
-          aa.on("players", (e: { players: AaPlayer[] }) => setView((v) => ({ ...v, players: Array.isArray(e.players) ? e.players : [] }))),
+          aa.on("players", (e: { players: AaPlayer[] }) => {
+            const list = Array.isArray(e.players) ? e.players : [];
+            // in a network game the pings alone change about twice a second: not worth a render of the page each time
+            const key = JSON.stringify(list, (k, value) => (k === "ping" ? undefined : value));
+            const at = performance.now();
+            if (key === playersKey && at - playersAt < PINGS_MS) return;
+            playersKey = key;
+            playersAt = at;
+            // not urgent: React works on it between the game's frames
+            startTransition(() => setView((v) => ({ ...v, players: list })));
+          }),
           aa.on("round", (e: AaRoundEvent) =>
             setView((v) => ({
               ...v,

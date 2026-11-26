@@ -270,6 +270,15 @@ export function manyTeams(rs: ReplayState | null, sides: Map<number, Side>, colo
     });
 }
 
+// The teams the score bar names: up to four in the record's order; of more (a free for all, sumobar) the four in the
+// lead at the time, first place first (equal points: the team with more players alive, then the record's order).
+export const BAR_TEAMS = 4;
+export function leadingTeams(teams: TeamLook[]): TeamLook[] {
+  if (teams.length <= BAR_TEAMS) return teams;
+  const alive = (x: TeamLook) => x.players.filter((p) => p.alive).length;
+  return [...teams].sort((p, q) => q.score - p.score || alive(q) - alive(p) || p.id - q.id).slice(0, BAR_TEAMS);
+}
+
 // a round the client built but cannot play (its arena's size is not known): the viewer says so, it does not play it
 export const cannotBuild = (s: ReplayState | null): boolean => !!s && !s.loading && s.wrongArena === true;
 

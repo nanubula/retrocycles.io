@@ -15,8 +15,18 @@
 //                           repoWithoutStars, sourceOffer, sourceArchive, ageConfirmation,
 //                           commitKnown); not nested
 //
-// An `unlisted` document (src/legal/config.ts; operators) is built with noindex and stays out of
-// the navigation and the sitemap. One document has a script: operators, its Apply form.
+//   <!--rc:download-->      the download pages' release line (src/legal/download.ts)
+//   <!--rc:systems-->       their systems' columns and files
+//   <!--rc:os-icons-->      the systems' marks as an SVG sprite
+//   <!--rc:firststart-->    their install steps
+//
+// An `unlisted` document (src/legal/config.ts; operators, download) is built with noindex and stays
+// out of the navigation and the sitemap. Three documents have a script: operators, its Apply form,
+// and the two download pages. A document's id may have a folder in it (download/classic).
+//
+// The download pages take the desktop releases from the GitHub API when the build starts (no answer
+// within 5 s: the page links the releases page). RC_DESKTOP_RELEASES names a JSON file of that
+// answer to use instead (a test of the page before a release exists).
 //
 // The document's id is its <body data-doc="...">. Anything left unfilled ({{ or <!--rc:)
 // fails the build. The licence texts (COPYING.txt, AUTHORS at the repository root) are
@@ -27,6 +37,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 import { BUILT_DOCS, DOCS, LEGAL, type LegalConfig } from "../src/legal/config.ts";
+import { OS_SPRITE, RELEASES_API, releasesFrom, renderFirstStart, renderRelease, renderSystems, type Edition } from "../src/legal/download.ts";
 import { attr, site } from "./social.ts";
 
 const PAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -59,6 +70,8 @@ export interface BuildFacts {
   // the public repository's stars, read from GitHub when the bundle is built (RC_REPO_STARS
   // overrides it); null: not known, and About shows the link without a count
   stars: number | null;
+  // the GitHub API's list of releases when the bundle is built; null or absent: not known
+  desktop?: unknown;
 }
 
 function gitCommit(): string | null {
@@ -101,6 +114,20 @@ async function repoStars(): Promise<number | null> {
     if (!res.ok) return null;
     const body = (await res.json()) as { stargazers_count?: unknown };
     return typeof body.stargazers_count === "number" ? body.stargazers_count : null;
+  } catch {
+    return null;
+  }
+}
+
+async function desktopReleases(): Promise<unknown> {
+  const file = (process.env.RC_DESKTOP_RELEASES || "").trim();
+  if (file) return JSON.parse(readFileSync(file, "utf8"));
+  try {
+    const res = await fetch(RELEASES_API, {
+      headers: { Accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(5000)
+    });
+    return res.ok ? await res.json() : null;
   } catch {
     return null;
   }
@@ -218,11 +245,17 @@ function head(doc: string, html: string): string {
     .join("\n");
 }
 
-function top(): string {
+// the site's root from a document's folder: ../ for /about/, ../../ for /download/classic/
+function rootOf(doc: string): string {
+  return "../".repeat(doc.split("/").length);
+}
+
+function top(doc: string): string {
+  const root = rootOf(doc);
   return [
     '<header class="doc-top">',
-    '<a class="doc-mark" href="../">Retrocycles</a>',
-    '<a class="doc-play" href="../">play</a>',
+    `<a class="doc-mark" href="${root}">Retrocycles</a>`,
+    `<a class="doc-play" href="${root}">play</a>`,
     "</header>"
   ].join("\n");
 }
@@ -234,24 +267,40 @@ function draft(doc: string): string {
 }
 
 function foot(doc: string, v: Values): string {
+  const root = rootOf(doc);
   const links = DOCS.map((d) =>
     d.id === doc
-      ? `<a href="../${d.id}/" aria-current="page">${esc(d.title)}</a>`
-      : `<a href="../${d.id}/">${esc(d.title)}</a>`
+      ? `<a href="${root}${d.id}/" aria-current="page">${esc(d.title)}</a>`
+      : `<a href="${root}${d.id}/">${esc(d.title)}</a>`
   ).join("\n");
-  const build = `<a href="../about/#source">Source code</a>.`;
+  const build = `<a href="${root}about/#source">Source code</a>.`;
   return [
     '<footer class="doc-foot">',
     '<nav class="doc-nav" aria-label="Retrocycles.io documents">',
     links,
     "</nav>",
-    `<p class="doc-licence">Armagetron Advanced is free software under the <a href="../licenses/COPYING.txt">GNU General Public License</a>, version 2 or later. ${build}</p>`,
+    `<p class="doc-licence">Armagetron Advanced is free software under the <a href="${root}licenses/COPYING.txt">GNU General Public License</a>, version 2 or later. ${build}</p>`,
     "</footer>"
   ].join("\n");
 }
 
+// a download page's part, from the releases of the build (src/legal/download.ts); the browser
+// renders the first three again (src/legal/downloadPage.ts) into the same elements
+function downloadPart(doc: string, facts: BuildFacts, part: "release" | "systems" | "first" | "icons"): string {
+  if (!doc.startsWith("download")) throw new Error(`legal-pages: a download part outside a download page (${doc})`);
+  const edition: Edition = doc === "download/classic" ? "classic" : "standard";
+  const releases = facts.desktop == null ? ({ state: "unknown" } as const) : releasesFrom(facts.desktop, "stable");
+  if (part === "icons") return OS_SPRITE;
+  if (part === "release") {
+    return `<div class="dl-get" id="dl-get" data-state="${releases.state}">\n${renderRelease(edition, releases)}\n</div>`;
+  }
+  if (part === "systems") return `<div class="dl-systems-list" id="dl-systems">\n${renderSystems(edition, releases)}\n</div>`;
+  const first = renderFirstStart(edition, releases);
+  return `<section class="dl-install" id="first-start" aria-labelledby="first-start-head"${first ? "" : " hidden"}>\n${first}\n</section>`;
+}
+
 export function renderDoc(html: string, facts: BuildFacts): string {
-  const m = /<body[^>]*\sdata-doc="([a-z-]+)"/.exec(html);
+  const m = /<body[^>]*\sdata-doc="([a-z-]+(?:\/[a-z-]+)*)"/.exec(html);
   if (!m) return html;
   const doc = m[1];
   if (!BUILT_DOCS.some((d) => d.id === doc)) throw new Error(`legal-pages: unknown document ${doc}`);
@@ -262,7 +311,11 @@ export function renderDoc(html: string, facts: BuildFacts): string {
   });
   out = out
     .replace("<!--rc:head-->", head(doc, html))
-    .replace("<!--rc:top-->", top())
+    .replace("<!--rc:top-->", top(doc))
+    .replace("<!--rc:download-->", () => downloadPart(doc, facts, "release"))
+    .replace("<!--rc:systems-->", () => downloadPart(doc, facts, "systems"))
+    .replace("<!--rc:os-icons-->", () => downloadPart(doc, facts, "icons"))
+    .replace("<!--rc:firststart-->", () => downloadPart(doc, facts, "first"))
     .replace("<!--rc:draft-->", draft(doc))
     .replace("<!--rc:foot-->", foot(doc, v))
     .replace(/\{\{([a-zA-Z]+)(?::([^}]+))?\}\}/g, (_all, key: string, mode?: string) => token(v, key, mode));
@@ -281,7 +334,7 @@ export function legalPages(): Plugin {
   return {
     name: "retrocycles-legal-pages",
     async buildStart() {
-      facts.stars = await repoStars();
+      [facts.stars, facts.desktop] = await Promise.all([repoStars(), desktopReleases()]);
       this.info("repository stars " + (facts.stars ?? "(unknown)"));
     },
     transformIndexHtml: {

@@ -314,7 +314,12 @@ void gChatAppend( std::vector< gChatLine > & list, gChatLine const & line, size_
         list.erase( list.begin(), list.begin() + ( list.size() - keep ) );
 }
 
-std::vector< size_t > gChatAtRest( std::vector< gChatLine > const & list, double now, double life, size_t count, bool events, double teamLife )
+bool gChatIsPlayerChat( gChatKind kind )
+{
+    return kind == gChat_Say || kind == gChat_Team || kind == gChat_Whisper;
+}
+
+std::vector< size_t > gChatAtRest( std::vector< gChatLine > const & list, double now, double life, size_t count, bool events, double teamLife, bool chat )
 {
     double const longest = std::max( life, teamLife );
     std::vector< size_t > shown;
@@ -322,6 +327,8 @@ std::vector< size_t > gChatAtRest( std::vector< gChatLine > const & list, double
     {
         gChatLine const & line = list[i - 1];
         if ( !events && line.kind == gChat_Event )
+            continue;
+        if ( !chat && gChatIsPlayerChat( line.kind ) )
             continue;
         double const age = now - line.at;
         if ( age >= longest || age < 0 )
@@ -355,7 +362,7 @@ std::vector< gChatSpan > gChatSpans( gChatLine const & line )
         // the words in the line's colour, the names in theirs; a kill with its victim's loss folded in: each number
         // right after its player ("Gdb +3 core dumped Vexa -2"), any other line: its points at the end
         gFeedEvent const & e = line.event;
-        int const colour = line.kind == gChat_Event ? gChatInk : gChatInkQuiet;
+        int const colour = line.kind == gChat_Event ? gChatInk : gChatInkRest;
         bool const both = e.hasVictimPoints;
         int first = -1, last = -1;
         for ( size_t i = 0; i < e.parts.size(); ++i )

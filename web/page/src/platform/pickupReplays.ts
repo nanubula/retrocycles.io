@@ -9,15 +9,17 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import * as api from "./client";
 import { PlatformError } from "./client";
+import { pageRoot } from "../links";
+import { pageLinkBase } from "./desktopLinks";
 import { platformSession, platformState } from "./session";
 import { readPack, type ReplayPack } from "./replayPack";
-import { EMPTY_LIST, errorOf, filterKey, pickupQuery, pickupReducer, readDetail, readPage, type PickupDetail, type PickupError, type PickupFilter, type PickupList, type PickupMatch, type PickupPage } from "./pickupModel";
+import { EMPTY_LIST, errorOf, filterKey, pickupQuery, pickupReducer, readDetail, readPage, type PickupDetail, type PickupError, type PickupFilter, type PickupList, type PickupMatch, type PickupPage, pickupMomentQuery } from "./pickupModel";
 
 // where the section reads from: the platform
 export interface PickupSource {
   live: boolean;
   list(filter: PickupFilter, before: string | null): Promise<PickupPage>;
-  detail(match: PickupMatch): Promise<PickupDetail>;
+  detail(match: Pick<PickupMatch, "id"> & Partial<PickupMatch>): Promise<PickupDetail>;
   pack(match: Pick<PickupMatch, "id" | "pack">): Promise<ReplayPack>;
 }
 
@@ -35,12 +37,18 @@ export const LIVE_PICKUP: PickupSource = {
   live: true,
   list: async (filter, before) => readPage(await api.getPickupMatches(await apiUrl(), pickupQuery(filter, before))),
   detail: async (match) => {
-    const d = readDetail(await api.getPickupMatch(await apiUrl(), match.id), match);
+    const d = readDetail(await api.getPickupMatch(await apiUrl(), match.id), match.teams ? (match as PickupMatch) : null);
     if (!d) throw new PlatformError("not a pickup match", 404);
     return d;
   },
   pack: async (m) => readPack(await api.getPickupPack(await apiUrl(), m.id, m.pack))
 };
+
+// a match's link on this page (the site's on the desktop client, desktopLinks.ts); at: a moment of it (the viewer's
+// round, from 0, and its second)
+export function pickupLink(id: string, at?: { round: number; t: number }): string {
+  return pageLinkBase(location.origin, pageRoot()) + "pickup/" + id + (at ? pickupMomentQuery(at.round, at.t) : "");
+}
 
 const statusOf = (e: unknown) => (e instanceof PlatformError ? e.status : 0);
 const retryOf = (e: unknown) => (e instanceof PlatformError ? e.retryAfter : null);

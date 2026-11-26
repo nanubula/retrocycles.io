@@ -31,7 +31,7 @@ import { discordSdk } from "./discord";
 import { keepIsolation } from "./isolation";
 import { initLang } from "./i18n";
 import { wantedTitle } from "./alerts";
-import { keepCopy } from "./keyboard";
+import { keepCopy, keepFind } from "./keyboard";
 
 // the rc_out cookie per tab (isolation.ts): a tab served unisolated by another tab's cookie
 // loads once more, and nothing starts meanwhile
@@ -78,6 +78,8 @@ function start() {
   document.getElementById("canvas")?.addEventListener("contextmenu", (e) => e.preventDefault());
   // selected text copies with Ctrl+C, which the client takes otherwise (keyboard.ts)
   keepCopy(document.getElementById("canvas"));
+  // outside a game, Ctrl+F / Ctrl+G / F3 find in the page, which the client takes otherwise (keyboard.ts)
+  keepFind();
   const posterImage = document.querySelector<HTMLImageElement>("#poster img");
   if (posterImage) {
     const show = () => posterImage.parentElement?.classList.add("is-shown");

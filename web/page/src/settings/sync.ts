@@ -29,8 +29,9 @@ const ENGINE_NAMES: ReadonlySet<string> = new Set([
   "COLOR_R_1", "COLOR_G_1", "COLOR_B_1",
   "SHOW_HUD", "SHOW_SPEED", "SHOW_RUBBER", "SHOW_BRAKE", "SHOW_PING", "SHOW_SCORE", "SHOW_ALIVE",
   "SHOW_FASTEST", "SHOW_TIME", "SHOW_TIME_24", "SHOW_MAP", "COCKPIT_SHOW_CLOCK", "COCKPIT_SHOW_FPS_BAR",
-  "COCKPIT_SHOW_MAP", "LAG_O_METER", "AXES_INDICATOR", "FONT_SHARP",
-  "NAME_TEAM_AFTER_PLAYER_1", "FAV_NUM_PER_TEAM_PLAYER_1",
+  "COCKPIT_SHOW_MAP", "LAG_O_METER", "AXES_INDICATOR", "FONT_SHARP", "FONT_TYPE", "LINE_HEIGHT",
+  "DISPLAY_COLORED_NAMES_OVER_CYCLES", "FADEOUT_NAME_OPACITY",
+  "NAME_TEAM_AFTER_PLAYER_1", "FAV_NUM_PER_TEAM_PLAYER_1", "CHAT_ONLY_WHEN_TYPING",
   "FILTER_COLOR_STRINGS"
 ]);
 // the instant chats (schema.ts INSTANT_CHATS: 25), free text
@@ -53,6 +54,8 @@ const PAGE_KEYS: Readonly<Record<string, RegExp>> = {
   "rc.rubberGlow": /^off$/,
   // MODERN's alive count (hudStyle.ts): "1" while it is on, else not set
   "rc.aliveCount": /^1$/,
+  // MODERN's kill feed (hudStyle.ts): "off" while it is off, else not set
+  "rc.killFeed": /^off$/,
   "rc.lang": /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/
 };
 

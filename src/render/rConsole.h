@@ -37,12 +37,16 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 extern REAL rCWIDTH_CON;
 extern REAL rCHEIGHT_CON;
+//! CHAT_LAYER: how dark the band behind the console lines is, and how far the menus darken the game behind them (0: none)
+extern float sr_chatLayer;
 
 class rConsole:public tConsole{
     tArray<tString> lines;
-    // per line: left out at rest (s_quietLine took it)
+    // per line: quietLine (s_quietLine took it) and chatLine (it came while s_printingChat was on)
+    enum { quietLine = 1, chatLine = 2 };
     std::vector<char> quiet;
-    bool Quiet(int i) const { return i >= 0 && i < int(quiet.size()) && quiet[i]; }
+    //! left out at rest: a line s_quietLine took, and a chat line while s_chatHidden says so
+    bool Quiet(int i) const;
     //! the lines in [from, to) the console shows now
     int Shown(int from, int to) const;
 
@@ -51,6 +55,7 @@ class rConsole:public tConsole{
 
     double lastTimeout; // the time the last message dissapeared
     double lastCustomTimeout; // the time the last custom key was pressed
+    bool holding; // Hold(true): no line times out
 
     // the following Variables are only of interest in non-fullscreen mode:
     int height; // the maximum height of the console in lines
@@ -94,6 +99,25 @@ public:
 
     //! the console at rest: not full screen, not scrolled back by the player lately
     bool AtRest() const;
+
+    //! the player scrolled the console back lately (the scroll keys)
+    bool ScrolledBack() const;
+
+    //! asked at each drawing: true while the console at rest leaves out its chat lines (the chat shows only while a
+    //! line is typed: CHAT_ONLY_WHEN_TYPING, engine/ePlayer.cpp se_ChatHidden). The other lines (kills, server and
+    //! admin messages, votes) still show. NULL: the chat lines show
+    static bool (*s_chatHidden)();
+
+    //! asked at each drawing: true while the console draws no line unless the player scrolled it back (the desktop
+    //! client's chat that is not the classic one, tron/gBrowserDesktop.cpp). NULL: TEXT_OUT alone decides
+    static bool (*s_linesHidden)();
+
+    //! on while a chat line of a player goes to the console (engine/ePlayer.cpp): the lines that end then are chat lines
+    static bool s_printingChat;
+
+    //! true: the newest lines come back, as many as the console at rest shows (also the ones that went while hidden),
+    //! and no line goes until Hold(false)
+    void Hold(bool hold);
 
     //! asked for every line as it comes (with its colour codes and its newline): true leaves it out of the console at
     //! rest, where something else shows it (the game feed, tron/gHudFeed.cpp; the chat lines, tron/gHudChat.cpp). NULL:

@@ -1,0 +1,749 @@
+/* The download pages (/download/, /download/classic/; src/legal/download.ts). A game's download page
+   as players know it, in the home screen's world (the Arena Rim), with the downloads on the
+   first screen: a band of the play page's poster with the title and the release, then the three
+   systems side by side on its lower edge, each with its mark, what it needs, its download and its
+   other files; then what the desktop game has, and the install steps for one system at a time. Square
+   everywhere, Akshar for every label, Overpass for sentences, the bitmap face for the wordmark only.
+   The trail (cyan) marks the visitor's system and the focus. */
+
+body.dl {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--night);
+  color: var(--ink-rest);
+  font-family: var(--font-ui);
+  font-size: calc(18 * var(--u));
+  line-height: 1.5;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* a desktop's u: the size steps up with the screen past 1920, as the first screen must fit both ways */
+@media (min-width: 761px) {
+  body.dl { --u: clamp(0.82px, min(0.0651vw, 0.135vh), 1.75px); }
+}
+
+html:has(body.dl) { background: var(--night); scroll-padding-top: calc(28 * var(--u)); }
+
+.dl ::selection { background: var(--trail); color: #000; }
+
+.dl :focus-visible {
+  outline: 2px solid var(--trail);
+  outline-offset: calc(3 * var(--u));
+}
+
+.dl a { color: inherit; }
+
+.dl-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* read, not shown */
+.dl-hide {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- the arena ---------------------------------------------------------------------- */
+
+.dl-arena {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(480 * var(--u));
+  overflow: hidden;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.dl-arena img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 48%;
+}
+
+/* the home menu's falloff from the left, and the night coming up from below */
+.dl-arena::before,
+.dl-arena::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.dl-arena::before {
+  background: linear-gradient(
+    90deg,
+    rgba(4, 6, 9, 0.95) 0%,
+    rgba(4, 6, 9, 0.86) 36%,
+    rgba(4, 6, 9, 0.5) 50%,
+    rgba(4, 6, 9, 0.12) 64%,
+    rgba(4, 6, 9, 0) 74%
+  );
+}
+
+.dl-arena::after {
+  background: linear-gradient(180deg, rgba(7, 9, 12, 0) 42%, var(--night) 76%);
+}
+
+.dl-top,
+.dl-main,
+.dl .doc-foot { position: relative; z-index: 1; }
+
+/* ---- the top: the wordmark and the way to the browser game ------------------------- */
+
+.dl-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(24 * var(--u));
+  padding: calc(28 * var(--u)) 1.9% 0 3.7%;
+}
+
+.dl-mark {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: calc(52 * var(--u));
+  line-height: 1;
+  letter-spacing: calc(-4 * var(--u));
+  text-transform: uppercase;
+  text-decoration: none;
+  text-shadow: calc(2 * var(--u)) 0 0 currentColor;
+  white-space: nowrap;
+  color: var(--ink);
+  -webkit-font-smoothing: none;
+  font-smooth: never;
+}
+
+.dl-mark:focus-visible { outline-offset: calc(8 * var(--u)); }
+
+/* a status cell of the home screen */
+.dl-cell {
+  display: inline-flex;
+  align-items: center;
+  height: calc(50 * var(--u));
+  padding: 0 calc(18 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: rgba(8, 11, 16, 0.78);
+  font-family: var(--font-label);
+  font-weight: 500;
+  font-size: calc(17 * var(--u));
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--ink);
+  white-space: nowrap;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.dl-cell:hover { background: #10151c; border-color: var(--ink-quiet); }
+
+/* ---- the hero: the title, and one line with what it is and the release ----------------- */
+
+.dl-main {
+  --side-l: 3.7%;
+  --side-r: 1.9%;
+}
+
+.dl-hero { padding: calc(64 * var(--u)) var(--side-r) 0 var(--side-l); }
+
+.dl-title {
+  margin: 0;
+  font-family: var(--font-label);
+  font-weight: 600;
+  font-size: calc(76 * var(--u));
+  line-height: 0.94;
+  letter-spacing: 0.005em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.dl-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: calc(40 * var(--u));
+  row-gap: calc(8 * var(--u));
+  margin-top: calc(14 * var(--u));
+}
+
+/* Classic says more about itself: the release under it */
+[data-doc="download/classic"] .dl-line { flex-direction: column; }
+
+.dl-sub {
+  margin: 0;
+  max-width: 46em;
+  font-size: calc(20 * var(--u));
+  line-height: 1.42;
+  color: var(--ink-rest);
+  text-wrap: pretty;
+}
+
+.dl-phone {
+  margin: calc(16 * var(--u)) 0 0;
+  max-width: 34em;
+  color: var(--ink);
+}
+
+.dl-phone[hidden] { display: none; }
+
+/* the release: its name, its day, its notes, apart by gaps */
+.dl-release {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: calc(24 * var(--u));
+  row-gap: calc(4 * var(--u));
+  margin: 0;
+  font-family: var(--font-label);
+  font-size: calc(16 * var(--u));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+
+.dl-release b { font-weight: 600; color: var(--ink-rest); }
+
+.dl-release.dl-none {
+  display: block;
+  font-size: calc(18 * var(--u));
+  letter-spacing: 0.06em;
+  color: var(--ink);
+}
+
+.dl-release a,
+.dl-more a {
+  color: var(--ink-rest);
+  text-decoration: underline;
+  text-decoration-color: var(--cell-line);
+  text-underline-offset: calc(4 * var(--u));
+  transition: color 120ms ease-out, text-decoration-color 120ms ease-out;
+}
+
+.dl-release a:hover,
+.dl-more a:hover { color: var(--ink); text-decoration-color: var(--ink-quiet); }
+
+.dl-release.dl-none a { color: var(--ink); text-decoration-color: var(--trail); text-decoration-thickness: calc(2 * var(--u)); }
+
+/* ---- the sections under the hero ------------------------------------------------------- */
+
+.dl-systems,
+.dl-install,
+.dl-why { padding: 0 var(--side-r) 0 var(--side-l); }
+
+.dl-systems { margin-top: calc(36 * var(--u)); }
+.dl-why { margin-top: calc(40 * var(--u)); }
+.dl-install { margin-top: calc(84 * var(--u)); }
+
+.dl-install[hidden] { display: none; }
+
+.dl-install-head h2 {
+  margin: 0;
+  font-family: var(--font-label);
+  font-weight: 600;
+  font-size: calc(30 * var(--u));
+  line-height: 1;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.dl-install-head h2:focus { outline: none; }
+
+/* ---- the systems, side by side ------------------------------------------------------- */
+
+.dl-cols {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(12 * var(--u));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dl-sys {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: calc(26 * var(--u)) calc(28 * var(--u)) calc(22 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: rgba(8, 11, 16, 0.96);
+}
+
+/* the visitor's system: the trail along its top, its name a step heavier */
+.dl-sys.is-yours { background: rgba(14, 19, 26, 0.97); }
+
+.dl-sys.is-yours::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  right: -1px;
+  height: calc(4 * var(--u));
+  background: var(--trail);
+}
+
+.dl-sys-head {
+  display: flex;
+  align-items: center;
+  gap: calc(16 * var(--u));
+}
+
+.dl-os {
+  flex: none;
+  width: calc(34 * var(--u));
+  height: calc(34 * var(--u));
+  fill: var(--ink);
+}
+
+.dl-sys-name {
+  margin: 0;
+  font-family: var(--font-label);
+  font-weight: 500;
+  font-size: calc(34 * var(--u));
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.dl-sys.is-yours .dl-sys-name { font-weight: 600; }
+
+.dl-sys-yours {
+  display: none;
+  margin-left: auto;
+  font-family: var(--font-label);
+  font-weight: 600;
+  font-size: calc(13 * var(--u));
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--trail);
+}
+
+.dl-sys.is-yours .dl-sys-yours { display: block; }
+
+.dl-needs {
+  flex: 1 0 auto;
+  margin: calc(12 * var(--u)) 0 calc(18 * var(--u));
+  font-size: calc(16 * var(--u));
+  line-height: 1.45;
+  color: var(--ink-quiet);
+}
+
+/* a column's download: a line cell, solid in the visitor's column and under the pointer */
+.dl .dl-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(12 * var(--u));
+  min-height: calc(66 * var(--u));
+  margin: 0;
+  padding: 0 calc(20 * var(--u));
+  box-sizing: border-box;
+  border: 1px solid var(--cell-line);
+  background: rgba(4, 6, 9, 0.6);
+  font-family: var(--font-label);
+  font-weight: 600;
+  font-size: calc(23 * var(--u));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--ink);
+  transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out;
+}
+
+.dl-arrow {
+  flex: none;
+  width: calc(24 * var(--u));
+  height: calc(24 * var(--u));
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+.dl-arrow path { transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1); }
+
+a.dl-btn:hover .dl-arrow path,
+a.dl-btn:focus-visible .dl-arrow path { transform: translateY(calc(2 * var(--u))); }
+
+.dl-sys.is-yours a.dl-btn,
+a.dl-btn:hover,
+a.dl-btn:focus-visible { background: var(--ink); border-color: var(--ink); color: #05070a; }
+
+.dl-sys.is-yours a.dl-btn:hover,
+.dl-sys.is-yours a.dl-btn:focus-visible { background: #fff; border-color: #fff; }
+
+.dl .dl-btn.is-out {
+  border-style: dashed;
+  background: none;
+  font-size: calc(17 * var(--u));
+  color: var(--ink-quiet);
+}
+
+/* under the button: what the file is, the other files, the way to the install steps */
+.dl-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: calc(22 * var(--u));
+  row-gap: calc(4 * var(--u));
+  margin: calc(14 * var(--u)) 0 0;
+  font-size: calc(15.5 * var(--u));
+}
+
+.dl-file {
+  display: inline-flex;
+  column-gap: calc(10 * var(--u));
+  font-family: var(--font-label);
+  font-size: calc(15 * var(--u));
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+
+/* ---- how to install: one system at a time --------------------------------------------- */
+
+.dl-install-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: calc(40 * var(--u));
+  row-gap: calc(14 * var(--u));
+  margin-bottom: calc(22 * var(--u));
+}
+
+.dl-tabs { display: none; }
+
+.dl-js .dl-tabs { display: flex; gap: calc(6 * var(--u)); }
+
+.dl-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(9 * var(--u));
+  min-height: calc(44 * var(--u));
+  padding: calc(4 * var(--u)) calc(12 * var(--u)) 0;
+  border: 0;
+  border-bottom: calc(2 * var(--u)) solid transparent;
+  border-radius: 0;
+  background: none;
+  font-family: var(--font-label);
+  font-size: calc(17 * var(--u));
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  transition: color 120ms ease-out;
+}
+
+.dl-tab-os {
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  margin-top: calc(-3 * var(--u));
+  fill: currentColor;
+}
+
+.dl-tabs button:hover { color: var(--ink-rest); }
+.dl-tabs button[aria-pressed="true"] { font-weight: 600; color: var(--ink); border-bottom-color: var(--ink); }
+
+/* after a download: what to do next, on the status line's square */
+.dl-started {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  margin: 0 0 calc(16 * var(--u));
+  font-family: var(--font-label);
+  font-weight: 600;
+  font-size: calc(19 * var(--u));
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.dl-started::before {
+  content: "";
+  flex: none;
+  width: calc(10 * var(--u));
+  height: calc(10 * var(--u));
+  background: var(--trail);
+}
+
+.dl-started[hidden] { display: none; }
+
+.dl-note {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  column-gap: calc(72 * var(--u));
+  padding: calc(28 * var(--u)) calc(34 * var(--u)) calc(30 * var(--u));
+  box-sizing: border-box;
+  border: 1px solid var(--cell-line);
+  background: rgba(8, 11, 16, 0.9);
+}
+
+.dl-note[hidden] { display: none; }
+.dl-note + .dl-note { margin-top: calc(16 * var(--u)); }
+
+.dl-note h3 {
+  grid-column: 1 / -1;
+  margin: 0 0 calc(12 * var(--u));
+  font-family: var(--font-label);
+  font-weight: 600;
+  font-size: calc(21 * var(--u));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.dl-js .dl-note h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.dl-note p {
+  margin: 0 0 calc(14 * var(--u));
+  max-width: 68ch;
+  font-size: calc(17 * var(--u));
+  line-height: 1.5;
+}
+
+.dl-note p:last-child,
+.dl-note .dl-steps:last-child { margin-bottom: 0; }
+
+.dl-note-main:last-child { grid-column: 1 / -1; }
+
+.dl-note b { font-weight: 600; color: var(--ink); }
+
+.dl-note p.dl-quiet { font-size: calc(15.5 * var(--u)); color: var(--ink-quiet); }
+
+.dl-steps {
+  margin: 0 0 calc(20 * var(--u));
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.dl-steps li {
+  position: relative;
+  counter-increment: step;
+  min-height: calc(30 * var(--u));
+  padding: calc(3 * var(--u)) 0 0 calc(46 * var(--u));
+  font-size: calc(17 * var(--u));
+  line-height: 1.5;
+}
+
+.dl-steps li + li { margin-top: calc(12 * var(--u)); }
+
+.dl-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(30 * var(--u));
+  height: calc(30 * var(--u));
+  border: 1px solid var(--cell-line);
+  box-sizing: border-box;
+  font-family: var(--font-label);
+  font-weight: 600;
+  font-size: calc(15 * var(--u));
+  line-height: calc(29 * var(--u));
+  text-align: center;
+  color: var(--ink);
+}
+
+/* a command to type: a square well, selectable whole */
+.dl-cmd {
+  display: block;
+  margin: calc(4 * var(--u)) 0;
+  padding: calc(9 * var(--u)) calc(14 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: rgba(4, 6, 9, 0.96);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+  font-size: calc(14.5 * var(--u));
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.dl-distros {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: calc(16 * var(--u));
+  row-gap: calc(2 * var(--u));
+  align-items: center;
+  margin: calc(12 * var(--u)) 0 0;
+}
+
+.dl-distros dt { font-size: calc(14.5 * var(--u)); color: var(--ink-quiet); }
+.dl-distros dd { margin: 0; }
+
+/* ---- why the desktop game ------------------------------------------------------------ */
+
+.dl-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: calc(12 * var(--u));
+  row-gap: calc(30 * var(--u));
+  margin: 0;
+}
+
+.dl-facts > div {
+  padding: calc(18 * var(--u)) calc(36 * var(--u)) 0 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.dl-facts dt {
+  font-family: var(--font-label);
+  font-weight: 600;
+  font-size: calc(21 * var(--u));
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.dl-facts dd {
+  max-width: 62ch;
+  margin: calc(8 * var(--u)) 0 0;
+  font-size: calc(17 * var(--u));
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.dl-after {
+  max-width: 60ch;
+  margin: calc(40 * var(--u)) 0 0;
+  font-size: calc(17 * var(--u));
+}
+
+.dl-after a,
+.dl-phone a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--trail);
+  text-decoration-thickness: calc(2 * var(--u));
+  text-underline-offset: calc(4 * var(--u));
+}
+
+/* ---- the foot: the documents line and the licence ------------------------------------- */
+
+.dl .doc-foot {
+  margin-top: 12vh;
+  padding: calc(26 * var(--u)) 1.9% 5vh 3.7%;
+  border-top: 1px solid var(--hairline);
+}
+
+.dl .doc-nav {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: calc(30 * var(--u));
+  row-gap: calc(10 * var(--u));
+}
+
+.dl .doc-nav a {
+  font-family: var(--font-label);
+  font-size: calc(14 * var(--u));
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--ink-quiet);
+}
+
+.dl .doc-nav a:hover { color: var(--ink); }
+
+.dl .doc-licence {
+  margin: calc(18 * var(--u)) 0 0;
+  font-size: max(12px, calc(13 * var(--u)));
+  color: var(--ink-quiet);
+}
+
+.dl .doc-licence a { color: var(--ink-rest); }
+
+/* ---- short screens, narrow screens and phones ---------------------------------------- */
+
+@media (max-height: 820px) and (min-width: 761px) {
+  .dl-hero { padding-top: calc(40 * var(--u)); }
+  .dl-title { font-size: calc(64 * var(--u)); }
+  .dl-systems { margin-top: calc(28 * var(--u)); }
+}
+
+@media (max-width: 1100px) and (min-width: 761px) {
+  .dl-cols { grid-template-columns: minmax(0, 1fr); }
+  .dl-sys {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) calc(300 * var(--u));
+    column-gap: calc(28 * var(--u));
+    align-items: start;
+  }
+  .dl-sys-head,
+  .dl-needs { grid-column: 1; }
+  .dl-needs { margin-bottom: 0; }
+  .dl-sys > .dl-btn { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .dl-more { grid-column: 1 / -1; }
+  .dl-note { grid-template-columns: minmax(0, 1fr); row-gap: calc(20 * var(--u)); }
+  .dl-facts { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 760px) {
+  body.dl { font-size: 16px; }
+  .dl-main { --side-l: 5%; --side-r: 5%; }
+  .dl-arena { height: 300px; }
+  .dl-arena img { object-position: 70% 50%; }
+  .dl-arena::before { background: linear-gradient(180deg, rgba(4, 6, 9, 0.5) 0%, rgba(4, 6, 9, 0.3) 28%, rgba(4, 6, 9, 0.82) 60%, var(--night) 100%); }
+  .dl-arena::after { display: none; }
+  .dl-top { padding: 18px 5% 0; }
+  .dl-mark { font-size: 26px; letter-spacing: -2px; text-shadow: 1px 0 0 currentColor; }
+  .dl-cell { height: 40px; padding: 0 12px; font-size: 13px; }
+  .dl-cell-more { display: none; }
+  .dl-hero { padding-top: 56px; }
+  .dl-title { font-size: 40px; }
+  .dl-line { margin-top: 12px; }
+  .dl-sub { font-size: 16px; }
+  .dl-phone { margin-top: 12px; }
+  .dl-release { font-size: 13px; }
+  .dl-release.dl-none { font-size: 16px; }
+  .dl-systems { margin-top: 24px; }
+  .dl-why { margin-top: 40px; }
+  .dl-install { margin-top: 56px; }
+  .dl-install-head h2 { font-size: 24px; }
+  .dl-cols { grid-template-columns: minmax(0, 1fr); }
+  .dl-sys { padding: 20px 18px; }
+  .dl-os { width: 28px; height: 28px; }
+  .dl-sys-name { font-size: 28px; }
+  .dl-needs { font-size: 14px; margin: 10px 0 16px; }
+  .dl-more { font-size: 14px; column-gap: 16px; row-gap: 8px; }
+  .dl-file { font-size: 13px; }
+  .dl .dl-btn { min-height: 52px; font-size: 17px; }
+  .dl-tabs { width: 100%; }
+  .dl-js .dl-tabs button { flex: 1; justify-content: center; padding: 4px 6px 0; font-size: 14px; }
+  .dl-note { grid-template-columns: minmax(0, 1fr); row-gap: 18px; padding: 18px 16px 20px; }
+  .dl-note p,
+  .dl-steps li { font-size: 15.5px; }
+  .dl-distros { grid-template-columns: minmax(0, 1fr); }
+  .dl-distros dt { margin-top: 6px; }
+  .dl-facts { grid-template-columns: minmax(0, 1fr); }
+  .dl .doc-foot { padding: 22px 5% 32px; margin-top: 64px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-btn,
+  .dl-cell,
+  .dl-tabs button,
+  .dl-arrow path { transition: none; }
+}
+
+@media print {
+  .dl-arena,
+  .dl-top,
+  .dl-tabs,
+  .dl .doc-nav { display: none; }
+  body.dl { background: #fff; color: #000; }
+  .dl-note[hidden] { display: block; }
+}

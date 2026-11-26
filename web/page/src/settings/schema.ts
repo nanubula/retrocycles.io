@@ -47,8 +47,9 @@ interface RowBase {
   keywords?: string[];
   // greyed (with this note) while another row says so: SHOW_HUD off greys the meters
   needs?: { name: string; value: string; note: PlainKey };
-  // shown at all only while another row says so (the frame cap, with the frame rate uncapped)
-  showWhen?: { name: string; value: string };
+  // shown at all only while another row says so (the frame cap, with the frame rate uncapped); not: while it says
+  // anything else
+  showWhen?: { name: string; value: string; not?: boolean };
   // the game's own HUD: shown only while the HUD style is CLASSIC (the page draws those; settings/hudStyle.ts)
   classicHud?: boolean;
   // the page's own HUD: shown only while the HUD style is MODERN (the rubber warning glow)
@@ -109,7 +110,7 @@ export interface TextRow extends RowBase {
 
 // rows that are more than one setting, or none of the game's
 export interface SpecialRow extends RowBase {
-  kind: "update-status" | "fps-now" | "name" | "colour" | "rig-custom" | "rig-glance" | "glance-copy" | "glance-04" | "layout" | "touch-layout" | "camera-preset" | "hud-style" | "classic-hud" | "rubber-glow" | "alive-count" | "graphics-preset" | "fullscreen" | "shared" | "community-login" | "kept-logins" | "link-account" | "link-privacy" | "duels" | "duel-blocks" | "audio" | "every-setting" | "config-file" | "instant-chats" | "language" | "interface-fastest" | "record-games" | "record-cap" | "record-open" | "clip-key" | "clip-before" | "clip-res" | "clip-limit";
+  kind: "update-status" | "fps-now" | "name" | "colour" | "rig-custom" | "rig-glance" | "glance-copy" | "glance-held" | "layout" | "touch-layout" | "camera-preset" | "hud-style" | "classic-hud" | "rubber-glow" | "kill-feed" | "alive-count" | "graphics-preset" | "fullscreen" | "fullscreen-display" | "refresh-rate" | "shared" | "community-login" | "kept-logins" | "link-account" | "link-privacy" | "duels" | "duel-blocks" | "audio" | "every-setting" | "config-file" | "instant-chats" | "language" | "interface-fastest" | "menu-background" | "record-games" | "record-cap" | "record-open" | "clip-key" | "clip-before" | "clip-res" | "clip-limit";
 }
 
 export interface KeyRow extends RowBase {
@@ -212,6 +213,12 @@ const INTERFACE_SCORES_OPTIONS: Option[] = [
   { value: "0", label: "settings.opt.classic" }
 ];
 
+// CHAT_ONLY_WHEN_TYPING (engine/ePlayer.cpp): 1 hides the chat at rest in a game, in every chat (the page's and the game's)
+const CHAT_SHOWN_OPTIONS: Option[] = [
+  { value: "0", label: "settings.opt.chat-always" },
+  { value: "1", label: "settings.opt.chat-typing" }
+];
+
 // a texture group's filtering (TEXTURE_MODE_n: the GL filter enums; -1 draws the group untextured)
 const TEXTURE_MODES: Option[] = [
   { value: "-1", label: "settings.opt.off" },
@@ -225,6 +232,50 @@ const TEXTURE_MODES: Option[] = [
 const yes = (id: RowKeyId, name: string, def = "1", extra: Partial<ToggleRow> = {}): ToggleRow => ({ kind: "toggle", id, label: `settings.row.${id}`, name, def, ...extra });
 
 const hudNeeds = { name: "SHOW_HUD", value: "1", note: "settings.note.hudOff" } as const;
+
+// a share as the game has it (0 to 1) and as a row says it (0 to 100 %)
+const percentFromGame = (text: string) => Math.round(Number(text) * 100);
+const percentToGame = (v: number) => String(v / 100);
+// the skies' rows show only while that sky is on
+const lowerSkyOn = { name: "LOWER_SKY", value: "1" } as const;
+const upperSkyOn = { name: "UPPER_SKY", value: "1" } as const;
+const skyColor = (id: "upper-sky-red" | "upper-sky-green" | "upper-sky-blue", name: string, def: number): SliderRow => ({
+  kind: "slider",
+  id,
+  label: `settings.row.${id}`,
+  hint: `settings.row.${id}.hint`,
+  name,
+  def,
+  min: 0,
+  max: 100,
+  step: 5,
+  unit: "%",
+  fromGame: percentFromGame,
+  toGame: percentToGame,
+  showWhen: upperSkyOn,
+  desktopOnly: true,
+  keywords: [name.toLowerCase(), "sky", "color", "colour"]
+});
+
+// FONT_TYPE (rFont.cpp, 0.4's numbers): 0 the bitmap font, 3 0.4's TrueType font; the desktop client draws 1 to 6 alike
+const FONT_TYPE_OPTIONS: Option[] = [
+  { value: "0", label: "settings.opt.classic" },
+  { value: "3", label: "settings.opt.font-04" }
+];
+const bitmapFont = { name: "FONT_TYPE", value: "0" } as const;
+const trueTypeFont = { name: "FONT_TYPE", value: "0", not: true } as const;
+
+// CAMERA_GLANCE_MODE (eCamera.cpp): -1 this game's glance, 0 to 2 the 0.4 client's ways to turn the camera to a glance
+const GLANCE_MODE_OPTIONS: Option[] = [
+  { value: "-1", label: "settings.opt.glance-ours" },
+  { value: "0", label: "settings.opt.glance-04-0" },
+  { value: "1", label: "settings.opt.glance-04-1" },
+  { value: "2", label: "settings.opt.glance-04-2" }
+];
+// the rows of this game's glance, greyed while a 0.4 mode is on
+const glanceOurs = { name: "CAMERA_GLANCE_MODE", value: "-1", note: "settings.note.glanceOurs" } as const;
+// the rows of the 0.4 modes, shown only while one is on
+const glance04 = { name: "CAMERA_GLANCE_MODE", value: "-1", not: true } as const;
 
 export const TAB_ROWS: Record<TabId, Tab> = {
   player: {
@@ -412,11 +463,15 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           { kind: "slider", id: "g-rise", label: "settings.row.g-rise", name: "CAMERA_GLANCE_RISE", def: 4, min: 0, max: 30, step: 0.25, unit: "m", words: metres, keywords: ["glance rise", "camera_glance_rise"] },
           { kind: "slider", id: "g-pitch", label: "settings.row.g-pitch", name: "CAMERA_GLANCE_PITCH", def: 30, min: -10, max: 80, step: 1, words: tiltWords, fromGame: tiltFromPitch, toGame: pitchFromTilt, keywords: ["glance pitch", "camera_glance_pitch"] },
           { kind: "glance-copy", id: "glance-copy", label: "settings.row.glance-copy" },
-          // the 0.4 client's glance (eCamera.cpp): one switch for the three rows under it
-          { kind: "glance-04", id: "glance-04", label: "settings.row.glance-04", hint: "settings.row.glance-04.hint", keywords: ["0.4", "experimental", "glance hold", "glance snap", "fast glance"] },
-          yes("glance-snap", "CAMERA_GLANCE_SNAP", "0", { hint: "settings.row.glance-snap.hint", keywords: ["camera_glance_snap"] }),
-          yes("glance-hold", "CAMERA_GLANCE_HOLD", "0", { hint: "settings.row.glance-hold.hint", keywords: ["camera_glance_hold"] }),
-          yes("glance-takeover", "CAMERA_GLANCE_TAKEOVER", "1", { hint: "settings.row.glance-takeover.hint", keywords: ["camera_glance_takeover"] })
+          // how the camera turns to a glance: this game's glance, or one of the 0.4 client's modes with their own two rows
+          { kind: "choice", id: "glance-mode", label: "settings.row.glance-mode", hint: "settings.row.glance-mode.hint", name: "CAMERA_GLANCE_MODE", def: "-1", options: GLANCE_MODE_OPTIONS, keywords: ["0.4", "camera_glance_mode", "glance mode"] },
+          yes("glance-return", "CAMERA_GLANCE_RETURN", "1", { hint: "settings.row.glance-return.hint", showWhen: glance04, keywords: ["camera_glance_return", "0.4"] }),
+          yes("glance-stacking", "CAMERA_GLANCE_STACKING", "0", { hint: "settings.row.glance-stacking.hint", showWhen: glance04, keywords: ["camera_glance_stacking", "0.4"] }),
+          // this game's glance (eCamera.cpp): one switch for the three rows under it
+          { kind: "glance-held", id: "glance-held", label: "settings.row.glance-held", hint: "settings.row.glance-held.hint", needs: glanceOurs, keywords: ["0.4", "experimental", "glance hold", "glance snap", "fast glance", "held"] },
+          yes("glance-snap", "CAMERA_GLANCE_SNAP", "0", { hint: "settings.row.glance-snap.hint", needs: glanceOurs, keywords: ["camera_glance_snap"] }),
+          yes("glance-hold", "CAMERA_GLANCE_HOLD", "0", { hint: "settings.row.glance-hold.hint", needs: glanceOurs, keywords: ["camera_glance_hold"] }),
+          yes("glance-takeover", "CAMERA_GLANCE_TAKEOVER", "1", { hint: "settings.row.glance-takeover.hint", needs: glanceOurs, keywords: ["camera_glance_takeover"] })
         ]
       },
       {
@@ -477,7 +532,9 @@ export const TAB_ROWS: Record<TabId, Tab> = {
               { value: "-1", label: "settings.opt.custom" }
             ],
             keywords: ["tier", "preset", "detail"]
-          }
+          },
+          // what plays behind the home menu (settings/menuBackground.ts): a page choice of this device
+          { kind: "menu-background", id: "menu-background", label: "settings.row.menu-background", hint: "settings.row.menu-background.hint", keywords: ["menu", "background", "highlights", "reel", "scene", "home"] }
         ]
       },
       // the arena (arenaTest.ts): which arena games are played in, and the
@@ -607,6 +664,13 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           yes("explosions", "EXPLOSION", "1", { keywords: ["explosion"] }),
           yes("lower-sky", "LOWER_SKY", "0"),
           yes("upper-sky", "UPPER_SKY", "0"),
+          // the skies' heights, the upper sky's pattern and color (eDisplay.cpp; 0.4's settings)
+          { kind: "slider", id: "lower-sky-height", label: "settings.row.lower-sky-height", hint: "settings.row.lower-sky-height.hint", name: "LOWER_SKY_HEIGHT", def: 50, min: 5, max: 500, step: 5, unit: "m", showWhen: lowerSkyOn, desktopOnly: true, keywords: ["lower_sky_height", "sky"] },
+          { kind: "slider", id: "upper-sky-height", label: "settings.row.upper-sky-height", hint: "settings.row.upper-sky-height.hint", name: "UPPER_SKY_HEIGHT", def: 100, min: 5, max: 500, step: 5, unit: "m", showWhen: upperSkyOn, desktopOnly: true, keywords: ["upper_sky_height", "sky"] },
+          { kind: "slider", id: "upper-sky-scale", label: "settings.row.upper-sky-scale", hint: "settings.row.upper-sky-scale.hint", name: "UPPER_SKY_SCALE", def: 1, min: 0.05, max: 4, step: 0.05, words: (v) => "× " + trim(v), showWhen: upperSkyOn, desktopOnly: true, keywords: ["upper_sky_scale", "sky", "texture"] },
+          skyColor("upper-sky-red", "UPPER_SKY_RED", 50),
+          skyColor("upper-sky-green", "UPPER_SKY_GREEN", 50),
+          skyColor("upper-sky-blue", "UPPER_SKY_BLUE", 100),
           yes("sky-wobble", "SKY_WOBBLE", "1", { keywords: ["sky_wobble"] }),
           yes("high-rim", "HIGH_RIM", "1", { keywords: ["rim wall"] }),
           yes("alpha", "ALPHA_BLEND", "1", { keywords: ["alpha_blend", "transparency"] })
@@ -642,6 +706,9 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         head: "settings.group.display",
         rows: [
           { kind: "fullscreen", id: "fullscreen", label: "settings.row.fullscreen", keywords: ["full screen", "f11"] },
+          // fullscreen's display and refresh rate (rScreen.cpp; 0.4's settings, settings/displayChoice.ts)
+          { kind: "fullscreen-display", id: "fullscreen-display", label: "settings.row.fullscreen-display", hint: "settings.row.fullscreen-display.hint", desktopOnly: true, keywords: ["armagetron_display_index", "monitor", "screen", "second monitor", "display"] },
+          { kind: "refresh-rate", id: "refresh-rate", label: "settings.row.refresh-rate", hint: "settings.row.refresh-rate.hint", desktopOnly: true, keywords: ["armagetron_refresh_rate", "hz", "144", "240", "monitor", "display mode"] },
           yes("window-borderless", "WINDOW_BORDERLESS", "0", { hint: "settings.row.window-borderless.hint", desktopOnly: true, keywords: ["borderless", "title bar", "frame", "windowed"] })
         ]
       }
@@ -652,15 +719,12 @@ export const TAB_ROWS: Record<TabId, Tab> = {
     id: "hud",
     groups: [
       // MODERN (the page's meters, the default) or CLASSIC (the game's own HUD, its switches below)
-      // and MODERN's rubber warning glow at the screen's edges, on unless turned off
       {
         id: "style",
         rows: [
           { kind: "hud-style", id: "hud-style", label: "settings.row.hud-style", hint: "settings.row.hud-style.hint", keywords: ["hud preset", "gauges", "meters", "modern", "classic", "rubber", "brake"] },
           // CLASSIC's HUD on the desktop client: the 0.2.9 HUD or a 0.4 HUD (settings/hudChoice.ts)
-          { kind: "classic-hud", id: "classic-hud", label: "settings.row.classic-hud", classicHud: true, desktopOnly: true, keywords: ["hud", "cockpit", "cockpit_file", "0.4", "0.2.9"] },
-          { kind: "rubber-glow", id: "rubber-glow", label: "settings.row.rubber-glow", hint: "settings.row.rubber-glow.hint", modernHud: true, keywords: ["glow", "border", "edge", "vignette", "rubber", "warning", "danger"] },
-          { kind: "alive-count", id: "alive-count", label: "settings.row.alive-count", hint: "settings.row.alive-count.hint", modernHud: true, keywords: ["alive", "enemies", "friends", "teammates", "players left"] }
+          { kind: "classic-hud", id: "classic-hud", label: "settings.row.classic-hud", classicHud: true, desktopOnly: true, keywords: ["hud", "cockpit", "cockpit_file", "0.4", "0.2.9"] }
         ]
       },
       {
@@ -671,6 +735,10 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           // the map: the 0.4 HUDs' own part, else a map alone at the right edge (src/tron/cockpit/cCockpit.cpp)
           yes("show-map", "SHOW_MAP", "0", { needs: hudNeeds, hudNot04: true, desktopOnly: true, keywords: ["minimap", "radar", "show_map"] }),
           yes("show-map-04", "COCKPIT_SHOW_MAP", "1", { needs: hudNeeds, classicHud: true, hud04: true, desktopOnly: true, keywords: ["minimap", "radar", "cockpit_show_map"] }),
+          // MODERN's own switches, where CLASSIC's readouts stand
+          { kind: "rubber-glow", id: "rubber-glow", label: "settings.row.rubber-glow", hint: "settings.row.rubber-glow.hint", modernHud: true, keywords: ["glow", "border", "edge", "vignette", "rubber", "warning", "danger"] },
+          { kind: "kill-feed", id: "kill-feed", label: "settings.row.kill-feed", hint: "settings.row.kill-feed.hint", modernHud: true, keywords: ["feed", "kills", "deaths", "events", "killfeed", "chat"] },
+          { kind: "alive-count", id: "alive-count", label: "settings.row.alive-count", hint: "settings.row.alive-count.hint", modernHud: true, keywords: ["alive", "enemies", "friends", "teammates", "players left"] },
           yes("show-speed", "SHOW_SPEED", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_speed", "meter"] }),
           yes("show-rubber", "SHOW_RUBBER", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_rubber", "meter"] }),
           yes("show-brake", "SHOW_BRAKE", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_brake", "meter"] }),
@@ -680,7 +748,10 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           yes("show-fastest", "SHOW_FASTEST", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_fastest"] }),
           yes("show-clock-04", "COCKPIT_SHOW_CLOCK", "1", { needs: hudNeeds, classicHud: true, hud04: true, desktopOnly: true, keywords: ["clock", "time", "fps", "frame rate"] }),
           yes("show-fps-bar-04", "COCKPIT_SHOW_FPS_BAR", "1", { needs: hudNeeds, classicHud: true, hud04: true, desktopOnly: true, keywords: ["fps", "frame rate", "bar"] }),
-          yes("font-sharp", "FONT_SHARP", "1", { hint: "settings.row.font-sharp.hint", classicHud: true, desktopOnly: true, keywords: ["font", "text", "sharp", "large font", "font_sharp"] }),
+          // the game's text: the bitmap font or 0.4's TrueType font (rFont.cpp, rFontTTF.cpp)
+          { kind: "segment", id: "font-type", label: "settings.row.font-type", hint: "settings.row.font-type.hint", name: "FONT_TYPE", def: "0", options: FONT_TYPE_OPTIONS, desktopOnly: true, keywords: ["font", "text", "font_type", "truetype", "ttf", "smooth", "0.4"] },
+          { kind: "slider", id: "line-height", label: "settings.row.line-height", hint: "settings.row.line-height.hint", name: "LINE_HEIGHT", def: 1, min: 0.5, max: 2, step: 0.05, words: (v) => "× " + trim(v), showWhen: trueTypeFont, desktopOnly: true, keywords: ["line_height", "font", "text", "size"] },
+          yes("font-sharp", "FONT_SHARP", "1", { hint: "settings.row.font-sharp.hint", classicHud: true, showWhen: bitmapFont, desktopOnly: true, keywords: ["font", "text", "sharp", "large font", "font_sharp"] }),
           yes("show-time", "SHOW_TIME", "0", { needs: hudNeeds, hudNot04: true, keywords: ["clock", "show_time"] }),
           yes("show-time-24", "SHOW_TIME_24", "0", { needs: hudNeeds, hudNot04: true, keywords: ["clock"] })
         ]
@@ -690,8 +761,25 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         head: "settings.group.grid",
         rows: [
           yes("lag-o-meter", "LAG_O_METER", "1", { keywords: ["lag", "lag_o_meter"] }),
-          yes("axes", "AXES_INDICATOR", "0", { keywords: ["axes_indicator", "direction"] })
+          yes("axes", "AXES_INDICATOR", "0", { keywords: ["axes_indicator", "direction"] }),
+          // the names over the cycles (gCycle.cpp; 0.4's settings)
+          yes("names-colored", "DISPLAY_COLORED_NAMES_OVER_CYCLES", "0", { hint: "settings.row.names-colored.hint", desktopOnly: true, keywords: ["display_colored_names_over_cycles", "names", "colour", "color"] }),
+          { kind: "slider", id: "names-opacity", label: "settings.row.names-opacity", hint: "settings.row.names-opacity.hint", name: "FADEOUT_NAME_OPACITY", def: 100, min: 0, max: 100, step: 5, unit: "%", fromGame: percentFromGame, toGame: percentToGame, desktopOnly: true, keywords: ["fadeout_name_opacity", "names", "alpha", "transparent"] }
         ]
+      },
+      // the game's console (rConsoleGraph.cpp, ePlayer.cpp; 0.4's settings)
+      {
+        id: "console",
+        head: "settings.group.console",
+        rows: [
+          { kind: "slider", id: "chat-layer", label: "settings.row.chat-layer", hint: "settings.row.chat-layer.hint", name: "CHAT_LAYER", def: 50, min: 0, max: 100, step: 5, unit: "%", fromGame: percentFromGame, toGame: percentToGame, desktopOnly: true, keywords: ["chat_layer", "console", "dark", "background"] },
+          yes("name-highlight", "ENABLE_NAME_HILIGHTING", "0", { hint: "settings.row.name-highlight.hint", desktopOnly: true, keywords: ["enable_name_hilighting", "highlight", "mention", "chat"] })
+        ]
+      },
+      {
+        id: "chat",
+        head: "settings.group.chat",
+        rows: [{ kind: "segment", id: "chat-shown", label: "settings.row.chat-shown", hint: "settings.row.chat-shown.hint", name: "CHAT_ONLY_WHEN_TYPING", def: "0", options: CHAT_SHOWN_OPTIONS, keywords: ["chat_only_when_typing", "hide chat", "chat", "messages", "typing"] }]
       },
       { id: "instant", head: "settings.group.instant", rows: [{ kind: "instant-chats", id: "instant", label: "settings.row.instant", keywords: ["instant_chat_string", "macro", "binds"] }] }
     ]
@@ -719,6 +807,8 @@ export const TAB_ROWS: Record<TabId, Tab> = {
             ],
             keywords: ["sound_quality", "mute"]
           },
+          // the player's own engine (eCamera.cpp; 0.4's setting)
+          { kind: "slider", id: "own-engine", label: "settings.row.own-engine", hint: "settings.row.own-engine.hint", name: "SOUND_SELF_FACTOR", def: 100, min: 0, max: 100, step: 5, unit: "%", fromGame: percentFromGame, toGame: percentToGame, desktopOnly: true, keywords: ["sound_self_factor", "engine", "volume", "loud", "quiet", "my cycle"] },
           { kind: "slider", id: "sources", label: "settings.row.sources", name: "SOUND_SOURCES", def: 32, min: 2, max: 40, step: 2, keywords: ["sound_sources", "channels"] },
           {
             kind: "segment",
@@ -853,7 +943,7 @@ export const TOUCH_ROWS: ReadonlySet<string> = new Set([
   "name", "colour", "language", "account", "privacy", "record-games", "record-cap", "clip-res", "clip-limit", "record-open", "challenges", "duel-blocks",
   "touch-layout",
   "camera-preset", "start-cam", "fov", "rig-custom", "back", "rise", "pitch", "turn", "turn-180",
-  "fps-now", "quality", "render-scale", "glass",
-  "hud-style", "rubber-glow", "alive-count",
+  "fps-now", "quality", "menu-background", "render-scale", "glass",
+  "hud-style", "rubber-glow", "kill-feed", "alive-count",
   "audio", "sound-quality"
 ]);

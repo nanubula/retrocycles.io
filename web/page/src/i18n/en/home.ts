@@ -87,6 +87,10 @@ export const home = {
 
   // the home screen's one line on what the game is, at the foot (App.tsx, .home-say)
   "home.say": "A free multiplayer light cycle game in your browser.",
+  // the event highlights' line (HomeReelLine.tsx): the control that sets MENU BACKGROUND to the scene, and the note
+  // after it
+  "home.reel.hide": "Hide highlights",
+  "home.reel.hidden": "You can turn highlights on again in Settings, Graphics.",
 
   // the documents line (links to the English documents)
   "home.docs.aria": "About and policies",

@@ -1026,6 +1026,11 @@ export function getClipPack(apiUrl: string, token: string, version: string | nul
   return callBytes(apiUrl, "/v1/clips/by-token/" + encodeURIComponent(token) + "/pack" + v, 30000, version ? "default" : "no-store");
 }
 
+// a clip's whole round ("watch the rest"), as a pack; 404 once it is gone
+export function getClipRound(apiUrl: string, token: string): Promise<ArrayBuffer> {
+  return callBytes(apiUrl, "/v1/clips/by-token/" + encodeURIComponent(token) + "/round", 30000, "default");
+}
+
 // Keep: a session's or a round's rounds stay past 7 days (429 kept_full at the cap)
 export function postKept(apiUrl: string, what: { sessionId: number } | { roundId: number }): Promise<unknown> {
   return call(apiUrl, "POST", "/v1/me/kept", { body: what, csrf: true, timeoutMs: 8000 });
@@ -1070,4 +1075,28 @@ export function draftPick(apiUrl: string, slug: string, n: number, signupId: str
 // a claim request taken back (THAT'S ME on a name that is not the caller's waits for the organizer)
 export function cancelSignupClaim(apiUrl: string, slug: string, id: string): Promise<null> {
   return call<null>(apiUrl, "DELETE", tourPath(slug) + "/signups/" + encodeURIComponent(id) + "/claim", { csrf: true });
+}
+
+// what plays behind the home menu: the attract scene or a list of segments; always 200
+export function getHome(apiUrl: string): Promise<unknown> {
+  return call<unknown>(apiUrl, "GET", "/v1/home", { timeoutMs: 4000 });
+}
+
+// ---- saved games: a signed-in player's recorded round, to the platform
+
+export interface SavedRoundAnswer {
+  uploadId: number | null;
+  roundId: number | null;
+  state: "own" | "merged" | "apart" | "covered" | "too_old" | string;
+  confidence: number | null; // the players whose recordings agree on the round
+  stored: boolean;
+}
+
+// the round's facts (meta, the page's recordRound event without its bytes, and sentAt: this device's clock now) and the
+// round file. 404: saved games are off on this platform
+export function postSavedRound(apiUrl: string, meta: Record<string, unknown>, round: Uint8Array<ArrayBuffer>): Promise<SavedRoundAnswer> {
+  const form = new FormData();
+  form.append("meta", new Blob([JSON.stringify(meta)], { type: "application/json" }), "meta.json");
+  form.append("round", new Blob([round], { type: "application/octet-stream" }), "round.rcgr");
+  return call<SavedRoundAnswer>(apiUrl, "POST", "/v1/me/saved-rounds", { form, csrf: true, timeoutMs: 30000 });
 }

@@ -114,7 +114,10 @@ export const ALL_DOCS: DocInfo[] = [
   { id: "terms", title: "Terms", legal: true },
   { id: "age", title: "Age", legal: true },
   // the agreement for operators of moderated community servers, with its Apply form
-  { id: "operators", title: "Server operators", legal: false, unlisted: true }
+  { id: "operators", title: "Server operators", legal: false, unlisted: true },
+  // the desktop game's download pages (src/legal/download.ts): no link to them yet
+  { id: "download", title: "Download", legal: false, unlisted: true },
+  { id: "download/classic", title: "Download Classic", legal: false, unlisted: true }
 ];
 
 // the documents the site builds

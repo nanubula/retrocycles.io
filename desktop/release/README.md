@@ -155,7 +155,7 @@ platform answered or the player said no. A report without an answer waits for th
 `app/release.txt`) keeps its reports and sends none. No outside service gets a report.
 
 The packages have stripped binaries. The release workflow attaches the binary before strip to the GitHub release `desktop.N` as a
-file of its own, with no expiry: `retrocycles-desktop.N-symbols-windows-x64.exe.gz`, `-symbols-linux-x64.gz`, `-symbols-macos-arm64.gz`
+file of its own, with no expiry: `retrocycles-<version>-symbols-windows-x64.exe.gz`, `-symbols-linux-x64.gz`, `-symbols-macos-arm64.gz`
 (`gh release download desktop.N --pattern '*-symbols-*'`). They are in SHA256SUMS, and in no package and no manifest. Between the jobs
 they travel as the artifacts `symbols-<system>` (90 days). `symbolize.sh <report> <that file, .gz or not>` gives function and line for each frame of the game's own module, after it
 checks that the build id is the same: the GNU build id on Linux, the CodeView GUID and age of `ld --build-id` on Windows (a `.buildid`
@@ -175,9 +175,27 @@ Packages are on the release `desktop.N` of the same repo. All desktop releases a
 
 A client that reads between the two uploads of a channel file refuses and tries again at its next check. The signature goes first, so this ends in a refusal and never in a wrong acceptance.
 
+## Versions
+
+A release has one number, written two ways: the version that players read, and the N of `desktop.N` that the updater, the launcher, the
+release keys and the crash reports use. `version.sh` turns one into the other, and no file names a version.
+
+    N = major * 1000000 + minor * 10000 + fix * 100 + rebuild
+
+| Version | N | |
+|---|---|---|
+| 0.9.0 | 90000 | new features: the minor number (0.10.0 is 100000) |
+| 0.9.1 | 90100 | fixes only: the third number |
+| 0.9.0.1 | 90001 | a data-only rebuild of 0.9.0 ("Tournament-day release"): the fourth number, only from `data_rebuild.sh` |
+| 1.0.0 | 1000000 | |
+
+Below 1.0.0 a release is a beta, and says so to players: "0.9.0 beta" in the release's title, the page, the installer and the update
+notices. The files are `retrocycles-<version>-<id>`. On macOS `CFBundleShortVersionString` is the version, `CFBundleVersion` is N. Logs,
+crash reports, the rooms and the platform keep `desktop.N`.
+
 ## Test to stable
 
-1. Tag `desktop.N` on the public repo. `desktop-release.yml` builds, signs and publishes a pre-release, and `test.json` names it.
+1. Tag the release on the public repo: `bash desktop/release/version.sh tag 0.9.0`, then push the tag `desktop.N` that it makes. It refuses a version that is not above the last one. `desktop-release.yml` builds, signs and publishes a pre-release, and `test.json` names it.
 2. Play it on the test channel.
 3. Run `desktop-channels.yml` by hand with `promote`. It checks the signature of `test.json` with `update-keys.txt` (`verify_manifest.sh`), copies the test manifest to `stable.json` with `channel: stable` and new dates, signs it, and makes the release a full release, still not "latest". The files are the same bytes, so a promotion rebuilds nothing.
 
@@ -195,8 +213,8 @@ no other change. Each release gets its own release key, derived from the secret 
 seed (`shuffle.py seed`, from the same secret and `desktop.N`). So a modified build that someone made from the older release does not work in those rooms until its author builds
 again. Players restart once.
 
-1. A few hours before check-in: `bash desktop/release/data_rebuild.sh tag desktop.K` makes the tag `desktop.N` (one above the highest) on
-   the commit of `desktop.K`. Push the tag. `desktop-release.yml` builds, tests and publishes it as every release, and its first job logs
+1. A few hours before check-in: `bash desktop/release/data_rebuild.sh tag desktop.K` makes the tag `desktop.N` (the next rebuild of
+   the version of `desktop.K`: "Versions") on the commit of `desktop.K`. Push the tag. `desktop-release.yml` builds, tests and publishes it as every release, and its first job logs
    `DATA-ONLY REBUILD`. The source of `desktop.K` must already have `shuffle.py`.
 2. Promote it to stable (`desktop-channels.yml`, `promote`).
 3. On the organizer site, set `desktop.N` as the event's minimum release. While the event window is active, the event's rooms refuse older
@@ -268,6 +286,7 @@ the commit of the new version's tag (`git ls-remote --tags https://github.com/ac
 |---|---|
 | `build_launcher.sh` | the launcher, for each system |
 | `build_client_linux.sh` | the Linux game folder (`desktop/win/build_client_win.sh` for Windows) |
+| `version.sh` | a release's version and its N, one from the other; `tag` makes the next release's tag |
 | `deps.sh` | the versions, sums and configure options of libcurl and libxml2, for both builds |
 | `make_package.py` | `stage` the layout, `pack` the zip, tarball and sidecar json. The portable zip is also the update package: the client takes only what is under `app/`. |
 | `package_release.sh` | all of one system's packages for one release |
@@ -312,6 +331,7 @@ publishes its own sums, the pinned sum agrees with them. Where it does not, the 
 | libpng 1.6.59 | `build_client_win.sh`, `desktop/mac/build_deps_mac.sh` | first download; SourceForge's SHA-1 and MD5 agree |
 | curl 8.23.0 | `deps.sh`, for `build_client_win.sh` and `build_client_linux.sh` | `curl-8.23.0.tar.xz.asc`, signed by Daniel Stenberg's key 27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2 |
 | libxml2 2.15.4 | `deps.sh`, for `build_client_win.sh` and `build_client_linux.sh` | download.gnome.org `libxml2-2.15.4.sha256sum` |
+| FreeType 2.15.0 | `deps.sh`, for `build_client_win.sh` and `build_client_linux.sh`; `build_deps_mac.sh` | first download; download.savannah.gnu.org and SourceForge give the same bytes (the `.sig` was not checked against a key) |
 | WebView2 SDK 1.0.4314.35 | `build_client_win.sh` | the SHA-512 of nuget.org's catalog entry |
 | SDL2, SDL3 and their _image and _mixer, mingw devel archives | `build_client_win.sh` | the digests of the GitHub release assets |
 | SDL3, SDL3_image, SDL3_mixer sources | `build_deps_mac.sh`, `web/docker/sdl3.Dockerfile` | the commit of each release tag |

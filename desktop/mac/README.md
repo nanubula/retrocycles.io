@@ -66,6 +66,13 @@ passes every click through (`hitTest`). WebKit keeps the page's storage in `~/Li
 belongs to the program that made it. A build with another signature must ask the player once before it reads the item, so every release
 must keep one signing identity. Ad hoc builds differ at each build.
 
+Only an Apple team id keeps that identity: the login keychain gives every item a partition list, and a program without a team id is
+known by its code hash. Tested on an M2 Max: two builds signed with one self-signed certificate (the same designated
+requirement) still asked, and so did an item made with an "any application" access list. Until there is a Developer ID, each update
+asks a signed-in player once (macOS's dialog, above the game, "armagetronad wants to use ... in your keychain"). The device session is
+read on a thread of its own (`gBrowserDesktop.cpp` ReadSession), so the game keeps running while the dialog waits. Remembered
+passwords for other IDs (`ePlayer.cpp`) are still read on the main thread when a server asks for them.
+
 ## Install, update, launcher
 
     Retrocycles.app (from the dmg; the player may put it anywhere, it is never changed)

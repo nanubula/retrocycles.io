@@ -123,10 +123,17 @@ int sr_SDL3Init( SDL_InitFlags flags );
 // client never sets one, so both fullscreen flags are the same here
 #define SDL_WINDOW_FULLSCREEN_DESKTOP SDL_WINDOW_FULLSCREEN
 
-//! SDL2's SDL_CreateWindow with a position
+//! SDL2's SDL_CreateWindow with a position; a fullscreen window fills the display of SDL_WINDOWPOS_CENTERED_DISPLAY( x )
 SDL_Window * sr_CreateWindow( char const * title, int x, int y, int w, int h, Uint32 flags );
-//! fullscreen for a window that is already open: borderless, or the display mode for w x h with NATIVE_FULLSCREEN_EXCLUSIVE
+//! fullscreen for a window that is already open, on the display sr_SDL3FullscreenDisplay gives: borderless, or the display
+//! mode for w x h with NATIVE_FULLSCREEN_EXCLUSIVE or a refresh rate (ARMAGETRON_REFRESH_RATE) the display does not run at
 void sr_SDL3SetFullscreen( SDL_Window * window, int w, int h );
+//! the display fullscreen takes: the one ARMAGETRON_DISPLAY_INDEX names while it exists, else the window's display, else the
+//! display with most of place (a window yet to open), else the main display
+SDL_DisplayID sr_SDL3FullscreenDisplay( SDL_Window * window, SDL_Rect const * place );
+//! fullscreen takes a display mode when the page allows it: NATIVE_FULLSCREEN_EXCLUSIVE, or a refresh rate that the
+//! window's fullscreen display does not run at now
+bool sr_SDL3FullscreenTakesMode( SDL_Window * window );
 #define SDL_CreateWindow( title, x, y, w, h, flags ) sr_CreateWindow( title, x, y, w, h, flags )
 
 //! SDL2's display mode queries (0 on success) on the primary display; index is ignored

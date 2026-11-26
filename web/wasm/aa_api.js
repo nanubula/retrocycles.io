@@ -36,6 +36,7 @@ var AA = (function () {
         replayFollow: ["aa_replay_follow", "number", ["number"]],
         replayCamera: ["aa_replay_camera", "number", ["string"]],
         replayClose: ["aa_replay_close", null, []],
+        recordFlush: ["aa_record_flush", null, []],
         replayInfo: ["aa_replay_info", "string", ["number", "number"]],
         replayView: ["aa_replay_view", "number", ["string"]],
         replayFly: ["aa_replay_fly", null, ["number", "number", "number", "number", "number", "number", "number"]],
@@ -393,6 +394,8 @@ var AA = (function () {
         // "next", "prev", "mode" or a camera name (inside, custom, free, follow, smart, server, smartin)
         api.replayCamera = function (what) { need(); return fns.replayCamera(String(what || "mode")) === 1; };
         api.replayClose = function () { need(); fns.replayClose(); };
+        // the round being recorded as it is now (API.md "Recording my games"); on an older client nothing
+        api.recordFlush = function () { if (Module._aa_record_flush) fns.recordFlush(); };
         // a round file's summary (API.md "replayInfo"), read without playing it or touching the
         // replay; null if the file cannot be read
         api.replayInfo = function (bytes) {

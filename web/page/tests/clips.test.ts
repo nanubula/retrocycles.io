@@ -2,17 +2,17 @@
 // (src/platform/clipsModel.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LIMIT_BYTES, RES_SPEC, VIDEO_RES, VIDEO_USE, betterRes, offeredRes, videoBytes, legacyVideo, clipBody, draftWindow, readDrafts, roundAtPress, clipCameraOf, clipSeconds, cleanTitle, defaultWindow, fileStem, fitWindow, loopSeek, moveEdge, readClipInfo, readClips, readTronstats, shiftWindow, videoBitrate } from "../src/platform/clipsModel.ts";
+import { clipTrack, recordLead, LIMIT_BYTES, RES_SPEC, VIDEO_RES, VIDEO_USE, betterRes, offeredRes, videoBytes, legacyVideo, clipBody, draftWindow, readDrafts, roundAtPress, clipCameraOf, clipLastRound, clipSay, clipSeconds, cleanTitle, defaultWindow, fileStem, fitWindow, loopSeek, moveEdge, readClipInfo, readClips, readTronstats, shiftWindow, videoBitrate } from "../src/platform/clipsModel.ts";
 
-test("defaultWindow is the last 12 s up to now, inside the round", () => {
-  assert.deepEqual(defaultWindow(40, 100), { from: 28, to: 40 });
-  assert.deepEqual(defaultWindow(5, 100), { from: 0, to: 5 });
+test("defaultWindow is the last seconds up to now, inside the round", () => {
+  assert.deepEqual(defaultWindow(40, 100, 12), { from: 28, to: 40 });
+  assert.deepEqual(defaultWindow(5, 100, 12), { from: 0, to: 5 });
   // at the very start: at least 1 s
-  assert.deepEqual(defaultWindow(0, 100), { from: 0, to: 1 });
+  assert.deepEqual(defaultWindow(0, 100, 12), { from: 0, to: 1 });
   // past the end (a clock that ran on): the round's end
-  assert.deepEqual(defaultWindow(130, 100), { from: 88, to: 100 });
+  assert.deepEqual(defaultWindow(130, 100, 12), { from: 88, to: 100 });
   // a round of half a second: the whole round
-  assert.deepEqual(defaultWindow(0.2, 0.5), { from: 0, to: 0.5 });
+  assert.deepEqual(defaultWindow(0.2, 0.5, 12), { from: 0, to: 0.5 });
 });
 
 test("fitWindow keeps 1 to 60 s and the round's bounds", () => {
@@ -79,9 +79,23 @@ test("clipBody follows POST /v1/clips for each kind of round", () => {
   assert.deepEqual(clipBody({ kind: "room", roundId: 901 }, w, cam, "  my   cut "), { room: { roundId: 901 }, from: 12.5, to: 24.5, camera: cam, title: "my cut" });
   assert.deepEqual(clipBody({ kind: "pickup", matchId: "789", round: 4 }, w, cam, "x"), { pickup: { matchId: 789, round: 4 }, from: 12.5, to: 24.5, camera: cam, title: "x" });
   assert.deepEqual(clipBody({ kind: "pickup", matchId: "pm-a1", round: 4 }, w, cam, "x").pickup, { matchId: "pm-a1", round: 4 });
+  const file = "/tournament-replays/ladle100/final_a_vs_b/20151203-000047-r000002.rcgr";
+  assert.deepEqual(clipBody({ kind: "tournament", file }, w, cam, "x"), { tournament: { file }, from: 12.5, to: 24.5, camera: cam, title: "x" });
   const device = clipBody({ kind: "device", mode: "fortress", server: "Snake Survival", startedAt: 1790000000, bytes: async () => null }, w, cam, "");
   assert.deepEqual(device, { device: { mode: "fortress", server: "Snake Survival", startedAt: 1790000000 }, from: 12.5, to: 24.5, camera: cam, title: "" });
   assert.equal(cleanTitle("a".repeat(100)).length, 80);
+});
+
+import { tournamentOrigin } from "../src/platform/clipsModel.ts";
+test("tournamentOrigin is an archive round's or a pack round's address, and nothing else", () => {
+  const archive = "/tournament-replays/ladle_19/semi2_x_vs_%2B/20080302-190000-r000001.rcgr";
+  const pack = "/tournament-replays/live-fort4all-1/0123456789abcdef0123456789abcdef/round-12.rcgr";
+  assert.deepEqual(tournamentOrigin(archive), { kind: "tournament", file: archive });
+  assert.deepEqual(tournamentOrigin(pack), { kind: "tournament", file: pack });
+  // the platform's address before it
+  assert.deepEqual(tournamentOrigin("https://api.example.test" + pack), { kind: "tournament", file: pack });
+  for (const other of ["", "pack/server-12/round-1.rcgr", "/tournament-replays/a/b", "/tournament-replays/a/b/c/d", "/x/tournament-replays/a/b/c", "/tournament-replays/a/b/chat.jsonl", "/tournament-replays/a/b/replay-0123456789abcdef.rcgp"])
+    assert.equal(tournamentOrigin(other), null);
 });
 
 test("readClips reads GET /v1/me/clips and drops broken clips", () => {
@@ -106,15 +120,25 @@ test("readClipInfo reads GET /v1/clips/by-token/{token}", () => {
   const pickup = readClipInfo({ title: "Cut", kind: "pickup", from: 40, to: 52, camera: { cam: "orbit" }, createdAt: 1, by: "Nova", mode: "fort", startedAt: 2, place: "Pickup Fort", pack: "v3", round: { pickup: { matchId: 789, round: 6 } } });
   assert.ok(pickup);
   assert.deepEqual(pickup.round, { pickup: { matchId: "789", round: 6 } });
-  assert.equal(pickup.participant, false);
   assert.equal(pickup.pack, "v3");
   assert.deepEqual(pickup.camera, { cam: "auto" });
   assert.deepEqual(readClipInfo({ kind: "room", from: 0, to: 9, camera: { cam: "spot", eye: [1, 2, 30], target: [5, 6, 0], fov: 60 } })?.camera, { cam: "spot", eye: [1, 2, 30], target: [5, 6, 0], fov: 60 });
   assert.deepEqual(readClipInfo({ kind: "room", from: 0, to: 9, camera: { cam: "follow", player: 12, name: "Okapi" } })?.camera, { cam: "follow", player: 12, name: "Okapi" });
-  const room = readClipInfo({ kind: "room", from: 0, to: 9, round: { roundId: 55 }, participant: true });
+  const tour = readClipInfo({ kind: "tournament", from: 0, to: 9, round: { tournament: { file: "/tournament-replays/a/b/c.rcgr" } } });
+  assert.equal(tour?.kind, "tournament");
+  assert.deepEqual(tour?.round, { tournament: { file: "/tournament-replays/a/b/c.rcgr" } });
+  assert.equal(tour?.match, null);
+  const teams = { a: { name: "kst", tag: "KST", colour: "#e5484d", roster: ["kst", 7, "marlo"] }, b: { name: "vexa", tag: "VEXA", colour: "red", roster: null } };
+  const named = readClipInfo({ kind: "tournament", from: 0, to: 9, match: teams });
+  assert.deepEqual(named?.match?.a, { name: "kst", tag: "KST", colour: "#e5484d", roster: ["kst", "marlo"] });
+  assert.equal(named?.match?.b.name, "vexa");
+  assert.match(named?.match?.b.colour ?? "", /^#[0-9a-f]{6}$/i);
+  assert.deepEqual(named?.match?.b.roster, []);
+  // one team is none: both sides or the record's
+  assert.equal(readClipInfo({ kind: "tournament", from: 0, to: 9, match: { a: teams.a } })?.match, null);
+  const room = readClipInfo({ kind: "room", from: 0, to: 9, round: { roundId: 55 } });
   assert.ok(room);
   assert.deepEqual(room.round, { roundId: 55 });
-  assert.equal(room.participant, true);
   assert.equal(room.by, null);
   assert.equal(readClipInfo({ from: 9, to: 3 }), null);
   assert.equal(readClipInfo(null), null);
@@ -242,4 +266,46 @@ test("2160p is the desktop client's: offered only where the encoder said yes, it
   // that is below 2160p's floor: 1080p looks better
   assert.equal(betterRes({ res: "2160p", limit: "100" }, 60), "1080p");
   assert.equal(betterRes({ res: "2160p", limit: "100" }, 15), null);
+});
+
+test("clipSay: what the clip key says in a game", () => {
+  // a whole clip, and one of a round that is younger than the seconds
+  assert.deepEqual(clipSay(95, true, -3, 20), { kind: "kept", seconds: 20, short: null });
+  assert.deepEqual(clipSay(12.6, true, -3, 20), { kind: "kept", seconds: 12, short: "round" });
+  // a round joined at 200 s: the recording is the younger one
+  assert.deepEqual(clipSay(208, true, 200, 20), { kind: "kept", seconds: 8, short: "recording" });
+  assert.deepEqual(clipSay(230, true, 200, 20), { kind: "kept", seconds: 20, short: null });
+  // no round, the countdown, a recording that just began
+  assert.deepEqual(clipSay(null, true, null, 20), { kind: "wait" });
+  assert.deepEqual(clipSay(50, true, null, 20), { kind: "wait" });
+  assert.deepEqual(clipSay(-2, true, -4, 20), { kind: "wait" });
+  assert.deepEqual(clipSay(200.4, true, 200, 20), { kind: "wait" });
+  assert.deepEqual(clipSay(50, false, null, 20), { kind: "off" });
+});
+
+test("clipLastRound: the key right after a round means its end", () => {
+  const ended = { start: -4, end: 45, at: 100_000 };
+  assert.deepEqual(clipLastRound(-2, true, ended, 103_000, 20), { kind: "kept", seconds: 20, short: null, last: true });
+  assert.deepEqual(clipLastRound(null, true, { start: 0, end: 8.7, at: 100_000 }, 101_000, 20), { kind: "kept", seconds: 8, short: null, last: true });
+  assert.equal(clipLastRound(17, false, ended, 102_000, 20)?.kind, "kept"); // between the rounds
+  assert.equal(clipLastRound(3, true, ended, 103_000, 20), null); // the new round runs
+  assert.equal(clipLastRound(-2, true, ended, 113_000, 20), null); // long ago
+  assert.equal(clipLastRound(-2, true, null, 103_000, 20), null);
+});
+
+test("a clip alone has its own length, clock and events", () => {
+  const t = clipTrack({ from: 443, to: 463 }, 453, [{ t: 440, k: "a" }, { t: 444.7, k: "b" }, { t: 463, k: "c" }, { t: 470, k: "d" }]);
+  assert.equal(t.length, 20);
+  assert.equal(t.time, 10);
+  assert.deepEqual(t.events.map((e) => [e.k, Math.round(e.t * 10) / 10]), [["b", 1.7], ["c", 20]]);
+  // the rest of the round left the window: the clock stays on the track
+  assert.equal(clipTrack({ from: 443, to: 463 }, 100, []).time, 0);
+  assert.equal(clipTrack({ from: 443, to: 463 }, 479, []).time, 20);
+});
+
+test("a record that began late: the bar begins where the first cycle moves", () => {
+  assert.equal(recordLead(new Map([[1, [404.19, 1, 1, 0, 1, 9]], [2, [402.82, 1, 1, 0, 1, 9]], [3, []]])), 402.8);
+  assert.equal(recordLead(new Map([[1, [0.02, 1, 1, 0, 1, 9]], [2, [60, 1, 1, 0, 1, 9]]])), 0);
+  assert.equal(recordLead(new Map()), 0);
+  assert.equal(recordLead(undefined), 0);
 });

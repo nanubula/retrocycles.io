@@ -33,19 +33,20 @@ export const WEBSOCKET_TRANSPORT: boolean = DISCORD || new URLSearchParams(locat
 
 // the page's own directory ("/", or "/2/" in the test slot), also when the address is one of the
 // Tournaments page's paths (/tournaments, /tournaments/<slug>, /tournaments/team/<token>), a replay
-// share link (/replay/<token>, platform/playerReplays.ts) or a clip's link (/clip/<token>,
-// platform/clips.ts), the same index.html: what the page's own links are relative to
+// share link (/replay/<token>, platform/playerReplays.ts), a clip's link (/clip/<token>,
+// platform/clips.ts) or a pickup match's (/pickup/<id>, platform/pickupModel.ts), the same index.html:
+// what the page's own links are relative to
 export function pageRoot(): string {
   const path = location.pathname;
-  const m = /^(.*?\/)(?:tournaments|replay|clip)(?:\/.*)?$/.exec(path);
+  const m = /^(.*?\/)(?:tournaments|replay|clip|pickup)(?:\/.*)?$/.exec(path);
   return m ? m[1] : path.slice(0, path.lastIndexOf("/") + 1);
 }
 
 // the address's path as the usage events and GA are told it: a team link's token is the team's
 // key, and a replay's or a clip's share token is the key to watch it, so they stay out
-// (/tournaments/team, /replay, /clip)
+// (/tournaments/team, /replay, /clip); every pickup match's link counts as one path (/pickup)
 export function publicPathOf(path: string): string {
-  return path.replace(/(\/tournaments\/team|\/replay|\/clip)\/[^/]*$/, "$1");
+  return path.replace(/(\/tournaments\/team|\/replay|\/clip|\/pickup)\/[^/]*$/, "$1");
 }
 
 export function publicPath(): string {

@@ -79,6 +79,11 @@ function userId(): string | null {
   return p.mode === "platform" && p.user ? p.user.id : null;
 }
 
+// do our rooms record this player's games (the platform has replays on, the player is signed in): for the clip key
+export function roomsRecord(): boolean {
+  return state.status === "ready" && state.user === userId();
+}
+
 let reading: Promise<void> | null = null;
 
 // the list and the links, read again
@@ -183,29 +188,30 @@ export function useServerGames(open: boolean): ServerGames {
   return { status: snap.user === who ? snap.status : who ? "loading" : "off", sessions: snap.user === who ? snap.sessions : [], pickup: snap.user === who ? snap.pickup : [], shares: snap.user === who ? snap.shares : null, ...live };
 }
 
-// one session's rounds, read once per session while the page is up
-export function useSessionDetail(games: ServerGames, id: number | null): ServerSessionDetail | "failed" | null {
-  const [got, setGot] = useState<{ id: number; v: ServerSessionDetail | "failed" } | null>(null);
-  const details = useRef(new Map<number, ServerSessionDetail>());
+export type SessionDetails = Map<number, ServerSessionDetail | "failed">;
+
+// the rounds of the sessions asked for, each read once while the page is up (again when the session has grown, or when
+// it did not load and is asked for anew)
+export function useSessionDetails(games: ServerGames, want: ServerSession[]): SessionDetails {
+  const [got, setGot] = useState<SessionDetails>(() => new Map());
+  const asked = useRef(new Map<number, number>()); // the rounds it had when asked
   const read = useCallback((n: number) => games.detail(n), [games.detail]); // eslint-disable-line react-hooks/exhaustive-deps
+  const key = want.map((s) => s.id + ":" + s.rounds).join();
   useEffect(() => {
-    if (id === null) return;
-    let gone = false;
-    const cached = details.current.get(id);
-    if (cached) {
-      setGot({ id, v: cached });
-      return;
+    const ids = new Set(want.map((s) => s.id));
+    setGot((x) => ([...x].some(([id, v]) => v === "failed" && !ids.has(id)) ? new Map([...x].filter(([id, v]) => v !== "failed" || ids.has(id))) : x));
+    for (const s of want) {
+      if (asked.current.get(s.id) === s.rounds) continue;
+      asked.current.set(s.id, s.rounds);
+      read(s.id).then(
+        (v) => setGot((x) => new Map(x).set(s.id, v)),
+        () => {
+          asked.current.delete(s.id);
+          setGot((x) => new Map(x).set(s.id, "failed"));
+        }
+      );
     }
-    read(id).then(
-      (v) => {
-        details.current.set(id, v);
-        if (!gone) setGot({ id, v });
-      },
-      () => !gone && setGot({ id, v: "failed" })
-    );
-    return () => {
-      gone = true;
-    };
-  }, [id, read]);
-  return got && got.id === id ? got.v : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, read]);
+  return got;
 }

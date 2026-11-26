@@ -194,7 +194,14 @@ blocks: to the game a JSON array (`["aa_set_config","NAME","1"]`), from the game
 keeps current (`_boot`, `_state`, `_config`, `_bindings`, `_teams`, `_cycle`, `_master`), so a query can lag a change the game made by
 itself by up to 2 s. `connect()` takes `udp://host:port`, or `ws://host:port/` (the game port is one less); other URLs end in
 `disconnected` with reason `no UDP address`. ICE options are ignored, and both `handshake` steps come at once. `exportConfig()` is built from
-the mirror. Sound has no gesture to wait for.
+the mirror. Sound has no gesture to wait for. The game also sends `_cockpits` (`{"files":[{"file","title","builtIn"}]}`: the 0.4 HUD
+files `COCKPIT_FILE` takes, the built-in ones first, then the player's own in the cockpit folder) at the page's boot and when that folder
+has other files: the game reads the folder after an import, when the page sends `host_cockpits_check` (`interface.ts` `hostCockpitsCheck`,
+as the Settings sheet opens) and when its classic HUD menu opens; `interface.ts` `onHostCockpits` has it, the Settings classic HUD row lists them. It sends `_displays`
+(`{"displays":[{"index","name","main","window","rate","rates"}]}`: SDL's displays in their order, as `ARMAGETRON_DISPLAY_INDEX`
+counts them, the main one and the one the window is on, the rate each runs at and the rates of its modes at fullscreen's size, `ARMAGETRON_SCREENMODE` or else its own) at
+the page's boot and when that changes (looked at every 2 s); `interface.ts` `onHostDisplays` has it, the Settings rows for
+fullscreen's display and refresh rate list them.
 
 ## Functions
 
@@ -230,7 +237,7 @@ All functions throw if called before the `ready` event.
 | `setChatting(on)` | – | marks the local player as chatting (the desktop client does this while its chat line is open; other players see it). Call with `true` when the page opens its chat input, `false` when it closes. |
 | `console(line)` | `true` if run | runs one or more configuration lines (`\n` separated) exactly like `/console` in the desktop chat line: owner access level, `tConfItemBase::LoadAll`. Anything from `config/settings*.cfg` and the console command list works: `PLAYER_1 name`, `SAY text`, `INCLUDE keys_wasd.cfg`, `CAMERA_...`. Unknown names print `Unknown command` to the console (no `error` event; the console line is the feedback). Server controlled settings (`nSettingItem`, e.g. `CYCLE_SPEED`) are rejected on a client with a console line. Player/color changes take effect at once (`ePlayerNetID::Update`). |
 | `getConfig(name)` | `{name, value, savable, writable, requiredLevel}` or `null` | one configuration item; `value` is its `WriteVal` text (numbers and bools as text, `"1"`/`"0"` for bools); `savable`: goes into `user.cfg`; `writable`: false for server controlled items while connected; `requiredLevel`: access level name. Names are case insensitive. |
-| `setConfig(name, value)` | `true` if the item exists | `console(name + " " + value)` with an existence check and an `error` event for unknown names. In a game, a changed value also sends the player to the server (name, color); a call during the login or the sync does not. Values are texts; bools `0`/`1`; multi word strings need no quotes (the rest of the line is the value for `tConfItemLine` items such as `PLAYER_1`). |
+| `setConfig(name, value)` | `true` if the item exists | `console(name + " " + value)` with an existence check and an `error` event for unknown names. In a game, a changed value also sends the player to the server (name, color); a call during the login or the sync does not. Values are texts; bools `0`/`1`; multi word strings need no quotes (the rest of the line is the value for `tConfItemLine` items such as `PLAYER_1`). Quiet: no "X changed from a to b" line on the console. |
 | `listConfig(prefix)` | array of `{name, value, savable, writable}` | every configuration item whose name starts with `prefix` (empty: all, about 1,200 items in the browser build). Commands are listed too (`INCLUDE`, `SAY`, `KICK`: `savable` false, `value` ""), and so are the servers' settings (`savable` false); `getConfig` knows both as well. A page listing the player's own settings filters on `savable`. For building settings pages. |
 | `saveConfig()` | – | writes `user.cfg` (everything `savable`, key bindings included) plus `var/autoexec.cfg` (below) and flushes the persistent mount to IndexedDB. Also done automatically when a session ends. |
 | `getActions()` | array of `{name, kind, description, help, analog}` | every bindable action (58); `kind` is `player` (`CYCLE_TURN_LEFT/RIGHT`, `CYCLE_BRAKE`, `CYCLE_BRAKE_TOGGLE`, `CHAT`, `INSTANT_CHAT_1`..`_28`, `TOGGLE_SPECTATOR`), `camera` (`SWITCH_VIEW`, `GLANCE_LEFT/RIGHT/BACK`, `MOVE_*`, `ZOOM_*`, `LOOK_*`, `BANK_*`), or `global` (`INGAME_MENU` and `CONSOLE_INPUT` raise the `menuOpen`/`consoleOpen` events, `SCORE`, `PAUSE_GAME`, `MESS_UP/DOWN/END` raise the `chatScroll` event (the desktop client with `INTERFACE_CHAT` 0 or 2: they scroll the classic console); `TOGGLE_FULLSCREEN` raises the `fullscreen` event; `SCREENSHOT`, `TOGGLE_MOUSEGRAB`, `RELOAD_TEXTURES` are inert in the browser). `description`/`help` are the localized texts. |
@@ -399,6 +406,15 @@ on (no fade after a few seconds), never cover each other (a label is pushed up a
 new place), and are drawn over the finished picture. `0` (the default): the game's labels; below
 `0`: no labels.
 
+**Labels kept off the page.** `setConfig("REPLAY_NAME_AVOID", "x0,y0,x1,y1;...")` (never saved) names parts of the
+picture where the replay's own labels (`REPLAY_NAME_PX` above 0) may not show: rectangles in shares of the picture
+from its top left. A label within a capital of one fades out as a crowded label does. `""`: none. The play page sets
+the home menu's column, its words and its panels while its list of segments plays.
+
+**Replay sound.** `setConfig("REPLAY_SOUND", "0")` (never saved) leaves the game's sound effects out of the mix while
+a replay runs; the desktop client's menu music plays on. `1` (the default): the replay's sounds. The play page turns
+them off for the list behind its home menu and back on when it ends.
+
 **Team shades.** `setConfig("REPLAY_SHADES", "1")` (never saved) draws each team's cycles in shades of
 the team's colour, for records whose teammates share one colour (the pickup matches rebuilt from match logs):
 the team's first player by id in the team's colour, each next one lighter, the last 60% of the way to white.
@@ -412,6 +428,13 @@ bouncing, and a burst of sparks; `EXPLOSION_SIZE` its size (0.85). It is drawn f
 so a seek shows the same picture as playback. The page also sets `SPARKS 0` for replays and puts
 both back when the replay closes. The replay state keeps the
 record's names.
+
+**At a death.** A replay's cycles cannot die by the game's rules, so after its last recorded state the game drove a
+cycle on through the wall it died on, and it vanished on the far side at the death's time (most often on a
+cycle going straight for a hole). A cycle whose next record of it is its death is now held: it never passes the
+death's distance (on its line, else the death's place), stands there as rubber holds a cycle at a wall until the
+death's time, and its wall ends there; the explosion is at the death's place. Seeks too. `REPLAY_DEATH_HOLD 0` (never
+saved) drives on as before, for comparing.
 
 **Untrusted input.** The record's codec checks every length and number; the
 player also refuses numbers the game cannot use (positions beyond 100,000 units,
@@ -434,7 +457,7 @@ viewer says that the round cannot be replayed.
 ### Recording my games (`RECORD_LOCAL`)
 
 `setConfig("RECORD_LOCAL", "1")` (default `0`; the client never saves it, the page sets it at every start)
-makes the client record each round of a network game it sees from start to end, also as a spectator,
+makes the client record each round of a network game, also as a spectator,
 from what the server sends it (`src/tron/gRecordLocal.h`): the round's map, its gameplay settings (an
 allow list: the cycle, wall, zone, team, score and limit settings and the arena's size and speed factors
 `REAL_ARENA_SIZE_FACTOR` and `REAL_CYCLE_SPEED_FACTOR`; never passwords, keys, addresses,
@@ -451,7 +474,10 @@ as a `recordRound` event:
   server: "",                // not known to the client; the page names the room
   address: "wss://...",      // the session's signalling URL ("" on the desktop's UDP)
   self: { id, name, score, team, spectating },   // the local player at the round's end (id/score null if none)
-  start: -3.2, end: 95.1,    // the round's game times
+  start: -3.2, end: 95.1,    // the game times the recording covers
+  joined: false,             // true: it began in the round's middle
+  ended: true,               // false: the player left, the connection went, or the round still runs
+  running: false,            // true: the round goes on (recordFlush); a later event of the round (the same unixTime) has more of it
   winner: "Team blue",       // the round's winner as the server said it (below), else null
   players: 8,                // players with a cycle in the round
   bytes: "UkNH..." }         // the record file, base64
@@ -470,7 +496,13 @@ scores did (the round's award goes to the team), then the server's win lines (`p
 `_instant`, `_command`, `_conquest`, the centre line `gamestate_winner_winner`) when they name one team;
 else none (`winnerTeam` 0, `winner` null). The text itself is never written to the file.
 
-A round joined in its middle, one cut by a disconnect or one the client cannot write is not sent.
+A round joined in its middle (or the setting turned on in it) is recorded from there: the cycles that ride then have
+their trails from the walls the server sent, as far back as those join, and the file starts at the join. A round that
+is left, or cut by a disconnect, comes as it was at the last poll (4 a second), without a winner. Less than 2 s of
+such a round is not sent, nor is a round the client cannot write. `recordFlush()` sends what there is of the round that
+runs and lets it go on (the page asks when it hides: the tab may be closed next; on the desktop client it does nothing).
+`getState()` says `recordSince` (the game time the recording of this round began at) and `recordUnix` (its event's
+`unixTime`), both `null` while no round is recorded.
 While a round is recorded, `chat` events also carry `gameTime` (the round's game time) and
 `recordRound` (that round's serial; `null` between rounds), so the page can keep the public lines with
 it (the page keeps public lines only). With `RECORD_LOCAL 0` the hooks do no work. Test runs:
@@ -503,7 +535,7 @@ the file took).
   eye: [12.5, -40, 22],  // where the camera stands (grid units; z up), or null
   look: [12.5, -30, 20], // the point it looks at (a scripted view's; the game camera's: 10 units ahead), or null
   alive: 6,              // living cycles
-  players: [{ id, name, team, score, alive, color: [r, g, b], shade? }],   // name with colour codes; team: a team id or null; shade: with REPLAY_SHADES, the drawn colour 0..255
+  players: [{ id, name, team, score, alive, x?, y?, color: [r, g, b], shade? }],   // name with colour codes; team: a team id or null; x, y: where a living cycle is drawn now; shade: with REPLAY_SHADES, the drawn colour 0..255
   teams: [{ id, name, score }]
 }
 ```
@@ -587,6 +619,8 @@ aa.replayView({ mode: "split", a: [250, 50, 40], b: [250, 450, 40] });
   by 0.3 of the distance); springs settle it over about 4.5 s, it blends in and out over 2.5 s, and the circle goes on from where the framing stood.
   `zoom` ([nearest, seconds]) closes the orbit in as the round goes on: at round time t the radius, the height
   and the aim are scaled by nearest + (1 - nearest) * exp(-t / seconds) (the viewer's sumo rounds: [0.3, 45]).
+  `spinAt` (round seconds) turns it by the round's clock instead of the wall's: at `angle` then, so a seek
+  lands on that moment's angle and a pause holds it (the viewer's sumo rounds: 0; not with `watch`).
 - **frame**: keeps the cycles `players` (ids; the live ones) in the picture, looking the way `dir`
   ([x, y] on the floor) all the time, `pitch` degrees down (default 34), `margin` units round them
   (default 15), never nearer than `min` (default 40): the look on the line along `dir` through `at`

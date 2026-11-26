@@ -15,6 +15,9 @@
 //
 // And MODERN's alive count, the teammates and the enemies still riding, beside the rail (CycleHud.tsx):
 // off by default (`rc.aliveCount`: "1" while it is on).
+//
+// And MODERN's kill feed (GameFeed.tsx): on by default; off (`rc.killFeed`: "off", or nothing for on), its events show
+// in the chat at rest, as they do with CLASSIC.
 import { useSyncExternalStore } from "react";
 import type { Aa } from "../aa/types";
 import { isDesktop } from "../aa/host/interface";
@@ -25,6 +28,7 @@ const KEY = "rc.hudStyle";
 const FPS_KEY = "rc.showFps";
 const GLOW_KEY = "rc.rubberGlow";
 const ALIVE_KEY = "rc.aliveCount";
+const FEED_KEY = "rc.killFeed";
 
 // CLASSIC's readouts, set once when it is picked; the HUD tab's switches change them from there
 export const CLASSIC_HUD_VALUES: Record<string, string> = {
@@ -85,14 +89,16 @@ export function followInterfaceHud(aa: Aa): void {
     if (style === "classic" ? now !== "0" : now === "0") aa.setConfig("INTERFACE_HUD", style === "classic" ? "0" : "2");
   });
   window.setInterval(pull, 500);
-  // the game draws the glow and the alive count then: it follows the page's two switches
+  // the game draws the glow, the alive count and the kill feed then: it follows the page's switches
   const tell = () => {
     aa.setConfig("HUD_RUBBER_GLOW", glow ? "1" : "0");
     aa.setConfig("HUD_ALIVE_COUNT", aliveShown ? "1" : "0");
+    aa.setConfig("HUD_KILL_FEED", feedShown ? "1" : "0");
   };
   tell();
   glowListeners.add(tell);
   aliveListeners.add(tell);
+  feedListeners.add(tell);
 }
 
 export function useHudStyle(): HudStyle {
@@ -157,6 +163,33 @@ export function useAliveCount(): boolean {
     },
     aliveCount,
     aliveCount
+  );
+}
+
+// ---- the kill feed ---------------------------------------------------------------------------
+
+let feedShown = read(FEED_KEY) !== "off";
+const feedListeners = new Set<() => void>();
+
+export function killFeed(): boolean {
+  return feedShown;
+}
+
+export function setKillFeed(on: boolean): void {
+  if (on === feedShown) return;
+  feedShown = on;
+  write(FEED_KEY, on ? null : "off");
+  for (const fn of feedListeners) fn();
+}
+
+export function useKillFeed(): boolean {
+  return useSyncExternalStore(
+    (fn) => {
+      feedListeners.add(fn);
+      return () => feedListeners.delete(fn);
+    },
+    killFeed,
+    killFeed
   );
 }
 

@@ -3,12 +3,14 @@
 // sg_DeepLink, desktopRoute.ts), so the page only goes there. A link pasted anywhere outside a text field (Ctrl+V) opens; the links the
 // desktop page makes for others to open are the site's (pageLinkBase).
 import { isDesktop } from "../aa/host/interface";
+import { DISCORD } from "../links";
 import { pageSiteUrl } from "./session";
 import { DESKTOP_ROUTE, deepLinkOf } from "./desktopLinksModel";
 
-// the address the page's own links start with: the site's on the desktop client (its own origin means nothing to others)
+// the address the page's own links start with: the site's on the desktop client and in the Discord Activity (their own
+// origins mean nothing to others)
 export function pageLinkBase(origin: string, root: string): string {
-  return isDesktop() ? pageSiteUrl().replace(/\/+$/, "") + "/" : origin + root;
+  return isDesktop() || DISCORD ? pageSiteUrl().replace(/\/+$/, "") + "/" : origin + root;
 }
 
 const isTextField = (el: EventTarget | null) =>

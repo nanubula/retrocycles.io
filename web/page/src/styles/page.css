@@ -274,6 +274,38 @@ body.is-classic-chat #chat { display: none; }
   color: var(--ink);
 }
 
+
+/* the places to look (Leaderboards, Tournaments, Recent games; modes.ts): the secondary rows' step,
+   their own group under the play lines, a gap over it in place of a line */
+.tile.is-secondary { height: calc(70 * var(--u)); font-size: calc(36 * var(--u)); }
+.tile.is-group-start { margin-top: min(calc(40 * var(--u)), 4vh); }
+
+/* More lines than the height has room for (eight on a 1920 x 1080 screen with the browser's bars,
+   seven on a 1366 x 768 laptop): the lanes close up together, Quick Play still a step bigger, so
+   the last one ends clear of the sentence and the documents line at 93vh. Each lane's type follows
+   its own height (cqh: the lane is the label's container), so a closer lane keeps its proportions.
+   The phone layouts below set their own sizes. */
+@media (min-width: 761px) and (min-height: 541px) {
+  .strip {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(70.3vh - 44 * var(--u));
+  }
+  .strip > .tile {
+    flex: 0 1 auto;
+    min-height: 48px;
+    container-type: size;
+  }
+  .strip > .tile > .tile-label { font-size: min(calc(44 * var(--u)), 55cqh); }
+  .strip > .tile[data-mode="quick"] > .tile-label { font-size: min(calc(56 * var(--u)), 56cqh); }
+  .strip > .tile.is-secondary > .tile-label { font-size: min(calc(36 * var(--u)), 51cqh); }
+  .strip > .tile .tile-count { font-size: clamp(12px, 20cqh, calc(16 * var(--u))); }
+  /* a lane with its event line under the label keeps room for both */
+  .strip > .tile.has-line { min-height: 56px; }
+  .strip > .tile.has-line .tile-label { transform: translateY(max(calc(-8 * var(--u)), -10cqh)); }
+  .strip > .tile .tile-line { bottom: min(calc(10 * var(--u)), 12.5cqh); }
+}
+
 /* how many play now, after Quick Play */
 .tile-count {
   font-size: calc(16 * var(--u));
@@ -385,9 +417,77 @@ body:not(.is-loading) .home-menu.is-away-focus .trail { opacity: 0.45; }
 }
 
 .frame:has(.rewards-duel-home) .home-say { visibility: hidden; }
+/* a long menu's note under the last lane comes down to the sentence's line: the note is the one said */
+@media (min-width: 761px) and (min-height: 541px) {
+  .frame:has(.tile-note:not([hidden]), .tile-offline:not([hidden])) .home-say { visibility: hidden; }
+}
 
 /* a narrow window: two lines, clear of the documents line */
 @media (max-width: 1100px) { .home-say { max-width: 26%; } }
+
+/* the home menu's list of segments: its line takes the sentence's place, the list's title
+   heavier, then the segment's words; one link to the list's page. No badge, no live mark. */
+.frame:has(.home-reel) .home-say:not(.home-reel) { display: none; }
+.home-reel { pointer-events: auto; }
+/* the line sits over a moving picture (bright walls, zones): a soft shadow round its letters and, while it shows, a
+   faint dark band along the foot of the screen, like the falloff at the left (no box, no border) */
+.home-reel-link { text-shadow: 0 0 calc(6 * var(--u)) rgba(4, 6, 9, 0.95), 0 0 calc(2 * var(--u)) rgba(4, 6, 9, 0.95); }
+.frame:has(.home-reel)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 16vh;
+  pointer-events: none;
+  z-index: -1;
+  background: linear-gradient(0deg, rgba(4, 6, 9, 0.72) 0%, rgba(4, 6, 9, 0.4) 45%, rgba(4, 6, 9, 0) 100%);
+}
+.home-reel-link {
+  color: var(--ink-quiet);
+  text-decoration: none;
+  transition: color 180ms ease-out;
+}
+.home-reel-link:hover,
+.home-reel-link:focus-visible { color: var(--ink); }
+.home-reel-title { font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
+.home-reel-text { margin-left: calc(18 * var(--u)); color: #aeb8c6; }
+/* "Hide highlights": the quietest words on the line, after the segment's; the note that follows it takes the line's
+   place for a few seconds */
+.home-reel-hide {
+  margin: 0 0 0 calc(18 * var(--u));
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--ink-quiet);
+  text-shadow: 0 0 calc(6 * var(--u)) rgba(4, 6, 9, 0.95), 0 0 calc(2 * var(--u)) rgba(4, 6, 9, 0.95);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 180ms ease-out;
+}
+.home-reel-hide:hover,
+.home-reel-hide:focus-visible { color: var(--ink); }
+.frame:has(.home-reel-note) .home-say:not(.home-reel-note) { display: none; }
+body.is-stage .home-reel-note, body.is-game .home-reel-note { display: none; }
+body.is-stage .home-reel, body.is-game .home-reel { display: none; }
+/* the event's winners or a match at the top right leave the lower left free: the line stays (the sentence's rule is for
+   a challenge in the lower left) */
+@media (min-width: 761px) {
+  .frame:has(.rewards-duel-home.is-match):not(:has(.rewards-duel-home:not(.is-match))) .home-reel { visibility: visible; }
+}
+
+/* black over the picture while one segment gives way to the next (useHomeReel.ts); a cut with reduced motion */
+.reel-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background: #000;
+  pointer-events: none;
+  transition-property: opacity;
+  transition-timing-function: ease-in-out;
+}
 
 /* the documents line (Docs.tsx): about, conduct, privacy, terms, at the bottom right on
    the audio line's height, in the rear of the label plane. It is the frame's, so it is
@@ -1328,6 +1428,8 @@ body.is-loading .scene { opacity: var(--scene-a, 1); }
   .tile-line { bottom: 6px; max-width: calc(100% - 40px); }
   .tile.has-line .tile-label { transform: translateY(-6px); }
   .tile[data-mode="quick"] { height: 70px; font-size: 38px; }
+  .tile.is-secondary { height: 52px; font-size: 25px; }
+  .tile.is-group-start { margin-top: 16px; }
 
   .tile-note, .tile-offline { max-width: 100%; font-size: 15px; }
   /* from the small viewport's foot (svh: the browser's bars shown), so a phone's toolbar
@@ -1427,19 +1529,60 @@ body.is-loading .scene { opacity: var(--scene-a, 1); }
   animation: rewards-in 220ms ease-out both;
 }
 
-/* the clip key's answer (Clips v2): one quiet line in the same idiom, above where the XP line stands */
-.clip-line {
+/* the clip key's answer (ClipNote.tsx): the panel idiom, small, in the XP line's place: under the game's centre text and
+   left of the meters */
+.clip-note {
   position: absolute;
   left: 7.73%;
-  bottom: calc(10.5vh + 40 * var(--u));
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--size-small);
-  line-height: 1;
-  text-transform: uppercase;
-  color: var(--grey);
+  bottom: 8.5vh;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: calc(330 * var(--u));
+  max-width: min(27vw, calc(440 * var(--u)));
+  padding: calc(14 * var(--u)) calc(20 * var(--u)) calc(15 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: rgba(8, 11, 16, 0.94);
+  font-family: var(--font-label);
+  color: var(--ink);
   pointer-events: none;
-  animation: rewards-in 220ms ease-out both;
+  animation: clip-note-rise 260ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.clip-note-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(18 * var(--u));
+  margin: 0;
+  font-size: calc(24 * var(--u));
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.clip-note-n { font-variant-numeric: tabular-nums; letter-spacing: 0; text-transform: none; }
+
+.clip-note-say {
+  margin: calc(5 * var(--u)) 0 0;
+  font-family: var(--font-ui);
+  font-size: calc(17 * var(--u));
+  line-height: 1.35;
+  color: var(--ink-rest);
+  text-wrap: pretty;
+}
+
+.clip-note-key {
+  padding: 0 calc(6 * var(--u));
+  border: 1px solid var(--cell-line);
+  font-family: var(--font-label);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+@keyframes clip-note-rise {
+  from { opacity: 0; transform: translateY(calc(10 * var(--u))); }
+  to { opacity: 1; transform: none; }
 }
 
 /* a new level stands one plane forward */
@@ -1604,6 +1747,7 @@ body.is-loading .scene { opacity: var(--scene-a, 1); }
 
 @media (max-width: 760px) {
   .xp-line { left: 12%; bottom: 10vh; }
+  .clip-note { left: 12%; max-width: 76%; }
   /* the left third: the speed gauge sits at the centre */
   .conduct-line { left: 12%; bottom: 15vh; max-width: 36%; font-size: calc(18 * var(--u)); }
   .keys-line { left: 12%; max-width: 40%; }
@@ -1774,6 +1918,8 @@ body.is-friends .ck-banner { display: none; }
   .home-menu { top: calc(19vh - 40 * var(--u)); }
   .tile { height: clamp(40px, 13vh, 64px); font-size: clamp(22px, 7.4vh, 35px); gap: 14px; }
   .tile[data-mode="quick"] { height: clamp(46px, 16vh, 77px); font-size: clamp(26px, 9.4vh, 44px); }
+  .tile.is-secondary { height: clamp(36px, 11vh, 56px); font-size: clamp(18px, 6vh, 29px); }
+  .tile.is-group-start { margin-top: 3vh; }
 
   /* the foot is whole again (a narrow one here also takes the upright phone's rules): the
      documents and The Grid in one row in the bottom right corner, the hint and the cookie

@@ -5,14 +5,24 @@
 #include "cockpit/cValue.h"
 #include "cockpit/cXml.h"
 #include "tConfiguration.h"
+#include "tDirectories.h"
 #include "tSettingsImport.h"
+#if defined(AA_SDL3) && !defined(DEDICATED)
+#include "gSettingsImport.h"
+#endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <set>
 #include <sstream>
 #include <string>
 #include <vector>
+
+#ifndef WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace
 {
@@ -83,6 +93,57 @@ char const * const sc_user04 =
     "COCKPIT_FILE Lucifer/sick/playroom-0.0.3.aacockpit.xml\n"
     "EXPLOSION_HUD 0\n"
     "SAVED_IN_VERSION 0.4.0\n";
+
+#ifndef WIN32
+// a HUD file of a player: widgets of each kind of viewport, data this game has and data it has not
+char const * const sc_mine =
+    "<?xml version=\"1.0\"?>\n"
+    "<!DOCTYPE Resource SYSTEM \"../../cockpit.dtd\">\n"
+    "<Resource type=\"aacockpit\" name=\"mine\" version=\"0.0.1\" author=\"vov\" category=\"\">\n"
+    "<Cockpit version=\"0.0.1\">\n"
+    "  <Label><DataSet id=\"a\"><AtomicData source=\"player_speed\"/></DataSet></Label>\n"
+    "  <Label><DataSet id=\"b\"><AtomicData source=\"time_to_impact_front\"/></DataSet></Label>\n"
+    "  <Label viewport=\"cycle\"><DataSet id=\"c\"><AtomicData source=\"player_rubber\"/></DataSet></Label>\n"
+    "  <Label><DataSet id=\"d\"><AtomicData source=\"current_pos_x\"/></DataSet></Label>\n"
+    "  <Camview viewport=\"all\"/>\n"
+    "  <Graphic viewport=\"all\"/>\n"
+    "  <Label viewport=\"top\"><DataSet id=\"e\"><AtomicData source=\"current_framerate\"/></DataSet></Label>\n"
+    "</Cockpit>\n"
+    "</Resource>\n";
+
+// a user data folder of its own for a test, given back at the end
+struct UserDataFolder
+{
+    std::string root;
+    tString before;
+
+    UserDataFolder()
+    : before( tDirectories::UserData() )
+    {
+        char dir[] = "/tmp/rc-cockpits-XXXXXX";
+        REQUIRE( mkdtemp( dir ) != nullptr );
+        root = dir;
+        tDirectories::SetUserData( tString( dir ) );
+        cCockpitImportedRefresh();
+    }
+
+    ~UserDataFolder()
+    {
+        tDirectories::SetUserData( before );
+        cCockpitImportedRefresh();
+        std::string const command = "rm -rf '" + root + "'";
+        CHECK( std::system( command.c_str() ) == 0 );
+    }
+
+    void Write( std::string const & name, std::string const & text )
+    {
+        std::string const path = root + "/cockpits/" + name;
+        for ( size_t slash = path.find( '/', root.size() + 1 ); slash != std::string::npos; slash = path.find( '/', slash + 1 ) )
+            mkdir( path.substr( 0, slash ).c_str(), 0700 );
+        std::ofstream( path.c_str(), std::ios::out | std::ios::binary ) << text;
+    }
+};
+#endif
 
 }
 
@@ -203,7 +264,8 @@ TEST_SUITE("cCockpit")
         tSettingsImport::Result result;
         tSettingsImport::ReadLines( in, true, RealLookup, result );
 
-        // the camera settings are settings user.cfg does not keep, in 0.4 too: they go to the game's own autoexec.cfg
+        // the camera settings are settings user.cfg does not keep, in 0.4 too: they go to the game's own autoexec.cfg. Here
+        // user.cfg keeps the glance mode and its two switches (the Settings page sets them)
         for ( char const * name : { "CAMERA_EYE_DISTANCE", "CAMERA_FREE_START_PITCH", "CAMERA_FREE_START_ROTATE",
                                     "CAMERA_GLANCE_ANGULAR_VELOCITY", "CAMERA_GLANCE_ANGULAR_VELOCITY_BONUS", "CAMERA_GLANCE_MODE",
                                     "CAMERA_GLANCE_RETURN", "CAMERA_GLANCE_RETURN_STOP", "CAMERA_GLANCE_RETURN_STOP_SMART",
@@ -211,7 +273,9 @@ TEST_SUITE("cCockpit")
                                     "CAMERA_SMART_GLANCING_HEIGHT", "COCKPIT_FILE", "EXPLOSION_HUD" } )
         {
             CAPTURE( name );
-            bool const user = std::string( name ) == "COCKPIT_FILE" || std::string( name ) == "EXPLOSION_HUD";
+            std::string const n( name );
+            bool const user = n == "COCKPIT_FILE" || n == "EXPLOSION_HUD" || n == "CAMERA_GLANCE_MODE" || n == "CAMERA_GLANCE_RETURN" ||
+                              n == "CAMERA_GLANCE_STACKING";
             CHECK( RealLookup( name ) == ( user ? tSettingsImport::Kind_Saved : tSettingsImport::Kind_Unsaved ) );
             bool found = false;
             for ( std::string const & line : user ? result.saved : result.unsaved )
@@ -225,16 +289,16 @@ TEST_SUITE("cCockpit")
         CHECK( Has( result.saved, "ALLOW_CAM_1_7 1" ) );
         CHECK( Has( result.saved, "ALLOW_CAM_1_5 0" ) );
         CHECK( Has( result.saved, "ALLOW_CAM_1_6 1" ) );
-        // PLAYER_1, the four camera lines, COCKPIT_FILE and EXPLOSION_HUD
-        size_t const saved = 7;
+        // PLAYER_1, the four camera lines, COCKPIT_FILE, EXPLOSION_HUD and the three glance lines
+        size_t const saved = 10;
 #else
         // the player settings are the client's
-        size_t const saved = 2;
+        size_t const saved = 5;
 #endif
         CHECK( Has( result.unknown, "CAMERA_GLANCE_SNAP" ) );
         CHECK( Has( result.machine, "SAVED_IN_VERSION" ) );
         CHECK( result.saved.size() == saved );
-        CHECK( result.unsaved.size() == 14 );
+        CHECK( result.unsaved.size() == 11 );
         CHECK( result.keys == 0 );
 
         tSettingsImport::Install install;
@@ -243,7 +307,7 @@ TEST_SUITE("cCockpit")
         install.version = "0.4.0";
         std::string const report = tSettingsImport::Report( install, result );
         std::ostringstream imported;
-        imported << "Imported: " << saved + 14 << " settings, 0 key binds";
+        imported << "Imported: " << saved + 11 << " settings, 0 key binds";
         CHECK( report.find( imported.str() ) != std::string::npos );
 
         // run them: the cockpit file that is not one of the game's gives the default
@@ -346,5 +410,197 @@ TEST_SUITE("cCockpit")
         Run( "FORBID_COCKPIT_DATA :" );
         CHECK_FALSE( cockpit.Source( tString( "no_such_source" ), source ) );
     }
+
+    TEST_CASE("0.4's sources this game has not give nothing")
+    {
+        cCockpit cockpit( cCockpit::VIEWPORT_ALL );
+        cValue::Callback::Source source;
+        for ( char const * name : { "time_to_impact_front", "time_to_impact_left", "time_to_impact_right" } )
+        {
+            REQUIRE( cockpit.Source( tString( name ), source ) );
+            CHECK_FALSE( bool( source ) );
+        }
+        CHECK( cockpit.SourceCount() == 0 );
+    }
+
+    TEST_CASE("COCKPIT_DEBUG_DATA gives the position sources; off, they give nothing")
+    {
+        CHECK( Value( "COCKPIT_DEBUG_DATA" ) == "0" );
+        CHECK( RealLookup( "COCKPIT_DEBUG_DATA" ) == tSettingsImport::Kind_Saved );
+        cCockpit cockpit( cCockpit::VIEWPORT_ALL );
+        cValue::Callback::Source source;
+        // a known name that gives nothing, not the name as text
+        REQUIRE( cockpit.Source( tString( "current_pos_x" ), source ) );
+        CHECK_FALSE( bool( source ) );
+        REQUIRE( cockpit.Source( tString( "current_pos_y" ), source ) );
+        CHECK_FALSE( bool( source ) );
+        Run( "COCKPIT_DEBUG_DATA 1" );
+        REQUIRE( cockpit.Source( tString( "current_pos_x" ), source ) );
+        CHECK( bool( source ) );
+        REQUIRE( cockpit.Source( tString( "current_pos_y" ), source ) );
+        CHECK( bool( source ) );
+        Run( "FORBID_COCKPIT_DATA current_pos_x" );
+        REQUIRE( cockpit.Source( tString( "current_pos_x" ), source ) );
+        CHECK_FALSE( bool( source ) );
+        Run( "FORBID_COCKPIT_DATA :" );
+        Run( "COCKPIT_DEBUG_DATA 0" );
+        REQUIRE( cockpit.Source( tString( "current_pos_x" ), source ) );
+        CHECK_FALSE( bool( source ) );
+    }
+
+#ifndef WIN32
+    TEST_CASE("a HUD file of the cockpit folder reads with the same widgets and data sources")
+    {
+        UserDataFolder folder;
+        folder.Write( "vov/mine-0.0.1.aacockpit.xml", sc_mine );
+        folder.Write( "vov/broken.aacockpit.xml", "<Resource type=\"aacockpit\"><Cockpit" );
+        folder.Write( "AATeam/classic.aacockpit.xml", sc_mine );
+        folder.Write( "vov/notes.txt", "x" );
+        // the folder's own folders of any name, as they are: no 0.4 resource folder rules here
+        folder.Write( "automatic/auto.aacockpit.xml", sc_mine );
+        folder.Write( "included/inc.aacockpit.xml", sc_mine );
+        folder.Write( "z-man/zed.aacockpit.xml", sc_mine );
+        folder.Write( "wrtlprnft/w.aacockpit.xml", sc_mine );
+        cCockpitImportedRefresh();
+
+        // after the files that come with the game, by name; a name of one of those is that file
+        std::vector< tString > const names = cCockpitFileNames();
+        REQUIRE( names.size() == 8 );
+        CHECK( names[0] == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        CHECK( names[2] == "automatic/auto.aacockpit.xml" );
+        CHECK( names[3] == "included/inc.aacockpit.xml" );
+        CHECK( names[4] == "vov/broken.aacockpit.xml" );
+        CHECK( names[5] == "vov/mine-0.0.1.aacockpit.xml" );
+        CHECK( names[6] == "wrtlprnft/w.aacockpit.xml" );
+        CHECK( names[7] == "z-man/zed.aacockpit.xml" );
+        CHECK( cCockpitFileNames( false ).size() == 2 );
+        // each reads from the path it is listed by
+        for ( char const * name : { "automatic/auto.aacockpit.xml", "included/inc.aacockpit.xml", "z-man/zed.aacockpit.xml", "wrtlprnft/w.aacockpit.xml" } )
+        {
+            CAPTURE( name );
+            cCockpit one( cCockpit::VIEWPORT_ALL );
+            CHECK( one.ProcessCockpit( tString( name ) ) );
+            CHECK( one.WidgetCount() == 3 );
+        }
+
+        // COCKPIT_FILE takes the name in any case, and keeps the folder's
+        Run( "COCKPIT_FILE VOV/Mine-0.0.1.aacockpit.xml" );
+        CHECK( cCockpitCurrentFile() == "vov/mine-0.0.1.aacockpit.xml" );
+        Run( "COCKPIT_FILE vov/other.aacockpit.xml" );
+        CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        Run( "COCKPIT_FILE ../vov/mine-0.0.1.aacockpit.xml" );
+        CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        Run( "COCKPIT_FILE" );
+
+        // the widgets of the viewport (not the cycle's, no camera view, no graphic); the sources this game has
+        cCockpit cockpit( cCockpit::VIEWPORT_ALL );
+        REQUIRE( cockpit.ProcessCockpit( tString( "vov/mine-0.0.1.aacockpit.xml" ) ) );
+        CHECK( cockpit.WidgetCount() == 3 );
+        CHECK( cockpit.SourceCount() == 1 );
+        cCockpit top( cCockpit::VIEWPORT_TOP );
+        REQUIRE( top.ProcessCockpit( tString( "vov/mine-0.0.1.aacockpit.xml" ) ) );
+        CHECK( top.WidgetCount() == 1 );
+        CHECK( top.SourceCount() == 1 );
+
+        Run( "COCKPIT_DEBUG_DATA 1" );
+        REQUIRE( cockpit.ProcessCockpit( tString( "vov/mine-0.0.1.aacockpit.xml" ) ) );
+        CHECK( cockpit.WidgetCount() == 3 );
+        CHECK( cockpit.SourceCount() == 2 );
+        Run( "COCKPIT_DEBUG_DATA 0" );
+
+        // a file that does not read, and names outside the list
+        CHECK_FALSE( cockpit.ProcessCockpit( tString( "vov/broken.aacockpit.xml" ) ) );
+        CHECK( cockpit.WidgetCount() == 0 );
+        // (the game's own file of that name reads)
+        CHECK( cockpit.ProcessCockpit( tString( "AATeam/classic.aacockpit.xml" ) ) );
+        CHECK_FALSE( cockpit.ProcessCockpit( tString( "vov/notes.txt" ) ) );
+        CHECK_FALSE( cockpit.ProcessCockpit( tString( "VOV/mine-0.0.1.aacockpit.xml" ) ) );
+
+        // a file too large for the list
+        folder.Write( "vov/big.aacockpit.xml", std::string( tSettingsImport::cockpitBytesMax + 1, ' ' ) );
+        cCockpitImportedRefresh();
+        CHECK( cCockpitFileNames().size() == 8 );
+
+        // a link to a folder is not followed
+        std::string const outside = folder.root + "/outside";
+        REQUIRE( mkdir( outside.c_str(), 0700 ) == 0 );
+        std::ofstream( ( outside + "/far.aacockpit.xml" ).c_str() ) << sc_mine;
+        REQUIRE( symlink( outside.c_str(), ( folder.root + "/cockpits/linked" ).c_str() ) == 0 );
+        cCockpitImportedRefresh();
+        CHECK( cCockpitFileNames().size() == 8 );
+    }
+
+#if defined(AA_SDL3) && !defined(DEDICATED)
+    TEST_CASE("the import copies the player's own HUD files, and undo takes them away")
+    {
+        UserDataFolder folder;
+        std::string const old = folder.root + "/old";
+        REQUIRE( mkdir( old.c_str(), 0700 ) == 0 );
+        std::ofstream( ( old + "/mine.xml" ).c_str() ) << sc_mine;
+
+        tSettingsImport::Install install;
+        install.root = old;
+        tSettingsImport::CockpitFile file;
+        file.from = old + "/mine.xml";
+        file.name = "vov/mine-0.0.1.aacockpit.xml";
+        install.cockpits.push_back( file );
+        file.name = "wrtlprnft/wrtlprnft-0.0.1.aacockpit.xml";
+        install.cockpits.push_back( file );
+        file.name = "../escape.aacockpit.xml";
+        install.cockpits.push_back( file );
+
+        std::vector< std::string > copied, kept;
+        gSettingsImportCopyCockpits( install, copied, kept );
+        REQUIRE( copied.size() == 1 );
+        CHECK( copied[0] == "vov/mine-0.0.1.aacockpit.xml" );
+        CHECK( kept.empty() );
+        std::string const to = folder.root + "/cockpits/vov/mine-0.0.1.aacockpit.xml";
+        CHECK( std::ifstream( to.c_str() ).good() );
+        CHECK_FALSE( std::ifstream( ( folder.root + "/escape.aacockpit.xml" ).c_str() ).good() );
+        CHECK_FALSE( std::ifstream( ( folder.root + "/cockpits/wrtlprnft/wrtlprnft-0.0.1.aacockpit.xml" ).c_str() ).good() );
+        // the list knows it at once: COCKPIT_FILE of the old user.cfg takes it
+        Run( "COCKPIT_FILE vov/mine-0.0.1.aacockpit.xml" );
+        CHECK( cCockpitCurrentFile() == "vov/mine-0.0.1.aacockpit.xml" );
+        Run( "COCKPIT_FILE" );
+
+        // again: the file there stays
+        copied.clear();
+        gSettingsImportCopyCockpits( install, copied, kept );
+        CHECK( copied.empty() );
+        REQUIRE( kept.size() == 1 );
+        CHECK( kept[0] == "cockpits/vov/mine-0.0.1.aacockpit.xml" );
+
+        // a file there under the name in another case is the same HUD for COCKPIT_FILE: it stays, nothing is copied
+        {
+            tSettingsImport::Install other;
+            other.root = old;
+            tSettingsImport::CockpitFile upper;
+            upper.from = old + "/mine.xml";
+            upper.name = "VOV/Mine-0.0.1.aacockpit.xml";
+            other.cockpits.push_back( upper );
+            std::vector< std::string > copiedOther, keptOther;
+            gSettingsImportCopyCockpits( other, copiedOther, keptOther );
+            CHECK( copiedOther.empty() );
+            REQUIRE( keptOther.size() == 1 );
+            CHECK( keptOther[0] == "cockpits/VOV/Mine-0.0.1.aacockpit.xml" );
+            CHECK_FALSE( std::ifstream( ( folder.root + "/cockpits/VOV/Mine-0.0.1.aacockpit.xml" ).c_str() ).good() );
+        }
+
+        // undo removes what the import copied, at the next start (the undo list is in var/ of this folder)
+        std::string const list( static_cast< char const * >( tDirectories::Var().GetWritePath( "import_copied.txt" ) ) );
+        if ( list.compare( 0, folder.root.size(), folder.root ) == 0 )
+        {
+            gSettingsImportUndoAtNextStart();
+            gSettingsImportBeforeLoad();
+            CHECK_FALSE( std::ifstream( to.c_str() ).good() );
+            CHECK( std::ifstream( ( old + "/mine.xml" ).c_str() ).good() );
+            cCockpitImportedRefresh();
+            CHECK( cCockpitFileNames().size() == 2 );
+        }
+        else
+            MESSAGE( "VAR_DIR is set: undo not checked" );
+    }
+#endif
+#endif
 #endif
 }

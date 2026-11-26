@@ -7,6 +7,8 @@ test("deepLinkOf takes the site's clip and share links, from any of its pages", 
   const site = "https://retrocycles.io";
   assert.equal(deepLinkOf("https://retrocycles.io/clip/5D1YILCqz1V9ADEel0Zf9_FY7Bp2vx41", site), "/clip/5D1YILCqz1V9ADEel0Zf9_FY7Bp2vx41");
   assert.equal(deepLinkOf("  https://retrocycles.io/2/clip/abcdefgh/ ", site), "/clip/abcdefgh");
+  assert.equal(deepLinkOf("https://retrocycles.io/pickup/1854", site), "/pickup/1854");
+  assert.equal(deepLinkOf("https://retrocycles.io/pickup/next", site), null);
   assert.equal(deepLinkOf("https://retrocycles.io/replay/" + "a".repeat(32) + "?x=1", site), "/replay/" + "a".repeat(32));
   // the platform's own site (a test's) too
   assert.equal(deepLinkOf("http://localhost:5199/clip/abcdefgh", "http://localhost:5199"), "/clip/abcdefgh");

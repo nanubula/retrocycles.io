@@ -730,7 +730,8 @@ show_brake_help                   Show the brake meter on the HUD?
 show_alive_help                   Show the number of enemies and friends left on the HUD? 
 show_fastest_help                 Show the fastest player on the HUD? 
 show_hud_help                     Show the HUD? 
-cockpit_file_help                 The 0.4 HUD to show, by its file name (for example Anonymous/standard-0.0.1.aacockpit.xml). Empty: the classic HUD.
+cockpit_file_help                 The 0.4 HUD to show, by its file name (for example Anonymous/standard-0.0.1.aacockpit.xml, or the name of a file in the cockpits folder of the user data). Empty: the classic HUD.
+cockpit_debug_data_help           Let the 0.4 HUD files show the position of the cycle in view (the data current_pos_x and current_pos_y).
 forbid_cockpit_data_help          Colon- separated list of cockpit data sources clients aren't allowed to use in the cockpit
 explosion_hud_help                Show the explosion animation on the 0.4 HUD's map?
 show_ping_help                    Show your ping on the HUD? 
@@ -2414,7 +2415,7 @@ settings_import_later_help      Starts with the default settings. System Setting
 settings_import_none            No old install was found.
 settings_import_done_title      Imported Settings From \1
 settings_import_done            Imported \1 settings and \2 key binds.\n\nNot imported: \3 settings that may hold a password (the game asks once when a server wants one), \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names is in var/import_report.txt.
-settings_import_done_files      Imported \1 settings and \2 key binds, and copied \6 of your own files (.cfg files and textures).\n\nNot imported: \3 settings that may hold a password (the game asks once when a server wants one), \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names and files is in var/import_report.txt.
+settings_import_done_files      Imported \1 settings and \2 key binds, and copied \6 of your own files (.cfg files, textures and HUD files).\n\nNot imported: \3 settings that may hold a password (the game asks once when a server wants one), \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names and files is in var/import_report.txt.
 settings_import_undo_text       Undo Import
 settings_import_undo_help       Puts back your settings from before the import, at the next start.
 settings_import_undo_title      Undo Import

@@ -2,7 +2,7 @@
 
 **Status: not in use yet.** Everything is off by default: a room runs it only when its operator sets it to `attested` (official builds only) or `tagged` (everyone plays, and the room logs what it found), and the platform answers nothing until client integrity is on there.
 
-The client answers nothing unless the platform signed the hello for the address the client connected to. So the client signs, registers and runs nothing on an open room, on a community server, or on a server that forwards a real room's messages.
+The client answers nothing unless the platform signed the hello for the address the client connected to. So the client signs, registers and runs nothing on an open room, on a server that the platform does not list for this check, or on a server that forwards a real room's messages. The platform can list a community server: see "A community server".
 
 ## What it stops
 
@@ -27,7 +27,11 @@ Cheat detection is the job of the server (L1). These checks only force a cheat t
 
 ## The signed hello and the room's address
 
-The platform signs a hello only for a room on its list of rooms that check clients, and only when the room has a UDP address on the platform. A community server gets no signed hello, so no client answers it.
+The platform signs a hello only for a room on its list of rooms that check clients, and only when the room has a UDP address on the platform. A server that is not on it gets no signed hello, so no client answers it.
+
+### A community server
+
+The platform's staff can list a moderated community server whose operator wants the official client only. It is off for every server until staff switch it on for that one. There the platform makes the nonce and the session, judges the answer and the results, and tells the server only "admit" or "refuse". The server passes the messages on and keeps nothing of them. A challenge there asks for no game state value, and its result never removes a player.
 
 | What a hostile server tries | What happens |
 |---|---|

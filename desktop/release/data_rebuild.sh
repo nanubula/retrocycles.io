@@ -1,11 +1,11 @@
 #!/bin/bash
-# A data-only rebuild: the next desktop.N from the source of a release that is already out and tested. Only data changes: the release key
+# A data-only rebuild: the next rebuild of a version (0.9.0 -> 0.9.0.1, desktop.90000 -> desktop.90001; version.sh) from the source of a release that is already out and tested. Only data changes: the release key
 # (l2_release_key.sh derives it from the secret and desktop.N) and the shuffle seed (shuffle.py seed, from the same secret and desktop.N). For a tournament day: publish it a few
 # hours before check-in, and set it as the event's minimum release on the organizer site. Every shared modified build of the older release
 # then needs its author to build again. Players restart once.
 #
 #   data_rebuild.sh tag <desktop.K> [N]
-#       Makes the local tag desktop.N (default: one above the highest desktop.* tag) on the commit of desktop.K, and nothing else.
+#       Makes the local tag desktop.N (default: the next rebuild of K's version, refused when a newer version is tagged) on the commit of desktop.K, and nothing else.
 #       Push the tag to run desktop-release.yml, which builds, tests and publishes it as for every release.
 #   data_rebuild.sh local <desktop.K|commit> <N> <out folder>
 #       Builds the Linux packages of desktop.N from that source here, in Docker (image AA_SDL3_IMAGE, default aa-sdl3; the signature checks in
@@ -34,19 +34,32 @@ tag)
   from=$2
   [[ "$from" =~ ^desktop\.[1-9][0-9]{0,8}$ ]] || { echo "usage: $0 tag <desktop.K> [N]" >&2; exit 2; }
   commit=$(released_commit "$from")
-  highest=$(git -C "$root" tag -l 'desktop.*' | sed -n 's/^desktop\.\([0-9]*\)$/\1/p' | sort -n | tail -1)
-  n=${3:-$(( ${highest:-0} + 1 ))}
+  # the rebuilds of one version: desktop.90000 to desktop.90099 for 0.9.0
+  base=$(( ${from#desktop.} / 100 * 100 ))
+  numbers=$(git -C "$root" tag -l 'desktop.*' | sed -n 's/^desktop\.\([0-9][0-9]*\)$/\1/p' | sort -n)
+  highest=$(echo "$numbers" | awk -v b="$base" '$1 >= b && $1 < b + 100' | tail -1)
+  newest=$(echo "$numbers" | tail -1)
+  n=${3:-$(( ${highest:-$base} + 1 ))}
   [[ "$n" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "N must be a number" >&2; exit 2; }
   if [ -n "$highest" ] && [ "$n" -le "$highest" ]; then
     echo "desktop.$n is not above desktop.$highest: a client never installs a lower release, so the next release must have a higher number" >&2
     exit 1
+  fi
+  if [ $(( n / 100 * 100 )) != "$base" ]; then
+    echo "desktop.$n is another version ($(bash "$here/version.sh" name "$n")): a rebuild of $from is in desktop.$(( base + 1 )) to desktop.$(( base + 99 ))" >&2
+    exit 1
+  fi
+  # a newer version is out or tagged: players who have it keep it, so rooms that admit the rebuild admit it too. Only when N is given.
+  if [ -n "$newest" ] && [ "$newest" -gt "$n" ]; then
+    echo "desktop.$newest ($(bash "$here/version.sh" name "$newest")) is above desktop.$n: the rooms would admit it too, and it is not rebuilt." >&2
+    [ -n "$3" ] || { echo "Rebuild the newest one, or give the number to go on: $0 tag $from $n" >&2; exit 1; }
   fi
   # the release scripts of that source must know the seed step, or the rebuild would differ in the key only
   if ! git -C "$root" cat-file -e "$commit:desktop/release/shuffle.py" 2>/dev/null; then
     echo "the source of $from has no desktop/release/shuffle.py: it cannot make a data-only rebuild. Release a newer source first." >&2
     exit 1
   fi
-  git -C "$root" tag -a "desktop.$n" "$commit" -m "desktop.$n: data-only rebuild of $from (new release key and shuffle seed)"
+  git -C "$root" tag -a "desktop.$n" "$commit" -m "Retrocycles $(bash "$here/version.sh" label "$n"): data-only rebuild of $from (new release key and shuffle seed)"
   echo "Tag desktop.$n made on $commit, the source of $from. Push it to build and publish it: git push origin desktop.$n"
   ;;
 local)

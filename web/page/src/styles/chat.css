@@ -1,9 +1,9 @@
 /* The chat overlay (ChatOverlay.tsx): at the top left over the running game, where
-   the game's own console stood, its words in the 7.73% column of the XP,
-   keys and conduct lines; the match summary (centred) and the offer (lower in the column)
-   keep their places, so the lines never have to step aside for them. At rest: lines only,
-   each on a square near-black strip so it reads over a bright wall, newest at the foot, gone
-   after 12 s; no pointer, no focus. Open: the same box becomes a panel (the
+   the game's own console stood, its words as far from the left edge as the game
+   feed's are from the right; the match summary (centred) and the offer (lower)
+   keep their places, so the lines never have to step aside for them. At rest: lines only, no bar
+   behind them: a dark outline, as the feed's (hud.css), newest at the foot,
+   gone after 12 s; no pointer, no focus. Open: the same box becomes a panel (the
    cell line, panel ground), its head the tabs, the lines scroll, the chat line is a well at
    the foot with the focus bar. The box never moves between the two: its padding and line are
    there at rest, transparent. Its third view, CONSOLE, is the raw log in the
@@ -12,7 +12,8 @@
 
 .chat {
   position: absolute;
-  left: calc(7.73% - 27 * var(--u));
+  /* the words (after the box's line and padding and the strip's) where the feed's end at the right: 5% less 20u */
+  left: max(4px, calc(5% - 46 * var(--u) - 1px));
   top: 3.4vh;
   width: clamp(calc(440 * var(--u)), 30%, calc(640 * var(--u)));
   padding: calc(12 * var(--u)) calc(16 * var(--u));
@@ -34,7 +35,7 @@
 .chatframe > .chat { pointer-events: none; }
 
 /* out of a game (the Console over the home screen): under the wordmark, over the dimmed queue */
-body:not(.is-game) .chat { top: 22vh; }
+body:not(.is-game) .chat { top: 22vh; left: calc(7.73% - 27 * var(--u)); }
 /* there it stands over the queue's words, not the moving arena: a ground they cannot show through */
 body:not(.is-game) .chat.is-open { background: rgba(8, 11, 16, 0.98); }
 
@@ -124,15 +125,27 @@ body.is-profile-game .chat { display: none; }
   animation: chat-in 160ms ease-out both;
 }
 
-/* the strip: square, tight to the words, carried over a wrap */
+/* the words' own box, carried over a wrap */
 .chat-strip {
   padding: calc(2 * var(--u)) calc(10 * var(--u)) calc(1 * var(--u));
-  background: rgba(4, 6, 9, 0.74);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
 
-.chat.is-open .chat-strip { background: none; }
+/* over the arena: the feed's outline in the chat's unit; the open panel is their ground */
+.chat:not(.is-open) .chat-line {
+  font-weight: 500;
+  --edge: rgba(4, 6, 9, 0.92);
+  --d: max(1.25px, calc(1.7 * var(--u)));
+  text-shadow:
+    var(--d) 0 0 var(--edge), calc(-1 * var(--d)) 0 0 var(--edge), 0 var(--d) 0 var(--edge), 0 calc(-1 * var(--d)) 0 var(--edge),
+    calc(0.7 * var(--d)) calc(0.7 * var(--d)) 0 var(--edge), calc(-0.7 * var(--d)) calc(0.7 * var(--d)) 0 var(--edge),
+    calc(0.7 * var(--d)) calc(-0.7 * var(--d)) 0 var(--edge), calc(-0.7 * var(--d)) calc(-0.7 * var(--d)) 0 var(--edge),
+    0 var(--d) calc(2 * var(--d)) rgba(4, 6, 9, 0.9), 0 var(--d) calc(4 * var(--d)) rgba(4, 6, 9, 0.7);
+}
+.chat:not(.is-open) .chat-line.is-presence,
+.chat:not(.is-open) .chat-line.is-note { color: var(--ink-rest); }
+.chat:not(.is-open) .chat-tag.is-block { text-shadow: none; box-shadow: 0 0 0 var(--d) var(--edge); }
 
 /* the channels, as the game and MMO chat colour them: public chat in the
    game's own chat yellow (0.2.9 writes ": " and the message in 0xffff7f), team chat cyan, a
@@ -475,7 +488,7 @@ body.is-profile-game .chat { display: none; }
     top: 2vh;
     padding: 8px 10px;
   }
-  body:not(.is-game) .chat { top: calc(12vh + 56px); }
+  body:not(.is-game) .chat { top: calc(12vh + 56px); left: 2%; }
   .chat-line { font-size: 15px; }
   .chat-line.is-event { font-size: 14px; }
   .chat-line.is-presence,

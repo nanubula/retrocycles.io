@@ -94,6 +94,11 @@ function subscribe(fn: () => void) {
   };
 }
 
-export function useLog(): LogLine[] {
-  return useSyncExternalStore(subscribe, () => lines);
+// followed only while it is shown: the game prints a line for every kill
+export function useLog(shown: boolean): LogLine[] {
+  return useSyncExternalStore(shown ? subscribe : unheard, () => lines);
+}
+
+function unheard() {
+  return () => {};
 }

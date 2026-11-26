@@ -80,6 +80,9 @@ static tConfItem<int> sr_columnsConf("CONSOLE_COLUMNS",sr_columns);
 static int sr_indent = 3;
 static tConfItem<int> sr_indentConf("CONSOLE_INDENT",sr_indent);
 
+float sr_chatLayer = 0.5;
+static tConfItem<float> sr_chatLayerConf("CHAT_LAYER",sr_chatLayer);
+
 namespace
 {
 static tConfigMigration migrate([](tString const &savedInVersion){
@@ -171,16 +174,22 @@ void rConsole::Render(){
         }
 
         if (sr_textOut || rForceTextCallback::ForceText()){
-            // at rest the lines something else shows (rConsole::s_quietLine) are left out: one at the top goes at once
+            // at rest the lines something else shows (rConsole::s_quietLine) are left out, and the chat lines while the
+            // chat shows only when a line is typed (s_chatHidden): one at the top goes at once
             bool const rest = AtRest();
+            bool const hidden = rest && s_chatHidden && (*s_chatHidden)();
             if (rest)
                 while (currentTop<currentIn && Quiet(currentTop))
                     currentTop++;
-            if (lastCustomTimeout<Time-5 &&
+            if (!holding && lastCustomTimeout<Time-5 &&
                     lastTimeout+timeout<Time && currentTop<currentIn){
                 currentTop++;
                 lastTimeout=Time;
             }
+
+            // another chat shows the lines (s_linesHidden): none here, unless the player scrolled back
+            if (s_linesHidden && !ScrolledBack() && (*s_linesHidden)())
+                return;
 
             rTextField out(rTextField::Pixelize(-.95f,W),rTextField::Pixelize(.99f,H),rCWIDTH_CON,rCHEIGHT_CON);//,&rFont::s_defaultFontSmall);
             out.SetWidth(static_cast<int>(1.9f/out.GetCWidth()));
@@ -188,15 +197,17 @@ void rConsole::Render(){
             static int lastTop = currentTop;
             static int lastIn  = currentIn;
             static bool lastRest = rest;
+            static bool lastHidden = hidden;
             int const shown = Shown(currentTop, currentIn);
             static int lastShown = shown;
             REAL predictBottom = lastBottom - ( shown - lastShown ) * out.GetCHeight();
 
-            if ( lastTop != currentTop || lastIn != currentIn || lastRest != rest )
+            if ( lastTop != currentTop || lastIn != currentIn || lastRest != rest || lastHidden != hidden )
             {
                 lastTop = currentTop;
                 lastIn  = currentIn;
                 lastRest = rest;
+                lastHidden = hidden;
                 lastShown = shown;
                 sr_consoleDisplayList.Clear();
             }
@@ -211,10 +222,11 @@ void rConsole::Render(){
 
             out.SetIndent(sr_indent);
 
-            if( sr_alphaBlend )
+            // no band when no line shows
+            if( sr_alphaBlend && sr_chatLayer > 0 && shown > 0 )
             {
                 RenderEnd();
-                glColor4f(0, 0, 0, .5f);
+                glColor4f(0, 0, 0, sr_chatLayer);
                 glRectf(-1,predictBottom,1,1);
             }
 

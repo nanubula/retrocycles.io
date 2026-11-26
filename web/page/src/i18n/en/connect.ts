@@ -40,6 +40,9 @@ export const connect = {
   // "<why>, retrying in 3 s"
   "connect.finding.match": "getting your match room",
   "connect.finding.matchNotUp": "your match room is not up yet",
+  "connect.finding.watch": "finding a place to watch the match",
+  "connect.finding.watchNotUp": "the match room does not answer",
+  "connect.finding.watchFull": "every place to watch is taken",
   "connect.finding.retry": "{why}, retrying in {seconds} s",
   "connect.finding.noResponse": "no response from the server",
   "connect.finding.friendFull": "{name}'s room is full",

@@ -21,7 +21,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>@VERSION@</string>
 	<key>CFBundleVersion</key>
-	<string>@VERSION@</string>
+	<string>@BUILD@</string>
 	<!-- retrocycles:// links (src/tron/gDesktopLink.h). macOS gives the link as an Apple Event, which nothing reads yet:
 	     a link starts the app or brings it forward, and the page does not go to its path -->
 	<key>CFBundleURLTypes</key>

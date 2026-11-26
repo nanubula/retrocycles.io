@@ -7,6 +7,7 @@ export const tournaments = {
   "tour.lane.in": "{name} {when}",
   "tour.lane.checkIn": "Check-in otwarty",
   "tour.lane.live": "{name} teraz na żywo",
+  "tour.lane.results": "{name}: wyniki",
 
   // the event's state
   "tour.chip.registration": "Zapisy otwarte",
@@ -299,8 +300,6 @@ export const tournaments = {
   "tour.ym.nextNoTime": "Twój następny mecz: {team}.",
   "tour.ym.ready": "Twój mecz jest gotowy na {room}.",
   "tour.ym.readyNoRoom": "Twój mecz jest gotowy. Pokój nie jest jeszcze przydzielony.",
-  "tour.ym.movingIn": "Przeniesienie za {seconds} s.",
-  "tour.ym.movingAfter": "Przeniesienie po tej rundzie.",
   "tour.ym.left": "Opuściłeś mecz. Wróć teraz.",
   "tour.ym.betweenAt": "Następny: {team} o {time}.",
   "tour.ym.betweenNext": "Następny: {team}.",
@@ -509,6 +508,19 @@ export const tournaments = {
   "tour.watch.act": "Oglądaj na żywo",
   "tour.watch.sub": "{event}  {a} – {b}",
   "tour.watch.noRoom": "Nie możesz teraz oglądać tego meczu na stronie. Spróbuj, gdy będzie na żywo.",
+  "tour.watch.full": "Wszystkie miejsca do oglądania tego meczu są zajęte. Spróbuj ponownie za minutę.",
+  "tour.watch.unavailable": "Pokój meczu teraz nie odpowiada. Spróbuj ponownie za minutę.",
+  "tour.watch.failed": "Nie udało się wejść, aby oglądać mecz.",
+  "tour.watch.lost": "Połączenie z meczem zostało zakończone.",
+  "tour.watch.delay": "Oglądasz z opóźnieniem około sekundy.",
+  "tour.watch.desktopNoAddress": "Klient na komputer nie ma adresu do oglądania tego meczu. Obejrzyj go na retrocycles.io.",
+  "tour.ym.watch": "Oglądaj",
+  "tour.ym.err.notIn": "Nie udało się wejść do pokoju meczu.",
+  "tour.ym.err.lost": "Połączenie z pokojem meczu zostało zakończone.",
+  "tour.fail.newBuild": "Jest nowa wersja strony. Odśwież stronę i spróbuj ponownie.",
+  "tour.fail.again": "Spróbuj ponownie",
+  "tour.fail.reload": "Odśwież",
+  "tour.fail.close": "Zamknij",
 
   // the room's ready check over the game
   "tour.ready.head": "Sprawdzenie gotowości",

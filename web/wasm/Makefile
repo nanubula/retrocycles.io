@@ -138,7 +138,7 @@ API_EXPORTS := $(subst $(space),$(comma),$(strip _aa_connect _aa_disconnect _aa_
 	_aa_get_votes _aa_vote _aa_get_teams _aa_join_team _aa_create_team _aa_set_spectating 	_aa_login _aa_auth _aa_auth_cancel _aa_auth_keep _aa_auth_stored _aa_forget_logins _aa_platform_login _aa_export_config _aa_import_config \
 	_aa_start_local _aa_stop_local _aa_scene _aa_scene_stop \
 	_aa_replay_load _aa_replay_play _aa_replay_pause _aa_replay_seek _aa_replay_speed _aa_replay_step _aa_replay_state \
-	_aa_replay_follow _aa_replay_camera _aa_replay_close _aa_replay_info _aa_replay_view _aa_replay_fly \
+	_aa_replay_follow _aa_replay_camera _aa_replay_close _aa_replay_info _aa_replay_view _aa_replay_fly _aa_record_flush \
 	_aa_visibility _aa_background_tick _aa_uncapped_tick _sdlshim_audio_fill _sdlshim_canvas_changed))
 
 # The client: fixed function GL through src/render/rGLES2.cpp (AA_GLES2) on
@@ -178,6 +178,8 @@ $(BUILD)/data.stamp: $(wildcard $(TOP)/language/*.txt*) $(wildcard $(TOP)/config
 	mkdir -p $(BUILD)/data/aa/share $(BUILD)/data/aa/etc
 	cp -r $(TOP)/language $(TOP)/textures $(TOP)/models $(TOP)/sound $(BUILD)/data/aa/share/
 	rm -f $(BUILD)/data/aa/share/*/AGENTS.md $(BUILD)/data/aa/share/textures/*.xcf $(BUILD)/data/aa/share/models/*.obj
+	# the TrueType font: only the desktop client draws it (src/render/rFontTTF.cpp)
+	rm -f $(BUILD)/data/aa/share/textures/*.ttf
 	rm -rf $(BUILD)/data/aa/share/models/tools $(BUILD)/data/aa/share/textures/tools
 	# the game-drawn chat lines are the desktop client's (INTERFACE_CHAT 2): the browser leaves their font out
 	rm -f $(BUILD)/data/aa/share/textures/hud_font_chat*

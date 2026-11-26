@@ -11,8 +11,6 @@ import { clockText } from "../../../../platform/history";
 import { num, t, type PlainKey } from "../../../../i18n";
 import { TITLE_MAX, VIDEO_LIMITS, betterRes, offeredRes, clipSeconds, videoBytes, type ClipCam, type ClipWindow, type VideoChoice, type VideoLimit, type VideoRes } from "../../../../platform/clipsModel";
 import { Glyph } from "./parts";
-import { DiscordShare } from "./DiscordShare";
-import { clipTokenOfLink } from "../../../../platform/clipShare";
 
 import { comboLabel, isCombo } from "../../../../platform/clipKey";
 import { desktopVideo } from "../../../../platform/desktopVideo";
@@ -53,6 +51,7 @@ interface ClipPanelProps {
   title: string;
   onTitle(v: string): void;
   save: ClipSave;
+  canSave: boolean; // false: no clips on the platform, the panel makes videos only
   signedIn: boolean;
   names: boolean; // the clip shows other players' names to anyone with the link (room and device rounds)
   onSave(): void;
@@ -81,7 +80,6 @@ export function ClipPanel(p: ClipPanelProps) {
     return () => window.clearTimeout(timer);
   }, [copied]);
   const saved = p.save.state === "saved" ? p.save.link : null;
-  const savedToken = saved ? clipTokenOfLink(saved) : null;
   const busy = p.save.state === "saving";
   const recording = p.video?.phase === "recording" || p.video?.phase === "saving";
   return (
@@ -160,7 +158,7 @@ export function ClipPanel(p: ClipPanelProps) {
                 e.preventDefault();
                 e.stopPropagation();
                 p.onClose();
-              } else if (e.key === "Enter" && p.signedIn && !busy) {
+              } else if (e.key === "Enter" && p.canSave && p.signedIn && !busy) {
                 e.preventDefault();
                 p.onSave();
               }
@@ -190,13 +188,8 @@ export function ClipPanel(p: ClipPanelProps) {
               {copied ? t("clip.copied") : t("clip.copy")}
             </button>
           </div>
-          {savedToken && (
-            <div className="rp-clip-share">
-              <DiscordShare token={savedToken} wide />
-            </div>
-          )}
         </div>
-      ) : !p.signedIn ? (
+      ) : !p.canSave ? null : !p.signedIn ? (
         <div className="rp-clip-group rp-clip-sign">
           <p className="rp-clip-note">{t("clip.signInSay")}</p>
           <button type="button" className="rp-clip-btn" onClick={p.onSignIn}>
@@ -244,7 +237,7 @@ function megabytes(bytes: number): string {
   return t("clip.v.mb", { n: num(Math.max(0.1, Math.round(bytes / 100_000) / 10)) });
 }
 
-interface VideoLineProps {
+export interface VideoLineProps {
   video: VideoState;
   choice: VideoChoice | null;
   support: Record<VideoRes, boolean> | null;
@@ -252,12 +245,13 @@ interface VideoLineProps {
   onVideo(): void;
   onCancel(): void;
   seconds: number;
+  headed?: boolean; // the panel around it has the head
 }
 
 // the video's resolution (a resolution this browser cannot encode is greyed, one line says why) and its size limit
 // (where the limit leaves the resolution too few bits for the clip's length, one line and USE <lower> switch it down;
 // nothing changes alone), DOWNLOAD VIDEO, then the line while it is made (the seconds done, CANCEL), then what came of it
-export function VideoLine({ video, choice, support, onChoice, onVideo, onCancel, seconds }: VideoLineProps) {
+export function VideoLine({ video, choice, support, onChoice, onVideo, onCancel, seconds, headed = false }: VideoLineProps) {
   const better = choice ? betterRes(choice, seconds, (r) => !support || support[r]) : null;
   const offered = offeredRes(support);
   const desktop = desktopVideo();
@@ -280,7 +274,7 @@ export function VideoLine({ video, choice, support, onChoice, onVideo, onCancel,
   }
   return (
     <div className="rp-clip-group rp-video">
-      {choice && <p className="rp-msub">{t("clip.v.head")}</p>}
+      {choice && !headed && <p className="rp-msub">{t("clip.v.head")}</p>}
       {video?.phase === "failed" && (
         <p className="rp-clip-fail" role="alert">
           {video.why === "browser" ? t(desktop ? "clip.v.noHere" : "clip.v.noBrowser") : t("clip.v.failed")}

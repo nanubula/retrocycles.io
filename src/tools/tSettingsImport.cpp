@@ -15,6 +15,16 @@
 #include <sys/stat.h>
 #include <dirent.h>
 
+#ifdef WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace tSettingsImport
 {
 
@@ -58,6 +68,9 @@ bool IsMachineState( std::string const & name )
 {
     // Screen state, the old install's driver, and what would fight this game's own choices. TEXT_OUT and
     // CONSOLE_COLUMNS: a saved value can hide all text (0 is "no text" and "cram nothing", depending on the version).
+    // fullscreen's display and refresh rate (0.4) are the player's choice; their ARMAGETRON_LAST_ pair is the game's state
+    if ( name == "ARMAGETRON_DISPLAY_INDEX" || name == "ARMAGETRON_REFRESH_RATE" )
+        return false;
     static char const * const names[] = {
         "FAILED_ATTEMPTS", "FIRST_USE", "FULLSCREEN", "COLORDEPTH", "ZDEPTH", "CHECK_ERRORS", "USE_SDL", "USE_DIRECTX",
         "SOFTWARE_RENDERER", "USE_DISPLAYLISTS", "SWAP_MODE", "ZTRICK", "SAVED_IN_VERSION", "TEXT_OUT", "CONSOLE_COLUMNS",
@@ -150,6 +163,23 @@ std::string Latin1FromUtf8( std::string const & text )
         else
             out += '?';
         i += length;
+    }
+    return out;
+}
+
+std::string Utf8FromLatin1( std::string const & text )
+{
+    std::string out;
+    out.reserve( text.size() );
+    for ( unsigned char const c : text )
+    {
+        if ( c < 0x80 )
+            out += static_cast< char >( c );
+        else
+        {
+            out += static_cast< char >( 0xC0 | ( c >> 6 ) );
+            out += static_cast< char >( 0x80 | ( c & 0x3F ) );
+        }
     }
     return out;
 }
@@ -282,6 +312,17 @@ void ReadLines( std::istream & in, bool utf8, Lookup const & lookup, Result & re
             Note( result.unknown, name );
             continue;
         }
+        // 0.4's default own engine volume: this game's mix is another, its own default stays
+        if ( utf8 && name == "SOUND_SELF_FACTOR" )
+        {
+            char * end = 0;
+            double const factor = std::strtod( value.c_str(), &end );
+            if ( end != value.c_str() && factor > 0.25 - 1e-6 && factor < 0.25 + 1e-6 )
+            {
+                result.selfVolumeDefault = true;
+                continue;
+            }
+        }
 
         switch ( lookup( name ) )
         {
@@ -305,6 +346,32 @@ void ReadLines( std::istream & in, bool utf8, Lookup const & lookup, Result & re
     }
 }
 
+static bool IsFile( std::string const & path )
+{
+    struct stat info;
+    return stat( path.c_str(), &info ) == 0 && !( info.st_mode & S_IFDIR );
+}
+
+// a font file as the font code opens it: the Latin-1 bytes on Windows (the system's code page), UTF-8 elsewhere
+static bool IsFontFile( std::string const & latin1 )
+{
+#ifdef WIN32
+    return IsFile( latin1 );
+#else
+    return IsFile( Utf8FromLatin1( latin1 ) );
+#endif
+}
+
+bool IsVersion04( std::string const & version )
+{
+    return StartsWith( version, "0.4" );
+}
+
+bool IsVersion03( std::string const & version )
+{
+    return StartsWith( version, "0.3" );
+}
+
 Result Read( Install const & install, Lookup const & lookup )
 {
     Result result;
@@ -318,7 +385,94 @@ Result Read( Install const & install, Lookup const & lookup )
         // the autoexec.cfg files of user_3_1_utf8.cfg's versions are UTF-8 too
         ReadLines( in, install.utf8, lookup, result );
     }
+    if ( install.utf8 )
+    {
+        if ( IsVersion04( install.version ) || IsVersion03( install.version ) )
+            Fill04Defaults( lookup, result, IsVersion03( install.version ) );
+        KeepCustomFontIfThere( result, IsFontFile );
+    }
     return result;
+}
+
+std::vector< std::pair< std::string, std::string > > const & Defaults04()
+{
+    static std::vector< std::pair< std::string, std::string > > const defaults = {
+        { "CAMERA_GLANCE_MODE", "2" },
+        { "CAMERA_GLANCE_TAKEOVER", "0" },
+        { "DISPLAY_COLORED_NAMES_OVER_CYCLES", "1" },
+        { "FADEOUT_NAME_OPACITY", "0.75" },
+        { "ENABLE_NAME_HILIGHTING", "1" },
+        { "FONT_TYPE", "3" },
+    };
+    return defaults;
+}
+
+// the name of a "NAME value" line
+static std::string LineName( std::string const & line )
+{
+    return line.substr( 0, line.find( ' ' ) );
+}
+
+void KeepCustomFontIfThere( Result & result, std::function< bool ( std::string const & path ) > const & exists )
+{
+    std::string path;
+    bool found = false;
+    for ( std::vector< std::string > const * lines : { &result.saved, &result.unsaved } )
+        for ( std::string const & line : *lines )
+            if ( LineName( line ) == "FONT_FILE_CUSTOM" )
+            {
+                // the lines are "NAME value"
+                path = line.size() > 17 ? line.substr( 17 ) : std::string();
+                found = true;
+            }
+    if ( found && !path.empty() && exists( path ) )
+        return;
+    for ( std::vector< std::string > * lines : { &result.saved, &result.unsaved } )
+        lines->erase( std::remove_if( lines->begin(), lines->end(), []( std::string const & line )
+            {
+                std::string const name = LineName( line );
+                return name == "FONT_FILE_CUSTOM" || name == "USE_CUSTOM_FONT";
+            } ), lines->end() );
+}
+
+std::string ReplacedHudNote( Result const & result, std::function< std::string ( std::string const & name ) > const & taken )
+{
+    std::string name;
+    for ( std::vector< std::string > const * lines : { &result.saved, &result.unsaved } )
+        for ( std::string const & line : *lines )
+            if ( LineName( line ) == "COCKPIT_FILE" )
+                name = line.size() > 13 ? line.substr( 13 ) : std::string();
+    if ( name.empty() || Lower( taken( name ) ) == Lower( name ) )
+        return std::string();
+    return "The HUD file " + name + " is not in this game. The standard HUD replaces it.\n";
+}
+
+void Fill04Defaults( Lookup const & lookup, Result & result, bool from03 )
+{
+    for ( auto const & setting : Defaults04() )
+    {
+        // names fade by opacity since 0.4
+        if ( from03 && setting.first == "FADEOUT_NAME_OPACITY" )
+            continue;
+        bool there = false;
+        for ( std::vector< std::string > const * lines : { &result.saved, &result.unsaved } )
+            for ( std::string const & line : *lines )
+                there = there || LineName( line ) == setting.first;
+        if ( there )
+            continue;
+        std::string const line = setting.first + " " + setting.second;
+        switch ( lookup( setting.first ) )
+        {
+        case Kind_Saved:
+            result.saved.push_back( line );
+            break;
+        case Kind_Unsaved:
+            result.unsaved.push_back( line );
+            break;
+        default:
+            break;
+        }
+    }
 }
 
 Kind ConfigKind( std::string const & name )
@@ -390,6 +544,132 @@ static std::string FirstValue( Install const & install, char const * wanted )
     return std::string();
 }
 
+bool IsCockpitName( std::string const & name )
+{
+    static char const * const end = ".aacockpit.xml";
+    if ( name.size() > 160 || !EndsWith( Lower( name ), end ) || name.size() == std::strlen( end ) )
+        return false;
+    size_t start = 0;
+    while ( start <= name.size() )
+    {
+        size_t slash = name.find( '/', start );
+        if ( slash == std::string::npos )
+            slash = name.size();
+        // an empty part, or one that starts with a dot ("..", ".hidden")
+        if ( slash == start || name[start] == '.' )
+            return false;
+        for ( size_t i = start; i < slash; ++i )
+        {
+            unsigned char const c = name[i];
+            if ( !std::isalnum( c ) && c != '-' && c != '_' && c != '+' && c != '.' )
+                return false;
+        }
+        start = slash + 1;
+    }
+    return true;
+}
+
+bool IsStockCockpit( std::string const & name )
+{
+    // 0.4's resource/proto/AATeam and its build's resource/included
+    static char const * const starts[] = { "anonymous/standard-", "aateam/", "wrtlprnft/", "lucifer/sick/playroom-", "z-man/", 0 };
+    std::string const lower = Lower( name );
+    for ( char const * const * start = starts; *start; ++start )
+        if ( StartsWith( lower, *start ) )
+            return true;
+    return false;
+}
+
+static bool IsFolder( std::string const & path )
+{
+    struct stat info;
+    return stat( path.c_str(), &info ) == 0 && S_ISDIR( info.st_mode );
+}
+
+// a link (a symbolic link; on Windows any reparse point: links and junctions)
+static bool IsLink( std::string const & path )
+{
+#ifdef WIN32
+    DWORD const attributes = GetFileAttributesA( path.c_str() );
+    return attributes != INVALID_FILE_ATTRIBUTES && ( attributes & FILE_ATTRIBUTE_REPARSE_POINT );
+#else
+    struct stat info;
+    return lstat( path.c_str(), &info ) == 0 && S_ISLNK( info.st_mode );
+#endif
+}
+
+static long FileSize( std::string const & path )
+{
+    struct stat info;
+    if ( stat( path.c_str(), &info ) != 0 || !S_ISREG( info.st_mode ) )
+        return -1;
+    return static_cast< long >( info.st_size );
+}
+
+// the HUD files in folder and its folders; prefix is folder's part of their names. resource: a 0.4 resource folder
+// (automatic/ and included/ are its own parts, and the files that come with 0.4 are left out)
+static void AddCockpits( std::string const & folder, std::string const & prefix, int depth, bool resource, std::vector< CockpitFile > & found )
+{
+    DIR * dir = opendir( folder.c_str() );
+    if ( !dir )
+        return;
+    std::vector< std::string > names;
+    while ( dirent * entry = readdir( dir ) )
+        names.push_back( entry->d_name );
+    closedir( dir );
+    std::sort( names.begin(), names.end() );
+
+    for ( std::string const & entry : names )
+    {
+        if ( entry.empty() || entry[0] == '.' || int( found.size() ) >= cockpitFilesMax )
+            continue;
+        // the resource folder's own parts: automatic/ is read first, included/ holds the game's files
+        if ( resource && prefix.empty() && depth == 0 && ( Lower( entry ) == "automatic" || Lower( entry ) == "included" ) )
+            continue;
+        std::string const path = folder + "/" + entry, name = prefix + entry;
+        if ( IsFolder( path ) )
+        {
+            if ( depth < 6 && !IsLink( path ) )
+                AddCockpits( path, name + "/", depth + 1, resource, found );
+            continue;
+        }
+        if ( !IsCockpitName( name ) || ( resource && IsStockCockpit( name ) ) )
+            continue;
+        long const size = FileSize( path );
+        if ( size <= 0 || size > cockpitBytesMax )
+            continue;
+        std::string const lower = Lower( name );
+        bool known = false;
+        for ( CockpitFile const & file : found )
+            if ( Lower( file.name ) == lower )
+                known = true;
+        if ( known )
+            continue;
+        CockpitFile file;
+        file.from = path;
+        file.name = name;
+        found.push_back( file );
+    }
+}
+
+std::vector< CockpitFile > FindCockpits( std::string const & resourceFolder )
+{
+    std::vector< CockpitFile > found;
+    // 0.4 looks in resource/automatic before resource/ (tPathResource::Paths)
+    AddCockpits( resourceFolder + "/automatic", std::string(), 1, true, found );
+    AddCockpits( resourceFolder, std::string(), 0, true, found );
+    std::sort( found.begin(), found.end(), []( CockpitFile const & a, CockpitFile const & b ) { return a.name < b.name; } );
+    return found;
+}
+
+std::vector< CockpitFile > FindUserCockpits( std::string const & folder )
+{
+    std::vector< CockpitFile > found;
+    AddCockpits( folder, std::string(), 0, false, found );
+    std::sort( found.begin(), found.end(), []( CockpitFile const & a, CockpitFile const & b ) { return a.name < b.name; } );
+    return found;
+}
+
 bool Inspect( std::string const & root, Install & install )
 {
     install = Install();
@@ -449,6 +729,9 @@ bool Inspect( std::string const & root, Install & install )
         }
     }
 #endif
+
+    // 0.4's own HUD files: in resource/ and the downloaded ones in resource/automatic/
+    install.cockpits = FindCockpits( root + "/resource" );
 
     install.player = StripColors( FirstValue( install, "PLAYER_1" ) );
     std::string const saved = FirstValue( install, "SAVED_IN_VERSION" );
@@ -558,6 +841,8 @@ std::string Report( Install const & install, Result const & result )
     ReportList( out, "Skipped, keys without a number here", result.badKeys );
     if ( result.otherLines > 0 )
         out << "Skipped, lines that are not settings: " << result.otherLines << "\n";
+    if ( result.selfVolumeDefault )
+        out << "Skipped, SOUND_SELF_FACTOR 0.25 (0.4's default): kept this game's own engine volume\n";
     return out.str();
 }
 

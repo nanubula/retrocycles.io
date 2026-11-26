@@ -40,15 +40,6 @@ export const fort4all = {
   "f4a.rating.byOrganizer": "Puntuación fijada por el organizador",
 
   // the team blocks
-  "f4a.blocks.label": "Inscritos por equipo",
-  "f4a.blocks.team": "{from}–{to}",
-  "f4a.blocks.next": "Equipo siguiente",
-  "f4a.blocks.full": "completo",
-  "f4a.blocks.open": { one: "1 plaza libre", other: "{n} plazas libres" },
-  "f4a.blocks.play": "Juegan {n}: {teams} equipos de {size}",
-  "f4a.blocks.noTeam": "Aún no hay equipo: un equipo necesita {size} jugadores",
-  "f4a.blocks.more": { one: "1 inscripción más forma el equipo {team}", other: "{n} inscripciones más forman el equipo {team}" },
-  "f4a.blocks.moreIn": { one: "1 check-in más forma el equipo {team}", other: "{n} check-ins más forman el equipo {team}" },
 
   // the PLAYERS tab
   "f4a.list.count": { one: "1 inscrito", other: "{n} inscritos" },
@@ -173,9 +164,6 @@ export const fort4all = {
   "f4a.board.yourTeam": "Tu equipo",
   "f4a.pool.yourTeam": "Tu equipo: {names}",
   "f4a.act.signUpNew": "Inscribirse como jugador nuevo",
-  "f4a.blocks.keyCaptain": "Capitán",
-  "f4a.blocks.keyYou": "Tú",
-  "f4a.blocks.keyOpen": "Plaza libre",
   "f4a.chip.draftLive": "Draft en directo",
   "f4a.chip.draftPaused": "Draft en pausa",
   "f4a.hero.pick": "Elección {n} de {total}",
@@ -196,5 +184,10 @@ export const fort4all = {
   "f4a.ask.panelTitle": "Esperando al organizador",
   "f4a.ask.panelSay": "Pediste la plaza de {name}. El organizador lo revisa.",
   "f4a.ask.takeBack": "Retirar",
-  "f4a.ask.heroSay": "Pediste el número {n} ({name}). El organizador lo revisa."
+  "f4a.ask.heroSay": "Pediste el número {n} ({name}). El organizador lo revisa.",
+  "f4a.err.claimPending": "Otro jugador pidió esta plaza antes. El organizador decide.",
+  "f4a.err.claimRequestOpen": "Ya pediste otra plaza. Retira primero esa petición.",
+  "f4a.err.noClaimRequest": "No hay ninguna petición que retirar.",
+  "f4a.match.gameScore": "Partida {n}: {score}",
+  "f4a.match.games": "{n} partidas a {limit}"
 } satisfies Translation<typeof En>;

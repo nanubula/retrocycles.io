@@ -5149,6 +5149,12 @@ static tSettingItem< bool > sg_showOwnName( "SHOW_OWN_NAME", showOwnName );
 //static tSettingItem< int > sg_fadeOutNameMode( "FADEOUT_NAME_MODE", showOwnName )
 static tSettingItem< REAL > sg_fadeOutNameAfter( "FADEOUT_NAME_DELAY", fadeOutNameAfter );
 
+// the names' opacity, and the names in the players' colors (0.4's settings)
+static REAL fadeOutNameOpacity = 1;
+static tConfItem< REAL > sg_fadeOutNameOpacity( "FADEOUT_NAME_OPACITY", fadeOutNameOpacity );
+static bool sg_displayColoredNameOverCycles = false;
+static tConfItem< bool > sg_displayColoredNameOverCyclesConf( "DISPLAY_COLORED_NAMES_OVER_CYCLES", sg_displayColoredNameOverCycles );
+
 
 void gCycle::RenderName( const eCamera* cam ) {
     if ( !this->Player() )
@@ -5160,7 +5166,7 @@ void gCycle::RenderName( const eCamera* cam ) {
     float modelviewMatrix[16], projectionMatrix[16];
     float x, y, z, w;
     float xp, yp, wp;
-    float alpha = 0.75;
+    float alpha = fadeOutNameOpacity;
 
     if (fadeOutNameAfter == 0) return; /* XXX put that in ::Render() */
     if ( !cam->RenderingMain() ) return; // no name in mirrored image
@@ -5214,8 +5220,8 @@ void gCycle::RenderName( const eCamera* cam ) {
             return;
         } else if (now - timeCameIntoView > fadeOutNameAfter - 1) {
             /* start to fade out */
-            alpha = 0.75 - (now - timeCameIntoView -
-                            (fadeOutNameAfter - 1)) * 0.75;
+            alpha = fadeOutNameOpacity - (now - timeCameIntoView -
+                            (fadeOutNameAfter - 1)) * fadeOutNameOpacity;
         }
     }
 
@@ -5227,13 +5233,17 @@ void gCycle::RenderName( const eCamera* cam ) {
     glPushMatrix();
     glLoadIdentity();
 
-    glColor4f(1, 1, 1, alpha);
+    rTextField::SetDefaultColor( tColor( 1, 1, 1 ) );
+    rTextField::SetBlendColor( tColor( 1, 1, 1, alpha ) );
     // a replay can show the tournament's name for the player (gReplay.h ShownName)
     tString name = this->player->GetName();
     std::string shown;
     if ( gReplay::ShownName( std::string( static_cast< char const * >( name ) ), shown ) )
         name = tString( shown.c_str() );
+    else if ( sg_displayColoredNameOverCycles )
+        name = this->player->GetColoredName();
     DisplayTextAutoWidth(xp, yp, name, rCHEIGHT_NORMAL, 0, 0);
+    rTextField::SetDefaultColor( tColor( 1, 1, 1 ) );
 
     ProjMatrix();
     glPopMatrix();

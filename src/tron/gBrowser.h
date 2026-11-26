@@ -109,7 +109,7 @@ std::string gBrowserSettingsText();
 
 // gBrowserApi.cpp: hooks the loop calls
 void gBrowserApiInit();                 //!< installs the console/chat/message hooks
-void gBrowserApiReady();                //!< emits the "ready" event: queries may be called now
+void gBrowserApiReady();                //!< emits the "ready" event: queries may be called now; ends the chat of a page before
 void gBrowserApiStateChanged();         //!< emits the "state" event
 void gBrowserApiFrame();                //!< per frame: the round rhythm ("round" event), player list / vote change detection
 void gBrowserApiRequest( char const * event ); //!< emits an event without data (a key asked for a page UI element)
@@ -154,6 +154,10 @@ bool gInterfaceChatModern();
 //! true when the game draws the score table itself in the page's look (INTERFACE_SCORES 2, gHudScores.cpp): the page
 //! shows no table during play
 bool gInterfaceScoresModern();
+//! after the settings load: TEXT_OUT on, whatever user.cfg says. INTERFACE_CHAT decides whether the console lines
+//! draw in a game (gBrowserDesktop.cpp sg_consoleLinesHidden); the attract scene, the replays and the menus still turn
+//! TEXT_OUT off for a while
+void gDesktopTextOutStart();
 //! the name of the room the page joined last (its host_context), with its colour codes; "" when none
 std::string gDesktopRoomName();
 

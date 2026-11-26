@@ -288,53 +288,50 @@ void Draw( Values const & v )
             canvas.Fade( w, 0, w, h, w - d, h - d, w - d, d, edge, none );
         }
 
-        // the rail: [label] [track] [figure] | [speed], the rubber's line over the brake's
+        // the rail: the rubber's word and figure, its cells the rail's whole width under them, and one line with the brake
+        // (its word, its bar, its figure) and the speed at the right, after a hairline; a row is as high as its capitals, so
+        // the three stand no higher up than the two rows they were; the capitals stand above the middle of their line, so
+        // the last row is higher than the first
         bool const brakeLow = !v.braking && v.brake < .15f;
-        Text const rubberKey( Word( "$hud_modern_rubber" ), 12 * hu, .16f );
-        Text const brakeKey( Word( v.braking ? "$hud_modern_braking" : brakeLow ? "$hud_modern_empty" : "$hud_modern_brake" ), 12 * hu, .16f );
-        Text const rubberFigure( v.rubberMax > 0 ? Units( leftUnits ) : Whole( left * 100 ), 24 * hu, 0, true );
-        Text const rubberSmall( v.rubberMax > 0 ? "/ " + Units( v.rubberMax ) : std::string( "%" ), 13 * hu, 0, true );
+        Text const rubberKey( Word( "$hud_modern_rubber" ), 13 * hu, .16f );
+        Text const brakeKey( Word( v.braking ? "$hud_modern_braking" : brakeLow ? "$hud_modern_empty" : "$hud_modern_brake" ), 13 * hu, .16f );
+        Text const rubberFigure( v.rubberMax > 0 ? Units( leftUnits ) : Whole( left * 100 ), 22 * hu, 0, true );
+        Text const rubberSmall( v.rubberMax > 0 ? "/ " + Units( v.rubberMax ) : std::string( "%" ), 15 * hu, 0, true );
         Text const brakeFigure( Whole( v.brake * 100 ), 20 * hu, 0, true ), brakeSmall( "%", 13 * hu );
-        Text const speedFigure( Whole( v.speed ), 30 * hu, 0, true ), speedUnit( Word( "$hud_modern_speed_unit" ), 11 * hu, .08f );
+        Text const speedFigure( Whole( v.speed ), 22 * hu, 0, true ), speedUnit( Word( "$hud_modern_speed_unit" ), 12 * hu, .08f );
 
-        REAL const railW = 420 * hu, gap = 12 * hu, rowGap = 10 * hu;
-        REAL const row1 = 24 * hu, row2 = 20 * hu;
-        REAL const railH = row1 + rowGap + row2;
-        REAL const railY = canvas.height - 26 * hu - railH;
-        // the label column holds the longest of the words that can stand in it, so the tracks do not move when the
+        REAL const railW = 480 * hu, gap = 12 * hu, rowGap = 6.5f * hu;
+        REAL const row1 = 12 * hu, row2 = 15 * hu, row3 = 17 * hu;
+        REAL const railY = canvas.height - 23 * hu - row1 - row2 - row3 - 2 * rowGap;
+        REAL const railX = std::floor( ( canvas.width - railW ) * .5f + .5f ), railRight = railX + railW;
+        // the label column holds the longest of the words that can stand in it, so the bar does not move when the
         // brake's word changes
-        REAL keyW = std::max( 64 * hu, rubberKey.Width() );
+        REAL keyW = 0;
         {
             char const * const words[] = { "$hud_modern_brake", "$hud_modern_braking", "$hud_modern_empty" };
             for ( int i = 0; i < 3; ++i )
-                keyW = std::max( keyW, Text( Word( words[i] ), 12 * hu, .16f ).Width() );
+                keyW = std::max( keyW, Text( Word( words[i] ), 13 * hu, .16f ).Width() );
         }
-        // the figure column: the widest figure it can hold
-        REAL const figureW = std::max( Text( v.rubberMax > 0 ? Units( v.rubberMax ) : std::string( "100" ), 24 * hu, 0, true ).Width() + 2 + rubberSmall.Width(),
-                                       std::max( 48 * hu, Text( "100", 20 * hu, 0, true ).Width() + 2 + brakeSmall.Width() ) );
-        REAL const speedW = std::max( 64 * hu, std::max( speedFigure.Width(), speedUnit.Width() ) ) + 14 * hu;
-        // the two tracks stand in the view's middle: the labels left of them and the figures right of
-        // them take what they need, so the rail as a whole is a little right of the middle
-        REAL const trackW = railW - keyW - figureW - speedW - 3 * gap;
-        REAL const trackX = std::floor( ( canvas.width - trackW ) * .5f + .5f );
-        REAL const railX = trackX - gap - keyW;
-        REAL const figureRight = trackX + trackW + gap + figureW;
-        REAL const speedX = figureRight + gap;
+        REAL const speedW = 12 * hu + std::max( Text( "000", 22 * hu, 0, true ).Width(), speedFigure.Width() ) + 4 * hu + speedUnit.Width();
+        REAL const figureW = std::max( 54 * hu, Text( "100", 20 * hu, 0, true ).Width() + 2 + brakeSmall.Width() );
+        REAL const speedX = railRight - speedW;
+        REAL const figureRight = speedX - gap;
+        REAL const barX = railX + keyW + gap, barW = figureRight - figureW - gap - barX;
 
-        // the rubber's line
+        // the rubber's word and figure, the cells under them
         REAL const mid1 = railY + row1 * .5f;
-        text.Add( rubberKey, railX, mid1 - 12 * hu * labelLine * .5f + 12 * hu * labelBase, danger ? DANGER : INK_REST );
+        text.Add( rubberKey, railX, mid1 - 13 * hu * labelLine * .5f + 13 * hu * labelBase, danger ? DANGER : INK_REST );
         {
             std::vector< Cell > cells;
             REAL const minor = RubberCells( v.rubberMax, cells );
-            REAL const cellH = 16 * hu, cellGap = 3 * hu, cellY = mid1 - cellH * .5f;
+            REAL const cellH = row2, cellGap = 4 * hu, cellY = railY + row1 + rowGap;
             REAL total = 0;
             for ( size_t i = 0; i < cells.size(); ++i )
                 total += cells[i].size;
-            REAL const room = trackW - cellGap * ( cells.size() - 1 );
+            REAL const room = railW - cellGap * ( cells.size() - 1 );
             Colour const fill = left >= .5f ? Mix( OK, WARN, std::floor( ( left - .5f ) / .5f * 100 + .5f ) / 100 )
                                             : Mix( WARN, DANGER, std::floor( left / .5f * 100 + .5f ) / 100 );
-            REAL x = trackX;
+            REAL x = railX;
             for ( size_t i = 0; i < cells.size(); ++i )
             {
                 REAL const w = room * cells[i].size / total;
@@ -348,32 +345,31 @@ void Draw( Values const & v )
             }
         }
         {
-            REAL const base = railY + ( row1 - 24 * hu ) * .5f + 24 * hu * figureBase;
-            REAL const x = figureRight - rubberSmall.Width();
+            REAL const base = mid1 - 11 * hu + 22 * hu * figureBase;
+            REAL const x = railRight - rubberSmall.Width();
             text.Add( rubberSmall, x, base, INK_REST );
-            text.Add( rubberFigure, x - 2 - rubberFigure.Width(), base, danger ? DANGER : INK );
+            text.Add( rubberFigure, x - 5 * hu - rubberFigure.Width(), base, danger ? DANGER : INK );
         }
 
-        // the brake's line
-        REAL const top2 = railY + row1 + rowGap, mid2 = top2 + row2 * .5f;
+        // the brake and the speed
+        REAL const top3 = railY + row1 + row2 + 2 * rowGap, mid3 = top3 + row3 * .5f;
         Colour const brakeColour = v.braking ? INK : brakeLow ? WARN : INK_REST;
-        text.Add( brakeKey, railX, mid2 - 12 * hu * labelLine * .5f + 12 * hu * labelBase, brakeColour );
-        Track( canvas, trackX, mid2 - 5 * hu, trackW, 10 * hu );
-        canvas.Rect( trackX, mid2 - 5 * hu, trackW * v.brake, 10 * hu, brakeColour );
+        text.Add( brakeKey, railX, mid3 - 13 * hu * labelLine * .5f + 13 * hu * labelBase, brakeColour );
+        Track( canvas, barX, mid3 - 5 * hu, barW, 10 * hu );
+        canvas.Rect( barX, mid3 - 5 * hu, barW * v.brake, 10 * hu, brakeColour );
         {
-            REAL const base = top2 + 20 * hu * figureBase;
+            REAL const base = mid3 - 10 * hu + 20 * hu * figureBase;
             REAL const x = figureRight - brakeSmall.Width();
             text.Add( brakeSmall, x, base, INK_REST );
             text.Add( brakeFigure, x - 2 - brakeFigure.Width(), base, brakeLow ? WARN : INK );
         }
 
-        // the speed: its figure over its unit, right of a hairline
-        canvas.Rect( speedX, railY, 1, railH, HAIRLINE );
+        // the speed: its figure and its unit, right of a hairline
         {
-            REAL const unitLine = 11 * hu * labelLine, block = 30 * hu + 4 * hu + unitLine;
-            REAL const top = railY + ( railH - block ) * .5f, right = speedX + speedW;
-            text.Add( speedFigure, right - speedFigure.Width(), top + 30 * hu * figureBase, INK );
-            text.Add( speedUnit, right - speedUnit.Width(), top + 30 * hu + 4 * hu + 11 * hu * labelBase, INK_REST );
+            REAL const base = mid3 - 11 * hu + 22 * hu * figureBase;
+            canvas.Rect( speedX, mid3 - 7.5f * hu, 1, 15 * hu, HAIRLINE );
+            text.Add( speedUnit, railRight - speedUnit.Width(), base, INK_REST );
+            text.Add( speedFigure, railRight - speedUnit.Width() - 4 * hu - speedFigure.Width(), base, INK );
         }
     }
 

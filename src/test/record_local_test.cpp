@@ -402,8 +402,102 @@ static void ColouredNames()
     CHECK( named == 1 );
 }
 
+// a round joined in its middle: a cycle that rode before has its trail from its walls, and the round starts at the join;
+// the file of a round that goes on leaves the builder as it was
+static void Joined()
+{
+    RoundBuilder r( 9, 1763500000 );
+    Player a;
+    a.id = 11;
+    a.name = "alpha";
+    r.Player( 30, a );
+    int const la = r.NewLife( 11, true );
+    // walls: a piece that does not reach the next one (left out), then (0, 0) east, (40, 0) north, with a wall on it that
+    // only goes on (no turn)
+    WallStart w;
+    w.t = 10;
+    w.pos = Vec( -100, -100 );
+    w.dir = Vec( 1, 0 );
+    w.distance = 50;
+    r.LifeWall( la, w );
+    w.t = 20;
+    w.pos = Vec( 0, 0 );
+    w.distance = 100;
+    r.LifeWall( la, w );
+    w.t = 24;
+    w.pos = Vec( 40, 0 );
+    w.dir = Vec( 0, 1 );
+    w.distance = 140;
+    r.LifeWall( la, w );
+    w.t = 26;
+    w.pos = Vec( 40, 20 );
+    w.dir = Vec( 0, 1 );
+    w.distance = 160;
+    r.LifeWall( la, w );
+    r.LifeSync( la, MakeSync( 30, 40, 60, 0, 1, 200, 7, Vec( 40, 0 ) ) );
+    r.SetupDone( 30.5f, true );
+    // its walls go on, and a late wall from before the first sync comes after it
+    w.t = 31;
+    w.pos = Vec( 40, 70 );
+    w.dir = Vec( -1, 0 );
+    w.distance = 210;
+    r.LifeWall( la, w );
+    r.LifeSync( la, MakeSync( 32, 30, 70, -1, 0, 220, 8, Vec( 40, 70 ) ) );
+
+    std::vector< uint8_t > file, again;
+    std::string why;
+    BuildStats stats;
+    CHECK( r.Finish( 33, 0, file, why, 0, 0, &stats ) );
+    CHECK( stats.lostCorners == 0 && stats.corners == 2 );
+    gReplay::Round round;
+    std::string error;
+    CHECK( gReplay::ReadRound( file.data(), file.size(), round, error ) );
+    CHECK( Near( round.start, 30.5f ) && Near( round.end, 33 ) && round.ended );
+    bool setup = true;
+    std::vector< CycleState > states;
+    for ( Event const & e : round.events )
+    {
+        if ( e.type == Ev_SetupDone )
+            setup = false;
+        if ( e.type == Ev_Spawn )
+        {
+            CHECK( setup );
+            CHECK( Near( e.cycle.x, 0 ) && Near( e.cycle.y, 0 ) && Near( e.cycle.t, 20 ) && Near( e.cycle.distance, 100 ) );
+            CHECK( e.cycle.turns == 6 );
+        }
+        if ( e.type == Ev_Cycle )
+            states.push_back( e.cycle );
+    }
+    CHECK( states.size() == 4 );
+    if ( states.size() == 4 )
+    {
+        CHECK( states[0].kind == Cycle_Turn && Near( states[0].x, 40 ) && Near( states[0].y, 0 ) && Near( states[0].t, 24 ) && states[0].turns == 7 );
+        CHECK( states[1].kind == Cycle_Sample && Near( states[1].distance, 200 ) && states[1].turns == 7 );
+        CHECK( states[2].kind == Cycle_Turn && Near( states[2].y, 70 ) && states[2].turns == 8 );
+        CHECK( states[3].kind == Cycle_Sample && Near( states[3].distance, 220 ) );
+    }
+    // the same once more, then with what came after it
+    CHECK( r.Finish( 33, 0, again, why ) && again == file );
+    r.LifeSync( la, MakeSync( 34, 10, 70, -1, 0, 240, 8, Vec( 40, 70 ), false ) );
+    r.Credit( 34, 11, 0, Death_Suicide );
+    CHECK( r.Finish( 35, 0, again, why, 0, 0, &stats ) && stats.credited == 1 );
+    CHECK( r.Finish( 35, 0, file, why, 0, 0, &stats ) && stats.credited == 1 && file == again );
+
+    // a cycle without walls before its first sync starts there; a life that is dropped is not written
+    RoundBuilder n( 10, 0 );
+    n.Player( 0, a );
+    int const lost = n.NewLife( 11, true );
+    n.LifeSync( lost, MakeSync( 1, 0, 0, 1, 0, 0, 0, Vec() ) );
+    n.DropLife( lost );
+    int const bare = n.NewLife( 11, true );
+    n.LifeSync( bare, MakeSync( 5, 50, 0, 1, 0, 80, 2, Vec( 30, 0 ) ) );
+    n.SetupDone( 5, true );
+    CHECK( n.Finish( 8, 0, file, why, 0, 0, &stats ) && stats.lives == 1 );
+}
+
 int main()
 {
+    Joined();
     Settings();
     ServerLines();
     Build();

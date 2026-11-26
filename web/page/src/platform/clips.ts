@@ -11,10 +11,8 @@ import * as api from "./client";
 import { PlatformError } from "./client";
 import { platformSession, platformState } from "./session";
 import { readPack, type ReplayPack } from "./replayPack";
-import { DISCORD, pageRoot } from "../links";
+import { pageRoot } from "../links";
 import { pageLinkBase } from "./desktopLinks";
-import { DISCORD_CLIENT_ID } from "../discord";
-import { discordActivityLink } from "./clipShare";
 import { clipBody, readClip, readClipInfo, readClips, readTronstats, type ClipCamera, type ClipInfo, type ClipOrigin, type ClipWindow, type MyClip, type TronstatsClips } from "./clipsModel";
 
 export interface SavedClip {
@@ -32,20 +30,13 @@ export interface ClipsApi {
   remove(id: string): Promise<void>;
   info(token: string): Promise<ClipInfo>;
   pack(token: string, version: string | null): Promise<ReplayPack>;
+  round(token: string): Promise<ReplayPack>; // the clip's whole round
   keep(what: { sessionId: number } | { roundId: number }): Promise<void>;
   unkeep(roundId: number): Promise<void>;
   record(what: { session: number } | { round: number }): Promise<ArrayBuffer>; // a session's or a round's .rcgp
 }
 
-// the link that opens the Discord Activity on a clip (platform/clipShare.ts): the app's id from the platform's config,
-// inside the Activity its own; null where there is no Discord app
-export function clipDiscordLink(token: string): string | null {
-  const p = platformState();
-  const appId = DISCORD ? DISCORD_CLIENT_ID : p.mode === "platform" ? p.config.discord?.clientId : null;
-  return discordActivityLink(appId, "clip", token);
-}
-
-// a clip's link on this page (the site's on the desktop client, desktopLinks.ts)
+// a clip's link on this page (the site's on the desktop client and in the Discord Activity, desktopLinks.ts)
 export function clipLink(token: string): string {
   return pageLinkBase(location.origin, pageRoot()) + "clip/" + token;
 }
@@ -106,6 +97,7 @@ export const LIVE_CLIPS: ClipsApi = {
     return info;
   },
   pack: async (token, version) => readPack(await api.getClipPack(await apiUrl(), token, version)),
+  round: async (token) => readPack(await api.getClipRound(await apiUrl(), token)),
   keep: async (what) => {
     await api.postKept(await apiUrl(), what);
   },

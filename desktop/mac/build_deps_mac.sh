@@ -4,7 +4,7 @@
 #   build_deps_mac.sh <prefix>
 #
 # SDL3, SDL3_image (ImageIO: no libpng of its own) and SDL3_mixer (libxmp and stb_vorbis built in), as dylibs with @rpath ids;
-# libpng static for the game; the Khronos GLES 3 headers; ANGLE (libEGL.dylib, libGLESv2.dylib) from a pinned Electron release,
+# libpng and FreeType static for the game; the Khronos GLES 3 headers; ANGLE (libEGL.dylib, libGLESv2.dylib) from a pinned Electron release,
 # because ANGLE has no release builds and its own build needs depot_tools and far more runner time. Chromium itself links ANGLE into
 # its framework since about version 143 (snapshot 1745037 has no such dylibs); Electron still ships them. ANGLE is BSD licensed
 # (LICENSE-ANGLE.txt), Electron MIT. pkg-config files for the system's libxml2, libcurl and zlib, from the SDK.
@@ -19,6 +19,9 @@ SDL3_TAG=release-3.4.18; SDL3_IMAGE_TAG=release-3.4.8; SDL3_MIXER_TAG=release-3.
 SDL3_COMMIT=829a65d769d935c4852f8159e964312c0957260a; SDL3_IMAGE_COMMIT=0891fc30428b518e7d018677bd6fa95c1a50f4c6
 SDL3_MIXER_COMMIT=72a81869b45e249e8e67102db4e98dd2441f05a1
 PNG_VER=1.6.59; PNG_SUM=d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389
+# FreeType: the same version and options as the Windows and Linux clients (desktop/release/deps.sh)
+FT_VER=2.15.0; FT_SUM=93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
+FT_CONFIGURE="--enable-static --disable-shared --without-zlib --without-bzip2 --without-png --without-harfbuzz --without-brotli"
 # its ANGLE runs on Metal. The sum is the one of the release's SHASUMS256.txt.
 ELECTRON_VER=v42.0.0; ELECTRON_SUM=3c619bb8ec6a243142e392335382a3383739a9977ca85067cb1f31599ff993e5
 # the Khronos headers and ANGLE's licence, each from one commit
@@ -56,6 +59,15 @@ if [ ! -f "$D/lib/libSDL3_mixer.dylib" ]; then
   cmake_sdl SDL_mixer $SDL3_MIXER_TAG $SDL3_MIXER_COMMIT sdl3_mixer -DSDLMIXER_VENDORED=ON -DSDLMIXER_DEPS_SHARED=OFF -DSDLMIXER_SAMPLES=OFF -DSDLMIXER_TESTS=OFF \
     -DSDLMIXER_FLAC=OFF -DSDLMIXER_GME=OFF -DSDLMIXER_MIDI=OFF -DSDLMIXER_OPUS=OFF -DSDLMIXER_WAVPACK=OFF -DSDLMIXER_MP3=OFF \
     -DSDLMIXER_MOD=ON -DSDLMIXER_MOD_XMP=ON -DSDLMIXER_VORBIS=ON
+fi
+if [ ! -f "$D/lib/libfreetype.a" ]; then
+  curl -fsSL --retry 3 --retry-connrefused -o ft.tar.xz "https://download.savannah.gnu.org/releases/freetype/freetype-$FT_VER.tar.xz"
+  check ft.tar.xz $FT_SUM
+  tar xJf ft.tar.xz && cd "freetype-$FT_VER"
+  ./configure --prefix="$D" $FT_CONFIGURE CFLAGS="-O2 -arch $ARCH" > ../ft.log 2>&1 || { tail -30 ../ft.log; exit 1; }
+  make -j$J >> ../ft.log 2>&1 && make install >> ../ft.log 2>&1 || { tail -30 ../ft.log; exit 1; }
+  rm -f "$D"/lib/libfreetype*.dylib
+  cd "$W"
 fi
 if [ ! -f "$D/lib/libpng16.a" ]; then
   curl -fsSL --retry 3 --retry-connrefused -o png.tar.xz "https://download.sourceforge.net/libpng/libpng-$PNG_VER.tar.xz"

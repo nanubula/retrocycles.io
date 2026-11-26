@@ -66,6 +66,18 @@ bool debug_grid=0;
 REAL upper_height=100;
 REAL lower_height=50;
 
+// the skies' heights, and the upper sky's texture scale and color (0.4's settings)
+static tConfItem<REAL> se_upperSkyHeightConf("UPPER_SKY_HEIGHT",upper_height);
+static tConfItem<REAL> se_lowerSkyHeightConf("LOWER_SKY_HEIGHT",lower_height);
+static REAL se_upperSkyScale=1;
+static REAL se_upperSkyColorR=.5;
+static REAL se_upperSkyColorG=.5;
+static REAL se_upperSkyColorB=1;
+static tConfItem<REAL> se_upperSkyScaleConf("UPPER_SKY_SCALE",se_upperSkyScale);
+static tConfItem<REAL> se_upperSkyColorRConf("UPPER_SKY_RED",se_upperSkyColorR);
+static tConfItem<REAL> se_upperSkyColorGConf("UPPER_SKY_GREEN",se_upperSkyColorG);
+static tConfItem<REAL> se_upperSkyColorBConf("UPPER_SKY_BLUE",se_upperSkyColorB);
+
 
 #ifndef DEDICATED
 
@@ -353,11 +365,11 @@ void eGrid::display_simple( int viewer,bool floor,
         else {
             TexMatrix();
             glLoadIdentity();
-            //      glScalef(.25,.25,.25);
+            glScalef(se_upperSkyScale,se_upperSkyScale,se_upperSkyScale);
 
             se_glFloorTexture();
 
-            glColor3f(.5,.5,1);
+            glColor3f(se_upperSkyColorR,se_upperSkyColorG,se_upperSkyColorB);
 
             if ( z < upper_height )
                 infinity_xy_plane(camPos, this->CameraDir(viewer),upper_height);

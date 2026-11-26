@@ -7,10 +7,18 @@
 #include <functional>
 #include <istream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tSettingsImport
 {
+
+//! a 0.4 HUD file: where it is and its name as COCKPIT_FILE gives it (its path under resource/)
+struct CockpitFile
+{
+    std::string from;                   //!< the file
+    std::string name;                   //!< for example vov/mine-0.0.1.aacockpit.xml
+};
 
 //! one old user folder
 struct Install
@@ -21,6 +29,7 @@ struct Install
     std::vector< std::string > autoexecs; //!< its autoexec.cfg files, read after the settings file
     std::vector< std::string > extraConfigs; //!< the player's own .cfg files in var/ (camera files and the like), copied, never run
     std::vector< std::string > textures; //!< the program folder's textures a player changes (cycle, walls, floor), Windows 0.2.8 only
+    std::vector< CockpitFile > cockpits; //!< the player's own 0.4 HUD files in resource/ (FindCockpits), copied, never run
     std::string version;                //!< "0.2.8", "0.4" or the file's SAVED_IN_VERSION
     std::string player;                 //!< first player's name, without colour codes
     long long modified = 0;             //!< the settings file's time (seconds since 1970)
@@ -48,6 +57,7 @@ struct Result
     std::vector< std::string > commands; //!< commands in an autoexec.cfg
     std::vector< std::string > badKeys; //!< key names without a key here
     int otherLines = 0;                 //!< lines that do not look like a setting (not even named in the report)
+    bool selfVolumeDefault = false;     //!< 0.4's default SOUND_SELF_FACTOR 0.25 was there: this game's own stays
 };
 
 //! the folders old versions use on this system; depends on APPDATA or HOME
@@ -55,6 +65,26 @@ std::vector< std::string > KnownRoots();
 
 //! the texture names the import copies from an old program folder
 std::vector< std::string > const & TextureNames();
+
+//! the most HUD files FindCockpits gives, and the largest file it takes
+int const cockpitFilesMax = 64;
+long const cockpitBytesMax = 256 * 1024;
+
+//! a HUD file name COCKPIT_FILE can take for a file on disk: a relative path of plain parts (letters, digits, "-", "_", "+",
+//! "."; no part that starts with "."), ending in .aacockpit.xml
+bool IsCockpitName( std::string const & name );
+
+//! a HUD file that comes with 0.4 (Anonymous/standard-*, AATeam/, wrtlprnft/, Lucifer/sick/Playroom-*, Z-Man/), by its name
+bool IsStockCockpit( std::string const & name );
+
+//! the HUD files under a resource folder, by name: those in automatic/ first, then the others; none in included/, none
+//! that come with 0.4, none over cockpitBytesMax, at most cockpitFilesMax. Sorted by name. Links to folders are not followed.
+std::vector< CockpitFile > FindCockpits( std::string const & resourceFolder );
+
+//! the HUD files under this game's cockpit folder (cockpits/ in the user data), by their path in it: every folder the
+//! same, IsCockpitName names only, none over cockpitBytesMax, at most cockpitFilesMax, a name in another case once.
+//! Sorted by name. Links to folders are not followed.
+std::vector< CockpitFile > FindUserCockpits( std::string const & folder );
 
 //! looks at one folder; false if it has no settings file
 bool Inspect( std::string const & root, Install & install );
@@ -71,6 +101,27 @@ Result Read( Install const & install, Lookup const & lookup );
 //! the Lookup of the game: what a name is among this program's settings. Every function item (INCLUDE, SAY, QUIT ...) is a command.
 Kind ConfigKind( std::string const & name );
 
+//! the settings a 0.4 file (user_3_1_utf8.cfg) gets with these values when neither it nor its autoexec.cfg files have a
+//! line for them: 0.4's own defaults where this game's differ, and CAMERA_GLANCE_TAKEOVER 0 (0.4's glance never ends on a
+//! turn). A 0.3 file gets the same without FADEOUT_NAME_OPACITY (0.3 has no such setting).
+std::vector< std::pair< std::string, std::string > > const & Defaults04();
+
+//! adds a line for each of Defaults04 the result has no line for; a name lookup does not know is left out. from03: for a
+//! 0.3 file, without the settings 0.3 does not have
+void Fill04Defaults( Lookup const & lookup, Result & result, bool from03 = false );
+
+//! the version an install's settings come from: 0.4 (Read fills Defaults04), 0.3 (Defaults04 without 0.4's own), else none
+bool IsVersion04( std::string const & version );
+bool IsVersion03( std::string const & version );
+
+//! USE_CUSTOM_FONT and FONT_FILE_CUSTOM (0.4's own font file) stay only if exists finds the file FONT_FILE_CUSTOM names
+//! (Latin-1, as the lines are); else the result keeps neither line (Read does it for UTF-8 installs)
+void KeepCustomFontIfThere( Result & result, std::function< bool ( std::string const & path ) > const & exists );
+
+//! the import report's note on the HUD: COCKPIT_FILE names a file this game does not have (taken gives the name
+//! COCKPIT_FILE takes for it), so the standard HUD shows instead. "" if there is nothing to say
+std::string ReplacedHudNote( Result const & result, std::function< std::string ( std::string const & name ) > const & taken );
+
 //! the import report: names only
 std::string Report( Install const & install, Result const & result );
 
@@ -82,6 +133,8 @@ bool EasedCameraTurn( std::string const & version );
 
 //! UTF-8 to the game's Latin-1 (other characters become '?')
 std::string Latin1FromUtf8( std::string const & text );
+//! the game's Latin-1 to UTF-8
+std::string Utf8FromLatin1( std::string const & text );
 
 //! a line of a 0.3 or 0.4 file (user_3_1_utf8.cfg) in this game's terms: the camera numbers of START_CAM_* and ALLOW_CAM_*;
 //! false for a name that means something else here

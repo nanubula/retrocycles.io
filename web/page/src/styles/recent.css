@@ -101,10 +101,45 @@
 
 /* a session: the time of day (the mode under it), the server, the result, the length over the rounds */
 .rg-row.rg-game {
-  grid-template-columns: calc(88 * var(--u)) minmax(0, 1fr) minmax(calc(190 * var(--u)), 0.8fr) calc(100 * var(--u));
+  grid-template-columns: calc(88 * var(--u)) minmax(0, 1fr) minmax(calc(210 * var(--u)), 0.95fr) calc(100 * var(--u)) calc(28 * var(--u));
   gap: calc(22 * var(--u));
   min-height: calc(76 * var(--u));
 }
+.rg-row.rg-game > .pk-line { overflow: hidden; }
+
+/* a session of more than one match opens onto them: the arrow in the last column, down when closed. Its ground is the whole
+   end of the row, so it is easy to hit */
+.rg-fold {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  margin: calc(-10 * var(--u)) calc(-18 * var(--u)) calc(-10 * var(--u)) calc(-14 * var(--u));
+  color: var(--ink-quiet);
+  cursor: pointer;
+}
+.rg-fold svg { width: calc(20 * var(--u)); height: calc(20 * var(--u)); transition: transform 180ms cubic-bezier(0.2, 0.7, 0.2, 1); }
+.rg-row:hover > .rg-fold,
+.rg-row.is-on > .rg-fold { color: var(--ink-rest); }
+.rg-fold:hover { color: var(--ink) !important; }
+.rg-row.is-open > .rg-fold svg { transform: rotate(180deg); }
+
+/* its matches, in its columns: one hairline down from the session's name, the names set in from it */
+.rg-matches { position: relative; animation: rg-matches-in 180ms cubic-bezier(0.2, 0.7, 0.2, 1); }
+.rg-matches::before { content: ""; position: absolute; z-index: 1; left: calc(133 * var(--u)); top: 0; bottom: 0; width: 1px; background: var(--cell-line); pointer-events: none; }
+@keyframes rg-matches-in { from { opacity: 0; transform: translateY(calc(-6 * var(--u))); } }
+.rg-row.rg-match { min-height: calc(54 * var(--u)); padding-top: calc(6 * var(--u)); padding-bottom: calc(6 * var(--u)); }
+.rg-row.rg-match .pk-time { font-size: calc(17 * var(--u)); color: var(--ink-quiet); }
+.rg-row.rg-match.is-on .pk-time { color: var(--ink-rest); }
+.rg-match-n { padding-left: calc(22 * var(--u)); font-size: calc(17 * var(--u)); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-rest); white-space: nowrap; }
+.rg-row.rg-match.is-on .rg-match-n { font-weight: 600; color: var(--ink); }
+.rg-row.rg-match .rg-of { font-size: calc(18 * var(--u)); }
+.rg-row.rg-match .rg-result { gap: calc(5 * var(--u)); }
+.rg-row.rg-match .pk-num { font-size: calc(21 * var(--u)); }
+.rg-row.rg-match .pk-side-name { font-size: calc(13 * var(--u)); }
+.rg-row.rg-match .pk-clock { font-size: calc(17 * var(--u)); }
+.rg-wonby { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(14 * var(--u)); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-rest); }
+.rg-result.is-big .rg-wonby { font-size: calc(20 * var(--u)); }
 
 /* the result: YOU WON 5 OF 8 ROUNDS over SCORE 42 (NO ROUNDS WON, WATCHED quiet) */
 .rg-result { display: flex; flex-direction: column; gap: calc(7 * var(--u)); min-width: 0; white-space: nowrap; }
@@ -244,6 +279,14 @@
 .rg-round-won { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(14 * var(--u)); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-rest); white-space: nowrap; }
 .rg-round-won.is-you { color: var(--ink); font-weight: 600; }
 .rg-round.is-wait { cursor: default; }
+/* a match's head over its rounds */
+.rg-round-head { display: flex; align-items: baseline; justify-content: space-between; gap: calc(12 * var(--u)); padding: calc(18 * var(--u)) calc(6 * var(--u)) calc(8 * var(--u)) calc(10 * var(--u)); border-bottom: 1px solid var(--hairline); font-size: calc(15 * var(--u)); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
+.rg-round-head:first-child { padding-top: calc(6 * var(--u)); }
+.rg-round-head-at { font-weight: 400; color: var(--ink-quiet); font-variant-numeric: tabular-nums; }
+.rg-round.rg-visit-match { grid-template-columns: calc(96 * var(--u)) minmax(0, 1fr) calc(64 * var(--u)); }
+.rg-visit-match .pk-line { overflow: hidden; }
+.rg-visit-match .pk-num { font-size: calc(19 * var(--u)); }
+.rg-visit-match .pk-side-name { font-size: calc(13 * var(--u)); }
 
 /* a room's round: the row watches from it, the link mark at its end shares it */
 .rg-round-line { display: flex; align-items: stretch; }
@@ -345,10 +388,23 @@
   .rg-head .rg-c-when,
   .rg-row > .rg-when { display: none; }
   /* a session: the server over its result, the time and the length at the sides */
-  .rg-row.rg-game { grid-template-columns: 48px minmax(0, 1fr) 54px; grid-template-areas: "at name len" "at result len"; gap: 6px 10px; min-height: 64px; }
+  .rg-row.rg-game { grid-template-columns: 60px minmax(0, 1fr) 54px 24px; grid-template-areas: "at name len fold" "at result len fold"; gap: 6px 10px; min-height: 64px; }
+  .rg-row.rg-game > .pk-line { grid-area: result; }
+  .rg-row.rg-game > .rg-fold { grid-area: fold; margin: -8px -10px -8px -14px; }
+  .rg-fold svg { width: 20px; height: 20px; }
+  .rg-matches::before { left: 84px; }
+  .rg-row.rg-match { min-height: 52px; gap: 4px 10px; }
+  .rg-row.rg-match .pk-time, .rg-row.rg-match .pk-clock { font-size: 13px; }
+  .rg-match-n { padding-left: 12px; font-size: 13px; }
+  .rg-row.rg-match > .rg-result, .rg-row.rg-match > .pk-line { padding-left: 12px; }
+  .rg-row.rg-match .rg-of { font-size: 15px; }
+  .rg-wonby { font-size: 11px; }
+  .rg-result.is-big .rg-wonby { font-size: 16px; }
+  .rg-round-head { font-size: 13px; padding: 14px 6px 6px 10px; }
   .rg-row.rg-game > .pk-at { grid-area: at; }
   .rg-row.rg-game > .rg-name { grid-area: name; }
-  .rg-row.rg-game > .rg-result { grid-area: result; flex-direction: row; align-items: baseline; gap: 12px; }
+  .rg-row.rg-game > .rg-result { grid-area: result; flex-flow: row wrap; align-items: baseline; gap: 4px 12px; }
+  .rg-row.rg-game > .rg-result > .rg-result-top { flex: none; max-width: 100%; gap: 7px; }
   .rg-row.rg-game > .pk-len { grid-area: len; }
   .rg-youwon, .rg-result-quiet { font-size: 11px; }
   .rg-of { font-size: 16px; }
@@ -400,5 +456,7 @@
   .rg-row,
   .rg-round,
   .rg-round-share,
+  .rg-fold svg,
   .rg-line-act { transition: none; }
+  .rg-matches { animation: none; }
 }

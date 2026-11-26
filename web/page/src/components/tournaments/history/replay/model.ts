@@ -15,7 +15,7 @@ import { cycleColour } from "../../../../platform/replay";
 import { PLAIN_COLOUR } from "../marks";
 import { infoColour, teamShownName } from "./pure.ts";
 
-export { eventsOfPack, foldHoles, infoColour, manyTeams, withKillPoints, posAt, recordTeamColour, shownName, teamColumns, teamShownName, teamTint, type PackEvent, type TeamLook } from "./pure.ts";
+export { eventsOfPack, foldHoles, infoColour, leadingTeams, manyTeams, withKillPoints, posAt, recordTeamColour, shownName, teamColumns, teamShownName, teamTint, type PackEvent, type TeamLook } from "./pure.ts";
 
 export type Side = "a" | "b";
 
@@ -172,7 +172,8 @@ export function factsOfInfo(info: RoundInfo, sides: Map<number, Side>): RoundFac
 
 const KILL = /^(.+?) core dumped (.+?) for (-?\d+) points?\.?$/;
 const CONQUEST = /^(.+?) (?:was|were) awarded (-?\d+) points? for conquering (.+?)'s? base\.?$/;
-const HOLD = /^(.+?) (?:was|were) awarded (-?\d+) points? for holding (?:the|their|its) base\.?$/;
+// a round won: the base held to the end, or the last team still driving ("being last active team")
+const HOLD = /^(.+?) (?:was|were) awarded (-?\d+) points? for (?:holding (?:the|their|its) base|being (?:the )?last active team)\.?$/;
 const SUICIDE = /^(.+?) committed suicide\.?$/;
 
 // the round's events from the recording's console lines (an older client, without replayInfo): the
@@ -225,7 +226,8 @@ export function eventsOfChat(lines: ChatLine[], serial: number, start: number, p
 
 // the round's events from the record with what the console adds: each kill's and conquest's points (the
 // console line of its kind nearest in time, within 2 s) and the round's win; with no console line for the win,
-// the record's winner at the round's end
+// the record's winner at the round's last event (the feed shows an event once its time is reached, and the reel
+// moves on at the round's end, so a win put at the end itself was never seen)
 export function withConsole(facts: ReplayEvent[], chat: ReplayEvent[], winner: Side | null, end: number | null): ReplayEvent[] {
   const used = new Set<string>();
   const out = facts.map((e) => {
@@ -239,7 +241,7 @@ export function withConsole(facts: ReplayEvent[], chat: ReplayEvent[], winner: S
   });
   const wins = chat.filter((c) => c.kind === "win");
   if (wins.length) out.push(...wins);
-  else if (winner && end !== null) out.push({ key: "win", t: end, kind: "win", actor: null, target: null, team: winner, lost: null, x: null, y: null });
+  else if (winner && end !== null) out.push({ key: "win", t: Math.min(end, out.reduce((last, e) => Math.max(last, e.t), 0) || end), kind: "win", actor: null, target: null, team: winner, lost: null, x: null, y: null });
   return out.sort((p, q) => p.t - q.t);
 }
 

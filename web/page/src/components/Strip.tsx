@@ -2,7 +2,9 @@
 // the grid. A lightcycle wall stands round three sides of the focused row (menuCycle.ts);
 // it comes in from the screen edge when the menu shows, and moving the focus runs it down or
 // up the rows' shared side line to the new row, its tail pulling off the old one. Quick Play
-// is a step bigger than the other rows, so it reads first wherever the wall is. Hovering or
+// is a step bigger than the other rows, so it reads first wherever the wall is; the places to look
+// (Leaderboards, Tournaments, Recent games; modes.ts) are a step smaller, in their own group under
+// the play lines. Hovering or
 // focusing mode k tells the page, which plays the attract scene to state k (App.tsx);
 // clicking selects.
 // Quick Play and its mode lines (Fortress) carry how many play now, each its own mode's, when the
@@ -233,7 +235,7 @@ export const Strip = forwardRef<HTMLElement, StripProps>(function Strip({ focuse
           return (
           <button
             key={m.mode}
-            className={"tile" + (focused === i ? " is-focus" : "") + (away ? " is-unavailable" : "") + (!away && says?.[m.mode] ? " has-line" : "")}
+            className={"tile" + (m.secondary ? " is-secondary" : "") + (m.secondary && !MODES[i - 1]?.secondary ? " is-group-start" : "") + (focused === i ? " is-focus" : "") + (away ? " is-unavailable" : "") + (!away && says?.[m.mode] ? " has-line" : "")}
             type="button"
             id={"tile-" + m.mode}
             data-mode={m.mode}

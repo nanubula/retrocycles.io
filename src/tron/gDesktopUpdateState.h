@@ -42,6 +42,10 @@ void gUpdStateAddBad( gUpdState * state, int release );
 /* "desktop.N", N from 1 to 999999999, nothing else: N, or 0 */
 int gUpdParseRelease( char const * text );
 
+/* the version players read, from N: 90000 is "0.9.0 beta", 90001 (a data-only rebuild) "0.9.0.1 beta", 1000000 "1.0.0". The rule is in
+   desktop/release/version.sh. 32 bytes hold every one. Returns out. */
+char const * gUpdReleaseName( int release, char * out, int size );
+
 /* app/release.txt: "desktop.N\n<package id>\n". Returns N or 0. package gets the id if there is room for it, else it is empty. */
 int gUpdParseReleaseFile( char const * text, char * package, int package_size );
 

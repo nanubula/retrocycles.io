@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Publishes a release to the platform's release list: public key, image hashes, and the grace period for older releases.
+"""Publishes a release to the platform's release list: public key, image hashes, the grace period for older releases, and the image files.
 
-    publish_integrity.py <N> <public.txt> <folder with *.image.txt> [<shuffle seed file>]
+    publish_integrity.py <N> <public.txt> <folder with *.image.txt and *.image> [<shuffle seed file>]
+
+The platform keeps a copy of each *.image file that lies beside its *.image.txt. Without it nothing can check the code of that release.
 
 The seed file (desktop/release/shuffle.py seed) goes on the list as shuffleSeed: rooms compute the release's answers from it. A release built
 without a seed has none, and rooms use the identity.
@@ -15,6 +17,13 @@ import os
 import sys
 import urllib.error
 import urllib.request
+
+
+def put(url, key, path, body, kind):
+    request = urllib.request.Request(url.rstrip("/") + "/v1/admin/integrity/releases/" + path, data=body, method="PUT",
+                                     headers={"Content-Type": kind, "Authorization": "Bearer " + key})
+    with urllib.request.urlopen(request, timeout=120) as answer:
+        return answer.status
 
 
 def main():
@@ -31,10 +40,12 @@ def main():
     with open(public_path, encoding="ascii") as f:
         public = f.read().strip()
     images = []
+    files = []
     for path in sorted(glob.glob(os.path.join(folder, "*.image.txt"))):
         with open(path, encoding="ascii") as f:
             system, size, digest = f.read().split()
         images.append({"os": system, "size": int(size), "hash": digest})
+        files.append((system, path[:-len(".txt")]))
     if not images:
         sys.exit("no image files in " + folder)
     release = "desktop." + number
@@ -43,15 +54,15 @@ def main():
         with open(seed_path, encoding="ascii") as f:
             document["shuffleSeed"] = f.read().strip()
     body = json.dumps(document).encode("utf-8")
-    request = urllib.request.Request(
-        url.rstrip("/") + "/v1/admin/integrity/releases/" + release,
-        data=body,
-        method="PUT",
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
-    )
     try:
-        with urllib.request.urlopen(request, timeout=30) as answer:
-            print("published %s: HTTP %d, %d images, %s" % (release, answer.status, len(images), "shuffle seed" if "shuffleSeed" in document else "no shuffle seed"))
+        status = put(url, key, release, body, "application/json")
+        print("published %s: HTTP %d, %d images, %s" % (release, status, len(images), "shuffle seed" if "shuffleSeed" in document else "no shuffle seed"))
+        for system, path in files:
+            if not os.path.exists(path):
+                print("IMAGE NOT UPLOADED: %s has no file %s" % (system, os.path.basename(path)))
+                continue
+            with open(path, "rb") as f:
+                print("image of %s: HTTP %d" % (system, put(url, key, release + "/images/" + system, f.read(), "application/octet-stream")))
     except urllib.error.HTTPError as error:
         sys.exit("the platform refused %s: HTTP %d" % (release, error.code))
     return 0

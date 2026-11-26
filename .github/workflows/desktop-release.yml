@@ -43,6 +43,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       number: ${{ steps.tag.outputs.number }}
+      version: ${{ steps.tag.outputs.version }}
+      label: ${{ steps.tag.outputs.label }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -54,7 +56,17 @@ jobs:
             echo "::error::$RELEASE_TAG is not desktop.N"
             exit 1
           fi
-          echo "number=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          number=${BASH_REMATCH[1]}
+          # N is the version (desktop/release/version.sh): a number below 0.1.0 is a tag that was made by hand without it
+          if [ "$number" -lt 10000 ]; then
+            echo "::error::$RELEASE_TAG is below 0.1.0: make the tag with desktop/release/version.sh tag <version>"
+            exit 1
+          fi
+          {
+            echo "number=$number"
+            echo "version=$(bash desktop/release/version.sh name "$number")"
+            echo "label=$(bash desktop/release/version.sh label "$number")"
+          } >> "$GITHUB_OUTPUT"
       - name: A data-only rebuild?
         run: |
           git fetch -q --tags origin || true
@@ -139,6 +151,7 @@ jobs:
           # jsign runs on this runner's Java, and needs the container's mingw and NSIS only for the launcher and the installer. So the
           # three steps run in turn: stage and launcher in the image, sign here, pack in the image.
           n=${{ needs.check.outputs.number }}
+          v=${{ needs.check.outputs.version }}
           docker run --rm -v "$PWD:/r" -w /r aa-win bash desktop/release/build_launcher.sh win build/launcher.exe
           export JSIGN_JAR="$PWD/build/jsign.jar"
           sudo chown -R "$(id -u):$(id -g)" build
@@ -147,7 +160,7 @@ jobs:
           bash desktop/release/sign_windows.sh build/dist/armagetronad build/dist/armagetronad-classic
           docker run --rm -v "$PWD:/r" -w /r aa-win bash desktop/release/package_release.sh windows build/dist build/launcher.exe "$n" build/out
           sudo chown -R "$(id -u):$(id -g)" build
-          bash desktop/release/sign_windows.sh build/out/retrocycles-desktop.$n-windows-x64-setup.exe build/out/retrocycles-desktop.$n-windows-x64-classic-setup.exe
+          bash desktop/release/sign_windows.sh build/out/retrocycles-$v-windows-x64-setup.exe build/out/retrocycles-$v-windows-x64-classic-setup.exe
       - name: The code image for the servers
         run: bash desktop/release/record_image.sh build/dist/armagetronad/armagetronad.exe ${{ needs.check.outputs.number }} windows-x64 build/out
       - name: The release's public key
@@ -350,10 +363,10 @@ jobs:
           pattern: 'symbols-*'
       - name: The symbols, as release files
         run: |
-          n=${{ needs.check.outputs.number }}
-          gzip -9 -n -c symbols/symbols-windows/armagetronad.exe > "dist/retrocycles-desktop.$n-symbols-windows-x64.exe.gz"
-          gzip -9 -n -c symbols/symbols-linux/armagetronad > "dist/retrocycles-desktop.$n-symbols-linux-x64.gz"
-          gzip -9 -n -c symbols/symbols-macos/armagetronad > "dist/retrocycles-desktop.$n-symbols-macos-arm64.gz"
+          v=${{ needs.check.outputs.version }}
+          gzip -9 -n -c symbols/symbols-windows/armagetronad.exe > "dist/retrocycles-$v-symbols-windows-x64.exe.gz"
+          gzip -9 -n -c symbols/symbols-linux/armagetronad > "dist/retrocycles-$v-symbols-linux-x64.gz"
+          gzip -9 -n -c symbols/symbols-macos/armagetronad > "dist/retrocycles-$v-symbols-macos-arm64.gz"
       - name: Sums for people who download by hand
         run: |
           (cd dist && sha256sum -- * > SHA256SUMS)
@@ -368,7 +381,7 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$RELEASE_TAG" dist/* --verify-tag --title "Desktop $RELEASE_TAG" \
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --title "Retrocycles ${{ needs.check.outputs.label }}" \
               --notes "Retrocycles desktop client, built from the source of this tag. Channel: $CHANNEL." "${flags[@]}" --repo "$GITHUB_REPOSITORY"
           fi
       - name: The channel files clients read

@@ -79,7 +79,7 @@ interface Candidate {
 }
 
 // the whole arena: inside the bowl, high enough to see the bases at both ends. In sumo without a zone (team sumo,
-// sumobar: the play closes in on the middle) it goes round slowly and closes in as the round goes on, to 30% of its
+// sumobar: the play closes in on the middle) it goes slowly round (SUMO_TURN) and closes in as the round goes on, to 30% of its
 // distance at most (WIDE_ZOOM); with a zone, sumoSpec.
 export const WIDE_ZOOM: [number, number] = [0.3, 45];
 
@@ -93,7 +93,7 @@ export function wideSpec(f: Pick<RoundFacts, "bounds" | "sumo"> & { zones?: Zone
     const ring = sumoZone(f.zones ?? []);
     if (ring) return sumoSpec(ring, f.length);
   }
-  const zoom = f.sumo ? { zoom: WIDE_ZOOM, speed: 0.8 } : {};
+  const zoom = f.sumo ? { zoom: WIDE_ZOOM, ...SUMO_TURN } : {};
   if (!b) return { mode: "orbit", radius: 230, height: 210, speed: 1.2, ...zoom };
   const size = Math.max(b.x1 - b.x0, b.y1 - b.y0);
   return { mode: "orbit", x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, radius: size * 0.46, height: size * 0.42, speed: 1.2, ...zoom };
@@ -109,6 +109,9 @@ export function wideSpec(f: Pick<RoundFacts, "bounds" | "sumo"> & { zones?: Zone
 // more than SUMO_RING_MOST of the height. The engine's orbit "zoom" scales the distance by
 // near + (1 - near) * exp(-t / seconds) (gReplay.cpp): sumoSpec fits that curve to the distances wanted.
 
+// the turn round the zone: degrees a second of the round's clock from `angle` at its start, so a jump in the round
+// shows the turn of the time jumped (by the wall clock it stood still over a skip to the end; 3 was too fast)
+export const SUMO_TURN = { speed: 1.2, angle: 45, spinAt: 0 };
 export const SUMO_PITCH = 52; // degrees down from the eye to the zone's middle
 export const SUMO_RING: [number, number] = [0.6, 0.8]; // the ring's share of the picture's height: at the start, at the end view
 export const SUMO_RING_MOST = 0.9; // the most of the height the ring as it is takes (the view backs off to keep it)
@@ -202,7 +205,7 @@ export function sumoZoom(z: Pick<ZoneFact, "radius" | "radii">, length = 180): {
 export function sumoSpec(z: Pick<ZoneFact, "x" | "y" | "radius" | "radii">, length?: number): ShotSpec {
   const { start, zoom } = sumoZoom(z, length);
   const p = (SUMO_PITCH * Math.PI) / 180;
-  return { mode: "orbit", x: z.x, y: z.y, radius: start * Math.cos(p), height: start * Math.sin(p), speed: 0.8, zoom, fov: SUMO_FOV };
+  return { mode: "orbit", x: z.x, y: z.y, radius: start * Math.cos(p), height: start * Math.sin(p), ...SUMO_TURN, zoom, fov: SUMO_FOV };
 }
 
 export const WIDE: ShotSpec = { mode: "orbit", radius: 230, height: 210, speed: 1.2 };

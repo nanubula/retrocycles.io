@@ -26,6 +26,8 @@ sed -i.bak '/<link rel="preload" href="\.\/client_opt\./d' "$OUT/index.html" && 
 if grep -q 'rel="preload" href="./client_opt' "$OUT/index.html"; then
   echo "index.html: a client_opt preload stayed in the package" >&2; exit 1
 fi
+# the site's download pages are for browsers: the desktop game never shows them
+rm -rf "$OUT"/download
 rm -rf "$OUT"/fonts/cjk/kr "$OUT"/fonts/cjk/jp "$OUT"/fonts/cjk/sc "$OUT"/fonts/cjk/tc
 sed -i.bak -E "s#url\(\"(kr|jp|sc|tc)/#url(\"$SITE/fonts/cjk/\1/#g" "$OUT/fonts/cjk/faces.css" && rm -f "$OUT/fonts/cjk/faces.css.bak"
 if grep -q 'url("[^h]' "$OUT/fonts/cjk/faces.css" || [ -n "$(find "$OUT/fonts/cjk" -name '*.woff2')" ]; then

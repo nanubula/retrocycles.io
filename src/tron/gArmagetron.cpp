@@ -846,7 +846,10 @@ int filter(const SDL_Event *tEvent){
 
         RecursionGuard guard( recursion );
 
-        // boss key or OS X quit command
+#ifndef __EMSCRIPTEN__
+        // boss key or OS X quit command. Not in the browser: a page has no program to quit, and the quit flag stayed
+        // up in it, so every later join ended in its first frame ("quit") until the page was loaded again. There
+        // Shift+Esc is Esc
         if ((tEvent->type==SDL_KEYDOWN && tEvent->key.keysym.sym==27 &&
                 tEvent->key.keysym.mod & KMOD_SHIFT) ||
                 (tEvent->type==SDL_KEYDOWN && tEvent->key.keysym.sym==113 &&
@@ -862,6 +865,7 @@ int filter(const SDL_Event *tEvent){
             uMenu::quickexit=uMenu::QuickExit_Total;
             return false;
         }
+#endif
 
         if (tEvent->type==SDL_MOUSEMOTION)
             if (tEvent->motion.x==sr_screenWidth/2 && tEvent->motion.y==sr_screenHeight/2)
@@ -1106,6 +1110,9 @@ int main(int argc,char **argv){
         gSettingsImportBeforeLoad();
 #endif
         st_LoadConfig();
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+        gDesktopTextOutStart();
+#endif
 
         // migrate user configuration from previous versions
         if(sn_configurationSavedInVersion != sn_programVersion)

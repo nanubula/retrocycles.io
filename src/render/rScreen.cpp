@@ -258,6 +258,13 @@ static tConfItem<rResolution> winsizeLast("ARMAGETRON_LAST_WINDOWSIZE",lastSucce
 static tConfItem<rVSync> vSync("ARMAGETRON_VSYNC",currentScreensetting.vSync);
 static tConfItem<rVSync> vSyncLast("ARMAGETRON_VSYNC_LAST",lastSuccess.vSync);
 
+// the display and refresh rate of fullscreen, with 0.4's names. Display 0 is the window's display (0.4: the first display,
+// and 0.4 sets the index to the window's display when the window moves); refresh rate 0 is the display's own rate, as 0.4
+static tConfItem<int> sr_displayIndexConf("ARMAGETRON_DISPLAY_INDEX",currentScreensetting.displayIndex);
+static tConfItem<int> sr_displayIndexLast("ARMAGETRON_LAST_DISPLAY_INDEX",lastSuccess.displayIndex);
+static tConfItem<int> sr_refreshRateConf("ARMAGETRON_REFRESH_RATE",currentScreensetting.refreshRate);
+static tConfItem<int> sr_refreshRateLast("ARMAGETRON_LAST_REFRESH_RATE",lastSuccess.refreshRate);
+
 static tConfItem<int> screenres_w("ARMAGETRON_SCREENMODE_W",currentScreensetting.res.width);
 static tConfItem<int> screenresLast_w("ARMAGETRON_LAST_SCREENMODE_W", lastSuccess.res.width);
 
@@ -315,11 +322,45 @@ static tConfItem<rColorDepth> sr_chosenColor("CHOSEN_COLORDEPTH", sr_chosen.colo
 static tConfItem<rColorDepth> sr_chosenZ("CHOSEN_ZDEPTH", sr_chosen.zDepth);
 static tConfItem<bool> sr_chosenCheckErrors("CHOSEN_CHECK_ERRORS", sr_chosen.checkErrors);
 static tConfItem<rVSync> sr_chosenVSync("ARMAGETRON_CHOSEN_VSYNC", sr_chosen.vSync);
+static tConfItem<int> sr_chosenDisplay("ARMAGETRON_CHOSEN_DISPLAY_INDEX", sr_chosen.displayIndex);
+static tConfItem<int> sr_chosenRefresh("ARMAGETRON_CHOSEN_REFRESH_RATE", sr_chosen.refreshRate);
 
 static bool sr_SameScreen( rScreenSettings const & a, rScreenSettings const & b )
 {
     return a.res == b.res && a.windowSize == b.windowSize && a.fullscreen == b.fullscreen &&
-           a.colorDepth == b.colorDepth && a.zDepth == b.zDepth;
+           a.colorDepth == b.colorDepth && a.zDepth == b.zDepth && a.displayIndex == b.displayIndex &&
+           a.refreshRate == b.refreshRate;
+}
+
+int sr_FullscreenDisplayIndex( int chosen, int displayCount )
+{
+    return chosen > 0 && chosen < displayCount ? chosen : -1;
+}
+
+bool sr_RefreshRateNeedsMode( int chosen, float desktopRate )
+{
+    return chosen > 0 && fabsf( chosen - desktopRate ) > 1;
+}
+
+bool sr_FullscreenUsesMode( bool exclusive, int chosen, float desktopRate )
+{
+    return exclusive || sr_RefreshRateNeedsMode( chosen, desktopRate );
+}
+
+std::vector< int > sr_ModeRates( std::vector< rModeRate > const & modes, int w, int h )
+{
+    std::vector< int > rates;
+    for ( int pass = 0; pass < 2 && rates.empty(); ++pass )
+        for ( rModeRate const & mode : modes )
+        {
+            if ( pass == 0 && ( mode.w != w || mode.h != h ) )
+                continue;
+            int const rate = int( lroundf( mode.rate ) );
+            if ( rate > 0 && std::find( rates.begin(), rates.end(), rate ) == rates.end() )
+                rates.push_back( rate );
+        }
+    std::sort( rates.begin(), rates.end() );
+    return rates;
 }
 
 // before a mode is set: what this start tries, and what the choice is
@@ -528,7 +569,7 @@ int rScreenSize::Compare( rScreenSize const & other ) const
 // *******************************************************************************************
 
 rScreenSettings::rScreenSettings( rResolution r, bool fs, rColorDepth cd, bool sdl, bool ce )
-        :res(r), windowSize(r), fullscreen(fs), colorDepth(cd), zDepth( ArmageTron_ColorDepth_Desktop ), useSDL(sdl), checkErrors(true), vSync( ArmageTron_VSync_Default ), aspect (1)
+        :res(r), windowSize(r), fullscreen(fs), colorDepth(cd), zDepth( ArmageTron_ColorDepth_Desktop ), useSDL(sdl), checkErrors(true), vSync( ArmageTron_VSync_Default ), displayIndex( 0 ), refreshRate( 0 ), aspect (1)
 {
     // special case for desktop resolution: window size of 640x480
     if ( r == ArmageTron_Desktop )
@@ -719,7 +760,8 @@ void sr_ScreenFullscreenKind( bool exclusive )
     if ( sr_SDL3ExclusiveAllowed == exclusive )
         return;
     sr_SDL3ExclusiveAllowed = exclusive;
-    if ( !sr_window || !currentScreensetting.fullscreen || !sr_SDL3ExclusiveFullscreen )
+    // only a fullscreen with a display mode changes: NATIVE_FULLSCREEN_EXCLUSIVE or the refresh rate's mode
+    if ( !sr_window || !currentScreensetting.fullscreen || !sr_SDL3FullscreenTakesMode( sr_window ) )
         return;
     // as for any other change of the screen mode: what hangs on the size follows (the frame, the viewports, textures)
     rCallbackBeforeScreenModeChange::Exec();
@@ -1014,6 +1056,18 @@ static bool lowlevel_sr_InitDisplay(){
 
         int startX = 0, startY = 0;
         sr_WindowStartPos( sr_screenWidth, sr_screenHeight, startX, startY );
+#if !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(3,0,0)
+        if ( flags & SDL_WINDOW_FULLSCREEN )
+        {
+            // the display to fill: the chosen one (ARMAGETRON_DISPLAY_INDEX), else the one the window was on last
+            rScreenSize window = currentScreensetting.windowSize;
+            window.UpdateSize();
+            SDL_Rect const place = { sr_windowPosX, sr_windowPosY, std::max( window.width, 64 ), std::max( window.height, 64 ) };
+            bool const placed = sr_windowPosX != WINDOW_POS_UNSET && sr_windowPosY != WINDOW_POS_UNSET;
+            SDL_DisplayID const display = sr_SDL3FullscreenDisplay( NULL, placed ? &place : NULL );
+            startX = startY = SDL_WINDOWPOS_CENTERED_DISPLAY( display );
+        }
+#endif
         sr_window = SDL_CreateWindow( windowTitle, startX, startY,
                                       sr_screenWidth, sr_screenHeight, flags );
         if ( !sr_window && ( flags & SDL_WINDOW_FULLSCREEN ) )

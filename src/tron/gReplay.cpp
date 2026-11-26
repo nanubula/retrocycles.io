@@ -27,6 +27,7 @@ GNU General Public License for more details.
 #include "eCamera.h"
 #include "eFloor.h"
 #include "eGrid.h"
+#include "eSound.h"
 #include "eRectangle.h"
 #include "ePlayer.h"
 #include "rViewport.h"
@@ -77,11 +78,15 @@ struct gReplayAccess
     static Deviation ApplyState( gCycle & c, CycleState const & s );
     static gCycle * Spawn( eGrid * grid, ePlayerNetID * player, CycleState const & s );
     static void Die( gCycle & c, Death const & d );
+    //! the cycle's wall, if it has none yet (and CYCLE_WALL_TIME has passed)
+    static void FirstWall( gCycle & c );
     static void ApplyZone( gZone & z, Zone const & in );
     static gZone * CreateZone( eGrid * grid, Zone const & in );
     static void StepTo( gCycle & c, float t );
     //! the cycle at this place at time t, on its line: a state between two recorded ones
     static void Place( gCycle & c, float t, eCoord const & place, float distance, float speed, float rubber, float brakeReservoir );
+    //! a cycle driven past this distance is put back at the place, standing (HoldBeforeDeath)
+    static void Hold( gCycle & c, float t, eCoord const & place, float distance );
 };
 
 namespace
@@ -139,10 +144,17 @@ struct Track
 {
     std::vector< CycleState > states;
     size_t applied = 0;
+    std::vector< Death > deaths;   //!< the cycle's deaths in the round, in time order
 };
 std::map< uint16_t, Track > s_tracks;
 bool s_interpolate = true;
 tSettingItem< bool > s_interpolateConf( "REPLAY_INTERPOLATE", s_interpolate );
+// a cycle after its last recorded state before its death: the game drives it on, and a replay's cycles cannot die
+// (gCycle::Vulnerable), so it drove through the wall it died on and vanished on the far side. It is held at its death's
+// place until the death's time, as the game's rubber holds a cycle at a wall (HoldBeforeDeath). 0: the old drive on,
+// for comparing; never saved
+bool s_holdDeath = true;
+tSettingItem< bool > s_holdDeathConf( "REPLAY_DEATH_HOLD", s_holdDeath );
 float s_simulated = 0;          // the world is simulated and its events applied up to here
 std::map< uint16_t, tCONTROLLED_PTR( gReplayPlayer ) > s_players;
 std::map< uint16_t, tJUST_CONTROLLED_PTR< gCycle > > s_cycles;
@@ -171,11 +183,27 @@ gReplayTeamsConf s_playerNamesConf( "REPLAY_NAMES", s_playerNames );
 // the name labels' height in pixels of a 1080-line picture (gReplay::LabelsOn); 0: the game's labels; below 0: none
 REAL s_namePx = 0;
 tSettingItem< REAL > s_namePxConf( "REPLAY_NAME_PX", s_namePx );
+// where the name labels may not show (the play page's menu over the picture): rectangles "x0,y0,x1,y1" split by ";",
+// shares of the picture from its top left; a label that would touch one fades out. Never saved
+tString s_nameAvoid;
+gReplayTeamsConf s_nameAvoidConf( "REPLAY_NAME_AVOID", s_nameAvoid );
 // each team's cycles in shades of the team's colour (the page sets it for records whose teammates share one
 // colour: the pickup matches rebuilt from match logs): the first player by id in the team's colour, each next one
 // lighter, the last kShadeWhite of the way to white; cycles, walls, explosions and name labels; never saved
 bool s_shades = false;
 tSettingItem< bool > s_shadesConf( "REPLAY_SHADES", s_shades );
+// the replay's sound effects (the play page turns them off for the list behind its home menu; the music plays on):
+// read by the mixer while a replay runs (eSound.h se_effectsMuted); never saved
+bool s_replaySound = true;
+tSettingItem< bool > s_replaySoundConf( "REPLAY_SOUND", s_replaySound );
+bool ReplaySoundMuted()
+{
+    return !s_replaySound && gReplay::Active();
+}
+struct ReplaySoundHook
+{
+    ReplaySoundHook() { se_effectsMuted = &ReplaySoundMuted; }
+} s_replaySoundHook;
 REAL const kShadeWhite = .6f;
 eGrid * s_grid = 0;
 
@@ -239,9 +267,9 @@ float EndTime()
 }
 
 // each player's shade in the round, by id: worked out once a round (the first time it is asked), so a teammate who
-// joins or leaves later changes no one's colour; a new round starts again
+// joins or leaves later changes no one's colour; a new round starts again (Load, BeginRound, GameEnded: a round's number and
+// time do not tell the rounds of two records apart, a record made from a match log has no time)
 std::map< uint16_t, gRealColor > s_shadeOf;
-long long s_shadeRound = -1;
 
 //! with REPLAY_SHADES, a player's shade of their team's colour (gReplay.cpp s_shades); false: no shade
 bool ShadeFor( ePlayerNetID const * player, gRealColor & out )
@@ -249,12 +277,6 @@ bool ShadeFor( ePlayerNetID const * player, gRealColor & out )
     eTeam const * team = player ? player->CurrentTeam() : 0;
     if ( !s_shades || !team )
         return false;
-    long long const round = (long long)s_current.begin.unixTime * 65536 + s_current.begin.serial;
-    if ( round != s_shadeRound )
-    {
-        s_shadeOf.clear();
-        s_shadeRound = round;
-    }
     int n = 0, rank = -1, id = -1;
     for ( auto const & p : s_players )
         if ( p.second && p.second->CurrentTeam() == team )
@@ -653,6 +675,40 @@ void Interpolate( float t )
     }
 }
 
+//! a cycle whose next record of it is its death never passes the death's place: driven on by the game beyond the death's
+//! distance, it is put at that distance on its line (the death's place when the line does not reach it) and stands there
+//! until the death's time; its wall ends there
+void HoldBeforeDeath( float t )
+{
+    if ( !s_holdDeath )
+        return;
+    for ( auto & c : s_cycles )
+    {
+        if ( !c.second || !c.second->Alive() )
+            continue;
+        auto tr = s_tracks.find( c.first );
+        if ( tr == s_tracks.end() || tr->second.applied == 0 || tr->second.applied > tr->second.states.size() )
+            continue;
+        CycleState const & a = tr->second.states[ tr->second.applied - 1 ];
+        Death const * d = nullptr;
+        for ( Death const & x : tr->second.deaths )
+            if ( x.t >= a.t )
+            {
+                d = &x;
+                break;
+            }
+        // no death to come, a state of the cycle before it, or the death is due (its event places it)
+        if ( !d || t >= d->t || ( tr->second.applied < tr->second.states.size() && tr->second.states[ tr->second.applied ].t <= d->t ) )
+            continue;
+        eCoord const death( d->x, d->y );
+        float const along = d->distance - a.distance;
+        eCoord place( a.x + a.dx * along, a.y + a.dy * along );
+        if ( along < 0 || ( place - death ).NormSquared() > 4 )
+            place = death;
+        gReplayAccess::Hold( *c.second, t, place, d->distance );
+    }
+}
+
 //! the world and its events up to game time `to`, in steps, drawing nothing
 void Advance( gGame * game, float to )
 {
@@ -666,6 +722,7 @@ void Advance( gGame * game, float to )
         ApplyDue( t );
         Interpolate( t );
         game->Timestep( t, false );
+        HoldBeforeDeath( t );
     }
     // what is due at once, also with no time passed
     ApplyDue( to );
@@ -689,6 +746,9 @@ void BuildAt( float t )
         Death death;
     };
     std::map< uint16_t, Life > lives;
+    // the lives before a player's present one, in the order they ended: a dead cycle's walls stand for
+    // CYCLE_WALLS_STAY_UP_DELAY, past its player's respawn (else a clip of a respawn round begins without them)
+    std::vector< std::pair< uint16_t, Life > > past;
     for ( CycleState const & sp : s_setupSpawns )
     {
         Life & l = lives[ sp.player ];
@@ -709,6 +769,21 @@ void BuildAt( float t )
         {
             ++s_tracks[ e.cycle.player ].applied;
             Life & l = lives[ e.cycle.player ];
+            if ( l.have )
+            {
+                // spawned again without a death in the record: it ends at its last state, as in play (Ev_Spawn)
+                if ( !l.dead )
+                {
+                    CycleState const & last = l.states.empty() ? l.spawn : l.states.back();
+                    l.dead = true;
+                    l.death.player = e.cycle.player;
+                    l.death.t = e.cycle.t;
+                    l.death.x = last.x;
+                    l.death.y = last.y;
+                    l.death.distance = last.distance;
+                }
+                past.push_back( std::make_pair( e.cycle.player, l ) );
+            }
             l = Life();
             l.have = true;
             l.spawn = e.cycle;
@@ -734,6 +809,9 @@ void BuildAt( float t )
         }
         case Ev_PlayerGone:
             lives.erase( e.id );
+            for ( auto & entry : past )
+                if ( entry.first == e.id )
+                    entry.second.have = false;
             Apply( e );
             break;
         case Ev_RoundEnd:
@@ -749,15 +827,14 @@ void BuildAt( float t )
     REAL const length = gCycle::WallsLength();
     REAL const keep = length > 0 ? std::max( 2 * length, length + 200 ) : 0;
     REAL const stayUp = gCycle::WallsStayUpDelay();
-    for ( auto & entry : lives )
+    auto const build = [&]( uint16_t id, Life const & l )
     {
-        Life & l = entry.second;
-        auto const player = s_players.find( entry.first );
+        auto const player = s_players.find( id );
         if ( !l.have || player == s_players.end() || !player->second || !s_grid )
-            continue;
+            return;
         // a cycle that died long ago left nothing to see
         if ( l.dead && stayUp >= 0 && t - l.death.t > stayUp + 3 )
-            continue;
+            return;
 
         // the distance at t, and the last state from which the trail still shows
         CycleState const & last = l.states.empty() ? l.spawn : l.states.back();
@@ -775,19 +852,30 @@ void BuildAt( float t )
         CycleState start = first ? l.states[ first - 1 ] : l.spawn;
         start.spawnTime = l.spawn.spawnTime;
         start.kind = Cycle_Sample;
-        tJUST_CONTROLLED_PTR< gCycle > & cycle = s_cycles[ entry.first ];
+        tJUST_CONTROLLED_PTR< gCycle > & cycle = s_cycles[ id ];
         cycle = gReplayAccess::Spawn( s_grid, player->second, start );
+        // a cycle's first wall comes with its first timestep, and there is none here: without it the trail began at
+        // the first turn (an invisible wall)
+        gReplayAccess::FirstWall( *cycle );
         for ( size_t k = first; k < l.states.size(); ++k )
+        {
             gReplayAccess::ApplyState( *cycle, l.states[k] );
+            gReplayAccess::FirstWall( *cycle );
+        }
         if ( l.dead )
             gReplayAccess::Die( *cycle, l.death );
-    }
+    };
+    for ( auto const & entry : past )
+        build( entry.first, entry.second );
+    for ( auto const & entry : lives )
+        build( entry.first, entry.second );
 
     // the living ones on their segment at t, or driven on from their last state
     Interpolate( t );
     for ( auto & c : s_cycles )
         if ( c.second && c.second->Alive() )
             gReplayAccess::StepTo( *c.second, t );
+    HoldBeforeDeath( t );
     s_simulated = t;
 }
 
@@ -938,6 +1026,10 @@ REAL s_orbitAim = 0;             // how far from the centre towards the camera i
 // the orbit closing in as the round goes on ("zoom": [nearest, seconds]): the radius, the height and the aim at
 // round time t scale by nearest + (1 - nearest) * exp(-t / seconds); nearest 1: no zoom
 REAL s_orbitZoomNear = 1, s_orbitZoomSeconds = 60;
+// the turn by the round's clock, not the wall's ("spinAt": the round second of the first angle): a seek lands on that
+// moment's angle
+bool s_orbitClocked = false;
+REAL s_orbitSpinAt = 0, s_orbitAngle0 = 0, s_orbitPhase0 = 0;
 // a circle that would take the eye out over the rim (a base near it): it swings to and fro over the arc inside,
 // s_orbitMid +- s_orbitHalf, at s_orbitSpeed in its middle and slowing to a stop at each end
 bool s_orbitSwing = false;
@@ -1614,9 +1706,22 @@ void OrbitStep( REAL dt, V3 & eye, V3 & look )
                 }
             }
         }
+        s_orbitAngle0 = s_orbitAngle;
+        s_orbitPhase0 = s_orbitPhase;
         s_orbitResolved = true;
     }
-    if ( s_orbitSwing )
+    if ( s_orbitClocked )
+    {
+        double const turned = s_orbitSpeed * ( s_clock - StartTime() - s_orbitSpinAt );
+        if ( s_orbitSwing )
+        {
+            s_orbitPhase = fmod( s_orbitPhase0 + turned / std::max( s_orbitHalf, REAL( .05f ) ), 2 * M_PI );
+            s_orbitAngle = s_orbitMid + s_orbitHalf * sin( s_orbitPhase );
+        }
+        else
+            s_orbitAngle = fmod( s_orbitAngle0 + turned, 2 * M_PI );
+    }
+    else if ( s_orbitSwing )
     {
         s_orbitPhase = fmod( s_orbitPhase + s_orbitSpeed * dt / std::max( s_orbitHalf, REAL( .05f ) ), REAL( 2 * M_PI ) );
         s_orbitAngle = s_orbitMid + s_orbitHalf * sin( s_orbitPhase );
@@ -2273,6 +2378,25 @@ std::string LabelName( ePlayerNetID const * player )
     return shown;
 }
 
+//! REPLAY_NAME_AVOID's rectangles in pixels from the picture's bottom left: x0, y0, x1, y1 each
+std::vector< REAL > AvoidRects( REAL W, REAL H )
+{
+    std::vector< REAL > out;
+    std::stringstream list( static_cast< char const * >( s_nameAvoid ) );
+    std::string item;
+    while ( std::getline( list, item, ';' ) )
+    {
+        double x0, y0, x1, y1;
+        if ( std::sscanf( item.c_str(), " %lf , %lf , %lf , %lf", &x0, &y0, &x1, &y1 ) != 4 || x1 <= x0 || y1 <= y0 )
+            continue;
+        out.push_back( REAL( x0 * W ) );
+        out.push_back( REAL( ( 1 - y1 ) * H ) );
+        out.push_back( REAL( x1 * W ) );
+        out.push_back( REAL( ( 1 - y0 ) * H ) );
+    }
+    return out;
+}
+
 void RenderLabels( eCamera const * cam )
 {
     if ( !gReplay::LabelsOn() || s_namePx <= 0 || !cam || cam != ViewerCamera() || !cam->Viewport() )
@@ -2408,6 +2532,7 @@ void RenderLabels( eCamera const * cam )
     }
 
     REAL const gap = .2f * S, margin = .5f * S, hold = .5f * S;
+    std::vector< REAL > const avoid = AvoidRects( W, H );
     auto overlaps = [&]( Label const & l, REAL x0, REAL y0, REAL x1, REAL y1, REAL grow )
     { return l.x - l.w * .5f < x1 + grow && l.x + l.w * .5f > x0 - grow && l.foot < y1 + grow && l.foot + l.h > y0 - grow; };
     auto inside = [&]( Label & l )
@@ -2458,6 +2583,10 @@ void RenderLabels( eCamera const * cam )
                 if ( !labels[m].hidden && overlaps( l, labels[m].x - labels[m].w * .5f, labels[m].foot,
                                                     labels[m].x + labels[m].w * .5f, labels[m].foot + labels[m].h, 0 ) )
                     l.hidden = true;
+        // over a part of the picture the page covers (or a capital from it, so the fade ends before it): no label there
+        for ( size_t a = 0; a + 3 < avoid.size() && !l.hidden; a += 4 )
+            if ( overlaps( l, avoid[a], avoid[a + 1], avoid[a + 2], avoid[a + 3], S ) )
+                l.hidden = true;
         s.hidden = l.hidden;
         s.rank = n;
         if ( l.hidden )
@@ -2626,6 +2755,7 @@ bool gReplay::Load( uint8_t const * data, size_t size, std::string & error )
         s_current = std::move( round );
         s_haveCurrent = true;
         s_haveNext = false;
+        s_shadeOf.clear();
         s_startWanted = true;
         s_playing = true;
         return true;
@@ -2863,6 +2993,8 @@ bool gReplay::View( std::string const & spec )
                     if ( id >= 0 && id < 65536 && s_orbitWatch.size() < 64 )
                         s_orbitWatch.push_back( uint16_t( id ) );
         }
+        s_orbitClocked = number( "spinAt", v ) && s_orbitWatch.empty();
+        s_orbitSpinAt = s_orbitClocked ? REAL( v ) : 0;
         s_orbitBase = number( "base", v ) ? Clamp( v, 1, 500 ) : 0;
         s_orbitReach = number( "reach", v ) ? Clamp( v, 1, 2000 ) : 3.2f * ( s_orbitBase > 0 ? s_orbitBase : s_orbitRadius * .4f );
         s_frameHave = false;
@@ -3527,6 +3659,9 @@ std::string gReplay::StateJson()
         players += ",\"team\":" + ( team ? std::to_string( team ) : std::string( "null" ) );
         players += ",\"score\":" + std::to_string( p.second->Score() );
         players += ",\"alive\":" + std::string( living ? "true" : "false" );
+        // where its cycle is drawn now (grid units), while it lives
+        if ( living )
+            players += ",\"x\":" + Num( c->second->Position().x ) + ",\"y\":" + Num( c->second->Position().y );
         players += ",\"color\":[" + std::to_string( p.second->r ) + "," + std::to_string( p.second->g ) + "," + std::to_string( p.second->b ) + "]";
         // with REPLAY_SHADES: the shade its cycle is drawn in, 0..255 a channel
         gRealColor shade;
@@ -3581,6 +3716,7 @@ void gReplay::GameEnded()
             p.second->RemoveFromGame();
     s_players.clear();
     s_teams.clear();
+    s_shadeOf.clear();
     s_zoneStates.clear();
     s_teamStarts.clear();
     s_teamBases.clear();
@@ -3613,6 +3749,7 @@ void gReplay::BeginRound()
     {
         s_current = std::move( s_next );
         s_haveNext = false;
+        s_shadeOf.clear();
     }
     s_nextWanted = false;
     s_roundLive = false;
@@ -3786,6 +3923,8 @@ void gReplay::SetupRound( eGrid * grid )
     for ( Event const & e : events )
         if ( e.type == Ev_Spawn || e.type == Ev_Cycle )
             s_tracks[ e.cycle.player ].states.push_back( e.cycle );
+        else if ( e.type == Ev_Death )
+            s_tracks[ e.death.player ].deaths.push_back( e.death );
 
     // the rest by time
     for ( size_t k = i; k < events.size(); ++k )
@@ -3999,6 +4138,13 @@ void gReplayAccess::Place( gCycle & c, float t, eCoord const & place, float dist
     c.AnimateDisplay( t );
 }
 
+void gReplayAccess::Hold( gCycle & c, float t, eCoord const & place, float distance )
+{
+    if ( c.distance <= distance )
+        return;
+    Place( c, t, place, distance, 0, c.rubber, c.brakingReservoir );
+}
+
 void gReplayAccess::StepTo( gCycle & c, float t )
 {
     if ( t > c.lastTime )
@@ -4086,6 +4232,12 @@ gCycle * gReplayAccess::Spawn( eGrid * grid, ePlayerNetID * player, CycleState c
     cycle->braking = s.braking;
     cycle->turns = s.turns;
     return cycle;
+}
+
+void gReplayAccess::FirstWall( gCycle & c )
+{
+    if ( !c.currentWall && c.Alive() )
+        c.DropWall();
 }
 
 void gReplayAccess::Die( gCycle & c, Death const & d )

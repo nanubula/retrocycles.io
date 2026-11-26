@@ -259,14 +259,16 @@ export function Schedule({ stage, onMatch, replays, e }: { stage: Stage; onMatch
 
 // WATCH LIVE: the Tournaments page gives its live matches' cards, the hub's LIVE NOW
 // and a match's page a way to watch (App connects as a spectator); null: no way (a review, no platform)
-export const WatchLive = createContext<{ watch(m: Match): void; can(m: Match): boolean } | null>(null);
+// (mine: the visitor's own match, whose main act is GO TO MATCH)
+export const WatchLive = createContext<{ watch(m: Match): void; can(m: Match): boolean; mine(m: Match): boolean } | null>(null);
 
-// solid: the screen's main act (a live event's hero); else a small line button beside its match
-export function WatchButton({ m, wide = false, solid = false }: { m: Match; wide?: boolean; solid?: boolean }) {
+// solid: the screen's main act (a live event's hero); full: the hero's size, not its main act; else a small line button
+// beside its match
+export function WatchButton({ m, wide = false, solid = false, full = false }: { m: Match; wide?: boolean; solid?: boolean; full?: boolean }) {
   const w = useContext(WatchLive);
   if (!w || !w.can(m)) return null;
   return (
-    <button type="button" className={(solid ? "tn-btn is-solid tn-watch" : "tn-btn is-line is-small tn-watch") + (wide ? " is-wide" : "")} onClick={() => w.watch(m)}>
+    <button type="button" className={(solid ? "tn-btn is-solid tn-watch" : full ? "tn-btn is-line tn-watch" : "tn-btn is-line is-small tn-watch") + (wide ? " is-wide" : "")} onClick={() => w.watch(m)}>
       <Icon name="play" className="tn-btn-icon" />
       {t("tour.watch.act")}
     </button>
@@ -321,6 +323,8 @@ export function MatchCard({ m, onOpen, replay, e }: { m: Match; onOpen?(m: Match
     );
   };
   const cut = m.interrupted && (live || m.state === "ready") ? m.interrupted : null;
+  // a series: each game's exact score on hover (and for a screen reader), e.g. "Game 1: 100 – 62, Game 2: 104 – 80"
+  const gameScores = m.bestOf > 1 ? m.games.filter((g) => g.state === "done" || g.state === "live").map((g) => t("f4a.match.gameScore", { n: g.n, score: scoreText(g.scoreA, g.scoreB) })).join(", ") : "";
   return (
     <article className={"tn-card" + (live ? " is-live" : "") + (done ? " is-done" : "") + (m.state === "ready" ? " is-ready" : "")} aria-label={(m.a?.name ?? "?") + " – " + (m.b?.name ?? "?")}>
       <span className="tn-card-state">
@@ -341,9 +345,12 @@ export function MatchCard({ m, onOpen, replay, e }: { m: Match; onOpen?(m: Match
         )}
       </span>
       {side("a")}
-      <span className="tn-card-score">{closed ? "" : scoreA !== undefined && (done || live) ? scoreText(scoreA, scoreB ?? 0) : t("tour.match.vs")}</span>
+      <span className="tn-card-score" title={gameScores || undefined}>
+        {closed ? "" : scoreA !== undefined && (done || live) ? scoreText(scoreA, scoreB ?? 0) : t("tour.match.vs")}
+        {gameScores && <span className="vh">{" (" + gameScores + ")"}</span>}
+      </span>
       {side("b")}
-      <span className="tn-card-foot">{closed ? "" : m.bestOf > 1 ? t("tour.match.bestOf", { n: m.bestOf, limit: m.scoreLimit }) : isPlayoff(m) ? t("tour.match.playoffTo", { limit: m.scoreLimit }) : m.label.toLowerCase() === "swiss" ? t("hist.match.swissTo", { limit: m.scoreLimit }) : t("tour.match.to", { limit: m.scoreLimit })}</span>
+      <span className="tn-card-foot">{closed ? "" : m.bestOf > 1 ? (m.bestOf % 2 === 0 ? t("f4a.match.games", { n: m.bestOf, limit: m.scoreLimit }) : t("tour.match.bestOf", { n: m.bestOf, limit: m.scoreLimit })) : isPlayoff(m) ? t("tour.match.playoffTo", { limit: m.scoreLimit }) : m.label.toLowerCase() === "swiss" ? t("hist.match.swissTo", { limit: m.scoreLimit }) : t("tour.match.to", { limit: m.scoreLimit })}</span>
       {etaWait && <p className="tn-card-wait">{t("tour.eta.cardAfter", { a: String(etaWait.vars.a), b: String(etaWait.vars.b) })}</p>}
       {cut && <p className="tn-card-cut">{t("tour.match.interrupted", { a: cut.scoreA, b: cut.scoreB })}</p>}
       <CardRooms m={m} />

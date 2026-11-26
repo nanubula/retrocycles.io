@@ -67,8 +67,12 @@ void gChatAppend( std::vector< gChatLine > & list, gChatLine const & line, size_
 
 //! the lines shown at rest, oldest first: the newest `count` that came less than `life` seconds before `now` (a team
 //! line `teamLife`, when it is longer), the events left out when `events` is false (the game feed shows them;
-//! ChatOverlay.tsx restAll, chatShown)
-std::vector< size_t > gChatAtRest( std::vector< gChatLine > const & list, double now, double life, size_t count, bool events, double teamLife = 0 );
+//! ChatOverlay.tsx restAll, chatShown) and the players' chat (say, team, whisper) when `chat` is false
+//! (CHAT_ONLY_WHEN_TYPING: the server's lines, the votes and the events still show)
+std::vector< size_t > gChatAtRest( std::vector< gChatLine > const & list, double now, double life, size_t count, bool events, double teamLife = 0, bool chat = true );
+
+//! a player's chat line: say, team or whisper (onlyWhenTyping.ts isPlayerChat)
+bool gChatIsPlayerChat( gChatKind kind );
 
 //! how a span is set: the page's font and weight (chat.css)
 enum gChatStyle

@@ -14,7 +14,7 @@ g.window = {
 if (!g.location) g.location = { search: "", pathname: "/", hostname: "desktop.retrocycles.invalid", href: "https://desktop.retrocycles.invalid/", origin: "https://desktop.retrocycles.invalid" };
 g.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 
-const { tooOldView } = await import("../src/components/DesktopUpdate.tsx");
+const { tooOldView, statusLine } = await import("../src/components/DesktopUpdate.tsx");
 const base = { managed: true, release: "desktop.901", channel: "test" as const, canRestart: true };
 
 test("the notice offers the update and restart", () => {
@@ -42,4 +42,10 @@ test("where the game cannot restart itself: the manual text, no button", () => {
   const view = tooOldView({ ...base, canRestart: false, phase: "current" });
   assert.equal(view.button, false);
   assert.match(view.line, /Close the game/);
+});
+
+test("the update row names the release after a failed check too", () => {
+  assert.equal(statusLine({ ...base, release: "desktop.90000", phase: "failed", error: "no answer" }), "You have Retrocycles 0.9.0 beta. The last check failed: no answer.");
+  assert.equal(statusLine({ ...base, release: undefined, phase: "failed", error: "no answer" }), "The last check failed: no answer.");
+  assert.equal(statusLine({ ...base, release: "desktop.90000", phase: "current" }), "You have Retrocycles 0.9.0 beta.");
 });

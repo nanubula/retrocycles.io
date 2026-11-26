@@ -24,36 +24,59 @@
 .cyclehud[data-tier="warn"] { --meter: var(--meter-warn); }
 .cyclehud[data-tier="danger"] { --meter: var(--meter-danger); }
 
+/* the danger edge: four mitred strips painted once; CycleHud changes the opacity alone (a blurred inset shadow was painted
+   again over the whole screen at every reading, while the player grinds a wall) */
 .hud-edge {
   position: absolute;
   inset: 0;
-  transition: box-shadow 200ms ease-out;
+  opacity: 0;
+  will-change: opacity;
+  --glow: 255, 181, 71;
+  --reach: min(88px, 16vmin);
+  --ramp: rgba(var(--glow), 0.46), rgba(var(--glow), 0.28) 28%, rgba(var(--glow), 0.1) 60%, rgba(var(--glow), 0);
 }
+
+.cyclehud[data-tier="danger"] .hud-edge { --glow: 255, 90, 95; }
+.cyclehud[data-tier="ok"] .hud-edge { visibility: hidden; }
+
+.hud-edge i { position: absolute; }
+.hud-edge i:nth-child(1) { left: 0; right: 0; top: 0; height: var(--reach); background: linear-gradient(to bottom, var(--ramp)); clip-path: polygon(0 0, 100% 0, calc(100% - var(--reach)) 100%, var(--reach) 100%); }
+.hud-edge i:nth-child(2) { left: 0; right: 0; bottom: 0; height: var(--reach); background: linear-gradient(to top, var(--ramp)); clip-path: polygon(0 100%, 100% 100%, calc(100% - var(--reach)) 0, var(--reach) 0); }
+.hud-edge i:nth-child(3) { left: 0; top: 0; bottom: 0; width: var(--reach); background: linear-gradient(to right, var(--ramp)); clip-path: polygon(0 0, 0 100%, 100% calc(100% - var(--reach)), 100% var(--reach)); }
+.hud-edge i:nth-child(4) { right: 0; top: 0; bottom: 0; width: var(--reach); background: linear-gradient(to left, var(--ramp)); clip-path: polygon(100% 0, 100% 100%, 0 calc(100% - var(--reach)), 0 var(--reach)); }
 
 /* the HUD's unit: 1px in a 1280x720 window, growing with the window to 1.6px (about 1.4px at
    2560x1440), so the rail, the alive count and the feed keep their share of a large screen */
 :root { --hu: clamp(1px, min(0.0651vw, 0.0977vh), 1.6px); }
 
-/* the rail: one line a meter, its label, its track, its figure (the rubber, the brake under it), the
-   labels in one column and the figures in another, and the speed in a column of its own at the right.
+/* the rail: the rubber's word and figure, its cells the rail's whole width under them, and one line with the brake (its
+   word, its bar, its figure) and the speed at the right, after a hairline.
    No panel (the dark box hid the arena): each track is its own ground, and the words
-   and figures carry a short dark shadow that keeps them legible over a lit wall */
+   and figures carry a short dark shadow that keeps them legible over a lit wall. The rail is a layer of its own, and its
+   columns do not depend on the figures in them: a reading never moves a track */
 .hud-rail {
   position: absolute;
   left: 50%;
   bottom: max(12px, var(--discord-safe-area-inset-bottom, env(safe-area-inset-bottom)));
   width: min(340px, calc(100vw - 32px));
   transform: translateX(-50%);
+  will-change: transform;
+  contain: layout style;
   box-sizing: border-box;
   padding: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   grid-template-areas:
-    "rkey cells rpct speed"
+    "rkey rkey rpct rpct"
+    "cells cells cells cells"
     "bkey bar bpct speed";
+  /* its top where it stood with two rows: a row is about as high as its capitals, not its line box.
+     The capitals stand above the middle of their box, so the last row is higher than the first: the same small gap
+     over and under the cells */
+  grid-template-rows: 11px 12px 14px;
   align-items: center;
   column-gap: 10px;
-  row-gap: 8px;
+  row-gap: 5px;
 }
 
 .cyclehud .hud-key,
@@ -79,23 +102,21 @@ body.is-embed .hud-rail { width: min(320px, calc(100vw - 32px)); }
 /* a desktop window (not the compact view): larger, a little higher off the foot, and growing with
    the window */
 body:not(.is-compact) .hud-rail {
-  width: calc(420 * var(--hu));
-  /* the tracks in the screen's middle, not the rail as a whole (CycleHud measures --rail-shift) */
-  transform: translateX(calc(-50% + var(--rail-shift, 0px)));
-  bottom: calc(26 * var(--hu));
+  width: calc(480 * var(--hu));
+  bottom: calc(23 * var(--hu));
+  grid-template-rows: calc(12 * var(--hu)) calc(15 * var(--hu)) calc(17 * var(--hu));
   column-gap: calc(12 * var(--hu));
-  row-gap: calc(10 * var(--hu));
+  row-gap: calc(6.5 * var(--hu));
 }
-body:not(.is-compact) .hud-key { font-size: calc(12 * var(--hu)); }
-body:not(.is-compact) .hud-pct { font-size: calc(24 * var(--hu)); }
-body:not(.is-compact) .hud-pct small,
-body:not(.is-compact) .hud-brake-pct small { font-size: calc(13 * var(--hu)); }
-body:not(.is-compact) .hud-cells { height: calc(16 * var(--hu)); gap: calc(3 * var(--hu)); }
-body:not(.is-compact):not(.is-touch-keys) .hud-rail .hud-key { min-width: calc(64 * var(--hu)); }
+body:not(.is-compact) .hud-key { font-size: calc(13 * var(--hu)); }
+body:not(.is-compact) .hud-pct { font-size: calc(22 * var(--hu)); }
+body:not(.is-compact) .hud-pct small { font-size: calc(15 * var(--hu)); margin: 0 0 calc(1.35 * var(--hu)) calc(5 * var(--hu)); }
+body:not(.is-compact) .hud-brake-pct small { font-size: calc(13 * var(--hu)); margin-bottom: calc(1.35 * var(--hu)); }
+body:not(.is-compact) .hud-cells { height: calc(15 * var(--hu)); gap: calc(4 * var(--hu)); }
 body:not(.is-compact) .hud-bar { height: calc(10 * var(--hu)); }
-body:not(.is-compact) .hud-brake-pct { font-size: calc(20 * var(--hu)); min-width: calc(48 * var(--hu)); }
-body:not(.is-compact) .hud-speed { font-size: calc(30 * var(--hu)); min-width: calc(64 * var(--hu)); padding-left: calc(14 * var(--hu)); }
-body:not(.is-compact) .hud-speed small { font-size: calc(11 * var(--hu)); margin-top: calc(4 * var(--hu)); }
+body:not(.is-compact) .hud-brake-pct { font-size: calc(20 * var(--hu)); min-width: calc(54 * var(--hu)); }
+body:not(.is-compact) .hud-speed { font-size: calc(22 * var(--hu)); padding-left: calc(12 * var(--hu)); }
+body:not(.is-compact) .hud-speed small { font-size: calc(12 * var(--hu)); margin: 0 0 calc(2.6 * var(--hu)) calc(4 * var(--hu)); }
 
 .hud-key {
   font-size: 11px;
@@ -108,7 +129,7 @@ body:not(.is-compact) .hud-speed small { font-size: calc(11 * var(--hu)); margin
 
 .hud-pct,
 .hud-brake-pct {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -116,10 +137,26 @@ body:not(.is-compact) .hud-speed small { font-size: calc(11 * var(--hu)); margin
   white-space: nowrap;
 }
 
-.hud-pct small,
-.hud-brake-pct small { margin-left: 2px; font-size: 12px; font-weight: 500; color: var(--ink-rest); }
+/* a figure's own box, of a fixed size, so a new figure lays out nothing else */
+.hud-num {
+  display: inline-block;
+  width: 4ch;
+  height: 1em;
+  line-height: 1;
+  text-align: right;
+  contain: layout size style;
+}
 
-.hud-brake-pct { font-size: 16px; min-width: 40px; text-align: right; }
+/* a contained box has no baseline: the unit stands on the figure's by its bottom, Akshar's 0.195 em of the difference up */
+.hud-pct,
+.hud-brake-pct { display: flex; align-items: flex-end; justify-content: flex-end; }
+.hud-pct .hud-num { width: 5ch; }
+
+.hud-pct small,
+.hud-brake-pct small { margin: 0 0 1.5px 2px; font-size: 12px; line-height: 1; font-weight: 500; color: var(--ink-rest); }
+.hud-pct small { margin-left: 4px; }
+
+.hud-brake-pct { font-size: 16px; min-width: 46px; text-align: right; }
 
 .cyclehud[data-tier="danger"] .hud-row:first-child .hud-key,
 .cyclehud[data-tier="danger"] .hud-pct { color: var(--meter-danger); }
@@ -129,7 +166,7 @@ body:not(.is-compact) .hud-speed small { font-size: calc(11 * var(--hu)); margin
 .hud-cells {
   display: flex;
   gap: 3px;
-  height: 13px;
+  height: 12px;
 }
 
 .hud-cells i { flex: 1 1 0; min-width: 0; }
@@ -153,12 +190,12 @@ body:not(.is-compact) .hud-speed small { font-size: calc(11 * var(--hu)); margin
   box-shadow: 0 0 0 1px rgba(4, 6, 9, 0.6), 0 1px 3px rgba(0, 0, 0, 0.5);
 }
 
+/* a fill is scaled, not sized (CycleHud) */
 .hud-cells b,
 .hud-bar b {
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
+  inset: 0;
+  transform-origin: 0 50%;
 }
 
 .hud-cells b { background: var(--meter); }
@@ -172,10 +209,18 @@ body:not(.is-compact) .hud-speed small { font-size: calc(11 * var(--hu)); margin
 .cyclehud[data-brakes="none"] .hud-brake .hud-key,
 .cyclehud[data-brakes="none"] .hud-bar,
 .cyclehud[data-brakes="none"] .hud-brake-pct { display: none; }
-.cyclehud[data-brakes="none"] .hud-rail { grid-template-areas: "rkey cells rpct speed"; }
-body:not(.is-touch-keys) .hud-rail .hud-key { min-width: 58px; }
+.cyclehud[data-brakes="none"] .hud-rail { grid-template-areas: "rkey rkey rpct rpct" "cells cells cells cells" "speed speed speed speed"; }
+.cyclehud[data-brakes="none"] .hud-speed { justify-self: end; padding-left: 0; }
+.cyclehud[data-brakes="none"] .hud-speed::before { display: none; }
 .hud-bar { height: 7px; }
 .hud-bar b { background: var(--ink-rest); }
+
+/* the brake's words in one cell, the one of the state shown */
+.hud-brake .hud-key { display: grid; }
+.hud-brake .hud-key span { grid-area: 1 / 1; visibility: hidden; }
+.cyclehud[data-brake=""] .hud-brake .hud-key span[data-for=""],
+.cyclehud[data-brake="on"] .hud-brake .hud-key span[data-for="on"],
+.cyclehud[data-brake="low"] .hud-brake .hud-key span[data-for="low"] { visibility: visible; }
 
 .cyclehud[data-brake="on"] .hud-brake .hud-key { color: var(--ink); }
 .cyclehud[data-brake="on"] .hud-bar b { background: var(--ink); }
@@ -183,25 +228,35 @@ body:not(.is-touch-keys) .hud-rail .hud-key { min-width: 58px; }
 .cyclehud[data-brake="low"] .hud-brake-pct { color: var(--meter-warn); }
 .cyclehud[data-brake="low"] .hud-bar b { background: var(--meter-warn); }
 
-/* the speed: its figure over its unit, apart from the meters by a hairline */
+/* the speed: its figure and its unit beside it, apart from the brake by a hairline as high as its capitals */
 .hud-speed {
-  align-self: stretch;
+  position: relative;
   display: flex;
-  flex-direction: column;
   align-items: flex-end;
-  justify-content: center;
-  min-width: 52px;
-  padding-left: 12px;
-  border-left: 1px solid var(--hairline);
-  font-size: 22px;
+  justify-content: flex-end;
+  padding-left: 10px;
+  font-size: 18px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
 
+.hud-speed .hud-num { width: 3ch; }
+
+.hud-speed::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16%;
+  bottom: 16%;
+  width: 1px;
+  background: var(--hairline);
+}
+
 .hud-speed small {
-  margin-top: 3px;
+  margin: 0 0 1.6px 3px;
+  line-height: 1;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -213,6 +268,7 @@ body:not(.is-touch-keys) .hud-rail .hud-key { min-width: 58px; }
    player's team and the enemies still riding, each figure in its side's colour (CycleHud) */
 .hud-alive {
   position: absolute;
+  will-change: transform;
   right: max(12px, var(--discord-safe-area-inset-right, env(safe-area-inset-right)));
   bottom: max(12px, var(--discord-safe-area-inset-bottom, env(safe-area-inset-bottom)));
   display: flex;
@@ -259,70 +315,85 @@ body:not(.is-compact) .hud-alive .hud-key { font-size: calc(12 * var(--hu)); }
 }
 
 /* ---- the game feed (components/GameFeed.tsx) -----------------------------------------------
-   The room's events apart from the chat, at the top right, mirroring the chat's column at the top
-   left: one strip a line, the newest on top, the names in their sides' colours. A line where the
-   player's own side lost a rider stands on a dark red strip in a red line; an enemy down, on the near-black strip. Lines with no name (the round, the time
-   left) a step quieter. Takes no pointer. */
+   The room's events apart from the chat, at the top right, the newest on top, the names in their sides' colours. No bar
+   behind a line (less of the view covered): the words carry a thin dark outline and a soft shadow, so
+   they read over a lit wall, a trail and the stands alike, as subtitles do. A line where a teammate went down has red
+   words. Lines with no name (the round, the time left) a step quieter. Takes no pointer. */
 
 .feed {
+  /* the HUD's unit with a lower least: in a small window the feed gets smaller too (17.6px at 1280x720); no
+     change from 1536x1024 up */
+  --hu: clamp(0.8px, min(0.0651vw, 0.0977vh), 1.6px);
   position: absolute;
-  /* lower than the corner (deaths were missed up there), where the eye is in play; clear of the
+  /* lower than the corner (deaths were missed up there); clear of the
      score bug at the top and the rail and the alive count at the foot */
-  top: 20vh;
-  right: calc(7.73% - 27 * var(--u));
+  top: 12vh;
+  right: calc(5% - 20 * var(--u));
   margin: 0;
   padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: calc(5 * var(--hu));
+  gap: calc(2 * var(--hu));
   pointer-events: none;
   font-family: var(--font-label);
+  will-change: transform;
+  contain: layout style;
 }
 
 .feed-line {
+  --edge: rgba(4, 6, 9, 0.92);
+  --d: max(1.25px, calc(1.7 * var(--hu)));
   display: flex;
   align-items: center;
-  gap: calc(9 * var(--hu));
-  max-width: min(calc(640 * var(--hu)), 42vw);
-  min-height: calc(40 * var(--hu));
+  gap: calc(6 * var(--hu));
+  max-width: min(calc(620 * var(--hu)), 42vw);
+  min-height: calc(29 * var(--hu));
   box-sizing: border-box;
-  padding: 0 calc(14 * var(--hu));
-  border: 1px solid transparent;
-  background: rgba(4, 6, 9, 0.78);
   color: #dde3eb;
-  /* 22: the classic console's capitals are 16 px at 1080p, these were 12 at 17 */
-  font-size: calc(22 * var(--hu));
-  font-weight: 500;
+  /* 21: 22 on bars took too much of the view, 16 and 19 were too small */
+  font-size: calc(21 * var(--hu));
+  font-weight: 600;
   letter-spacing: 0.02em;
+  text-shadow:
+    var(--d) 0 0 var(--edge), calc(-1 * var(--d)) 0 0 var(--edge), 0 var(--d) 0 var(--edge), 0 calc(-1 * var(--d)) 0 var(--edge),
+    calc(0.7 * var(--d)) calc(0.7 * var(--d)) 0 var(--edge), calc(-0.7 * var(--d)) calc(0.7 * var(--d)) 0 var(--edge),
+    calc(0.7 * var(--d)) calc(-0.7 * var(--d)) 0 var(--edge), calc(-0.7 * var(--d)) calc(-0.7 * var(--d)) 0 var(--edge),
+    0 var(--d) calc(2 * var(--d)) rgba(4, 6, 9, 0.9), 0 var(--d) calc(4 * var(--d)) rgba(4, 6, 9, 0.7);
   white-space: nowrap;
+  /* the outline of the first and last letter stands outside the line's box */
+  padding: 0 3px;
   overflow: hidden;
   text-overflow: ellipsis;
-  animation: feed-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* in, and the fade at the end (GameFeed gives each its delay); the compositor's, no React render */
+  animation: feed-in 160ms cubic-bezier(0.2, 0.7, 0.2, 1), feed-out 400ms linear 7600ms forwards;
 }
 
 @keyframes feed-in {
   from { transform: translateX(calc(14 * var(--hu))); opacity: 0; }
 }
 
+@keyframes feed-out {
+  to { opacity: 0; }
+}
+
 /* the desktop client with the frame rate on: the game draws the figure in the corner right of the first line
    (gHud.cpp display_fps_subby), up to 4 digits; the feed keeps clear of it */
-.feed.has-fps { right: max(calc(7.73% - 27 * var(--u)), calc(1vw + 5.5vh)); }
+.feed.has-fps { right: max(calc(5% - 20 * var(--u)), calc(1vw + 5.5vh)); }
 
-/* the dark red stays dark, so a red team's names still read on it; its line says it */
-.feed-line.is-ally { border-color: rgba(255, 90, 95, 0.7); background: rgba(56, 9, 14, 0.9); color: #f6e4e6; }
-/* the player's own death a step stronger: a brighter red and a 2 px line */
-.feed-line.is-me { border: 2px solid #ff5a5f; background: rgba(104, 14, 22, 0.94); }
-.feed-line.is-note { color: var(--ink-rest); font-size: calc(18 * var(--hu)); min-height: calc(34 * var(--hu)); }
+/* a teammate down: the words and the points red (the names keep their sides' colours); no line under them */
+.feed-line.is-ally { color: #ff8a8e; }
+.feed-line.is-ally .chat-points,
+.feed-line.is-ally .chat-points.is-loss { color: #ff8a8e; }
+.feed-line.is-note { color: var(--ink-rest); font-size: calc(17 * var(--hu)); min-height: calc(25 * var(--hu)); }
 
 .feed-who { font-weight: 600; color: var(--ink); }
 .feed-line .chat-points { margin-left: calc(4 * var(--hu)); }
-.feed-line.is-ally .chat-points.is-loss { color: #e9c6ca; }
 
-/* the compact view: smaller strips, clear of the touch cells at the top right */
-body.is-compact .feed-line { font-size: 14px; min-height: 26px; padding: 0 9px; gap: 6px; max-width: 46vw; }
-body.is-compact .feed-line.is-note { font-size: 13px; min-height: 24px; }
+/* the compact view: smaller, clear of the touch cells at the top right */
+body.is-compact .feed-line { font-size: 15px; min-height: 22px; gap: 5px; max-width: 46vw; }
+body.is-compact .feed-line.is-note { font-size: 13px; min-height: 19px; }
 .feed.is-touch {
   top: calc(max(10px, var(--discord-safe-area-inset-top, env(safe-area-inset-top))) + 56px);
   right: max(12px, var(--discord-safe-area-inset-right, env(safe-area-inset-right)));
@@ -417,7 +488,6 @@ body.is-profile-game .feed { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hud-edge { transition: none; }
   .respawn-count,
   .respawn[data-kind="respawn"] { animation: none; }
 }
@@ -596,6 +666,7 @@ body.is-touch-keys .hud-rail {
   padding: 7px 12px 0;
   background: none;
   display: grid;
+  grid-template-rows: none;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "label cells pct" "bar bar speed";
   align-items: center;
@@ -607,11 +678,13 @@ body.is-touch-keys .hud-rail {
 body.is-touch-keys .hud-rail > .hud-row { display: contents; }
 body.is-touch-keys .hud-rail .hud-row:first-child .hud-key { grid-area: label; font-size: 10px; }
 body.is-touch-keys .hud-rail .hud-pct { grid-area: pct; font-size: 15px; }
-body.is-touch-keys .hud-rail .hud-pct small { font-size: 10px; }
+body.is-touch-keys .hud-rail .hud-pct small { margin: 0 0 1px 3px; font-size: 10px; }
+body.is-touch-keys .hud-rail .hud-num { width: 3.4ch; }
 body.is-touch-keys .hud-rail .hud-cells { grid-area: cells; height: 9px; gap: 2px; }
 body.is-touch-keys .hud-rail .hud-bar { grid-area: bar; height: 4px; }
-body.is-touch-keys .hud-rail .hud-speed { grid-area: speed; display: block; min-width: 0; padding-left: 0; border-left: 0; font-size: 12px; font-weight: 500; }
-body.is-touch-keys .hud-rail .hud-speed small { display: inline; margin: 0 0 0 3px; font-size: 9px; }
+body.is-touch-keys .hud-rail .hud-speed { grid-area: speed; padding-left: 0; font-size: 12px; font-weight: 500; }
+body.is-touch-keys .hud-rail .hud-speed::before { display: none; }
+body.is-touch-keys .hud-rail .hud-speed small { margin: 0 0 0.6px 3px; font-size: 9px; line-height: 1; }
 /* the key's own word names the brake bar; the bar alone, no figure, in the key's small room */
 body.is-touch-keys .hud-brake .hud-key,
 body.is-touch-keys .hud-rail .hud-brake-pct { display: none; }

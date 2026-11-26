@@ -45,6 +45,10 @@ let crashCount = 0;
 const crashListeners = new Set<(count: number) => void>();
 let hostNet: HostNetStatus | null = null;
 const netListeners = new Set<(status: HostNetStatus) => void>();
+let hostCockpits: HostCockpit[] | null = null;
+const cockpitListeners = new Set<(files: HostCockpit[]) => void>();
+let hostDisplays: HostDisplay[] | null = null;
+const displayListeners = new Set<(displays: HostDisplay[]) => void>();
 
 if (isDesktop()) {
   hostBridge().addEventListener("message", (e) => {
@@ -67,8 +71,56 @@ if (isDesktop()) {
     } else if (type === "_crash") {
       crashCount = Number((JSON.parse(json) as { count?: number }).count) || 0;
       for (const fn of crashListeners) fn(crashCount);
+    } else if (type === "_cockpits") {
+      const files = (JSON.parse(json) as { files?: HostCockpit[] }).files;
+      hostCockpits = Array.isArray(files) ? files : [];
+      for (const fn of cockpitListeners) fn(hostCockpits);
+    } else if (type === "_displays") {
+      const displays = (JSON.parse(json) as { displays?: HostDisplay[] }).displays;
+      hostDisplays = Array.isArray(displays) ? displays : [];
+      for (const fn of displayListeners) fn(hostDisplays);
     }
   });
+}
+
+// a 0.4 HUD file COCKPIT_FILE takes (src/tron/cockpit/cCockpit.h): one that comes with the game (builtIn), or one in the cockpit
+// folder of the player's data (an import copies the old install's own files there). The game says the list at the page's start,
+// and again when the folder has other files: after an import, and after hostCockpitsCheck (the Settings sheet opens).
+export interface HostCockpit {
+  file: string;
+  title: string;
+  builtIn: boolean;
+}
+
+// the game reads the cockpit folder again now (a file put there by hand); the list comes again when it changed
+export function hostCockpitsCheck(): void {
+  hostSend("host_cockpits_check");
+}
+
+// the list as the game said it last; nothing before it said it (and never in the browser)
+export function onHostCockpits(fn: (files: HostCockpit[]) => void): () => void {
+  cockpitListeners.add(fn);
+  if (hostCockpits) fn(hostCockpits);
+  return () => cockpitListeners.delete(fn);
+}
+
+// a display fullscreen can take (src/render/rSDL3.cpp sr_Displays): its place in SDL's list (ARMAGETRON_DISPLAY_INDEX), its
+// name, whether it is the main display and the game's window is on it, the rate it runs at and the rates its modes have at
+// its size now (ARMAGETRON_REFRESH_RATE). The game says the list at the page's start, and again when it changes.
+export interface HostDisplay {
+  index: number;
+  name: string;
+  main: boolean;
+  window: boolean;
+  rate: number;
+  rates: number[];
+}
+
+// the list as the game said it last; nothing before it said it (and never in the browser)
+export function onHostDisplays(fn: (displays: HostDisplay[]) => void): () => void {
+  displayListeners.add(fn);
+  if (hostDisplays) fn(hostDisplays);
+  return () => displayListeners.delete(fn);
 }
 
 // what the updater says (src/tron/gDesktopUpdate.cpp). It sends this only once the page is up, and again on each change.

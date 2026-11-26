@@ -21,6 +21,7 @@ TEST_CASE( "gDesktopLinkRoute: the known routes, as links and as paths" )
     CHECK( Route( "retrocycles:clip/abcdefgh" ) == "/clip/abcdefgh" );
     CHECK( Route( "retrocycles:/clip/abcdefgh" ) == "/clip/abcdefgh" );
     CHECK( Route( ( "retrocycles://replay/" + std::string( 32, 'a' ) ).c_str() ) == "/replay/" + std::string( 32, 'a' ) );
+    CHECK( Route( "retrocycles://pickup/1854" ) == "/pickup/1854" );
     CHECK( Route( "retrocycles://tournaments" ) == "/tournaments" );
     CHECK( Route( "retrocycles://tournaments/ladle-182" ) == "/tournaments/ladle-182" );
     CHECK( Route( "retrocycles://tournaments/team/AbC_9" ) == "/tournaments/team/AbC_9" );
@@ -36,7 +37,8 @@ TEST_CASE( "gDesktopLinkRoute: anything else is refused" )
         "", "retrocycles://", "retrocycles://clip/", "retrocycles://clip/short", "retrocycles://clip/abcdefgh?x=1",
         "retrocycles://clip/abcdefgh#top", "retrocycles://clip/abc defgh", "retrocycles://clip/abcdefgh/more",
         "retrocycles://clip//abcdefgh", "retrocycles://clip/abc%2e%2e/x", "retrocycles://clip/../../etc/passwd",
-        "retrocycles://replay/short", "retrocycles://settings", "retrocycles://connect/1.2.3.4:4534",
+        "retrocycles://replay/short", "retrocycles://pickup/", "retrocycles://pickup/12x", "retrocycles://pickup/-1",
+        "retrocycles://pickup/1234567890123456789", "retrocycles://pickup/12/34", "retrocycles://settings", "retrocycles://connect/1.2.3.4:4534",
         "retrocycles://tournaments/a/b/c", "retrocycles://tournaments//x", "retrocycles:///clip/abcdefgh",
         "https://retrocycles.io/clip/abcdefgh", "javascript:alert(1)", "retrocyclesx://clip/abcdefgh",
         "clip/abcdefgh", "retrocycles://clip/abcdefgh\nnext", "retrocycles://clip/abcd\xc3\xa9" "fgh",

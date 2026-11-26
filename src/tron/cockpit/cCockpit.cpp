@@ -31,8 +31,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "cockpit/cXml.h"
 #include "nConfig.h"
 #include "tConfiguration.h"
+#include "tDirectories.h"
 #include "tError.h"
 #include "tConsole.h"
+#include "tSettingsImport.h"
 
 #ifndef DEDICATED
 #include "cockpit/cGauges.h"
@@ -62,6 +64,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <ctime>
 #endif
 
+#include <algorithm>
+#include <cctype>
+#include <fstream>
 #include <set>
 #include <sstream>
 #include <string>
@@ -70,12 +75,87 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // the files and COCKPIT_FILE
 // *******************************************************************************************
 
-std::vector<tString> cCockpitFileNames() {
+namespace {
+
+struct ImportedFiles {
+    bool read = false;
+    tString folder;
+    std::vector<tString> names;
+};
+
+ImportedFiles &TheImported() {
+    static ImportedFiles files;
+    return files;
+}
+
+std::string Lower(char const *text) {
+    std::string lower(text);
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower;
+}
+
+// the text of a file of the cockpit folder; false if it is not there or too large
+bool ReadImported(tString const &name, std::string &text) {
+    std::string const path = std::string(static_cast<char const *>(cCockpitImportedFolder())) + "/" + static_cast<char const *>(name);
+    std::ifstream in(path.c_str(), std::ios::in | std::ios::binary);
+    if (!in.good())
+        return false;
+    std::vector<char> buffer(tSettingsImport::cockpitBytesMax + 1);
+    in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    std::streamsize const got = in.gcount();
+    if (got <= 0 || got > tSettingsImport::cockpitBytesMax)
+        return false;
+    text.assign(buffer.data(), static_cast<size_t>(got));
+    return true;
+}
+
+}
+
+tString cCockpitImportedFolder() {
+    tString const &userData = tDirectories::UserData();
+    if (!*static_cast<char const *>(userData))
+        return tString();
+    tString folder(userData);
+    folder << "/cockpits";
+    return folder;
+}
+
+std::vector<tString> const &cCockpitImportedFileNames() {
+    ImportedFiles &files = TheImported();
+    tString const folder = cCockpitImportedFolder();
+    if (!files.read || files.folder != folder) {
+        files.read = true;
+        files.folder = folder;
+        files.names.clear();
+#ifndef __EMSCRIPTEN__
+        // the browser has no settings import and no files of the player's own
+        if (*static_cast<char const *>(folder)) {
+            // a name of a file that comes with the game is that file
+            std::set<std::string> builtIn;
+            for (tString const &name : cCockpitFileNames(false))
+                builtIn.insert(Lower(static_cast<char const *>(name)));
+            for (tSettingsImport::CockpitFile const &file : tSettingsImport::FindUserCockpits(static_cast<char const *>(folder)))
+                if (!builtIn.count(Lower(file.name.c_str())))
+                    files.names.push_back(tString(file.name.c_str()));
+        }
+#endif
+    }
+    return files.names;
+}
+
+void cCockpitImportedRefresh() {
+    TheImported().read = false;
+}
+
+std::vector<tString> cCockpitFileNames(bool folder) {
     std::vector<tString> names;
     int count = 0;
     cCockpitFile const *files = cCockpitFiles(count);
     for (int i = 0; i < count; ++i)
         names.push_back(tString(files[i].name));
+    if (folder)
+        for (tString const &name : cCockpitImportedFileNames())
+            names.push_back(name);
     return names;
 }
 
@@ -86,6 +166,10 @@ tString cCockpitFileName(tString const &name) {
     for (tString const &known : names)
         if (name == known)
             return name;
+    std::string const lower = Lower(static_cast<char const *>(name));
+    for (tString const &imported : cCockpitImportedFileNames())
+        if (Lower(static_cast<char const *>(imported)) == lower)
+            return imported;
     return names.front();
 }
 
@@ -102,8 +186,8 @@ tString cCockpitFileTitle(tString const &name) {
 
 static tString sc_cockpitFile;
 
-// COCKPIT_FILE takes only the names of the files that come with the game; any other name gives the default file,
-// and no name at all the classic HUD
+// COCKPIT_FILE takes only the names of the files that come with the game and of those in the cockpit folder; any other
+// name gives the default file, and no name at all the classic HUD
 class cCockpitFileConf : public tConfItem<tString> {
 public:
     cCockpitFileConf() : tConfItemBase("COCKPIT_FILE"), tConfItem<tString>("COCKPIT_FILE", sc_cockpitFile) {}
@@ -140,6 +224,10 @@ static tConfItem<bool> sc_showClockConf("COCKPIT_SHOW_CLOCK", sc_showClock);
 static tConfItem<bool> sc_showFpsBarConf("COCKPIT_SHOW_FPS_BAR", sc_showFpsBar);
 static tConfItem<bool> sc_showMap04Conf("COCKPIT_SHOW_MAP", sc_showMap04);
 static tConfItem<bool> sc_showMapConf("SHOW_MAP", sc_showMap);
+
+// the sources current_pos_x and current_pos_y; off, a file that names them gets nothing (NoSourceHere)
+static bool sc_debugData = false;
+static tConfItem<bool> sc_debugDataConf("COCKPIT_DEBUG_DATA", sc_debugData);
 
 // the game data sources a server forbids, separated by colons
 static tString sc_forbiddenSources;
@@ -197,6 +285,8 @@ CYCLE_SOURCE(PlayerAcceleration, static_cast<float>(cycle.GetAcceleration()))
 CYCLE_SOURCE(PlayerSpeed, static_cast<float>(cycle.Speed()))
 CYCLE_SOURCE(MaxSpeed, static_cast<int>(ceil(gCycleMovement::MaximalSpeed() / 10.) * 10))
 CYCLE_SOURCE(PlayerBrakes, static_cast<float>(cycle.GetBrakingReservoir()))
+CYCLE_SOURCE(CurrentPosX, static_cast<float>(cycle.Position().x))
+CYCLE_SOURCE(CurrentPosY, static_cast<float>(cycle.Position().y))
 
 cValue::Variant CurrentPing(cCockpit &c, bool top) {
     ePlayerNetID *p = 0;
@@ -307,11 +397,33 @@ NamedSource const sc_sources[] = {
     { "cycle_rubber", &CycleRubber },
 };
 
+// with COCKPIT_DEBUG_DATA only
+NamedSource const sc_debugSources[] = {
+    { "current_pos_x", &CurrentPosX },
+    { "current_pos_y", &CurrentPosY },
+};
+
 SourceFunc FindSource(tString const &name) {
     for (NamedSource const &source : sc_sources)
         if (name == source.name)
             return source.func;
+    if (sc_debugData)
+        for (NamedSource const &source : sc_debugSources)
+            if (name == source.name)
+                return source.func;
     return 0;
+}
+
+// 0.4's sources this game has not (and the debug ones while COCKPIT_DEBUG_DATA is off): they give nothing, as a forbidden
+// source does. Any other name is text, as in 0.4
+bool NoSourceHere(tString const &name) {
+    for (char const *missing : { "time_to_impact_front", "time_to_impact_left", "time_to_impact_right" })
+        if (name == missing)
+            return true;
+    for (NamedSource const &source : sc_debugSources)
+        if (name == source.name)
+            return true;
+    return false;
 }
 
 bool Forbidden(tString const &name) {
@@ -387,7 +499,8 @@ cCockpit::cCockpit(cockpit_type type) :
         m_ViewportPlayer(0),
         m_FocusCycle(0),
         m_SpawnCycle(0),
-        m_SpawnDir(1, 0) {
+        m_SpawnDir(1, 0),
+        m_SourceCount(0) {
     ++sc_cockpitCount;
 }
 
@@ -401,12 +514,17 @@ int cCockpit::Count() {
 }
 
 void cCockpit::ClearWidgets() {
+    m_SourceCount = 0;
     m_EventHandlers.clear();
     m_Widgets.clear();
 }
 
 bool cCockpit::Source(tString const &name, cValue::Callback::Source &source) {
     SourceFunc func = FindSource(name);
+    if (!func && NoSourceHere(name)) {
+        source = cValue::Callback::Source();
+        return true;
+    }
     if (!func)
         return false;
     if (Forbidden(name)) {
@@ -416,6 +534,7 @@ bool cCockpit::Source(tString const &name, cValue::Callback::Source &source) {
     bool const top = m_Type == VIEWPORT_TOP;
     cCockpit *self = this;
     source = [self, func, top]() { return func(*self, top); };
+    ++m_SourceCount;
     return true;
 }
 
@@ -429,6 +548,11 @@ bool cCockpit::ProcessCockpit(tString const &name) {
             text = files[i].text;
     if (name == cCockpitMinimap().name)
         text = cCockpitMinimap().text;
+    std::string fromFolder;
+    if (!text)
+        for (tString const &imported : cCockpitImportedFileNames())
+            if (name == imported && ReadImported(name, fromFolder))
+                text = fromFolder.c_str();
     if (!text)
         return false;
 
@@ -701,6 +825,7 @@ struct Cockpits {
     std::unique_ptr<cCockpit> players[MAX_PLAYERS];
     float factors[MAX_PLAYERS];
     tString file, forbidden;
+    bool debug = false;
     int width = 0, height = 0;
 };
 
@@ -713,7 +838,14 @@ Cockpits &TheCockpits() {
 void Prepare(std::unique_ptr<cCockpit> &cockpit, cCockpit::cockpit_type type) {
     if (!cockpit) {
         cockpit.reset(new cCockpit(type));
-        cockpit->ProcessCockpit(TheCockpits().file);
+        tString const &file = TheCockpits().file;
+        if (!cockpit->ProcessCockpit(file)) {
+            tString const fallback = cCockpitFileNames().front();
+            if (file != fallback) {
+                tERR_WARN("Cockpit file " << file << " does not read; the default HUD shows instead.");
+                cockpit->ProcessCockpit(fallback);
+            }
+        }
     }
 }
 
@@ -734,9 +866,10 @@ void Display() {
     UpdateFastest();
 
     Cockpits &c = TheCockpits();
-    if (c.file != file || c.forbidden != sc_forbiddenSources || c.width != sr_screenWidth || c.height != sr_screenHeight) {
+    if (c.file != file || c.forbidden != sc_forbiddenSources || c.debug != sc_debugData || c.width != sr_screenWidth || c.height != sr_screenHeight) {
         c.file = file;
         c.forbidden = sc_forbiddenSources;
+        c.debug = sc_debugData;
         c.width = sr_screenWidth;
         c.height = sr_screenHeight;
         c.top.reset();

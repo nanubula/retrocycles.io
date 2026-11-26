@@ -209,10 +209,10 @@ export function presetOf<T extends { values: Record<string, string> }>(presets: 
   return presets.find((p) => Object.entries(p.values).every(([n, v]) => same(get(n), v))) ?? null;
 }
 
-// the glance as the 0.4 client has it (eCamera.cpp): a turn snaps the view to the new side, the
-// glance stays on the side it started on through turns, and a turn toward it does not end it.
+// the held glance of this game's glance (eCamera.cpp; CAMERA_GLANCE_MODE -1): a turn snaps the view to the new side,
+// the glance stays on the side it started on through turns, and a turn toward it does not end it.
 // The camera presets leave these as they are: they are how the glance feels, not where it sits
-export const GLANCE_04: Record<string, string> = {
+export const GLANCE_HELD: Record<string, string> = {
   CAMERA_GLANCE_SNAP: "1",
   CAMERA_GLANCE_HOLD: "1",
   CAMERA_GLANCE_TAKEOVER: "0"

@@ -39,7 +39,7 @@ if NEEDDATA
 # install media data only when it is needed
 nobase_texture_DATA=textures/cycle_body.png textures/cycle_wheel.png textures/dir_wall.png\
 	textures/floor_a.png textures/floor_b.png textures/floor.png textures/floor_tron.png textures/floor_tron_wet.png textures/dir_wall_tron.png textures/dir_wall_glass.png textures/font_extra.png\
-	textures/font.png textures/font_s.png textures/banner_font.png textures/banner_font_OFL.txt textures/hud_font.png textures/hud_font_chat.png textures/hud_font_chat_OFL.txt textures/icon.png textures/rim_wall.png\
+	textures/font.png textures/font_s.png textures/Armagetronad.ttf textures/banner_font.png textures/banner_font_OFL.txt textures/hud_font.png textures/hud_font_chat.png textures/hud_font_chat_OFL.txt textures/icon.png textures/rim_wall.png\
 	textures/shadow.png textures/sky.png textures/title.jpg\
 	textures/stadium/crowd.png
 

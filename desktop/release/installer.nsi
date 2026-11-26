@@ -34,7 +34,7 @@ ManifestDPIAware true
 Name "${PRODUCT}"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\${PRODUCT}"
-BrandingText "${PRODUCT} desktop.${RELEASE}"
+BrandingText "${PRODUCT} ${VERSION}"
 ShowInstDetails nevershow
 Icon "..\..\tron.ico"
 UninstallIcon "..\..\tron.ico"
@@ -100,7 +100,7 @@ Section "Install"
     CreateShortCut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\${EXE}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${EXE}"
-    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "desktop.${RELEASE}"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Retrocycles"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'

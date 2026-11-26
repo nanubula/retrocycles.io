@@ -26,6 +26,9 @@ class tString;
 //! feed is up the console at the top left leaves them out (rConsole::s_quietLine); its scrolled back and full
 //! screen views keep them.
 
+//! the feed is chosen (HUD_KILL_FEED): off, its events show in the chat lines, or on the console
+bool gHudFeedOn();
+
 //! the feed is up: drawn in the last second (the game's chat lines, gHudChat.cpp, leave its events out then)
 bool gHudFeedUp();
 

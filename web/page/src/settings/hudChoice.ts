@@ -1,9 +1,11 @@
 // The desktop client's classic HUD (Settings, HUD, under the HUD style CLASSIC): the 0.2.9 HUD or a 0.4 HUD.
 // COCKPIT_FILE says it; MODERN or CLASSIC itself is INTERFACE_HUD (settings/hudStyle.ts followInterfaceHud).
+import type { HostCockpit } from "../aa/host/interface";
 import type { Option } from "./schema";
 
 // the classic HUD row: the game's 0.2.9 HUD (COCKPIT_FILE empty) or one of the 0.4 HUDs that come with the game
-// (COCKPIT_FILE its name; src/tron/cockpit/cCockpitFiles.cpp)
+// (COCKPIT_FILE its name; src/tron/cockpit/cCockpitFiles.cpp), then the player's own files in the cockpit folder, as the
+// game lists them (interface.ts onHostCockpits)
 export const HUD_029 = "0.2.9";
 export const HUD_FILES_04: { file: string; label: string }[] = [
   { file: "Anonymous/standard-0.0.1.aacockpit.xml", label: "0.4 standard" },
@@ -14,20 +16,36 @@ export const CLASSIC_HUD_OPTIONS: Option[] = [
   ...HUD_FILES_04.map((h) => ({ value: h.file, raw: h.label }))
 ];
 
-// a 0.4 HUD is chosen: COCKPIT_FILE names one (a name the game no longer has reads as its default, the first)
+// a player's own file by its name, without the ending every HUD file has
+export function ownHudLabel(file: string): string {
+  return file.replace(/\.aacockpit\.xml$/i, "");
+}
+
+// the row's options: 0.2.9, the built-in 0.4 HUDs, the player's own files (the game's list; none before it says it), and a
+// value COCKPIT_FILE has that is none of them, as itself
+export function classicHudOptions(files: HostCockpit[] | null, cockpitFile = ""): Option[] {
+  const options: Option[] = [...CLASSIC_HUD_OPTIONS];
+  for (const f of files ?? []) {
+    if (f.builtIn || options.some((o) => o.value === f.file)) continue;
+    options.push({ value: f.file, raw: ownHudLabel(f.title || f.file) });
+  }
+  const now = classicHudChoice(cockpitFile);
+  if (!options.some((o) => o.value === now)) options.push({ value: now, raw: ownHudLabel(now) });
+  return options;
+}
+
+// a 0.4 HUD is chosen: COCKPIT_FILE names one
 export function is04(cockpitFile: string): boolean {
   return cockpitFile.trim() !== "";
 }
 
-// the row's value from COCKPIT_FILE, and the settings for a value
+// the row's value from COCKPIT_FILE (a name the page does not know stays as it is), and the settings for a value
 export function classicHudChoice(cockpitFile: string): string {
-  if (!is04(cockpitFile)) return HUD_029;
-  return HUD_FILES_04.some((h) => h.file === cockpitFile) ? cockpitFile : HUD_FILES_04[0].file;
+  return is04(cockpitFile) ? cockpitFile : HUD_029;
 }
 export function classicHudValues(choice: string): [string, string][] {
-  const file = HUD_FILES_04.some((h) => h.file === choice) ? choice : "";
   return [
-    ["COCKPIT_FILE", file],
+    ["COCKPIT_FILE", choice === HUD_029 ? "" : choice],
     ["SHOW_HUD", "1"]
   ];
 }

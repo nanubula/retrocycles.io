@@ -1,0 +1,437 @@
+// The home menu's list of segments, played by the client's replay player behind the menu: each
+// segment's round from the pack, from 1 s before its t0 to its t1, the camera from the replay viewer's auto director
+// (camera.ts), a short fade between segments, the end line for 4 s after the last, then again from the first.
+// One of scene, replay and game holds the client: App starts the list on the bare home screen, and stop() gives the
+// client back at once (a game, the replay viewer, the Tournaments page, a sheet). The attract scene comes back after it
+// (App, at the replay's `disconnected`). No sound from the list, the music plays on (REPLAY_SOUND 0 while it plays).
+// The picture's middle sits right of the menu (BROWSER_LENS_SHIFT), and no name label goes over the page's words
+// (REPLAY_NAME_AVOID; a client without it shows none).
+import type { Aa, ReplayState } from "../../aa/types";
+import type { ReplayEngine } from "../../platform/replay";
+import type { ReplayPack } from "../../platform/replayPack";
+import type { SegmentsBackground } from "../../platform/homeModel";
+import { END_LINE_MS, endLineMs, nextPlayable, windowOf } from "../../platform/homeModel";
+import { isDesktop } from "../../aa/host/interface";
+import { nameKey } from "../../platform/history";
+import { factsOfInfo, sideMap, withKillPoints, eventsOfPack, shownName } from "../tournaments/history/replay/model";
+import { isSumo, planShots, type Shot } from "../tournaments/history/replay/director";
+import type { RoundFacts } from "../tournaments/history/replay/model";
+import { focusPlayer, momentsOf, reelShot, type Moment } from "./camera";
+import { joinTracks, lookDir, planTrack, poseAt, trackSpec, type Pose, type Track } from "./track";
+
+const JOIN_GAP = 4; // seconds between two windows of one round: played straight through
+import { pathBounds } from "../tournaments/history/replay/director";
+
+export interface ReelLine {
+  title: string;
+  text: string;
+  link: string;
+  segment: string; // the segment's id, "end" for the end line (data-segment, for the page's checks)
+  focus?: "found" | "missing" | "none"; // the segment's player in its round (data-focus)
+}
+
+export interface ReelHooks {
+  line(line: ReelLine | null): void; // the words at the lower left, null: none
+  veil(on: boolean, ms: number): void; // black over the picture (a fade of ms; 0: a cut)
+  failed(): void; // no segment of the list could play: the scene again for this page load
+  // where the page's menu leaves the picture free: BROWSER_LENS_SHIFT and REPLAY_NAME_AVOID (camera.ts)
+  frame(): { shift: string; avoid: string; free: number; aspect: number; top: number; bottom: number };
+}
+
+interface Round {
+  plan: Shot[];
+  facts: RoundFacts | null;
+  players: { id: number; name: string }[];
+}
+
+interface Now {
+  i: number;
+  round: string;
+  key: string; // the round as replayState gives it (serial, start time)
+  from: number;
+  to: number;
+  plan: Shot[];
+  focus: number | null;
+  moments: Moment[];
+  track: Track | null; // the camera from the segment's beats (amendment 11), set every frame (track.ts); none: the moments and the director
+}
+
+const FADE_MS = 450;
+const NAME_PX = 22;
+const LOAD_WAIT_MS = 20000; // a round's map may come from the resource repository
+const SEEK_WAIT_MS = 4000;
+const LEAVE_WAIT_MS = 3000; // the desktop client's state comes a little after the call
+
+const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
+const roundKey = (s: ReplayState) => s.serial + ":" + s.unixTime;
+
+export class ReelPlayer {
+  private bg: SegmentsBackground | null = null;
+  private pack: ReplayPack | null = null;
+  private at = 0; // the segment that plays, or plays next after a stop
+  private running = false;
+  private paused = false;
+  private busy = false; // a segment is being put on
+  private gen = 0;
+  private timer = 0;
+  private now: Now | null = null;
+  private ending = 0; // the end line's timer
+  private applied: { key: string; t: number } | null = null;
+  private rounds = new Map<string, Round>();
+  private own = new Map<string, string>();
+  private framedAt = 0;
+  private dressed = false;
+  private misses = 0;
+  private held = false; // the list's replay holds the client
+  private switching = false;
+
+  constructor(
+    private aa: Aa,
+    private engine: ReplayEngine,
+    private hooks: ReelHooks,
+    private still: () => boolean // reduced motion: cuts only
+  ) {
+    window.addEventListener("pagehide", () => this.undress());
+  }
+
+  // the client holds the list's replay
+  holds(): boolean {
+    return this.held;
+  }
+
+  start(bg: SegmentsBackground, pack: ReplayPack) {
+    if (this.running) {
+      // another list (a new answer): this one ends first
+      if (this.bg?.id !== bg.id && !this.switching) {
+        this.switching = true;
+        void this.stop().then(() => {
+          this.switching = false;
+          this.start(bg, pack);
+        });
+      }
+      return;
+    }
+    if (this.bg?.id !== bg.id) {
+      this.at = 0;
+      this.rounds.clear();
+    }
+    this.bg = bg;
+    this.pack = pack;
+    this.running = true;
+    this.misses = 0;
+    this.gen++;
+    window.clearInterval(this.timer);
+    this.timer = window.setInterval(() => this.tick(), 100);
+    this.followTrack();
+    const first = nextPlayable(bg.segments, (r) => pack.rounds.has(r), this.at - 1 + bg.segments.length);
+    if (first === null) return this.fail();
+    void this.put(first, this.gen);
+  }
+
+  pause(on: boolean) {
+    this.paused = on;
+    if (!this.running || this.busy) return;
+    if (on) this.engine.pause();
+    else this.engine.play();
+  }
+
+  // the client given back: resolves once the replay has left it
+  async stop(): Promise<void> {
+    const had = this.held;
+    this.held = false;
+    this.gen++;
+    this.running = false;
+    this.busy = false;
+    this.now = null;
+    this.applied = null;
+    window.clearInterval(this.timer);
+    window.cancelAnimationFrame(this.frameLoop);
+    this.sent = "";
+    window.clearTimeout(this.ending);
+    this.ending = 0;
+    this.hooks.line(null);
+    this.hooks.veil(false, 0);
+    this.undress();
+    if (!had) return;
+    this.engine.close();
+    const since = performance.now();
+    while (this.aa.getState().state === "replay" && performance.now() - since < LEAVE_WAIT_MS) await sleep(20);
+  }
+
+  // ---- a segment ----
+
+  private async put(i: number, gen: number) {
+    const bg = this.bg!;
+    const pack = this.pack!;
+    const seg = bg.segments[i];
+    const bytes = pack.rounds.get(seg.round);
+    const live = () => gen === this.gen && this.running;
+    this.busy = true;
+    this.at = i;
+    try {
+      const fade = this.still() ? 0 : FADE_MS;
+      this.hooks.veil(true, fade);
+      if (fade) await sleep(fade);
+      if (!live()) return;
+      if (!bytes) throw new Error("no round " + seg.round);
+      const round = await this.roundOf(seg.round, bytes);
+      if (!live()) return;
+      let rs = this.engine.state();
+      if (!rs) {
+        if (!this.engine.load(bytes)) throw new Error("refused");
+        this.held = true;
+        rs = await this.until((s) => !!s && !s.loading, LOAD_WAIT_MS);
+      } else if (this.now?.round !== seg.round) {
+        // the next round: queued, then the clock to the end of this one, so the player goes on to it at once
+        const was = roundKey(rs);
+        if (!this.engine.load(bytes)) throw new Error("refused");
+        this.engine.seek(rs.length);
+        this.engine.play();
+        rs = await this.until((s) => !!s && !s.loading && roundKey(s) !== was, LOAD_WAIT_MS);
+      }
+      if (!live()) return;
+      if (!rs) throw new Error("the round did not come");
+      this.dress(rs, round);
+      const w = windowOf(seg, rs.length);
+      this.engine.speed(1);
+      this.engine.seek(w.from);
+      this.engine.play();
+      rs = await this.until((s) => !!s && !s.loading && Math.abs(s.time - w.from) < 1.5, SEEK_WAIT_MS);
+      if (!live()) return;
+      if (this.paused) this.engine.pause();
+      const focus = focusPlayer(round.players, seg.focus, nameKey);
+      this.now = { i, round: seg.round, key: rs ? roundKey(rs) : "", from: w.from, to: w.to, plan: round.plan, focus, moments: round.facts ? momentsOf(round.facts.events, round.facts.zones, focus, w.from, w.to) : [], track: this.beatTrack(seg, round, w) };
+      if (import.meta.env.DEV) console.info("home background: segment " + seg.id + ": " + this.now.moments.length + " moments (its player's kills, else a base that falls)");
+      this.applied = null;
+      this.misses = 0;
+      this.camera();
+      if (seg.focus && focus === null) console.info("home background: segment " + seg.id + ": no player " + seg.focus + " in its round");
+      this.hooks.line({ title: bg.title, text: seg.line, link: bg.link, segment: seg.id, focus: !seg.focus ? "none" : focus === null ? "missing" : "found" });
+      this.hooks.veil(false, this.still() ? 0 : FADE_MS);
+    } catch (e) {
+      if (!live()) return;
+      console.info("home background: segment " + seg.id + " skipped (" + String(e instanceof Error ? e.message : e) + ")");
+      this.busy = false;
+      if (++this.misses >= bg.segments.length) return this.fail();
+      const n = nextPlayable(bg.segments, (r) => pack.rounds.has(r), i);
+      if (n === null) return this.fail();
+      return void this.put(n, gen);
+    } finally {
+      if (live()) this.busy = false;
+    }
+  }
+
+  // a round's shots, planned once from its facts (replayInfo), as the viewer's auto camera
+  private async roundOf(name: string, bytes: ArrayBuffer): Promise<Round> {
+    const known = this.rounds.get(name);
+    if (known) return known;
+    const info = await this.engine.info(bytes);
+    if (!info) {
+      const none: Round = { plan: [], facts: null, players: [] };
+      return none;
+    }
+    const sides = sideMap(this.pack?.sides, info.teams, null, null);
+    const f = factsOfInfo(info, sides);
+    f.sumo = isSumo(info.map);
+    const plays = this.pack?.events?.[name];
+    if (plays?.length) {
+      f.plays = true;
+      f.events = [...withKillPoints(f.events, plays, info, sides), ...eventsOfPack(plays, info, sides)].sort((p, q) => p.t - q.t);
+    }
+    const round: Round = { plan: planShots(f), facts: f, players: info.players.map((p) => ({ id: p.id, name: p.name })) };
+    this.rounds.set(name, round);
+    return round;
+  }
+
+  // the replay's look for the list: the name labels, the broadcast explosion, no HUD, no sound; the names the pack links
+  private dress(rs: ReplayState, round: Round) {
+    if (!this.dressed) {
+      this.dressed = true;
+      // a client that cannot keep the labels off the menu (no REPLAY_NAME_AVOID) shows none
+      this.engine.look({ namePx: this.aa.getConfig("REPLAY_NAME_AVOID") ? NAME_PX : -1 });
+      this.engine.hud(false);
+      // no sound from the replay, the music plays on (REPLAY_SOUND); an older browser client: the sound off while it
+      // plays (the desktop client's music shares the device: its sound stays on there)
+      if (this.aa.getConfig("REPLAY_SOUND")) this.setOwn("REPLAY_SOUND", "0");
+      else if (!isDesktop() && this.aa.getConfig("SOUND_QUALITY")?.value !== "0") this.setOwn("SOUND_QUALITY", "0");
+    }
+    this.frame();
+    const map: Record<string, string> = {};
+    for (const p of rs.players.length ? rs.players : round.players) map[p.name] = shownName(p.name, "merged", this.pack?.names ?? null, []);
+    this.engine.names(map);
+  }
+
+  private undress() {
+    for (const [name, value] of this.own) this.aa.setConfig(name, value);
+    this.own.clear();
+    this.dressed = false;
+  }
+
+  // a setting the list changes while it plays, and its value before (put back by undress)
+  private setOwn(name: string, value: string) {
+    const item = this.aa.getConfig(name);
+    if (!item) return;
+    if (!this.own.has(name)) this.own.set(name, item.value);
+    if (item.value !== value) this.aa.setConfig(name, value);
+  }
+
+  // the picture's middle in the free part right of the menu, no labels over the menu (again as the window changes)
+  private frame() {
+    if (!this.dressed) return;
+    const f = this.hooks.frame();
+    if (Number(this.aa.getConfig("BROWSER_LENS_SHIFT")?.value ?? 0) !== Number(f.shift)) this.setOwn("BROWSER_LENS_SHIFT", f.shift);
+    if (this.aa.getConfig("REPLAY_NAME_AVOID") && this.aa.getConfig("REPLAY_NAME_AVOID")?.value !== f.avoid) this.setOwn("REPLAY_NAME_AVOID", f.avoid);
+  }
+
+  // the segment's beats as still cameras (beats.ts), placed for the picture as it is now
+  private beatRound(round: Round) {
+    const f = round.facts!;
+    const deaths = new Map<number, number[]>();
+    for (const e of f.events)
+      if (e.target?.id != null && (e.kind === "kill" || e.kind === "death" || e.kind === "suicide" || e.kind === "teamkill")) deaths.set(e.target.id, [...(deaths.get(e.target.id) ?? []), e.t]);
+    const area = f.bounds ?? pathBounds(f.paths);
+    return {
+      id: (name: string | null) => focusPlayer(round.players, name, nameKey),
+      paths: f.paths ?? new Map(),
+      deaths,
+      zones: f.zones,
+      middle: area ? ([(area.x0 + area.x1) / 2, (area.y0 + area.y1) / 2] as [number, number]) : null
+    };
+  }
+
+  private beatTrack(seg: SegmentsBackground["segments"][number], round: Round, w: { from: number; to: number }): Track | null {
+    if (!seg.beats.length || !round.facts) return null;
+    const t = planTrack(seg.beats, seg.view, w.from, w.to, this.beatRound(round), this.hooks.frame(), seg.kind);
+    if (import.meta.env.DEV && t) console.info("home background: segment " + seg.id + " camera " + t.kind + (t.wide ? " (wide: no room for a slow move)" : "") + (t.move ? " " + t.move.seconds.toFixed(1) + " s from " + t.from.toFixed(2) + " to " + t.to.toFixed(2) : ""));
+    return t;
+  }
+
+  // the next segment of the same round, its window starting within JOIN_GAP of this one's end: played straight on, the
+  // camera moving from this view to its first one (track.ts joinTracks); false: not possible (the fade, as always)
+  private joinNext(n: number, rs: ReplayState): boolean {
+    const now = this.now;
+    if (!now?.track) return false;
+    const seg = this.bg!.segments[n];
+    if (seg.round !== now.round) return false;
+    const round = this.rounds.get(seg.round);
+    if (!round?.facts) return false;
+    const w = windowOf(seg, rs.length);
+    if (w.from < rs.time - 0.05 || w.from - rs.time > JOIN_GAP) return false;
+    const fromPose: Pose = poseAt(now.track, rs.time);
+    // the same compass direction as the view it comes from
+    const next = seg.beats.length ? planTrack(seg.beats, seg.view, w.from, w.to, this.beatRound(round), this.hooks.frame(), seg.kind, lookDir(fromPose), fromPose.d) : null;
+    if (!next) return false;
+    const first = seg.beats[0].t;
+    const joined = joinTracks(fromPose, next, rs.time, first - 0.7, this.hooks.frame());
+    if (import.meta.env.DEV) console.info("home background: segment " + seg.id + (joined ? " played on from the one before, " + joined.join!.move.seconds.toFixed(1) + " s move" : " not joined: no room for a slow move (fade)"));
+    if (!joined) return false;
+    const focus = focusPlayer(round.players, seg.focus, nameKey);
+    this.at = n;
+    this.now = { ...now, i: n, from: w.from, to: w.to, focus, moments: [], track: joined };
+    const bg = this.bg!;
+    this.hooks.line({ title: bg.title, text: seg.line, link: bg.link, segment: seg.id, focus: !seg.focus ? "none" : focus === null ? "missing" : "found" });
+    return true;
+  }
+
+  private async until(ok: (s: ReplayState | null) => boolean, ms: number): Promise<ReplayState | null> {
+    const since = performance.now();
+    for (;;) {
+      const s = this.engine.state();
+      if (ok(s)) return s;
+      if (performance.now() - since > ms || !this.running) return null;
+      await sleep(50);
+    }
+  }
+
+  private fail() {
+    console.info("home background: no segment could play");
+    void this.stop().then(() => this.hooks.failed());
+  }
+
+  // ---- while it plays ----
+
+  private tick() {
+    if (!this.running || this.busy || !this.now || this.ending) return;
+    const rs = this.engine.state();
+    if (!rs) return;
+    // the player's own keys (Space, the speed keys) do not stop the list
+    if (!this.paused && !rs.playing && !rs.atEnd) this.engine.play();
+    if (this.paused && rs.playing) this.engine.pause();
+    if (rs.speed !== 1) this.engine.speed(1);
+    this.camera(rs);
+    if (performance.now() - this.framedAt > 500) {
+      this.framedAt = performance.now();
+      this.frame();
+    }
+    if (rs.time < this.now.to - 0.05 && !rs.atEnd) return;
+    const segs = this.bg!.segments;
+    const n = nextPlayable(segs, (r) => this.pack!.rounds.has(r), this.now.i);
+    if (n === null) return this.fail();
+    if (n > this.now.i) {
+      if (this.joinNext(n, rs)) return;
+      return void this.put(n, this.gen);
+    }
+    // the last one played: the end line over the round as it plays on (the camera holds its last view), then the first
+    // again; shorter when the round ends sooner, so the picture moves until the fade
+    const bg = this.bg!;
+    this.hooks.line({ title: bg.title, text: bg.endLine, link: bg.link, segment: "end" });
+    const gen = this.gen;
+    const wait = (ms: number) => {
+      this.ending = window.setTimeout(() => {
+        if (gen !== this.gen) return;
+        if (this.paused) return wait(END_LINE_MS / 4);
+        this.ending = 0;
+        void this.put(n, gen);
+      }, ms);
+    };
+    wait(endLineMs(rs.length - rs.time, this.still() ? 0 : FADE_MS));
+  }
+
+  // a segment's track: the camera put on the replay's clock every animation frame (a still view each frame, no glide of
+  // the engine's own: the moves are the track's)
+  private frameLoop = 0;
+  private sent = "";
+  private followTrack() {
+    window.cancelAnimationFrame(this.frameLoop);
+    const step = () => {
+      if (!this.running) return;
+      this.frameLoop = window.requestAnimationFrame(step);
+      if (this.busy || !this.now?.track) return;
+      const rs = this.engine.state();
+      if (rs && !rs.loading) this.trackView(rs);
+    };
+    this.frameLoop = window.requestAnimationFrame(step);
+  }
+
+  private trackView(rs: ReplayState) {
+    const track = this.now?.track;
+    if (!track || !this.engine.canView) return;
+    const spec = trackSpec(track, rs.time);
+    const key = JSON.stringify(spec);
+    if (key === this.sent) return;
+    this.sent = key;
+    this.engine.view({ ...spec, blend: 0 });
+  }
+
+  private camera(rs: ReplayState | null = this.engine.state()) {
+    const now = this.now;
+    if (!rs || rs.loading || !now) return;
+    const alive = new Set(rs.players.filter((p) => p.alive).map((p) => p.id));
+    // a segment with beats: its camera is set every frame (followTrack)
+    if (now.track) return this.trackView(rs);
+    const cam = reelShot(now.plan, rs.time, now.focus, alive, now.moments);
+    if (!cam) return;
+    const last = this.applied;
+    const jumped = !!last && Math.abs(rs.time - last.t) > 1.5;
+    const refollow = cam.kind === "follow" && rs.follow !== cam.player;
+    this.applied = { key: cam.key, t: rs.time };
+    if (last?.key === cam.key && !jumped && !refollow) return;
+    if (cam.kind === "view") {
+      if (this.engine.canView) this.engine.view({ ...cam.spec, blend: !last || jumped || this.still() ? 0 : cam.blend });
+      return;
+    }
+    if (this.engine.canView) this.engine.view({ mode: "game" });
+    this.engine.follow(cam.player);
+    if (rs.camera !== "custom") this.engine.camera("custom");
+  }
+}

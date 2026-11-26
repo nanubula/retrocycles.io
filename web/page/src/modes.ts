@@ -29,10 +29,11 @@ export interface ModeInfo {
   readonly title: string; // in the current language (read at render)
   scene: 1 | 2 | 3 | 4;
   live: boolean; // can be played today
+  secondary: boolean; // a place to look, not a way to play: the quieter group under the play lines
 }
 
 
-function info(mode: Mode, titleKey: PlainKey, scene: ModeInfo["scene"], live: boolean): ModeInfo {
+function info(mode: Mode, titleKey: PlainKey, scene: ModeInfo["scene"], live: boolean, secondary = false): ModeInfo {
   return {
     mode,
     titleKey,
@@ -40,12 +41,14 @@ function info(mode: Mode, titleKey: PlainKey, scene: ModeInfo["scene"], live: bo
       return t(titleKey);
     },
     scene,
-    live
+    live,
+    secondary
   };
 }
 
-// the order: Quick Play, Challenge a Friend, Leaderboards, Server Browser, Training;
-// Fortress directly under Quick Play
+// the order: the lines that play first (Quick Play, its Fortress line directly under it, Challenge a Friend,
+// Server Browser, Training), then the places to look, a step smaller in their own group (Leaderboards,
+// Tournaments, Recent games). The menu, the Tab order and the arrow keys all follow this list
 const ALL: ModeInfo[] = [
   info("quick", "home.mode.quick", 1, true),
   // Fortress: Quick Play into a fortress room, where the platform runs that mode
@@ -55,16 +58,15 @@ const ALL: ModeInfo[] = [
   // (features.privateRooms; setPrivateRooms below)
   info("custom", "home.mode.private", 4, true),
   info("ranked", "home.mode.ranked", 2, false),
-  // the Leaderboards page: about the people playing
-  info("boards", "home.mode.leaderboards", 3, true),
-  // the Tournaments page: there while the platform lists a live or upcoming event
-  // (setTournaments below)
-  info("tours", "home.mode.tournaments", 3, true),
   info("browser", "home.mode.browser", 3, true),
   info("local", "home.mode.local", 4, true),
+  // the Leaderboards page: about the people playing
+  info("boards", "home.mode.leaderboards", 3, true, true),
+  // the Tournaments page: always in the menu
+  info("tours", "home.mode.tournaments", 3, true, true),
   // Recent games: the player's own games, from our rooms and saved on this device; always
   // there, last: it is not a way to play
-  info("games", "home.mode.recent", 3, true)
+  info("games", "home.mode.recent", 3, true, true)
 ];
 
 // the platform's last word on private rooms, kept by the browser: the line is there from the first
@@ -93,20 +95,11 @@ function fortressRemembered(): boolean {
   }
 }
 
-// the Tournaments line: there from the first paint when the platform listed an event last time
-// (rare and dated, so absent until it did); GET /v1/tournaments then adds or removes it
+// the Tournaments line is always in the menu; the key is still written for older code
 const TOURS_KEY = "rc.tournaments";
 
-function tournamentsRemembered(): boolean {
-  try {
-    return localStorage.getItem(TOURS_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
 export const MODES: ModeInfo[] = ALL.filter(
-  (m) => m.live && (m.mode !== "custom" || privateRoomsRemembered()) && (m.mode !== "fort" || fortressRemembered()) && (m.mode !== "tours" || tournamentsRemembered())
+  (m) => m.live && (m.mode !== "custom" || privateRoomsRemembered()) && (m.mode !== "fort" || fortressRemembered())
 );
 
 // a line in or out of the list, at its place in ALL's order: the index it was added at or removed

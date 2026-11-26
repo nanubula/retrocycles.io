@@ -4612,7 +4612,7 @@ bool gGame::GameLoop(bool input){
     //if (std::cin.good() && !std::cin.underflow())
     //tConfItemBase::LoadAll(std::cin);
     // the client's own recording (gRecordLocal.h): on or off, and the players and teams as they are
-    gRecordLocal::Frame();
+    gRecordLocal::Frame( state == GS_PLAY );
 
     // network syncing
     REAL gtime=0;
@@ -5209,9 +5209,22 @@ void sg_BrowserConnectEnd()
 }
 }
 
+// a menu or program exit left over from the last session would end the new one in its first frame: leaving a room
+// that still logs in or syncs sets QuickExit_Game (LoginCallback), and nothing ended it. QuickExit_Total stays on the
+// desktop (the program ends); a page has nothing to quit
+static void sg_BrowserClearQuickExit()
+{
+#ifndef __EMSCRIPTEN__
+    if ( uMenu::quickexit != uMenu::QuickExit_Game )
+        return;
+#endif
+    uMenu::quickexit = uMenu::QuickExit_Off;
+}
+
 void sg_BrowserConnectBegin( nServerInfoBase * server )
 {
     tASSERT( server );
+    sg_BrowserClearQuickExit();
     gBrowserConnectState & st = sg_browser;
     st = gBrowserConnectState();
 
@@ -5460,6 +5473,7 @@ bool sg_BrowserLocalBegin( bool replay )
     if ( replay && !gReplay::StartWanted() )
         return false;
 
+    sg_BrowserClearQuickExit();
     sg_browserLocalReason = tString();
     sg_RequestedDisconnection = false;
 

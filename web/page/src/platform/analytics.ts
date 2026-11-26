@@ -371,16 +371,17 @@ export function endGame(hidden = false) {
 // ---- client_error: what broke, never the message (no free text leaves the page) ----------------
 // A lost WebGL context, a wasm abort (out of memory or another), an uncaught script error or
 // promise rejection from the page's own files. At most a few per page load. A script error or a
-// rejection says which of our files it came from (where: errorWhere.ts), a fixed code.
+// rejection says which of our files it came from (where: errorWhere.ts), a fixed code. client_exit: the game
+// client ended a session by itself, or a tournament match's join failed, with the failed stage's code (reason)
 
-export type ClientErrorKind = "webgl_lost" | "out_of_memory" | "wasm_abort" | "script" | "promise";
+export type ClientErrorKind = "webgl_lost" | "out_of_memory" | "wasm_abort" | "script" | "promise" | "client_exit";
 const MAX_ERRORS = 5;
 let errorsSent = 0;
 
-export function clientError(kind: ClientErrorKind, where?: ErrorWhere) {
+export function clientError(kind: ClientErrorKind, where?: ErrorWhere, reason?: Reason) {
   if (errorsSent >= MAX_ERRORS) return;
   errorsSent++;
-  track("client_error", { kind, ms: sinceNavigation(), where });
+  track("client_error", { kind, ms: sinceNavigation(), where, reason });
 }
 
 export function watchErrors(canvas: HTMLCanvasElement | null) {

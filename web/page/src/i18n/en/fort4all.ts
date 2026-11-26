@@ -38,15 +38,6 @@ export const fort4all = {
   "f4a.rating.byOrganizer": "Rating set by the organizer",
 
   // the team blocks
-  "f4a.blocks.label": "Sign-ups in teams",
-  "f4a.blocks.team": "{from}–{to}",
-  "f4a.blocks.next": "Next team",
-  "f4a.blocks.full": "full",
-  "f4a.blocks.open": { one: "1 place open", other: "{n} places open" },
-  "f4a.blocks.play": "{n} play: {teams} teams of {size}",
-  "f4a.blocks.noTeam": "No team yet: a team needs {size} players",
-  "f4a.blocks.more": { one: "1 more sign-up makes team {team}", other: "{n} more sign-ups make team {team}" },
-  "f4a.blocks.moreIn": { one: "1 more check-in makes team {team}", other: "{n} more check-ins make team {team}" },
 
   // the PLAYERS tab
   "f4a.list.count": { one: "1 signed up", other: "{n} signed up" },
@@ -171,9 +162,6 @@ export const fort4all = {
   "f4a.board.yourTeam": "Your team",
   "f4a.pool.yourTeam": "Your team: {names}",
   "f4a.act.signUpNew": "Sign up as a new player",
-  "f4a.blocks.keyCaptain": "Captain",
-  "f4a.blocks.keyYou": "You",
-  "f4a.blocks.keyOpen": "Open place",
   "f4a.chip.draftLive": "Draft live",
   "f4a.chip.draftPaused": "Draft paused",
   "f4a.hero.pick": "Pick {n} of {total}",
@@ -194,5 +182,10 @@ export const fort4all = {
   "f4a.ask.panelTitle": "Waiting for the organizer",
   "f4a.ask.panelSay": "You asked for the place of {name}. The organizer checks it.",
   "f4a.ask.takeBack": "Take it back",
-  "f4a.ask.heroSay": "You asked for number {n} ({name}). The organizer checks it."
+  "f4a.ask.heroSay": "You asked for number {n} ({name}). The organizer checks it.",
+  "f4a.err.claimPending": "Another player asked for this place first. The organizer decides.",
+  "f4a.err.claimRequestOpen": "You asked for another place already. Take that request back first.",
+  "f4a.err.noClaimRequest": "There is no request to take back.",
+  "f4a.match.gameScore": "Game {n}: {score}",
+  "f4a.match.games": "{n} games to {limit}"
 } as const;

@@ -84,6 +84,9 @@ interface StageProps {
   onGamesSignIn(): void; // the sign-in (the room's games are for signed-in players)
   gamesShared?: string | null; // a replay share link's token: the page plays that link
   gamesClip?: string | null; // a clip link's token: the page plays that clip
+  gamesMatch?: string | null; // a pickup match link's id: the page plays that match
+  onGamesMatch?(): void; // it plays
+  onGamesMatchLeft?(): void; // its viewer is closed: the address back to the page's own
   onGamesLeave?(): void; // out of a share link's view: home, the address back to the page's own
   onRefreshServers(): void;
   onJoinServer(entry: ServerEntry, spectate: boolean): void;
@@ -193,7 +196,7 @@ export function Stage(props: StageProps) {
         />
       )}
 
-      {games && <RecentGames ref={props.gamesRef} open={open} engine={props.tourEngine ?? null} graphics={props.tourGraphics ?? null} onBack={(props.gamesShared || props.gamesClip) && props.onGamesLeave ? props.onGamesLeave : props.onBack} onSettings={props.onGamesSettings} onSignIn={props.onGamesSignIn} shared={props.gamesShared ?? null} clip={props.gamesClip ?? null} />}
+      {games && <RecentGames ref={props.gamesRef} open={open} engine={props.tourEngine ?? null} graphics={props.tourGraphics ?? null} onBack={(props.gamesShared || props.gamesClip || props.gamesMatch) && props.onGamesLeave ? props.onGamesLeave : props.onBack} onSettings={props.onGamesSettings} onSignIn={props.onGamesSignIn} shared={props.gamesShared ?? null} clip={props.gamesClip ?? null} match={props.gamesMatch ?? null} onMatch={props.onGamesMatch} onMatchLeft={props.onGamesMatchLeft} />}
 
       <div className="stage-body">
         {ban && <BanPane text={ban} />}

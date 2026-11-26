@@ -114,6 +114,7 @@ public:
         Act( reinterpret_cast< uActionCamera * >( side > 0 ? &eGameObject::se_turnLeft : &eGameObject::se_turnRight ), 1 );
     }
     bool Glancing() const { return glancingBack || glancingLeft || glancingForward; }
+    bool Glancing04() const { eCoord d; return ActiveGlance( d ); }
     bool HoldReturning() const { return returnGlanceRequest || smartGlanceReturn; }
 };
 
@@ -445,5 +446,83 @@ TEST_SUITE( "eCamera glance" )
         if ( Report() )
             printf( "smart hold, glance started during hand control: view %.1f (expect about 180)\n", view );
         CHECK( fabs( fabs( view ) - 180 ) < 20 );
+    }
+
+    TEST_CASE( "0.4's glance modes: CAMERA_GLANCE_TAKEOVER changes nothing" )
+    {
+        GlanceSetup setup;
+        eCamMode const modes[] = { CAMERA_IN, CAMERA_CUSTOM, CAMERA_SMART };
+        GlanceKind const kinds[] = { GLANCE_BACK, GLANCE_LEFT };
+        char const * const glanceModes[] = { "CAMERA_GLANCE_MODE 0", "CAMERA_GLANCE_MODE 1", "CAMERA_GLANCE_MODE 2" };
+        for ( char const * glanceMode : glanceModes )
+        {
+            SetConf( glanceMode );
+            for ( eCamMode mode : modes )
+                for ( GlanceKind kind : kinds )
+                {
+                    CAPTURE( glanceMode );
+                    CAPTURE( ModeName( mode ) );
+                    CAPTURE( KindName( kind ) );
+                    Apply( Combination{ false, false, true } );
+                    GlanceResult const on = GlanceAndTurn( mode, kind, 1 );
+                    Apply( Combination{ false, false, false } );
+                    GlanceResult const off = GlanceAndTurn( mode, kind, 1 );
+                    // the 0.4 glance keeps its own requests: the flags a turn would end stay unset
+                    CHECK( !on.keyStillDown );
+                    CHECK( !off.keyStillDown );
+                    CHECK( fabs( on.viewHeld - off.viewHeld ) < .01 );
+                    CHECK( fabs( on.endToCycle - off.endToCycle ) < .01 );
+                }
+        }
+        SetConf( "CAMERA_GLANCE_MODE -1" );
+    }
+
+    TEST_CASE( "a new CAMERA_GLANCE_MODE while a glance key is down leaves no glance held" )
+    {
+        GlanceSetup setup;
+        Apply( Combination{ false, false, false } );
+        {
+            // this game's glance, then 0.4's
+            SetConf( "CAMERA_GLANCE_MODE -1" );
+            GlanceWorld w( CAMERA_IN );
+            w.camera->Back( true );
+            w.Steps( 5 );
+            CHECK( w.camera->Glancing() );
+            SetConf( "CAMERA_GLANCE_MODE 2" );
+            w.Step();
+            CHECK( !w.camera->Glancing() );
+            w.camera->Back( false );
+            w.Steps( 60 );
+            CHECK( !w.camera->Glancing() );
+            CHECK( fabs( w.ViewToCycle() ) < 5 );
+        }
+        {
+            // 0.4's glance, the key goes up in this game's glance, then 0.4's again
+            SetConf( "CAMERA_GLANCE_MODE 2" );
+            GlanceWorld w( CAMERA_IN );
+            w.camera->Left( true );
+            w.Steps( 5 );
+            CHECK( w.camera->Glancing04() );
+            SetConf( "CAMERA_GLANCE_MODE -1" );
+            w.camera->Left( false );
+            CHECK( !w.camera->Glancing() );
+            SetConf( "CAMERA_GLANCE_MODE 2" );
+            w.Steps( 60 );
+            CHECK( !w.camera->Glancing04() );
+            CHECK( fabs( w.ViewToCycle() ) < 5 );
+        }
+        {
+            // the key goes up under the other mode without a step between
+            SetConf( "CAMERA_GLANCE_MODE -1" );
+            GlanceWorld w( CAMERA_IN );
+            w.camera->Back( true );
+            SetConf( "CAMERA_GLANCE_MODE 0" );
+            w.camera->Back( false );
+            CHECK( !w.camera->Glancing() );
+            // 0.4's glance forward on the release (CAMERA_GLANCE_RETURN), nothing else
+            w.Steps( 60 );
+            CHECK( fabs( w.ViewToCycle() ) < 5 );
+        }
+        SetConf( "CAMERA_GLANCE_MODE -1" );
     }
 }

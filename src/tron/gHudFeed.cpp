@@ -49,16 +49,19 @@ namespace
 {
 using namespace gHudDraw;
 
-// GameFeed.tsx: FEED_MS, FEED_MAX
-double const FEED_SECONDS = 8;
+// GameFeed.tsx: FEED_MS, FADE_MS, FEED_MAX
+double const FEED_SECONDS = 8, FADE_SECONDS = .4;
 size_t const FEED_MAX = 5;
 // the lines kept: more than are shown, so a victim's line still finds its kill
 size_t const FEED_KEEP = 8;
-// the fade's steps in the last second; the drawing is made again at each
-int const FADE_STEPS = 20;
+// the fade's steps; the drawing is made again at each
+int const FADE_STEPS = 10;
 
 // the page's colours (styles/faces.css, hud.css .feed*, chat.css .chat-points)
-int const LINE = 0xdde3eb, LINE_ALLY = 0xf6e4e6, INK = 0xf2f4f7, INK_REST = 0xb3bfcf, LOSS_ALLY = 0xe9c6ca;
+int const LINE = 0xdde3eb, LINE_ALLY = 0xff8a8e, INK = 0xf2f4f7, INK_REST = 0xb3bfcf;
+
+bool sg_killFeed = true;
+tConfItem< bool > sg_killFeedConf( "HUD_KILL_FEED", sg_killFeed );
 
 std::vector< gFeedEvent > sg_feed;
 // the plain text of the chat lines just heard: their console copies are no events (useChat.ts "pending")
@@ -87,7 +90,7 @@ bool FeedUp()
 //! the game's chat lines every line (they show what the page's would)
 bool ConsoleLine( tString const & line )
 {
-    bool const feed = gHudModernActive(), chat = gHudChatActive();
+    bool const feed = sg_killFeed && gHudModernActive(), chat = gHudChatActive();
     if ( !feed && !chat )
         return false;
     std::string const raw( static_cast< char const * >( line ) );
@@ -109,7 +112,7 @@ bool ConsoleLine( tString const & line )
         gHudChatConsole( raw, isEvent ? &event : NULL );
         return true;
     }
-    return isEvent && FeedUp();
+    return isEvent && feed && FeedUp();
 }
 
 struct Hook
@@ -237,7 +240,7 @@ struct Shown
 void AddPoints( Item & item, int points, bool ally, REAL hu, bool lead )
 {
     // a loss a step quieter: weight 500 (chat.css .chat-points.is-loss)
-    int const colour = points < 0 ? ( ally ? LOSS_ALLY : INK_REST ) : INK;
+    int const colour = ally ? LINE_ALLY : points < 0 ? INK_REST : INK;
     // a true minus, as the page writes it
     std::string figure = gFeedPointsText( points );
     if ( points < 0 )
@@ -249,45 +252,40 @@ void Draw( Shown const & shown, gFeedEvent const * const * events )
 {
     Canvas const canvas = { REAL( shown.width ), REAL( shown.height ) };
     REAL const W = canvas.width, H = canvas.height;
-    REAL const hu = Hu( W, H );
+    REAL const hu = Hu( W, H, FEED_HU );
     // the right edge: the page's --u (faces.css :root), clear of the frame rate in the corner with it on
     REAL const u = std::max( REAL( .8 ), std::min( REAL( 1.25 ), .000651f * W ) );
-    REAL right = .0773f * W - 27 * u;
+    REAL right = .05f * W - 20 * u;
     if ( shown.fps )
         right = std::max( right, .01f * W + .055f * H );
     REAL const edge = std::floor( W - right + .5f );
-    REAL const maxWidth = std::min( 640 * hu, .42f * W );
-    REAL const pad = 14 * hu, gap = 9 * hu;
+    REAL const maxWidth = std::min( 620 * hu, .42f * W );
+    REAL const gap = 6 * hu, pad = 3;
     REAL const lineHeight = ( HUD_ASCENT + HUD_DESCENT ) / REAL( HUD_EM ), base = HUD_ASCENT / REAL( HUD_EM );
     Sides const sides;
 
     TextPass text;
-    text.shadow = false;
+    text.outline = true;
     glDisable( GL_TEXTURE_2D );
     glEnable( GL_BLEND );
     glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-    BeginQuads();
 
-    // lower than the page's 6vh (the deaths were missed up in the corner), where the eye is in play;
+    // lower than the corner (the deaths were missed up there);
     // clear of the score bug at the top and the rail and the alive count at the foot
-    REAL y = std::floor( .2f * H + .5f );
+    REAL y = std::floor( .12f * H + .5f );
     for ( size_t l = 0; l < shown.count; ++l )
     {
         gFeedEvent const & e = *events[l];
         REAL const alpha = 1 - shown.fades[l] / REAL( FADE_STEPS );
         Sides::Down const down = sides.DownSide( e );
-        // the player's own death and a teammate's on the dark red strip; the player's own a step stronger: a brighter
-        // red and a 2 px line
-        bool const me = down == Sides::Down_Me;
-        bool const ally = me || down == Sides::Down_Ally;
-        REAL const border = me ? 2 : 1;
+        // a teammate's death in red words; the player's own is a plain line: they know it
+        bool const ally = down == Sides::Down_Ally;
         bool named = false;
         for ( size_t i = 0; i < e.parts.size(); ++i )
             named = named || e.parts[i].name;
         int const lineColour = ally ? LINE_ALLY : named ? LINE : INK_REST;
-        // larger than the page's 17 and 15: the classic console's capitals are 16 px at 1080p, these
-        // were 12
-        REAL const size = ( named ? 22 : 18 ) * hu, minHeight = ( named ? 40 : 34 ) * hu;
+        // 22 and 18 took too much of the view, 19 and 16 were too small
+        REAL const size = ( named ? 21 : 17 ) * hu, minHeight = ( named ? 29 : 25 ) * hu;
 
         // the items, as GameFeed.tsx lays them out: each part, the points
         std::vector< Item > items;
@@ -318,7 +316,7 @@ void Draw( Shown const & shown, gFeedEvent const * const * events )
             }
             else
                 // the blanks at an item's ends collapse, as a browser's do
-                item.Add( Trimmed( part.text ), lineColour, true );
+                item.Add( Trimmed( part.text ), lineColour, false );
             if ( both && int( i ) == first && e.hasPoints )
                 AddPoints( item, e.points, ally, hu, true );
             if ( both && int( i ) == last && last != first )
@@ -341,24 +339,15 @@ void Draw( Shown const & shown, gFeedEvent const * const * events )
                 widths[i] += items[i].pieces[k].margin + items[i].Run( k, size ).Width();
             content += widths[i] + ( i ? gap : 0 );
         }
-        REAL const width = std::floor( std::min( content + 2 * ( pad + border ), maxWidth ) + .5f );
-        REAL const height = std::floor( std::max( minHeight, size * lineHeight + 2 * border ) + .5f );
+        REAL const width = std::floor( std::min( content + 2 * pad, maxWidth ) + .5f );
+        REAL const height = std::floor( std::max( minHeight, size * lineHeight ) + .5f );
         REAL const left = edge - width;
 
-        // the strip, and the dark red one's line round it
-        canvas.Rect( left, y, width, height, me ? Rgb( 104, 14, 22, .94f * alpha ) : ally ? Rgb( 56, 9, 14, .9f * alpha ) : Rgb( 4, 6, 9, .78f * alpha ) );
-        if ( ally )
-        {
-            Colour const line = Rgb( 255, 90, 95, ( me ? 1 : .7f ) * alpha );
-            canvas.Rect( left, y, width, border, line );
-            canvas.Rect( left, y + height - border, width, border, line );
-            canvas.Rect( left, y + border, border, height - 2 * border, line );
-            canvas.Rect( left + width - border, y + border, border, height - 2 * border, line );
-        }
+        // no bar behind the words: they carry a dark outline
 
         REAL const baseline = y + ( height - size * lineHeight ) * .5f + size * base;
-        REAL const clip = left + width - border;
-        REAL x = left + border + pad;
+        REAL const clip = left + width;
+        REAL x = left + pad;
         for ( size_t i = 0; i < items.size() && x < clip; ++i )
         {
             REAL px = x;
@@ -373,10 +362,9 @@ void Draw( Shown const & shown, gFeedEvent const * const * events )
             x += widths[i] + gap;
         }
 
-        y += height + 5 * hu;
+        y += height + 2 * hu;
     }
 
-    RenderEnd();
     text.Draw( canvas, hu );
     glColor4f( 1, 1, 1, 1 );
 }
@@ -384,9 +372,14 @@ void Draw( Shown const & shown, gFeedEvent const * const * events )
 Shown sg_shown;
 }
 
+bool gHudFeedOn()
+{
+    return sg_killFeed;
+}
+
 bool gHudFeedUp()
 {
-    return gHudModernActive() && FeedUp();
+    return sg_killFeed && gHudModernActive() && FeedUp();
 }
 
 void gHudFeedChat( tString const & line )
@@ -400,7 +393,7 @@ void gHudFeedChat( tString const & line )
 
 void gHudFeedDraw( int width, int height )
 {
-    if ( width <= 0 || height <= 0 || !sr_glOut || !gHudModernActive() )
+    if ( width <= 0 || height <= 0 || !sr_glOut || !sg_killFeed || !gHudModernActive() )
         return;
     if ( !( se_mainGameTimer && se_mainGameTimer->IsSynced() ) )
         return;
@@ -420,7 +413,7 @@ void gHudFeedDraw( int width, int height )
         double const age = now - e.at;
         if ( age >= FEED_SECONDS || age < 0 )
             continue;
-        double const fade = std::max( 0.0, age - ( FEED_SECONDS - 1 ) );
+        double const fade = std::max( 0.0, age - ( FEED_SECONDS - FADE_SECONDS ) ) / FADE_SECONDS;
         events[shown.count] = &e;
         shown.ids[shown.count] = e.id;
         shown.fades[shown.count] = std::min( FADE_STEPS - 1, int( fade * FADE_STEPS ) );
@@ -443,6 +436,7 @@ void gHudFeedDraw( int width, int height )
 
 #else
 
+bool gHudFeedOn() { return false; }
 bool gHudFeedUp() { return false; }
 void gHudFeedChat( tString const & ) {}
 void gHudFeedDraw( int, int ) {}

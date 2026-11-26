@@ -1,6 +1,11 @@
 #include "doctest.h"
 #include "ePlayer.h"
-#include "uInput.h" // for uMAX_PLAYERS
+// config.h: DEDICATED
+#include "defs.h"
+#include "rConsole.h"
+#include "tConfiguration.h"
+#include <sstream>
+#include "uInput.h"  // for uMAX_PLAYERS
 
 // Tests for ePlayer system
 // Purpose: Document the status quo behavior and detect regressions
@@ -266,3 +271,107 @@ TEST_SUITE("ePlayer")
 
 // Z-Man: Difficulties for sure. We cannot test construction or destruction
 // of players, we only have the four.
+TEST_SUITE("ePlayer name highlighting")
+{
+    TEST_CASE("a local player's name in a chat line gets 0xff887f, then the color before it")
+    {
+        std::string const line = "0xff0000Bob0xffff7f: hi vexa, vexa?";
+        CHECK( se_HighlightName( "vexa", line ) == "0xff0000Bob0xffff7f: hi 0xff887fvexa0xffff7f, 0xff887fvexa0xffff7f?" );
+        // no name, or not there: the line as it was
+        CHECK( se_HighlightName( "", line ) == line );
+        CHECK( se_HighlightName( "zed", line ) == line );
+    }
+
+    TEST_CASE("a name right after a color code or inside one stays as it is")
+    {
+        // the speaker's own name follows its color code
+        CHECK( se_HighlightName( "Bob", "0xff0000Bob0xffff7f: hi" ) == "0xff0000Bob0xffff7f: hi" );
+        // "ff7f" is part of the code
+        CHECK( se_HighlightName( "ff7f", "0xff0000Bob0xffff7f: hi" ) == "0xff0000Bob0xffff7f: hi" );
+        // no color code before the name at all
+        CHECK( se_HighlightName( "vexa", "vexa: hi" ) == "vexa: hi" );
+    }
+}
+
+TEST_SUITE("ePlayer chat only when typing")
+{
+    TEST_CASE("the chat at rest hides only with the setting on, in a game, with no line typed")
+    {
+        CHECK( se_ChatHidden( true, true, false ) );
+        // a line typed: the chat shows
+        CHECK_FALSE( se_ChatHidden( true, true, true ) );
+        // out of a game (the menus before a game, the connection's lines): it shows
+        CHECK_FALSE( se_ChatHidden( true, false, false ) );
+        // the setting off (the default): it always shows
+        CHECK_FALSE( se_ChatHidden( false, true, false ) );
+        CHECK_FALSE( se_ChatHidden( false, false, false ) );
+    }
+
+#ifndef DEDICATED
+    TEST_CASE("CHAT_ONLY_WHEN_TYPING is a saved setting, 0 by default, and the console asks it")
+    {
+        tConfItemBase::tConfItemMap const & map = tConfItemBase::GetConfItemMap();
+        tConfItemBase::tConfItemMap::const_iterator const found = map.find( tString( "CHAT_ONLY_WHEN_TYPING" ) );
+        REQUIRE( found != map.end() );
+        tConfItemBase * item = found->second;
+        REQUIRE( item != NULL );
+        CHECK( item->Save() );
+        std::ostringstream value;
+        item->WriteVal( value );
+        CHECK( value.str() == "0" );
+        CHECK( rConsole::s_chatHidden != NULL );
+        CHECK_FALSE( (*rConsole::s_chatHidden)() );
+    }
+
+    TEST_CASE("with no player in a game the chat shows, the setting on or not")
+    {
+        tCurrentAccessLevel level( tAccessLevel_Owner, true );
+        std::istringstream on( "CHAT_ONLY_WHEN_TYPING 1" );
+        tConfItemBase::LoadLine( on );
+        CHECK( se_PlayerNetIDs.Len() == 0 );
+        CHECK_FALSE( se_ChatHidden() );
+        // a line opened and closed again leaves no line typed
+        se_ChatState( ePlayerNetID::ChatFlags_Chat, true );
+        se_ChatState( ePlayerNetID::ChatFlags_Console, true );
+        se_ChatState( ePlayerNetID::ChatFlags_Chat, false );
+        se_ChatState( ePlayerNetID::ChatFlags_Console, false );
+        CHECK_FALSE( se_ChatHidden() );
+        std::istringstream off( "CHAT_ONLY_WHEN_TYPING 0" );
+        tConfItemBase::LoadLine( off );
+    }
+
+    TEST_CASE("the console line open is known while it is open, the chat line does not count")
+    {
+        CHECK_FALSE( se_ConsoleLineOpen() );
+        se_ChatState( ePlayerNetID::ChatFlags_Chat, true );
+        CHECK_FALSE( se_ConsoleLineOpen() );
+        se_ChatState( ePlayerNetID::ChatFlags_Console, true );
+        CHECK( se_ConsoleLineOpen() );
+        se_ChatState( ePlayerNetID::ChatFlags_Console, false );
+        CHECK_FALSE( se_ConsoleLineOpen() );
+        se_ChatState( ePlayerNetID::ChatFlags_Chat, false );
+    }
+
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+    TEST_CASE("the desktop client: INTERFACE_CHAT decides the console lines in a game, a console scrolled back shows them")
+    {
+        REQUIRE( rConsole::s_linesHidden != NULL );
+        // no player in a game: the lines show, whatever the chat
+        CHECK( se_PlayerNetIDs.Len() == 0 );
+        CHECK_FALSE( (*rConsole::s_linesHidden)() );
+        CHECK_FALSE( sr_con.ScrolledBack() );
+        sr_con.Scroll( -1 );
+        CHECK( sr_con.ScrolledBack() );
+        CHECK_FALSE( sr_con.AtRest() );
+        sr_con.Scroll( 100 );
+        CHECK_FALSE( sr_con.ScrolledBack() );
+    }
+#endif
+#else
+    TEST_CASE("the server has no such setting and never hides a chat")
+    {
+        CHECK( rConsole::s_chatHidden == NULL );
+        CHECK_FALSE( se_ChatHidden() );
+    }
+#endif
+}

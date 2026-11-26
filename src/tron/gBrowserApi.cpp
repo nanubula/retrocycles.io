@@ -294,6 +294,11 @@ std::string StateJson()
     json += "\"state\":" + JsonString( StateName( state ) );
     json += ",\"reason\":" + JsonString( gBrowserLastReason() );
     json += ",\"url\":" + JsonString( gBrowserUrl() );
+    // since when the client records the round (RECORD_LOCAL), a game time, and its recordRound event's unixTime; null:
+    // it records none now
+    bool const recording = gRecordLocal::On() && gRecordLocal::RecordingRound() >= 0;
+    json += ",\"recordSince\":" + ( recording ? std::to_string( gRecordLocal::RecordingSince() ) : std::string( "null" ) );
+    json += ",\"recordUnix\":" + ( recording ? std::to_string( gRecordLocal::RecordingUnix() ) : std::string( "null" ) );
     // the selected candidate pair, JSON.stringify'd by the transport glue from the browser's stats
     json += ",\"ice\":" + ( gBrowserIceRoute().empty() ? std::string( "null" ) : gBrowserIceRoute() );
 #ifdef __EMSCRIPTEN__
@@ -409,6 +414,7 @@ void RecordRound( gRecordLocal::Finished const & r )
     json += ",\"team\":" + ( r.selfTeam.empty() ? std::string( "null" ) : JsonString( r.selfTeam ) );
     json += ",\"spectating\":" + JsonBool( r.spectating ) + "}";
     json += ",\"start\":" + std::to_string( r.start ) + ",\"end\":" + std::to_string( r.end );
+    json += ",\"joined\":" + JsonBool( r.joined ) + ",\"ended\":" + JsonBool( r.ended ) + ",\"running\":" + JsonBool( r.running );
     json += ",\"winner\":" + ( r.winner.empty() ? std::string( "null" ) : JsonString( r.winner ) );
     json += ",\"players\":" + std::to_string( r.players ) + ",\"bytes\":\"" + Base64( r.bytes ) + "\"}";
     Emit( "recordRound", json );
@@ -558,8 +564,17 @@ void gBrowserApiInit()
     ePlatform::SetClientCapabilities( tString( capabilities.c_str() ) );
 }
 
+// the page's chat panel is open (aa_set_chatting)
+static bool sg_pageChatting = false;
+
 void gBrowserApiReady()
 {
+    // a new page has no chat panel open: a page that went away with its panel open must not leave the chat flag on
+    if ( sg_pageChatting )
+    {
+        sg_pageChatting = false;
+        se_ChatState( ePlayerNetID::ChatFlags_Chat, false );
+    }
     Emit( "ready", "{}" );
 }
 
@@ -738,6 +753,12 @@ EMSCRIPTEN_KEEPALIVE void aa_replay_close()
     gReplay::Close();
 }
 
+// the round being recorded as it is now, as a recordRound event (running true); it goes on
+EMSCRIPTEN_KEEPALIVE void aa_record_flush()
+{
+    gRecordLocal::Flush();
+}
+
 // a round file's summary, read on its own: the replay is not touched
 EMSCRIPTEN_KEEPALIVE char const * aa_replay_info( uint8_t const * data, int size )
 {
@@ -842,6 +863,7 @@ EMSCRIPTEN_KEEPALIVE void aa_set_page_scores( int on )
 EMSCRIPTEN_KEEPALIVE void aa_set_chatting( int chatting )
 {
     // what the native chat line does while open: the other players see it
+    sg_pageChatting = chatting != 0;
     se_ChatState( ePlayerNetID::ChatFlags_Chat, chatting != 0 );
 }
 
@@ -900,7 +922,12 @@ EMSCRIPTEN_KEEPALIVE int aa_set_config( char const * name, char const * value )
     tString line( key );
     line << " " << FromUtf8( value ? value : "" ) << "\n";
     std::stringstream s( static_cast< char const * >( line ) );
+    // the page's own settings (its sheets, the replay's look, the home menu's background) are no news for the console:
+    // "X changed from a to b" lines stayed on the game's console overlay into the next game
+    bool const printChange = tConfItemBase::printChange;
+    tConfItemBase::printChange = false;
     tConfItemBase::LoadLine( s );
+    tConfItemBase::printChange = printChange;
     std::ostringstream after;
     item->WriteVal( after );
     bool const changed = after.str() != before.str();

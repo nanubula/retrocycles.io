@@ -34,12 +34,13 @@ import type { GraphicsSettings, ReplayEngine } from "../../platform/replay";
 import { Archive, RecentRecord } from "./history/Archive";
 import { MatchView } from "./history/MatchView";
 import { Replay, type ReplayHandle } from "./history/Replay";
+import { useTourClips } from "./history/tourClips";
 import { TeamPageView } from "./history/TeamPageView";
 import { HistoryOverview, HistoryTeams, replaySet } from "./history/EventHistory";
 import { Knockout } from "./history/Knockout";
 import { EMBED, pageRoot } from "../../links";
 import { pageSiteUrl } from "../../platform/session";
-import { ClaimSignups, PlacePanel, SignUpSheet, SignupList, TeamBlocks } from "./Signups";
+import { ClaimSignups, PlacePanel, SignUpSheet, SignupList } from "./Signups";
 import { DraftTab } from "./Draft";
 import { isPlayersEvent, myPickNow, nextPick, picksMade, picksUntilMine } from "../../platform/draft";
 
@@ -57,7 +58,7 @@ interface TournamentsProps {
   onBack(): void; // home
   onGo(mode: Mode): void; // a lane's tab
   onSave(): void; // a guest's SAVE YOUR PROGRESS
-  onSignIn?(): void; // the desktop client's SIGN IN (it has no guests)
+  onSignIn?(): void; // the desktop client's SIGN IN (it has no guests), and CLIP's in a replay
   onView?(v: TourView): void; // the view shown (App keeps the address in step: platform/tournaments.ts)
   onWatch?(slug: string, matchId: string, sub: string): void; // WATCH LIVE: App connects as a spectator
   top?: ReactNode; // "Your match" (App), in the page's flow at the top of its content
@@ -105,6 +106,7 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const replayRef = useRef<ReplayHandle | null>(null);
+  const clipHost = useTourClips(open && view.kind === "replay", onSignIn ?? onSave);
   const now = useMinute();
 
   // each opening starts on the view it was given
@@ -269,7 +271,7 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
   const event = slug ? events[slug] ?? null : null;
   const myTeam = event && myTeamFor?.slug === event.slug ? myTeamFor.team : null;
   const act = useActs(source, event, slug ? () => readEvent(slug) : () => {});
-  // WATCH LIVE on this event's live matches (not my own match: that one is GO TO MATCH)
+  // WATCH LIVE on this event's live matches, my own too (GO TO MATCH stays its main act: `mine`)
   const watch = useCallback(
     (m: Match) => {
       if (!event || !onWatch) return;
@@ -277,7 +279,8 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
     },
     [event, onWatch]
   );
-  const canWatch = (m: Match) => !!onWatch && watchable(m) && !(event?.me?.matchId === m.id && event.me.canJoin);
+  const canWatch = (m: Match) => !!onWatch && watchable(m);
+  const myMatch = (m: Match) => event?.me?.matchId === m.id && event.me.canJoin === true;
 
   let body: ReactNode;
   if (view.kind === "claim") body = <ClaimView token={view.token} source={source} now={now} guest={player.guest} onSave={onSave} onSignIn={onSignIn ?? onSave} onEvent={(s) => go({ kind: "event", slug: s, tab: "overview" })} />;
@@ -305,7 +308,7 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
 
   return (
     <div className={"tn" + (sheet ? " has-sheet" : "") + (view.kind === "replay" ? " is-replay" : "")} id="tournaments" data-view={view.kind} ref={rootRef}>
-      <WatchLive.Provider value={onWatch && event ? { watch, can: canWatch } : null}>
+      <WatchLive.Provider value={onWatch && event ? { watch, can: canWatch, mine: myMatch } : null}>
         {/* the page scrolls under its band; a sheet stands still over it */}
         <div className="tn-scroll" ref={scrollRef}>
           <TopBar onHome={onBack} onBack={back} />
@@ -325,7 +328,7 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
           </div>
         </div>
       </WatchLive.Provider>
-      {view.kind === "replay" && event && <Replay key={view.matchId} e={event} matchId={view.matchId} rec={view.rec} at={view.at} source={source} engine={engine} graphics={graphics} go={go} handle={replayRef} />}
+      {view.kind === "replay" && event && <Replay key={view.matchId} e={event} matchId={view.matchId} rec={view.rec} at={view.at} source={source} engine={engine} graphics={graphics} go={go} handle={replayRef} clip={clipHost} />}
       {view.kind === "replay" && !event && (
         <div className="rv-wait is-page" role="status">
           {slug && failed[slug] ? t("tour.unavailable") : t("tour.loading")}
@@ -540,9 +543,11 @@ function liveFeature(e: TournamentDetail): { match: Match; label: string; more: 
 function LiveActs({ m, more, onMatches }: { m: Match; more: number; onMatches(): void }) {
   const w = useContext(WatchLive);
   const can = !!w && w.can(m);
+  // my own match: GO TO MATCH ("Your match", above) is the screen's solid act
+  const mine = !!w && w.mine(m);
   return (
     <>
-      <WatchButton m={m} solid />
+      <WatchButton m={m} solid={!mine} full />
       <button type="button" className={"tn-btn " + (can ? "is-line" : "is-solid")} onClick={onMatches}>
         <Icon name="list" className="tn-btn-icon" />
         {t("tour.act.viewMatches")}
@@ -911,7 +916,6 @@ function Hub({ e, list, now, act, openSheet, go, source, open }: HubProps) {
               <span>{e.formatLine}</span>
               <span>{t("f4a.hub.signedUp", { n: e.signupCount ?? e.signups?.length ?? 0 })}</span>
             </p>
-            <TeamBlocks e={e} big />
           </section>
         ) : (
         <section className="tn-sec tn-sec-bracket" aria-labelledby="tn-bracket-h">
@@ -1370,7 +1374,6 @@ function Overview({ e, act, myTeam, canEdit, now, openSheet, setTab }: { e: Tour
               {t("f4a.cell.players")}
               <span className="tn-h-count">{t("f4a.list.count", { n: e.signupCount ?? e.signups?.length ?? 0 })}</span>
             </h3>
-            <TeamBlocks e={e} />
             <p className="tn-hint">
               {t("f4a.ov.how", { size: e.cut?.teamSize ?? e.teamSize.target })}
               <button type="button" className="tn-text-btn is-small" onClick={() => setTab(e.draft ? "draft" : "players")}>

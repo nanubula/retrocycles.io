@@ -80,8 +80,21 @@ static uMenuItemSubmenu smp(&sg_screenMenu,&screen_menu_prefs,
 static uMenuItemFunction smm(&sg_screenMenu,"$screen_mode_menu",
                              "$screen_mode_menu_help", sg_ScreenModeMenu );
 
-static uMenuItemSubmenu huds(&screen_menu_prefs,&hud_prefs,
-                             "$hud_menu_help");
+// the HUD menu reads the cockpit folder again as it opens: a file put there by hand shows in its list
+class gHudMenuItem : public uMenuItemSubmenu
+{
+public:
+    gHudMenuItem( uMenu * menu, uMenu * submenu, tOutput const & help ) : uMenuItemSubmenu( menu, submenu, help ) {}
+
+    virtual void Enter()
+    {
+        cCockpitImportedRefresh();
+        uMenuItemSubmenu::Enter();
+    }
+};
+
+static gHudMenuItem huds(&screen_menu_prefs,&hud_prefs,
+                         "$hud_menu_help");
 
 
 static tConfItemLine c_ext("GL_EXTENSIONS",gl_extensions);
@@ -729,6 +742,27 @@ uMenuItemToggle hud2
 class gHudStyleMenuItem : public uMenuItemSelection<int>
 {
     int choice_;
+    std::vector< tString > names_; // the 0.4 HUDs the choices list
+
+    // the choices again when the cockpit folder has other files (the folder is known after the menus are made, and an
+    // import adds files)
+    void Fill( bool folder = true )
+    {
+        std::vector< tString > const names = cCockpitFileNames( folder );
+        if ( !choices.Len() || names != names_ )
+        {
+            names_ = names;
+            Clear();
+#ifdef AA_PAGE_HOST
+            NewChoice( "$pref_hud_style_modern_text", "$pref_hud_style_modern_help", -1 );
+#endif
+            NewChoice( "$pref_hud_style_classic_text", "$pref_hud_style_classic_help", 0 );
+#ifndef __EMSCRIPTEN__
+            for ( size_t i = 0; i < names_.size(); ++i )
+                NewChoice( tOutput( static_cast< char const * >( cCockpitFileTitle( names_[i] ) ) ), "$pref_hud_style_04_help", int( i ) + 1 );
+#endif
+        }
+    }
 
     static tConfItemBase * InterfaceHud()
     {
@@ -769,19 +803,12 @@ public:
     explicit gHudStyleMenuItem( uMenu * menu )
     : uMenuItemSelection<int>( menu, "$pref_hud_style_text", "$pref_hud_style_help", choice_ ), choice_( 0 )
     {
-#ifdef AA_PAGE_HOST
-        NewChoice( "$pref_hud_style_modern_text", "$pref_hud_style_modern_help", -1 );
-#endif
-        NewChoice( "$pref_hud_style_classic_text", "$pref_hud_style_classic_help", 0 );
-#ifndef __EMSCRIPTEN__
-        std::vector< tString > const names = cCockpitFileNames();
-        for ( size_t i = 0; i < names.size(); ++i )
-            NewChoice( tOutput( static_cast< char const * >( cCockpitFileTitle( names[i] ) ) ), "$pref_hud_style_04_help", int( i ) + 1 );
-#endif
+        Fill( false );
     }
 
     virtual void LeftRight( int lr )
     {
+        Fill();
         choice_ = Current();
         uMenuItemSelection<int>::LeftRight( lr );
         Apply( choice_ );
@@ -789,6 +816,7 @@ public:
 
     virtual void Render( REAL x, REAL y, REAL alpha = 1, bool selected = 0 )
     {
+        Fill();
         choice_ = Current();
         uMenuItemSelection<int>::Render( x, y, alpha, selected );
     }

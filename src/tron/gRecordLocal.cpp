@@ -127,6 +127,7 @@ struct ZoneSeen
 std::map< gZone const *, std::pair< uint16_t, ZoneSeen > > s_zones;
 std::set< uint16_t > s_present;                      // the players at the last poll
 float s_nextPoll = -1e9;
+std::string s_map;
 Sink s_sink = 0;
 
 // what the server's text says (gRecordLocalText.h): the matchers from every bundled language, made at the first round
@@ -134,6 +135,10 @@ std::unique_ptr< TextMatcher > s_matcher;
 std::set< uint16_t > s_saidWinners;                   // the teams the server's win lines named this round
 std::map< uint16_t, int > s_teamStart;                // the teams' scores when the round came into play
 std::map< uint16_t, std::pair< int, uint16_t > > s_playerStart;   // the players' scores and teams then
+bool s_joined = false;                                // the recording began in the round's middle
+bool s_dropped = false;                               // something was odd in this round: no second try in it
+Finished s_last;                                      // the local player and the time at the last poll (a round that is left)
+constexpr float kMinLeft = 2;                         // seconds: less of a round joined or left is not kept
 char const * const s_languageFiles[] = { "english_base.txt", "deutsch.txt", "french.txt", "spanish.txt", "polish.txt",
                                          "polish_transliterated.txt", "portugese.txt", "british.txt", "american.txt", "new.txt" };
 
@@ -205,6 +210,8 @@ void Close()
     s_teamStart.clear();
     s_playerStart.clear();
     s_grid = 0;
+    s_joined = false;
+    s_last = Finished();
 }
 
 void LoadMatcher()
@@ -238,6 +245,16 @@ void Open()
 void Drop()
 {
     Close();
+    s_dropped = true;
+}
+
+//! the first things of a game came in (a join): the recording begins
+void OpenJoined()
+{
+    if ( s_round || s_dropped )
+        return;
+    Open();
+    s_joined = true;
 }
 
 gRecord::Team TeamOf( eTeam const & t )
@@ -289,6 +306,19 @@ void Poll( float t )
         if ( !present.count( id ) )
             s_round->PlayerGone( t, id );
     s_present.swap( present );
+
+    s_last.end = t;
+    ePlayer * config = ePlayer::PlayerConfig( 0 );
+    ePlayerNetID * self = config ? static_cast< ePlayerNetID * >( config->netPlayer ) : 0;
+    if ( self )
+    {
+        s_last.haveSelf = true;
+        s_last.selfId = self->ID();
+        s_last.selfName = Text( self->GetName() );
+        s_last.selfScore = self->Score();
+        s_last.selfTeam = self->CurrentTeam() ? Text( self->CurrentTeam()->Name() ) : std::string();
+        s_last.spectating = self->IsSpectating() || !self->CurrentTeam();
+    }
 }
 
 int TurnDir( Vec const & from, Vec const & to, void * )
@@ -312,17 +342,30 @@ void WriteFile( Finished const & round )
     f.write( reinterpret_cast< char const * >( round.bytes.data() ), std::streamsize( round.bytes.size() ) );
 }
 
-void Finish()
+enum FinishKind
+{
+    Finish_End,         //!< the round's end
+    Finish_Left,        //!< the game is being left: nothing of it may be read now, only what the last poll saw
+    Finish_Running      //!< the round goes on
+};
+
+void Finish( FinishKind kind )
 {
     if ( !s_round || !s_round->IsSetUp() )
         return;
-    float const now = se_GameTime();
-    Poll( now );
+    if ( kind != Finish_Left )
+        Poll( se_GameTime() );
+    float const now = s_last.end;
+    if ( ( kind != Finish_End || s_joined ) && !( now - s_start >= kMinLeft ) )
+        return;
 
-    Finished round;
+    Finished round = s_last;
+    round.joined = s_joined;
+    round.ended = kind == Finish_End;
+    round.running = kind == Finish_Running;
     round.serial = s_serial;
     round.unixTime = s_unixTime;
-    round.map = MapName();
+    round.map = s_map;
     round.start = s_start;
     round.end = now;
 
@@ -330,6 +373,7 @@ void Finish()
     // round's award goes to the team), then the server's win lines; else none
     uint16_t winner = 0;
     char const * winnerFrom = "none";
+    if ( kind == Finish_End )
     {
         std::map< uint16_t, int > rest;
         for ( int i = 0; i < eTeam::teams.Len(); ++i )
@@ -376,24 +420,12 @@ void Finish()
         riders.insert( l.second );
     round.players = int( riders.size() );
 
-    ePlayer * config = ePlayer::PlayerConfig( 0 );
-    ePlayerNetID * self = config ? static_cast< ePlayerNetID * >( config->netPlayer ) : 0;
-    if ( self )
-    {
-        round.haveSelf = true;
-        round.selfId = self->ID();
-        round.selfName = Text( self->GetName() );
-        round.selfScore = self->Score();
-        round.selfTeam = self->CurrentTeam() ? Text( self->CurrentTeam()->Name() ) : std::string();
-        round.spectating = self->IsSpectating() || !self->CurrentTeam();
-    }
-
     std::string why;
     BuildStats stats;
     double const began = tRealSysTimeFloat();
     bool const ok = s_round->Finish( now, winner, round.bytes, why, &TurnDir, 0, &stats );
     // for the test runs: stdout, never the players' console
-    std::printf( "RECORD_LOCAL: round %u ", s_serial );
+    std::printf( "RECORD_LOCAL: round %u%s%s ", s_serial, s_joined ? " joined" : "", kind == Finish_Left ? " left" : kind == Finish_Running ? " running" : "" );
     if ( !ok )
         std::printf( "dropped: %s\n", why.c_str() );
     else
@@ -501,6 +533,8 @@ bool s_textHookSet = ( sn_serverTextHook = &ServerText, true );
 void gRecordLocal::CycleSynced( gCycle & cycle, bool alive )
 {
     if ( !s_round )
+        OpenJoined();
+    if ( !s_round )
         return;
     HookTimer timer;
     try
@@ -508,9 +542,10 @@ void gRecordLocal::CycleSynced( gCycle & cycle, bool alive )
         int life = s_lifeOf.Find( &cycle );
         if ( life < 0 )
         {
-            // only cycles that begin while the round is recorded: one of the round before has had syncs already
+            // only cycles that begin while the round is recorded: one of the round before has had syncs already. In a
+            // round joined in its middle also those that ride then
             ePlayerNetID * player = cycle.Player();
-            if ( !player || !player->ID() || !gRecordLocalAccess::FirstSync( cycle ) )
+            if ( !player || !player->ID() || !( s_joined ? alive : gRecordLocalAccess::FirstSync( cycle ) ) )
                 return;
             float const t = se_GameTime();
             if ( !s_round->HasPlayer( player->ID() ) )
@@ -521,10 +556,20 @@ void gRecordLocal::CycleSynced( gCycle & cycle, bool alive )
                 s_round->Player( t, PlayerOf( *player ) );
                 s_present.insert( player->ID() );
             }
-            life = s_round->NewLife( player->ID() );
+            life = s_round->NewLife( player->ID(), s_joined );
             if ( life < 0 )
                 return;
             s_lifeOf.Add( &cycle, life );
+            // the walls that came before the cycle's first sync here
+            if ( s_joined )
+                for ( tList< gNetPlayerWall > * walls : { &sg_netPlayerWalls, &sg_netPlayerWallsGridded } )
+                    for ( int i = 0; i < walls->Len(); ++i )
+                    {
+                        gCycle * owner = 0;
+                        WallStart start;
+                        if ( ( *walls )( i ) && gRecordLocalAccess::Wall( *( *walls )( i ), owner, start ) && owner == &cycle )
+                            s_round->LifeWall( life, start );
+                    }
             s_playerOfLife[ life ] = player->ID();
             if ( !s_grid )
                 s_grid = cycle.Grid();
@@ -541,11 +586,15 @@ void gRecordLocal::CycleSynced( gCycle & cycle, bool alive )
 
 void gRecordLocal::CycleGone( gCycle const & cycle )
 {
+    // the recording began between two rounds: a cycle of the old one
+    if ( s_joined && s_round && !s_round->IsSetUp() )
+        s_round->DropLife( s_lifeOf.Find( &cycle ) );
     s_lifeOf.Gone( &cycle );
 }
 
 void gRecordLocal::WallCreated( gNetPlayerWall & wall )
 {
+    // a wall from before its cycle's first sync here: CycleSynced takes it
     if ( !s_round )
         return;
     HookTimer timer;
@@ -568,6 +617,8 @@ void gRecordLocal::WallCreated( gNetPlayerWall & wall )
 
 void gRecordLocal::ZoneSynced( gZone & zone )
 {
+    if ( !s_round )
+        OpenJoined();
     if ( !s_round || !zone.ID() )
         return;
     HookTimer timer;
@@ -625,6 +676,8 @@ void gRecordLocal::ZoneRemoved( gZone & zone )
 void gRecordLocal::PlayEntered()
 {
     if ( !s_round )
+        OpenJoined();
+    if ( !s_round )
         return;
     // a second start without an end: the round is not one we can trust
     if ( s_round->IsSetUp() )
@@ -635,9 +688,15 @@ void gRecordLocal::PlayEntered()
     try
     {
         s_start = se_GameTime();
-        s_round->SetInfo( MapName(), Settings() );
+        s_map = MapName();
+        if ( s_joined )
+        {
+            s_unixTime = int64_t( std::time( 0 ) );
+            s_round->SetBegin( s_unixTime );
+        }
+        s_round->SetInfo( s_map, Settings() );
         Poll( s_start );
-        s_round->SetupDone( s_start );
+        s_round->SetupDone( s_start, s_joined );
         for ( int i = 0; i < eTeam::teams.Len(); ++i )
             if ( eTeam::teams( i ) && eTeam::teams( i )->ID() )
                 s_teamStart[ eTeam::teams( i )->ID() ] = eTeam::teams( i )->Score();
@@ -651,18 +710,53 @@ void gRecordLocal::PlayEntered()
     }
 }
 
+namespace
+{
+//! the game is being left, or the connection is gone: the round up to the last poll
+void LeftOrCut()
+{
+    if ( s_round )
+    {
+        try
+        {
+            Finish( Finish_Left );
+        }
+        catch ( ... )
+        {
+        }
+    }
+    Close();
+}
+
+//! the zones that stand when the recording begins in a running round (a join gets them as syncs; the setting turned on
+//! in play does not)
+void ZonesNow()
+{
+    eGrid * grid = eGrid::CurrentGrid();
+    if ( !grid )
+        return;
+    for ( int i = 0; i < grid->GameObjects().Len(); ++i )
+        if ( gZone * zone = dynamic_cast< gZone * >( grid->GameObjects()( i ) ) )
+            if ( !s_zones.count( zone ) )
+                gRecordLocal::ZoneSynced( *zone );
+}
+}
+
 void gRecordLocal::PlayLeft( bool leaving )
 {
+    s_dropped = false;
     if ( !s_active )
     {
         Close();
         return;
     }
-    if ( !leaving && s_round )
+    if ( leaving )
+        LeftOrCut();
+    else if ( s_round )
     {
         try
         {
-            Finish();
+            Finish( Finish_End );
         }
         catch ( ... )
         {
@@ -683,14 +777,21 @@ void gRecordLocal::PlayLeft( bool leaving )
     }
 }
 
-void gRecordLocal::Frame()
+void gRecordLocal::Frame( bool inPlay )
 {
     s_active = s_setting && sn_GetNetState() == nCLIENT;
     if ( !s_active )
     {
-        if ( s_round )
-            Close();
+        LeftOrCut();
         return;
+    }
+    // the setting turned on while a round runs
+    if ( inPlay && !s_round && !s_dropped )
+    {
+        OpenJoined();
+        if ( s_round )
+            ZonesNow();
+        PlayEntered();
     }
     if ( !s_round || !s_round->IsSetUp() )
         return;
@@ -713,12 +814,36 @@ void gRecordLocal::Frame()
 
 void gRecordLocal::Reset()
 {
-    Close();
+    LeftOrCut();
+    s_dropped = false;
+}
+
+void gRecordLocal::Flush()
+{
+    if ( !s_active || !s_round )
+        return;
+    try
+    {
+        Finish( Finish_Running );
+    }
+    catch ( ... )
+    {
+    }
 }
 
 int gRecordLocal::RecordingRound()
 {
     return s_round && s_round->IsSetUp() ? int( s_serial ) : -1;
+}
+
+int64_t gRecordLocal::RecordingUnix()
+{
+    return s_unixTime;
+}
+
+float gRecordLocal::RecordingSince()
+{
+    return s_start;
 }
 
 void gRecordLocal::SetSink( Sink sink )
@@ -737,9 +862,12 @@ void gRecordLocal::ZoneSynced( gZone & ) {}
 void gRecordLocal::ZoneRemoved( gZone & ) {}
 void gRecordLocal::PlayEntered() {}
 void gRecordLocal::PlayLeft( bool ) {}
-void gRecordLocal::Frame() {}
+void gRecordLocal::Frame( bool ) {}
 void gRecordLocal::Reset() {}
+void gRecordLocal::Flush() {}
 int gRecordLocal::RecordingRound() { return -1; }
+float gRecordLocal::RecordingSince() { return 0; }
+int64_t gRecordLocal::RecordingUnix() { return 0; }
 void gRecordLocal::SetSink( Sink ) {}
 
 #endif // DEDICATED

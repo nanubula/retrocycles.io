@@ -3,6 +3,7 @@
 
 #if defined(AA_SDL3) && !defined(DEDICATED)
 
+#include "cockpit/cCockpit.h"
 #include "tConfiguration.h"
 #include "tDirectories.h"
 #include "tSettingsImport.h"
@@ -11,11 +12,13 @@
 #include "uMenu.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
 #include <sstream>
 #include <iterator>
+#include <set>
 #include <vector>
 #include <sys/stat.h>
 #ifdef WIN32
@@ -68,7 +71,7 @@ void gSettingsImportBeforeLoad()
         std::remove( backup.c_str() );
     }
 
-    // the player's .cfg files and the textures it copied in
+    // the player's .cfg files, the textures and the HUD files it copied in
     {
         std::ifstream list( VarPath( sg_copiedList ).c_str() );
         std::string path;
@@ -103,12 +106,60 @@ static void MakeFolder( std::string const & path )
 #endif
 }
 
+static std::string Lower( std::string text )
+{
+    for ( char & c : text )
+        c = static_cast< char >( std::tolower( static_cast< unsigned char >( c ) ) );
+    return text;
+}
+
+// each folder of path, from the first under base
+static void MakeFolders( std::string const & base, std::string const & name )
+{
+    for ( size_t slash = name.find( '/' ); slash != std::string::npos; slash = name.find( '/', slash + 1 ) )
+        MakeFolder( base + "/" + name.substr( 0, slash ) );
+}
+
+void gSettingsImportCopyCockpits( tSettingsImport::Install const & install, std::vector< std::string > & copied, std::vector< std::string > & kept )
+{
+    std::string const folder( static_cast< char const * >( cCockpitImportedFolder() ) );
+    if ( folder.empty() || install.cockpits.empty() )
+        return;
+    std::ofstream list( VarPath( sg_copiedList ).c_str(), std::ios::out | std::ios::app );
+    MakeFolder( std::string( static_cast< char const * >( tDirectories::UserData() ) ) );
+    MakeFolder( folder );
+    // the files there, by name in any case: cockpits/foo and cockpits/FOO are one HUD for COCKPIT_FILE
+    std::set< std::string > there;
+    cCockpitImportedRefresh();
+    for ( tString const & name : cCockpitImportedFileNames() )
+        there.insert( Lower( static_cast< char const * >( name ) ) );
+    for ( tSettingsImport::CockpitFile const & file : install.cockpits )
+    {
+        if ( !tSettingsImport::IsCockpitName( file.name ) || tSettingsImport::IsStockCockpit( file.name ) )
+            continue;
+        std::string const to = folder + "/" + file.name;
+        if ( there.count( Lower( file.name ) ) || Exists( to ) )
+        {
+            kept.push_back( "cockpits/" + file.name );
+            continue;
+        }
+        MakeFolders( folder, file.name );
+        if ( Copy( file.from, to ) )
+        {
+            list << to << "\n";
+            copied.push_back( file.name );
+        }
+    }
+    cCockpitImportedRefresh();
+}
+
 // copies the old install's own .cfg files into var/ and its changed textures into the user data folder; never over a
-// file that is there already. What it copied goes to the undo list and the report.
-static void CopyFiles( tSettingsImport::Install const & install, std::ostream & report, int & copied )
+// file that is there already. What it copied goes to the undo list and the report, with the HUD files copied before.
+static void CopyFiles( tSettingsImport::Install const & install, std::ostream & report, int & copied,
+                       std::vector< std::string > const & cockpits, std::vector< std::string > kept )
 {
     std::ofstream list( VarPath( sg_copiedList ).c_str(), std::ios::out | std::ios::app );
-    std::vector< std::string > configs, textures, kept;
+    std::vector< std::string > configs, textures;
 
     for ( std::string const & from : install.extraConfigs )
     {
@@ -147,7 +198,7 @@ static void CopyFiles( tSettingsImport::Install const & install, std::ostream & 
         }
     }
 
-    copied = int( configs.size() + textures.size() );
+    copied = int( configs.size() + textures.size() + cockpits.size() );
     if ( !configs.empty() )
     {
         report << "\nCopied to var/, as they were (" << configs.size() << "):\n";
@@ -158,6 +209,12 @@ static void CopyFiles( tSettingsImport::Install const & install, std::ostream & 
     {
         report << "\nTextures copied from the old program folder (" << textures.size() << "):\n";
         for ( std::string const & name : textures )
+            report << "  " << name << "\n";
+    }
+    if ( !cockpits.empty() )
+    {
+        report << "\n0.4 HUD files copied to cockpits/ (" << cockpits.size() << "):\n";
+        for ( std::string const & name : cockpits )
             report << "  " << name << "\n";
     }
     if ( !kept.empty() )
@@ -193,6 +250,10 @@ static std::string DateOf( long long time )
 static gSettingsImportCounts DoImport( tSettingsImport::Install const & install )
 {
     tSettingsImport::Result const result = tSettingsImport::Read( install, tSettingsImport::ConfigKind );
+
+    // the HUD files first: COCKPIT_FILE then takes the name of one
+    std::vector< std::string > cockpits, cockpitsKept;
+    gSettingsImportCopyCockpits( install, cockpits, cockpitsKept );
 
     // the way back; the first import's files, if the player imports again
     if ( !Exists( VarPath( sg_userBackup ) ) )
@@ -241,7 +302,12 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
     {
         std::ofstream out( VarPath( sg_report ).c_str(), std::ios::out | std::ios::trunc );
         out << tSettingsImport::Report( install, result );
-        CopyFiles( install, out, copied );
+        // a 0.4 HUD this game does not have (0.4's own files other than the standard one): the standard HUD shows
+        out << tSettingsImport::ReplacedHudNote( result, []( std::string const & name )
+            {
+                return std::string( static_cast< char const * >( cCockpitFileName( tString( name.c_str() ) ) ) );
+            } );
+        CopyFiles( install, out, copied, cockpits, cockpitsKept );
     }
 
     gSettingsImportCounts counts;
@@ -253,6 +319,7 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
     counts.machine = int( result.machine.size() + result.commands.size() + result.badKeys.size() );
     counts.unknown = int( result.unknown.size() );
     counts.copied = copied;
+    counts.cockpits = int( cockpits.size() );
     return counts;
 }
 

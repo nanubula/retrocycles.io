@@ -86,3 +86,20 @@ export function keepCopy(canvas: HTMLElement | null) {
   );
   canvas?.addEventListener("mousedown", () => window.getSelection()?.removeAllRanges());
 }
+
+// Find: the wasm client takes Ctrl+F, Ctrl+G and F3 as game keys (bindable), so the browser's find in
+// page never opened, not even on the page's own screens (Tournaments, a team page, Leaderboards).
+// Outside a game (no body.is-game) they are the browser's: this listener goes on the window before
+// the client's (main.tsx) and keeps them from it. In a game the client keeps them, as before.
+export function keepFind() {
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (document.body.classList.contains("is-game") || isTextField(e.target)) return;
+      const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+      const find = (mod && (e.code === "KeyF" || e.code === "KeyG")) || (e.code === "F3" && !e.altKey);
+      if (find) e.stopImmediatePropagation();
+    },
+    { capture: true }
+  );
+}

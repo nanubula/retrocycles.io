@@ -102,10 +102,15 @@ static int real_sound_sources=0;
 static tList<eSoundPlayer> se_globalPlayers;
 
 
+bool ( *se_effectsMuted )() = 0;
+
 void fill_audio(void *udata, Uint8 *stream, int len)
 {
 #ifndef DEDICATED
     real_sound_sources=0;
+    // muted effects (a replay behind the play page's menu): nothing mixed, the music stays
+    if ( se_effectsMuted && se_effectsMuted() )
+        return;
     int i;
     if (eGrid::CurrentGrid())
         for(i=eGrid::CurrentGrid()->Cameras().Len()-1;i>=0;i--)

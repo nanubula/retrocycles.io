@@ -18,6 +18,35 @@ export interface RecordRoundEvent {
   winner: string | null; // the winning team's name, if the client could tell
   players: number;
   bytes: string;
+  // absent on older bundles, which only send whole rounds
+  joined?: boolean; // the recording began in the round's middle
+  ended?: boolean; // the round's end was seen; false: the player left, the connection went, or it still runs
+  running?: boolean; // it still runs: a later event of the round takes this one's place
+  // the page's own (platform/localGames.ts): the visit to the server the round was played in (from joining to leaving),
+  // and whether the round began a match (the scores were back at 0)
+  visit?: string | null;
+  startsMatch?: boolean;
+}
+
+// a saved game's upload facts: the round event without its file, the chat
+// it never has, or the page's own fields; sentAt is this device's clock at sending (the platform's round clock comes from
+// it). The platform reads the clocks, the serial and the player's id and score as whole numbers
+export function savedMeta(e: RecordRoundEvent, nowMs: number): Record<string, unknown> {
+  const whole = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) ? Math.round(n) : null);
+  return {
+    serial: whole(e.serial),
+    unixTime: whole(e.unixTime),
+    map: e.map,
+    server: e.server,
+    address: e.address,
+    self: { id: whole(e.self?.id), name: e.self?.name ?? "", score: whole(e.self?.score), team: e.self?.team ?? null, spectating: !!e.self?.spectating },
+    start: e.start,
+    end: e.end,
+    joined: e.joined ?? false,
+    ended: e.ended ?? true,
+    players: whole(e.players),
+    sentAt: Math.floor(nowMs / 1000)
+  };
 }
 
 export interface LocalRound {
@@ -31,6 +60,8 @@ export interface LocalRound {
   spectating: boolean;
   players: number;
   size: number; // the file's bytes
+  cut?: boolean; // its end was not seen
+  match?: number; // the visit's match it was in, from 1; none: recorded before the matches were known
 }
 
 export interface LocalSession {
@@ -45,9 +76,11 @@ export interface LocalSession {
   chat: ChatLine[]; // public chat only (never team chat or whispers)
   keep: boolean; // the cap never deletes it
   size: number; // bytes: the round files and the chat
+  visit?: string; // the visit to the server (joined to left); none: recorded before the visits were known
 }
 
-// a gap longer than this between two rounds on one server starts a new session
+// a session is one visit to a server: leaving it, or going to another, starts a new one. Where the visit is not known (a
+// recording from before), a gap longer than this between two rounds on one server does
 export const SESSION_GAP_MS = 10 * 60 * 1000;
 
 export const CAP_CHOICES_MB = [25, 50, 100, 250, 500] as const;
@@ -103,30 +136,44 @@ export function roundOf(e: RecordRoundEvent): LocalRound {
     team: e.self?.team ?? null,
     spectating: !!e.self?.spectating,
     players: e.players || 0,
-    size: base64Size(e.bytes || "")
+    size: base64Size(e.bytes || ""),
+    ...(e.ended === false ? { cut: true } : {})
   };
 }
 
-// a new round into the list (newest session last or first, any order): the session it continues
-// (the newest one only), else a new one. Returns the session changed or made (`sessions` is not changed) and the
+// the match a visit's next round is in
+function matchAfter(before: LocalRound[], starts: boolean, was?: number): number | undefined {
+  const last = before[before.length - 1]?.match;
+  return last === undefined ? was : starts ? last + 1 : last;
+}
+
+// a new round into the list (newest session last or first, any order): the session of its
+// visit (no visit known: the newest one only, where it continues that), else a new one. Returns the session changed or made (`sessions` is not changed) and the
 // serial the round is stored under: the client counts its rounds from 1 again after a restart, so a round that
-// continues a session with a round of the same number takes the next free number there (its chat lines too)
-export function placeRound(sessions: LocalSession[], e: RecordRoundEvent, chat: ChatLine[], pageMode: string | null, newId: () => string): { session: LocalSession; isNew: boolean; serial: number } {
+// continues a session with a round of the same number takes the next free number there (its chat lines too). kept: the
+// session has more of this round already, nothing is written
+export function placeRound(sessions: LocalSession[], e: RecordRoundEvent, chat: ChatLine[], pageMode: string | null, newId: () => string): { session: LocalSession; isNew: boolean; serial: number; kept?: boolean } {
   let round = roundOf(e);
   const at = e.unixTime * 1000;
   const end = at + round.length * 1000;
+  const visit = e.visit || null;
   let newest: LocalSession | null = null;
-  for (const s of sessions) if (!newest || s.endedAt > newest.endedAt) newest = s;
-  if (newest && continues(newest, e)) {
-    // the same round twice (the event again after a reload of the client) is kept once
-    const again = newest.rounds.find((r) => r.unixTime === round.unixTime && r.map === round.map && r.length === round.length);
+  for (const s of sessions) if (visit ? s.visit === visit : !newest || s.endedAt > newest.endedAt) newest = s;
+  if (newest && (visit || (!newest.visit && continues(newest, e)))) {
+    // the same round twice (the event again after a reload of the client, or more of a round that still ran) is kept
+    // once: the longer one
+    const again = newest.rounds.find((r) => r.unixTime === round.unixTime && r.map === round.map && (r.cut || r.length === round.length));
+    if (again && round.length < again.length) return { session: newest, isNew: false, serial: again.serial, kept: true };
     if (!again && newest.rounds.some((r) => r.serial === round.serial)) {
       const next = Math.max(...newest.rounds.map((r) => r.serial)) + 1;
       chat = chat.map((l) => (l.round === round.serial ? { ...l, round: next } : l));
       round = { ...round, serial: next };
     }
-    const rounds = again ? newest.rounds : [...newest.rounds, round];
-    const lines = again ? newest.chat : [...newest.chat, ...chat];
+    const at = again?.serial ?? round.serial;
+    const match = matchAfter(again ? newest.rounds.slice(0, newest.rounds.indexOf(again)) : newest.rounds, !!e.startsMatch, again?.match);
+    if (match !== undefined) round = { ...round, match };
+    const rounds = again ? newest.rounds.map((r) => (r === again ? { ...round, serial: at } : r)) : [...newest.rounds, round];
+    const lines = again && !chat.length ? newest.chat : [...newest.chat.filter((l) => !again || l.round !== at), ...chat.map((l) => ({ ...l, round: at }))];
     return {
       session: {
         ...newest,
@@ -150,10 +197,11 @@ export function placeRound(sessions: LocalSession[], e: RecordRoundEvent, chat: 
       startedAt: at,
       endedAt: end,
       self: e.self?.name || "",
-      rounds: [round],
+      rounds: [visit ? { ...round, match: 1 } : round],
       chat,
       keep: false,
-      size: sessionSize([round], chat)
+      size: sessionSize([round], chat),
+      ...(visit ? { visit } : {})
     },
     isNew: true,
     serial: round.serial
@@ -183,10 +231,104 @@ export function youWon(r: LocalRound): boolean {
   return r.winner.replace(CODE, "") === r.team.replace(CODE, "");
 }
 
-// the session's own summary: rounds, the player's last score, the time played
+// ---- a session's matches ------------------------------------------------------------------------
+
+// a match of a session: rounds in a row. `first` is its first round's place in the session
+export interface SessionMatch {
+  n: number; // from 1
+  first: number;
+  rounds: number;
+  at: number; // ms
+  seconds: number;
+  score: number | null; // the player's score at its end
+  won: number | null; // the rounds the player's team won; null: none says who won
+  watched: boolean; // the player only watched
+  cut: boolean; // its last round's end was not seen
+  players: number; // the most in one of its rounds
+}
+
+// the rounds of a list cut where a match begins: [first, count]
+export function cutMatches<T>(rounds: T[], begins: (r: T, before: T) => boolean): [number, number][] {
+  const out: [number, number][] = [];
+  rounds.forEach((r, i) => {
+    if (i === 0 || begins(r, rounds[i - 1])) out.push([i, 1]);
+    else out[out.length - 1][1]++;
+  });
+  return out;
+}
+
+// the matches of a session on this device. Recorded before the matches were known: in Quick Play a round is a whole
+// match; else all of it is shown as one
+export function localMatches(s: Pick<LocalSession, "rounds" | "mode">): SessionMatch[] {
+  const begins = (r: LocalRound, before: LocalRound) => (r.match !== undefined && before.match !== undefined ? r.match !== before.match : s.mode === "deathmatch");
+  return cutMatches(s.rounds, begins).map(([first, count], i) => {
+    const rs = s.rounds.slice(first, first + count);
+    const last = rs[rs.length - 1];
+    const scored = [...rs].reverse().find((r) => r.score !== null);
+    const told = rs.some((r) => !r.spectating && r.winner && r.team);
+    return {
+      n: i + 1,
+      first,
+      rounds: count,
+      at: rs[0].unixTime * 1000,
+      seconds: Math.max(0, Math.round(last.unixTime + last.length - rs[0].unixTime)),
+      score: scored ? scored.score : null,
+      won: told ? rs.filter(youWon).length : null,
+      watched: rs.every((r) => r.spectating),
+      cut: !!last.cut,
+      players: Math.max(...rs.map((r) => r.players))
+    };
+  });
+}
+
+// the score over matches: each one's last (a match begins at 0); null: none is known
+export function scoreOver(matches: Pick<SessionMatch, "score">[]): number | null {
+  const known = matches.filter((m) => m.score !== null);
+  return known.length ? known.reduce((a, m) => a + (m.score as number), 0) : null;
+}
+
+// does every match have one round (Quick Play): then the matches are what is counted and won, not the rounds
+export function oneRoundEach(matches: Pick<SessionMatch, "rounds">[]): boolean {
+  return matches.length > 1 && matches.every((m) => m.rounds === 1);
+}
+
+type Scored = { score?: number | null; teamScore?: number | null };
+const anyScore = (players: Scored[]) => players.some((p) => !!p.score || !!p.teamScore);
+
+// Does a round begin a match? The client is not told of one (web/wasm/API.md, players): the scores are all back at 0 in
+// the round's first seconds, and some were not before. The server's reset comes a moment after the round came into play,
+// and nobody scores in the countdown. After a round in which nobody scored the match goes on
+export const MATCH_LOOK_MS = 5000;
+
+export class MatchWatch {
+  private scored = false; // since the match began
+  private since = -Infinity; // when the round came into play
+  starts = false; // the round that runs began a match
+  // the scores now
+  scores(players: Scored[], now: number) {
+    if (anyScore(players)) this.scored = true;
+    else if (this.scored && players.length && now - this.since <= MATCH_LOOK_MS) {
+      this.starts = true;
+      this.scored = false;
+    }
+  }
+  // a round comes into play
+  round(players: Scored[], now: number) {
+    this.since = now;
+    this.starts = false;
+    this.scores(players, now);
+  }
+  // a new visit: nothing is known of the room
+  reset() {
+    this.scored = false;
+    this.since = -Infinity;
+    this.starts = false;
+  }
+}
+
+// the session's own summary: rounds, the player's score over its matches, the time played
 export function summaryOf(s: LocalSession): { rounds: number; score: number | null; seconds: number } {
-  const scored = [...s.rounds].reverse().find((r) => r.score !== null);
-  return { rounds: s.rounds.length, score: scored ? scored.score : null, seconds: Math.max(0, Math.round((s.endedAt - s.startedAt) / 1000)) };
+  return { rounds: s.rounds.length, score: scoreOver(localMatches(s)), seconds: Math.max(0, Math.round((s.endedAt - s.startedAt) / 1000)) };
 }
 
 // a `chat` event while the client records: a public line of a round, as the viewer's chat reads it.

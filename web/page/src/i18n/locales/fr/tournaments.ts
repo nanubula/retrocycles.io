@@ -7,6 +7,7 @@ export const tournaments = {
   "tour.lane.in": "{name} {when}",
   "tour.lane.checkIn": "Check-in ouvert",
   "tour.lane.live": "{name} en direct",
+  "tour.lane.results": "{name} : résultats",
 
   // the event's state
   "tour.chip.registration": "Inscriptions ouvertes",
@@ -299,8 +300,6 @@ export const tournaments = {
   "tour.ym.nextNoTime": "Ton prochain match : {team}.",
   "tour.ym.ready": "Ton match est prêt sur {room}.",
   "tour.ym.readyNoRoom": "Ton match est prêt. Son salon n'est pas encore attribué.",
-  "tour.ym.movingIn": "Transfert dans {seconds} s.",
-  "tour.ym.movingAfter": "Transfert après cette manche.",
   "tour.ym.left": "Tu as quitté ton match. Reviens maintenant.",
   "tour.ym.betweenAt": "Ensuite : {team} à {time}.",
   "tour.ym.betweenNext": "Ensuite : {team}.",
@@ -509,6 +508,19 @@ export const tournaments = {
   "tour.watch.act": "Regarder en direct",
   "tour.watch.sub": "{event}  {a} contre {b}",
   "tour.watch.noRoom": "Tu ne peux pas regarder ce match depuis la page pour l'instant. Réessaie quand il est en direct.",
+  "tour.watch.full": "Toutes les places pour regarder ce match sont prises. Réessaie dans une minute.",
+  "tour.watch.unavailable": "Le salon du match ne répond pas pour l'instant. Réessaie dans une minute.",
+  "tour.watch.failed": "Tu n'as pas pu entrer pour regarder le match.",
+  "tour.watch.lost": "La connexion au match est terminée.",
+  "tour.watch.delay": "Tu regardes avec un retard d'environ une seconde.",
+  "tour.watch.desktopNoAddress": "Le client de bureau n'a pas d'adresse pour regarder ce match. Regarde-le sur retrocycles.io.",
+  "tour.ym.watch": "Regarder",
+  "tour.ym.err.notIn": "Tu n'as pas pu entrer dans le salon du match.",
+  "tour.ym.err.lost": "La connexion au salon du match est terminée.",
+  "tour.fail.newBuild": "Une nouvelle version de la page est en ligne. Recharge la page, puis réessaie.",
+  "tour.fail.again": "Réessayer",
+  "tour.fail.reload": "Recharger",
+  "tour.fail.close": "Fermer",
 
   // the room's ready check over the game
   "tour.ready.head": "Appel des joueurs",

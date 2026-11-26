@@ -3,7 +3,7 @@
 // (src/components/tournaments/history/replay/model.ts manyTeams, teamColumns).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { manyTeams, teamColumns } from "../src/components/tournaments/history/replay/pure.ts";
+import { leadingTeams, manyTeams, teamColumns } from "../src/components/tournaments/history/replay/pure.ts";
 import type { Side } from "../src/components/tournaments/history/replay/model.ts";
 import type { ReplayState } from "../src/aa/types.ts";
 
@@ -72,4 +72,15 @@ test("teamColumns puts the first half at the left", () => {
     [1, 2, 3, 4],
     [5, 6, 7]
   ]);
+});
+
+test("the score bar names four teams at most: the leaders at the time", () => {
+  const of = (list: [number, number, number][]) => list.map(([id, score, alive]) => ({ id, name: "t" + id, short: "t" + id, colour: "#fff", score, players: Array.from({ length: alive }, () => ({ alive: true })) })) as unknown as Parameters<typeof leadingTeams>[0];
+  const ids = (list: [number, number, number][]) => leadingTeams(of(list)).map((x) => x.id);
+  // four or fewer: all of them, in the record's order
+  assert.deepEqual(ids([[1, 0, 1], [2, 9, 1], [3, 4, 1], [4, 7, 1]]), [1, 2, 3, 4]);
+  // more: first place first
+  assert.deepEqual(ids([[1, 0, 1], [2, 9, 1], [3, 4, 1], [4, 7, 1], [5, 12, 0], [6, 1, 1]]), [5, 2, 4, 3]);
+  // equal points: those alive, then the record's order
+  assert.deepEqual(ids([[1, 0, 0], [2, 0, 1], [3, 0, 0], [4, 0, 1], [5, 0, 1]]), [2, 4, 5, 1]);
 });

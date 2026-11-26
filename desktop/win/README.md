@@ -15,7 +15,7 @@ From the repository root (Git Bash), with a Docker volume of your own for the de
 
 This is a release build. `-e TEST_BUILD=1` makes a test build (see "Test builds" below).
 
-`build_client_win.sh` builds zlib, libpng, libcurl and libxml2 static once (`/out/deps`), and takes the official mingw devel releases of
+`build_client_win.sh` builds zlib, libpng, libcurl, libxml2 and FreeType static once (`/out/deps`), and takes the official mingw devel releases of
 SDL3, SDL3_image and SDL3_mixer, and the Khronos GLES headers from the image. Each download has a fixed sha256, and a wrong one
 stops the build (`desktop/release/README.md`, "Downloads"). Nothing links against a GLES library: every entry
 point comes from the context at run time (`rGLES2Native.h`), so one exe runs on the driver's GLES (WGL ES profile) or on ANGLE.
@@ -48,6 +48,36 @@ The user folder of the SDL3 client is `%APPDATA%\Retrocycles Desktop`, `~/.retro
 `~/Library/Application Support/Retrocycles`. The import looks at `%APPDATA%\Armagetron`, `%APPDATA%\Armagetron Experimental` and
 their relatives, or at the `~/.armagetronad*` folders (the `APPDATA` and `HOME` variables decide, so tests point them at copies).
 It only reads them. For a test run, always give `--userdatadir`, `--userconfigdir` and `--vardir`, and point `APPDATA` at copies.
+
+The import also copies the player's own 0.4 HUD files (`*.aacockpit.xml` under `resource/` and `resource/automatic/`, not the
+files that come with 0.4) to `cockpits/` in the user folder, by their names under `resource/`. `COCKPIT_FILE` takes those names,
+and the HUD style menu lists them after the HUDs that come with the game. They read with the same widgets and data sources
+(`src/tron/cockpit/cCockpit.cpp`). `COCKPIT_DEBUG_DATA 1` adds the sources `current_pos_x` and `current_pos_y`. Positions are
+0.4's: x goes from -1 (left edge) to 1 (right edge), y from -1 (bottom edge) to 0.5 (top edge), in every window shape.
+0.4 draws into a square from the bottom of the window and scales y by 4:3 over the window's shape (`cCockpit::Readjust`),
+and this game does the same: a widget at y 0.6 is above the window in 0.4 too. The Settings
+page's classic HUD row lists them too (the game sends `_cockpits`, `web/wasm/API.md` "The desktop client"). The list is every
+`*.aacockpit.xml` file under `cockpits/` by its path there, in any folder (`tSettingsImport::FindUserCockpits`; the 0.4
+rules for `automatic/` and `included/` are only for an old `resource/` folder); links to folders are not followed, and a
+name in another case is the same file. The game reads the folder again when the Settings sheet or the classic HUD menu
+opens: a file put there by hand shows then. A file there under the name in another case is not copied again. When the old
+`COCKPIT_FILE` names a 0.4 HUD this game does not have (0.4's own files other than the standard one), the standard HUD
+shows, and the import report says which HUD it replaced.
+
+A 0.3 or 0.4 file (`user_3_1_utf8.cfg`) keeps its own lines. For the settings in `tSettingsImport::Defaults04` that neither it
+nor its `autoexec.cfg` files have, the import of a 0.4 file (`SAVED_IN_VERSION` 0.4..., or none) writes 0.4's default; a 0.3
+file gets the same defaults (0.3 has them too) without `FADEOUT_NAME_OPACITY`, and a file of another version none: `CAMERA_GLANCE_MODE 2` (0.4's glance) and
+`CAMERA_GLANCE_TAKEOVER 0`, `DISPLAY_COLORED_NAMES_OVER_CYCLES 1`, `FADEOUT_NAME_OPACITY 0.75`, `ENABLE_NAME_HILIGHTING 1` and
+`FONT_TYPE 3` (0.4's TrueType text). `USE_CUSTOM_FONT` and `FONT_FILE_CUSTOM` come along only if the file that
+`FONT_FILE_CUSTOM` names is there (`tSettingsImport::KeepCustomFontIfThere`); else neither line does.
+Files of 0.2.8 and 0.2.9 get none of these. 0.4's `CHAT_LAYER`, `UPPER_SKY_HEIGHT`, `LOWER_SKY_HEIGHT`, `UPPER_SKY_SCALE` and
+`UPPER_SKY_RED`/`_GREEN`/`_BLUE` have the same names, meanings and defaults here, so the import copies them as they are.
+So are `ARMAGETRON_DISPLAY_INDEX` and `ARMAGETRON_REFRESH_RATE` (fullscreen's display and rate, below); their
+`ARMAGETRON_LAST_` pair is the game's state and stays out. `SOUND_SELF_FACTOR` (the own engine's volume) is copied when the
+file has a value other than 0.4's default 0.25, and gets no default: 0.4 saves its 0.25 in every file, and that value belongs
+to a sound mix that keeps all engines together as loud as one, which this game does not have, so here it would only make
+the own engine four times quieter. This game's default is 1. A `FONT_FILE_CUSTOM` path is looked for as the font code opens
+it: the Latin-1 bytes on Windows, UTF-8 on Linux and macOS.
 
 Classic logins go to the OS password store (`tools/tCredentialStore`): Windows Credential Manager, or the Secret Service through
 libsecret if the system has it, else no saving. An entry holds the scrambled password, with the name
@@ -231,6 +261,17 @@ go through the compositor (about 7 ms to the screen), with the window one row ta
 (`gPageHostWin32.cpp`, `sg_Overhang`). The hidden webview does not get the new size when the window changes back: WebView2's
 `put_Bounds` makes a hidden document visible again (`visibilitychange` "visible" with `IsVisible` false). It gets the size
 when it shows (`gPageHostResize`).
+
+Fullscreen's display and refresh rate have 0.4's names (Settings, GRAPHICS, display; `src/render/rSDL3.cpp`).
+`ARMAGETRON_DISPLAY_INDEX` is a place in SDL's list of displays: 0 (the default) is the display the window is on, or at a
+start the display of the window's saved place (`WINDOW_POS_X`/`_Y`), else the main display; 1 and up is that display. In
+0.4, 0 is the first display, and 0.4 sets the index to the window's display when the player moves the window, so its 0 and
+ours end in the same place in most cases; the first display cannot be chosen by number here. A
+display that is not connected is as 0, and the saved value stays for when it comes back. `ARMAGETRON_REFRESH_RATE` 0 is the
+display's own rate; another rate (more than 1 Hz away) uses a display mode with the closest rate the display has, only while
+no page part shows (as `NATIVE_FULLSCREEN_EXCLUSIVE`), and the change on Esc can flash the screen. If SDL refuses the mode,
+fullscreen is borderless. The page changes both at once (`sr_ReinitDisplay`). The game sends the page its displays
+(`_displays`, `web/wasm/API.md`), again when they change.
 
 `NATIVE_FULLSCREEN_EXCLUSIVE 1` (a real display mode), `NATIVE_GL_ONE_CPU 1` (no NVIDIA threaded optimization, for
 comparisons; it is slower).

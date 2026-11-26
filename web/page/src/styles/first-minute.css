@@ -880,6 +880,9 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
   line-height: 1.35;
 }
 .update-notice button { flex: none; }
+/* a tournament match's join that failed (JoinFailed.tsx): its words over its acts */
+.join-failed { flex-wrap: wrap; }
+.join-failed > span { flex: 1 0 100%; }
 /* the crash question (DesktopCrash.tsx): above the update notice's place, its text over its two buttons */
 #crash-notice {
   bottom: auto;
@@ -893,6 +896,13 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
   left: calc(64 * var(--u));
   bottom: 7vh;
   z-index: 1;
+}
+/* the menu's lanes reach the foot when there are many (page.css): the challenge stands just right of
+   their column, a step over the documents line, so it never covers a lane */
+@media (min-width: 761px) and (min-height: 541px) {
+  .rewards-duel-home { left: calc(520 * var(--u)); bottom: calc(7vh + 28 * var(--u)); }
+  /* over the connecting screen there are no lanes: the corner as before */
+  .rewards-duel-home.is-over-stage { left: calc(64 * var(--u)); bottom: 7vh; }
 }
 .rewards-duel-home .duel { position: relative; top: auto; right: auto; }
 /* over the connecting screen (the stage, z 3, above the home frame): its own layer at the same corner */

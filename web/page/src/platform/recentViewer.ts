@@ -122,10 +122,11 @@ export function oneRecording(id: string, startedAtMs: number, rounds: { n: numbe
 
 // A loaded pack of the platform as the viewer's source: its rounds oldest first (the info's order,
 // else the member names'), its chat only when `chat` (a share link's pack has none anyway), the names
-// it links (in-game name -> player) only when `names` (a pickup match's pack). The viewer
+// it links (in-game name -> player) only when `names` (a pickup match's pack, a tournament clip's), and which
+// record team played each side only when `sides` (a tournament clip's). The viewer
 // orders rounds by their number, and a room that restarted in a session counts its serials again, so
 // the rounds are numbered 1, 2, ... in the pack's order and the chat lines follow them.
-export function packViewer(pack: ReplayPack, id: string, chat: boolean, names = false): { source: TourSource; startedAt: number } {
+export function packViewer(pack: ReplayPack, id: string, chat: boolean, names = false, sides = false): { source: TourSource; startedAt: number } {
   const played = pack.played ?? null;
   const files = played ? played.filter((r) => pack.rounds.has(r.file)).map((r) => r.file) : [...pack.rounds.keys()];
   const nOfSerial = new Map<number, number>();
@@ -145,7 +146,7 @@ export function packViewer(pack: ReplayPack, id: string, chat: boolean, names = 
     lines.length > 0,
     base
   );
-  const kept: ReplayPack = { ...pack, chat: lines.length ? lines : null, sides: [], names: names ? pack.names : null };
+  const kept: ReplayPack = { ...pack, chat: lines.length ? lines : null, sides: sides ? pack.sides : [], names: names ? pack.names : null };
   const source = viewerSource({
     replays: () => Promise.resolve(index),
     file: async (url) => {
@@ -157,6 +158,36 @@ export function packViewer(pack: ReplayPack, id: string, chat: boolean, names = 
     pack: () => Promise.resolve(kept)
   });
   return { source, startedAt };
+}
+
+// a clip's viewer: its pack (the window and the walls standing at its start) as the first recording; with `whole`,
+// the clip's whole round as a second recording fetched only when it is asked for (WATCH THE REST OF THE ROUND)
+export function clipViewer(pack: ReplayPack, id: string, chat: boolean, names: boolean, sides: boolean, whole: (() => Promise<ReplayPack>) | null): { source: TourSource; startedAt: number } {
+  const own = packViewer(pack, id, chat, names, sides);
+  if (!whole) return own;
+  let got: Promise<{ pack: ReplayPack; source: TourSource; first: string }> | null = null;
+  const load = () =>
+    (got ??= whole().then((p) => {
+      const first = packViewer(p, id + "-whole", chat, names, sides);
+      return first.source.replays("", "").then((ix) => ({ pack: p, source: first.source, first: ix.recordings[0]?.rounds[0]?.fileUrl ?? "" }));
+    }));
+  const base = "pack/" + id + "-whole";
+  return {
+    startedAt: own.startedAt,
+    source: viewerSource({
+      replays: (slug, matchId) =>
+        own.source.replays(slug, matchId).then((ix) => ({
+          ...ix,
+          recordings: [
+            ...ix.recordings,
+            { ...ix.recordings[0], key: id + "-whole", later: true, chatUrl: chat ? base + "/chat" : null, packUrl: base, rounds: [{ n: 1, game: 1, fileUrl: base + "/round", partial: false, role: null, end: null }] }
+          ]
+        })),
+      file: (url) => (url.startsWith(base + "/") ? load().then((w) => w.source.file(w.first)) : own.source.file(url)),
+      chat: (url) => (url.startsWith(base + "/") ? load().then((w) => w.source.chat(url)) : own.source.chat(url)),
+      pack: (url) => (url === base ? load().then((w) => w.source.pack(url)) : own.source.pack(url))
+    })
+  };
 }
 
 // the same, from a pack still on its way (the viewer shows its own loading and failure)

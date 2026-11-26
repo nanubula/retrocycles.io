@@ -1729,6 +1729,18 @@ bool ePlayer::BrowserAuthAnswer( tString const & username, tString const & passw
 }
 #endif
 
+// a player's chat line to the console; the classic console marks it as a chat line (CHAT_ONLY_WHEN_TYPING hides those)
+static void se_PrintChat( tString const & line )
+{
+#ifndef DEDICATED
+    rConsole::s_printingChat = true;
+#endif
+    con << line;
+#ifndef DEDICATED
+    rConsole::s_printingChat = false;
+#endif
+}
+
 static void se_DisplayChatLocally( ePlayerNetID* p, const tString& say )
 {
 #ifdef DEBUG_X
@@ -1751,8 +1763,32 @@ static void se_DisplayChatLocally( ePlayerNetID* p, const tString& say )
         if ( se_browserChatHook )
             (*se_browserChatHook)( p, message );
 #endif
-        con << message;
+        se_PrintChat( message );
     }
+}
+
+// the chat lines others send show the local players' own names in another color (0.4's setting)
+static bool se_enableNameHilighting = false;
+static tConfItem< bool > se_enableNameHilightingConf( "ENABLE_NAME_HILIGHTING", se_enableNameHilighting );
+
+std::string se_HighlightName( std::string const & name, std::string message )
+{
+    if ( name.empty() )
+        return message;
+    for ( std::string::size_type pos = message.find( name ); pos != std::string::npos; )
+    {
+        // the color before the name comes back after it; a name inside a color code, or right after one, stays as it is
+        std::string::size_type const lastColor = message.rfind( "0x", pos );
+        if ( lastColor == std::string::npos || lastColor == 0 || lastColor + 8 >= pos )
+        {
+            pos = message.find( name, pos + name.size() );
+            continue;
+        }
+        message.insert( pos + name.size(), message.substr( lastColor, 8 ) );
+        message.insert( pos, "0xff887f" );
+        pos = message.find( name, pos + 16 + name.size() );
+    }
+    return message;
 }
 
 static void se_DisplayChatLocallyClient( ePlayerNetID* p, const tString& message )
@@ -1763,7 +1799,21 @@ static void se_DisplayChatLocallyClient( ePlayerNetID* p, const tString& message
         if ( se_browserChatHook )
             (*se_browserChatHook)( p, message );
 #endif
-        con << message << "\n";
+        std::string shown( static_cast< char const * >( message ) );
+#ifndef DEDICATED
+        if ( se_enableNameHilighting )
+            for ( int i = 0; i < MAX_PLAYERS; ++i )
+            {
+                ePlayer * local = ePlayer::PlayerConfig( i );
+                ePlayerNetID * me = NULL;
+                if ( local && ePlayer::PlayerIsInGame( i ) )
+                    me = local->netPlayer;
+                if ( me && me != p )
+                    shown = se_HighlightName( std::string( static_cast< char const * >( me->GetName() ) ), shown );
+            }
+#endif
+        shown += "\n";
+        se_PrintChat( tString( shown.c_str() ) );
     }
 }
 
@@ -4391,6 +4441,45 @@ public:
 };
 
 
+#ifndef DEDICATED
+static bool se_chatOnlyWhenTyping = false;
+static tConfItem< bool > se_chatOnlyWhenTypingConf( "CHAT_ONLY_WHEN_TYPING", se_chatOnlyWhenTyping );
+#endif
+// the lines the local players type now (ChatFlags_Chat, ChatFlags_Console), as se_ChatState says
+static int se_typedLines = 0;
+
+bool se_ChatHidden( bool onlyWhenTyping, bool inGame, bool typing )
+{
+    return onlyWhenTyping && inGame && !typing;
+}
+
+bool se_ChatHidden()
+{
+#ifndef DEDICATED
+    return se_ChatHidden( se_chatOnlyWhenTyping, se_PlayerNetIDs.Len() > 0, se_typedLines != 0 );
+#else
+    return false;
+#endif
+}
+
+bool se_ConsoleLineOpen()
+{
+    return ( se_typedLines & ePlayerNetID::ChatFlags_Console ) != 0;
+}
+
+#ifndef DEDICATED
+static bool se_ConsoleChatHidden()
+{
+    return se_ChatHidden();
+}
+
+struct eConsoleChatHook
+{
+    eConsoleChatHook() { rConsole::s_chatHidden = &se_ConsoleChatHidden; }
+};
+static eConsoleChatHook const se_consoleChatHook;
+#endif
+
 void se_ChatState(ePlayerNetID::ChatFlags flag, bool cs){
     for(int i=se_PlayerNetIDs.Len()-1;i>=0;i--)
     {
@@ -4399,6 +4488,23 @@ void se_ChatState(ePlayerNetID::ChatFlags flag, bool cs){
             p->SetChatting( flag, cs );
         }
     }
+
+    if ( flag != ePlayerNetID::ChatFlags_Chat && flag != ePlayerNetID::ChatFlags_Console )
+        return;
+    bool const hiddenBefore = se_ChatHidden();
+    if ( cs )
+        se_typedLines |= flag;
+    else
+        se_typedLines &= ~flag;
+#ifndef DEDICATED
+    // the classic console: as a line opens, the lines at rest come back and stay until every line is closed
+    if ( hiddenBefore && !se_ChatHidden() )
+        sr_con.Hold( true );
+    else if ( !se_typedLines )
+        sr_con.Hold( false );
+#else
+    (void)hiddenBefore;
+#endif
 }
 
 static ePlayer * se_chatterPlanned=NULL;

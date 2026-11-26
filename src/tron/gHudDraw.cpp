@@ -40,9 +40,9 @@ Colour Hex( int rgb, REAL a )
     return Rgb( ( rgb >> 16 ) & 255, ( rgb >> 8 ) & 255, rgb & 255, a );
 }
 
-REAL Hu( REAL width, REAL height )
+REAL Hu( REAL width, REAL height, REAL least )
 {
-    return std::max( REAL( 1 ), std::min( REAL( 1.6 ), std::min( .000651f * width, .000977f * height ) ) );
+    return std::max( least, std::min( REAL( 1.6 ), std::min( .000651f * width, .000977f * height ) ) );
 }
 
 int Glyph( unsigned char c )
@@ -259,7 +259,23 @@ void TextPass::Draw( Canvas const & canvas, REAL hu )
         Font( face ).Select();
         glEnable( GL_TEXTURE_2D );
         BeginQuads();
-        if ( shadow )
+        if ( outline )
+        {
+            // hud.css .feed-line text-shadow; it fades with the run
+            REAL const d = std::max( REAL( 1.25 ), 1.7f * hu ), s = .7f * d;
+            REAL const at[9][2] = { { 0, 2 * d }, { d, 0 }, { -d, 0 }, { 0, d }, { 0, -d }, { s, s }, { -s, s }, { s, -s }, { -s, -s } };
+            for ( size_t i = 0; i < runs.size(); ++i )
+            {
+                if ( ( runs[i].text.face == LABEL ) != ( atlas == 0 ) )
+                    continue;
+                for ( int k = 0; k < 9; ++k )
+                {
+                    Colour const dark = { 4 / 255.f, 6 / 255.f, 9 / 255.f, ( k ? .72f : .45f ) * runs[i].colour.a };
+                    runs[i].text.Quads( canvas, runs[i].x + at[k][0], runs[i].y + at[k][1], dark, runs[i].clip + at[k][0] );
+                }
+            }
+        }
+        else if ( shadow )
         {
             Colour const dark = { 0, 0, 0, .55f };
             REAL const d = std::max( REAL( 1 ), hu );

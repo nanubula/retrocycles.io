@@ -37,6 +37,7 @@ struct gSettingsImportCounts
     bool ok = false;
     std::string version;
     int settings = 0, keys = 0, secrets = 0, machine = 0, unknown = 0, copied = 0;
+    int cockpits = 0; //!< the 0.4 HUD files among the copied ones
 };
 
 //! imports the install found at `root`
@@ -44,5 +45,13 @@ gSettingsImportCounts gSettingsImportRun( std::string const & root );
 
 //! the settings from before the import come back at the next start
 void gSettingsImportUndoAtNextStart();
+
+// ---- parts of the import -------------------------------------------------------------------------------------------
+
+namespace tSettingsImport { struct Install; }
+
+//! copies the install's own 0.4 HUD files into the cockpit folder (cCockpitImportedFolder), by their names, never over a
+//! file that is there; each copy goes on the undo list. copied gets the names copied, kept those of the files there already.
+void gSettingsImportCopyCockpits( tSettingsImport::Install const & install, std::vector< std::string > & copied, std::vector< std::string > & kept );
 
 #endif

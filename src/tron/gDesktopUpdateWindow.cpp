@@ -2,6 +2,7 @@
 // SDL's own debug font, no game data. On its own so that it sees plain SDL3, without the game's SDL compatibility names.
 
 #include "gDesktopUpdateWindow.h"
+#include "gDesktopUpdateState.h"
 
 #include <SDL3/SDL.h>
 
@@ -53,7 +54,8 @@ bool gDesktopUpdateWindowFrame( int release, unsigned long long got, unsigned lo
     SDL_SetRenderDrawColor( sg_renderer, 8, 12, 18, 255 );
     SDL_RenderClear( sg_renderer );
     SDL_SetRenderDrawColor( sg_renderer, 230, 237, 243, 255 );
-    snprintf( line, sizeof( line ), "Updating to desktop.%d", release );
+    char name[32];
+    snprintf( line, sizeof( line ), "Updating to Retrocycles %s", gUpdReleaseName( release, name, sizeof( name ) ) );
     SDL_RenderDebugText( sg_renderer, 12, 12, line );
     double const mb = 1024.0 * 1024.0;
     if ( size > 0 )

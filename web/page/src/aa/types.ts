@@ -55,6 +55,8 @@ export interface ReplayPlayer {
   team: number | null; // a team id
   score: number;
   alive: boolean;
+  x?: number; // where a living cycle is drawn now (grid units); a newer client
+  y?: number;
   color: [number, number, number];
   shade?: [number, number, number]; // with REPLAY_SHADES: the shade of its team's colour its cycle is drawn in, 0..255
 }
@@ -117,7 +119,7 @@ export type ReplayViewSpec = { blend?: number; fov?: number } & (
   | { mode: "game" }
   // watch: a base's attackers (player ids): one within reach and the view frames the base and them (API.md)
   // zoom: [nearest, seconds]: the orbit closes in as the round goes on (API.md replayView orbit)
-  | { mode: "orbit"; x?: number; y?: number; radius?: number; height?: number; speed?: number; angle?: number; watch?: number[]; reach?: number; base?: number; zoom?: [number, number] }
+  | { mode: "orbit"; x?: number; y?: number; radius?: number; height?: number; speed?: number; angle?: number; watch?: number[]; reach?: number; base?: number; zoom?: [number, number]; spinAt?: number }
   | { mode: "chase"; player: number }
   | { mode: "fly" }
   | { mode: "pose"; eye: [number, number, number]; target: [number, number, number] }
@@ -169,6 +171,9 @@ export interface AaState {
   netstate: 0 | 1 | 2;
   ping: number | null;
   gametime: number | null;
+  // the game time the recording of this round began at (RECORD_LOCAL); null: none now; absent on older bundles
+  recordSince?: number | null;
+  recordUnix?: number | null; // its recordRound event's unixTime
   fps: number | null;
   synced: boolean;
   // a respawn game whose server holds a joining player's first cycle until this client said its
@@ -313,6 +318,9 @@ export interface Aa {
   replayFollow?(playerId: number): boolean;
   replayCamera?(what: string): boolean;
   replayClose?(): void;
+  // the round being recorded as it is now, as a recordRound event (API.md "Recording my games"); on the desktop client
+  // and older bundles it does nothing
+  recordFlush?(): void;
   // a round file read without playing it, and the scripted cameras (API.md "Replays"); absent on older bundles. The
   // desktop client answers with a Promise (the native game reads the file)
   replayInfo?(bytes: ArrayBuffer | Uint8Array): RoundInfo | null | Promise<RoundInfo | null>;
@@ -404,8 +412,9 @@ export interface ServerEntry {
   ticket?: string;
   // a tournament match's room: the join that made its ticket, asked again for a fresh one
   tourJoin?: { slug: string; matchId: string; room: "active" | "main" | "backup" };
-  // a tournament match watched (WATCH LIVE): the spectator's board and score bug follow it
-  tourWatch?: { slug: string; matchId: string };
+  // a tournament match watched (WATCH LIVE): the spectator's board and score bug follow it. The
+  // connect is a spectator's with no login; relay: through a relay of the room, about a second behind
+  tourWatch?: { slug: string; matchId: string; relay?: boolean };
   // the platform's board (GET /v1/servers): a trusted community server, verified by
   // its key and heartbeats (the lobby's `moderated` says the same where the board puts it there)
   moderated?: boolean | null;

@@ -9,21 +9,26 @@ import {
   filterKey,
   firstSection,
   shownSection,
-  hasSumobar,
   mergePages,
-  namesLine,
+  PICKUP_MODES,
+  pickupIdOf,
+  pickupMomentOf,
+  pickupMomentQuery,
+  withoutMoment,
   pickupModeOf,
-  pickupModesShown,
+  placesOf,
+  rowShape,
   pickupQuery,
   pickupReducer,
   playerQuery,
   readDetail,
+  readMatch,
   readPage,
   winnerOf,
   dayGroups,
   finishOrder,
+  inkOf,
   isClose,
-  rowNames,
   statsOrder,
   stripShares,
   topScorer,
@@ -59,14 +64,6 @@ test("pickupModeOf names the filter's modes from the platform's words", () => {
   assert.equal(pickupModeOf("sumobar"), "sbt");
   assert.equal(pickupModeOf("ffa"), null);
   assert.equal(pickupModeOf(null), null);
-});
-
-test("sumobar is a filter once a list showed one, or while it is chosen", () => {
-  assert.equal(hasSumobar([match("a")]), false);
-  assert.equal(hasSumobar([match("a", { mode: "sbt" })]), true);
-  assert.deepEqual(pickupModesShown(false, null), ["fort", "tst"]);
-  assert.deepEqual(pickupModesShown(true, "tst"), ["fort", "tst", "sbt"]);
-  assert.deepEqual(pickupModesShown(false, "sbt"), ["fort", "tst", "sbt"]);
 });
 
 test("the query sends the mode, a search of 2 letters or more, the cursor and a limit of at most 50", () => {
@@ -202,20 +199,6 @@ test("mergePages keeps the order and drops repeats inside a page", () => {
   );
 });
 
-test("namesLine: as many names as fit, the rest as a count, the searched player first", () => {
-  const names = ["Nova", "Mantis", "Wren", "Kestrel", "Marlowe the Patient", "Okapi"];
-  const all = namesLine(names, 200);
-  assert.deepEqual(all, { shown: names, more: 0 });
-  const some = namesLine(names, 24);
-  assert.deepEqual(some.shown, ["Nova", "Mantis", "Wren"]);
-  assert.equal(some.more, 3);
-  const hit = namesLine(names, 24, "okap");
-  assert.equal(hit.shown[0], "Okapi");
-  assert.equal(hit.shown.length + hit.more, names.length);
-  // one name always shows, however long
-  assert.deepEqual(namesLine(["0xff0000Averyveryverylongname"], 4), { shown: ["0xff0000Averyveryverylongname"], more: 0 });
-});
-
 test("winnerOf: the one team that won, else none", () => {
   assert.equal(winnerOf(match("a"))?.name, "Team purple");
   const tie = match("b", { teams: match("b").teams.map((x) => ({ ...x, won: false })) });
@@ -264,12 +247,10 @@ test("a pickup pack plays with its public chat and its names, with no rounds inf
   assert.deepEqual(kept.names, { Nova: "nova@forums" });
   // a share link's pack keeps no names
   assert.equal((await packViewer(pack as never, "s", false).source.pack("x")).names, null);
-});
-
-test("namesLine never ends in +1 when the last name fits in its place", () => {
-  const four = ["Nova", "Mantis", "Wren", "Kestrel"]; // 4 + 8 + 6 + 9 = 27 letters with the gaps
-  assert.deepEqual(namesLine(four, 26), { shown: four, more: 0 });
-  assert.deepEqual(namesLine([...four, "Okapi"], 26).more, 2);
+  // a tournament clip's pack: the names and the sides; a pickup's has no sides
+  const sides = [{ ladle: 1, match: 0, a: ["Team gold"], b: ["Team blue"] }];
+  assert.deepEqual((await packViewer({ ...pack, sides } as never, "c", false, true, true).source.pack("x")).sides, sides);
+  assert.deepEqual((await packViewer({ ...pack, sides } as never, "p", true, true).source.pack("x")).sides, []);
 });
 
 // ---- how a match reads (the Replays page) ---------------------------------------------------
@@ -326,17 +307,6 @@ test("stripShares: in proportion to the length, a short round keeps a floor, the
   assert.deepEqual(stripShares([0, 0]), [0.5, 0.5]);
 });
 
-test("rowNames: the winners first, a searched player of another team after them", () => {
-  const teams = [team("Team gold", 104, false, ["lanternfox", "Okra"]), team("Team blue", 200, true, ["Brindle", "Wren", "Gorse"])];
-  assert.deepEqual(rowNames(teams, 40), { shown: ["Brindle", "Wren", "Gorse"].map((name) => ({ name, team: "Team blue" })), more: 2 });
-  const hit = rowNames(teams, 40, "okr");
-  assert.deepEqual(hit.shown[hit.shown.length - 1], { name: "Okra", team: "Team gold" });
-  assert.equal(hit.more, 1);
-  // a tight row: the searched player still shows
-  const tight = rowNames(teams, 6, "okr");
-  assert.ok(tight.shown.some((x) => x.name === "Okra"));
-});
-
 test("player numbers: read when the platform has them, sorted by points, one top scorer", () => {
   const d = readDetail({
     match: {
@@ -358,4 +328,55 @@ test("player numbers: read when the platform has them, sorted by points, one top
   );
   assert.equal(topScorer(d.match.teams), "B");
   assert.equal(topScorer([team("Team blue", 1)]), null);
+});
+
+test("sumobar is always a filter: its matches can stand past the first pages", () => {
+  assert.deepEqual(PICKUP_MODES, ["fort", "tst", "sbt"]);
+});
+
+test("rowShape: two teams lines, more teams columns, a free for all places", () => {
+  const team = (name: string, n: number, score = 0, won = false) => ({ name, score, won, players: Array.from({ length: n }, (_, i) => name + i) });
+  assert.equal(rowShape([]), "lines");
+  assert.equal(rowShape([team("Team blue", 6), team("Team gold", 7)]), "lines");
+  assert.equal(rowShape([team("a", 1), team("b", 1)]), "lines");
+  assert.equal(rowShape([team("Team gold", 2), team("Team ugly", 1), team("Team orange", 2), team("Team purple", 3)]), "columns");
+  assert.equal(rowShape([team("a", 1), team("b", 1), team("c", 0)]), "places");
+});
+
+test("placesOf: equal scores share a place, the winner keeps the first", () => {
+  const team = (name: string, score: number | null, won = false) => ({ name, score, won, players: [name] });
+  const order = finishOrder([team("a", 2000), team("b", 2000, true), team("c", 900), team("d", 900), team("e", 100), team("f", null), team("g", null)]);
+  assert.deepEqual(order.map((x) => x.name), ["b", "a", "c", "d", "e", "f", "g"]);
+  assert.deepEqual(placesOf(order), [1, 2, 3, 3, 5, 6, 7]);
+  assert.deepEqual(placesOf([]), []);
+});
+
+test("pickupIdOf: a match's link, in /2/ too; nothing else", () => {
+  assert.equal(pickupIdOf("/pickup/1854"), "1854");
+  assert.equal(pickupIdOf("/2/pickup/1854/"), "1854");
+  for (const path of ["/", "/pickup", "/pickup/", "/pickup/x1", "/pickup/12/34", "/clip/1854", "/pickup/" + "1".repeat(19)]) assert.equal(pickupIdOf(path), null);
+});
+
+test("a team's color: the platform's hex alone; a dark one lifted to read, its hue kept", () => {
+  const team = (color: unknown) => readMatch({ id: 1, teams: [{ name: "alice", players: ["alice"], color }] })?.teams[0].color;
+  assert.equal(team("#0f88ff"), "#0f88ff");
+  for (const bad of [null, "red", "#12345", "#11223344", "url(x)", 7]) assert.equal(team(bad), undefined);
+  assert.equal(inkOf("#f9d45d"), "#f9d45d");
+  const blue = inkOf("#0000ff");
+  assert.match(blue, /^#[0-9a-f]{4}ff$/);
+  assert.notEqual(blue, "#0000ff");
+  assert.match(inkOf("#000000"), /^#([0-9a-f]{2})\1\1$/);
+});
+
+test("a match link's moment: ?round=<n from 1>&t=<seconds>, the viewer's round from 0; bad ones are none", () => {
+  assert.deepEqual(pickupMomentOf("?round=3&t=85"), { round: 2, t: 85 });
+  assert.deepEqual(pickupMomentOf("?t=40"), { round: 0, t: 40 });
+  assert.deepEqual(pickupMomentOf("?round=2"), { round: 1, t: 0 });
+  for (const q of ["", "?", "?x=1", "?round=0&t=5", "?round=a", "?t=-3", "?t=1.5", "?round=9999"]) assert.equal(pickupMomentOf(q), null, q);
+  assert.equal(pickupMomentQuery(2, 85.7), "?round=3&t=85");
+  assert.deepEqual(pickupMomentOf(pickupMomentQuery(4, 12)), { round: 4, t: 12 });
+  assert.equal(withoutMoment("?round=3&t=85"), "");
+  assert.equal(withoutMoment("?cookies&round=3&t=85&out"), "?cookies&out");
+  assert.equal(withoutMoment("?transport=websocket"), "?transport=websocket");
+  assert.equal(withoutMoment(""), "");
 });

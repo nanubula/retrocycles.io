@@ -1,7 +1,7 @@
 #!/bin/bash
 # Turns a desktop client crash report (src/tron/gCrashReportCore.h) into functions and lines, with the game binary of that release before
 # strip. The release workflow attaches it to each GitHub release desktop.N, beside the packages (never in a package or the manifest):
-#   retrocycles-desktop.N-symbols-windows-x64.exe.gz, retrocycles-desktop.N-symbols-linux-x64.gz, retrocycles-desktop.N-symbols-macos-arm64.gz
+#   retrocycles-<version>-symbols-windows-x64.exe.gz, retrocycles-<version>-symbols-linux-x64.gz, retrocycles-<version>-symbols-macos-arm64.gz
 #   gh release download desktop.N --repo nanubula/retrocycles.io --pattern '*-symbols-*'
 #
 #   symbolize.sh <report.txt> <kept binary, or its .gz> [--force]

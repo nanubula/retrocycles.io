@@ -231,6 +231,30 @@ TEST_SUITE("gHudChatSort")
             CHECK( gChatAtRest( mixed, 31, 12, 8, true, 20 ).empty() );
         }
 
+        // CHAT_ONLY_WHEN_TYPING: the players' chat goes, the other lines stay
+        {
+            std::vector< gChatLine > mixed;
+            gChatAppend( mixed, Chat( "Gdb: hi", "Gdb" ), 40 );
+            mixed.back().at = 10;
+            gChatAppend( mixed, Console( "Vexa entered the game.", 10.5 ), 40 );
+            gChatAppend( mixed, Chat( "Gdb --> Teammates: left", "Gdb" ), 40 );
+            mixed.back().at = 11;
+            gChatAppend( mixed, Console( "Vote kick Gdb: 2 for, 1 against.", 11.5 ), 40 );
+            REQUIRE( mixed.size() == 4 );
+            CHECK( gChatAtRest( mixed, 12, 12, 8, true ).size() == 4 );
+            std::vector< size_t > const others = gChatAtRest( mixed, 12, 12, 8, true, 0, false );
+            REQUIRE( others.size() == 2 );
+            CHECK( others[0] == 1 );
+            CHECK( others[1] == 3 );
+            CHECK( mixed[3].kind == gChat_Server );
+            CHECK( gChatIsPlayerChat( gChat_Say ) );
+            CHECK( gChatIsPlayerChat( gChat_Team ) );
+            CHECK( gChatIsPlayerChat( gChat_Whisper ) );
+            CHECK_FALSE( gChatIsPlayerChat( gChat_Server ) );
+            CHECK_FALSE( gChatIsPlayerChat( gChat_Event ) );
+            CHECK_FALSE( gChatIsPlayerChat( gChat_Presence ) );
+        }
+
         // the list keeps `keep` lines
         for ( int i = 0; i < 50; ++i )
             gChatAppend( list, Chat( "Gdb: more", "Gdb" ), 40 );
@@ -279,7 +303,7 @@ TEST_SUITE("gHudChatSort")
         CHECK( Shown( rim ) == "[Pal][ hit the rim][ \x7f" "1]" );
 
         std::vector< gChatSpan > const joined = gChatSpans( Console( "Vexa entered the game." ) );
-        CHECK( joined[1].colour == gChatInkQuiet );
+        CHECK( joined[1].colour == gChatInkRest );
         CHECK( gChatSize( gChat_Presence ) == 17 );
         CHECK( gChatSize( gChat_Event ) == 19 );
         CHECK( gChatSize( gChat_Say ) == 20 );

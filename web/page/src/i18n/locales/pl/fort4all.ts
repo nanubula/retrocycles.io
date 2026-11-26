@@ -40,15 +40,6 @@ export const fort4all = {
   "f4a.rating.byOrganizer": "Ranking ustawił organizator",
 
   // the team blocks
-  "f4a.blocks.label": "Zapisani według drużyn",
-  "f4a.blocks.team": "{from}–{to}",
-  "f4a.blocks.next": "Następna drużyna",
-  "f4a.blocks.full": "pełna",
-  "f4a.blocks.open": { one: "1 wolne miejsce", few: "{n} wolne miejsca", many: "{n} wolnych miejsc", other: "{n} wolnego miejsca" },
-  "f4a.blocks.play": "Grają {n}: {teams} drużyn po {size}",
-  "f4a.blocks.noTeam": "Jeszcze brak drużyny: drużyna potrzebuje {size} graczy",
-  "f4a.blocks.more": { one: "Jeszcze 1 zapis tworzy drużynę {team}", few: "Jeszcze {n} zapisy tworzą drużynę {team}", many: "Jeszcze {n} zapisów tworzy drużynę {team}", other: "Jeszcze {n} zapisu tworzy drużynę {team}" },
-  "f4a.blocks.moreIn": { one: "Jeszcze 1 check-in tworzy drużynę {team}", few: "Jeszcze {n} check-iny tworzą drużynę {team}", many: "Jeszcze {n} check-inów tworzy drużynę {team}", other: "Jeszcze {n} check-inu tworzy drużynę {team}" },
 
   // the PLAYERS tab
   "f4a.list.count": { one: "1 zapisany", few: "{n} zapisanych", many: "{n} zapisanych", other: "{n} zapisanych" },
@@ -173,9 +164,6 @@ export const fort4all = {
   "f4a.board.yourTeam": "Twoja drużyna",
   "f4a.pool.yourTeam": "Twoja drużyna: {names}",
   "f4a.act.signUpNew": "Zapisz się jako nowy gracz",
-  "f4a.blocks.keyCaptain": "Kapitan",
-  "f4a.blocks.keyYou": "Ty",
-  "f4a.blocks.keyOpen": "Wolne miejsce",
   "f4a.chip.draftLive": "Draft na żywo",
   "f4a.chip.draftPaused": "Draft wstrzymany",
   "f4a.hero.pick": "Wybór {n} z {total}",
@@ -196,5 +184,10 @@ export const fort4all = {
   "f4a.ask.panelTitle": "Czeka na organizatora",
   "f4a.ask.panelSay": "Poprosiłeś o miejsce {name}. Organizator to sprawdzi.",
   "f4a.ask.takeBack": "Cofnij",
-  "f4a.ask.heroSay": "Poprosiłeś o numer {n} ({name}). Organizator to sprawdzi."
+  "f4a.ask.heroSay": "Poprosiłeś o numer {n} ({name}). Organizator to sprawdzi.",
+  "f4a.err.claimPending": "Inny gracz poprosił o to miejsce wcześniej. Organizator decyduje.",
+  "f4a.err.claimRequestOpen": "Już poprosiłeś o inne miejsce. Najpierw cofnij tę prośbę.",
+  "f4a.err.noClaimRequest": "Nie ma prośby do cofnięcia.",
+  "f4a.match.gameScore": "Gra {n}: {score}",
+  "f4a.match.games": "{n} gry do {limit}"
 } satisfies Translation<typeof En>;

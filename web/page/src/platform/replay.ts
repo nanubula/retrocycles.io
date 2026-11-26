@@ -2,8 +2,8 @@
 // replay calls behind one small interface. App owns the client: `began` tells it a
 // replay holds the client now (its state machine leaves `replay` and the `disconnected` that
 // replayClose() ends with to the viewer, and starts the attract scene again after it).
+import { isDesktop } from "../aa/host/interface";
 import type { Aa, ReplayFlyInput, ReplayState, ReplayViewSpec, RoundInfo } from "../aa/types";
-import { STOCK_CAMERA } from "../settings/presets";
 
 // the game's own graphics settings as the replay viewer's Graphics section uses them (App's settings store: saved
 // with the player's settings, the same as the Settings sheet's); null for a value the client does not have
@@ -14,7 +14,10 @@ export interface GraphicsSettings {
 }
 
 export interface ReplayEngine {
-  load(bytes: ArrayBuffer): boolean; // the first round starts the replay; a later one is the next round
+  // the first round starts the replay (with `at`, seconds from its start, there: the world is built at that time and no
+  // frame of the start shows; not on the desktop client, whose record reaches the game after the seek would); a later
+  // one is the next round
+  load(bytes: ArrayBuffer, at?: number): boolean;
   play(): void;
   pause(): void;
   seek(t: number): void; // seconds from the round's start
@@ -50,9 +53,6 @@ export interface ReplayEngine {
   // a clip's video being drawn: the High quality at full resolution, frames on the animation frame (no Auto
   // that steps down while the device is busy); false puts the player's settings back
   render?(on: boolean): void;
-  // a clip's camera: the stock custom camera (settings/presets.ts STOCK_CAMERA), the same for every viewer,
-  // instead of the player's own; false puts theirs back (close() and leaving the page too)
-  stockCamera?(on: boolean): void;
 }
 
 export interface ArenaTeam {
@@ -113,23 +113,18 @@ export function aaReplayEngine(aa: Aa, hooks: { began(): void; idle?(): void }):
     ["BROWSER_RENDER_SCALE", "1"],
     ["UNCAPPED_FPS", "0"]
   ];
-  // the player's camera settings while stockCamera() holds the stock ones
-  const cameraWas = new Map<string, string>();
-  const ownCamera = () => {
-    for (const [name, value] of cameraWas) aa.setConfig(name, value);
-    cameraWas.clear();
-  };
   // leaving the page: the player's own values back before anything saves them (look() and render() too)
   if (typeof window !== "undefined")
     window.addEventListener("pagehide", () => {
-      ownCamera();
       for (const [name, value] of [...lookWas, ...renderWas]) aa.setConfig(name, value);
     });
   return {
-    load(bytes) {
+    load(bytes, at = 0) {
       const first = aa.replayState!() === null;
       if (first) hooks.began();
-      return aa.replayLoad!(bytes);
+      const taken = aa.replayLoad!(bytes);
+      if (taken && first && at > 0 && !isDesktop()) aa.replaySeek?.(at);
+      return taken;
     },
     play: () => aa.replayPlay?.(),
     pause: () => aa.replayPause?.(),
@@ -169,7 +164,6 @@ export function aaReplayEngine(aa: Aa, hooks: { began(): void; idle?(): void }):
       lookWas.clear();
       for (const [name, value] of renderWas) aa.setConfig(name, value);
       renderWas.clear();
-      ownCamera();
       if (hudWas !== null) aa.setConfig("SHOW_HUD", hudWas);
       textOut = null;
       hudWas = null;
@@ -186,15 +180,6 @@ export function aaReplayEngine(aa: Aa, hooks: { began(): void; idle?(): void }):
     view: (spec) => aa.replayView?.(spec) ?? false,
     canView: typeof aa.replayView === "function",
     fly: (input) => aa.replayFly?.(input),
-    stockCamera(on) {
-      if (!on) return ownCamera();
-      for (const [name, value] of Object.entries(STOCK_CAMERA)) {
-        const item = aa.getConfig(name);
-        if (!item) continue;
-        if (!cameraWas.has(name)) cameraWas.set(name, item.value);
-        if (item.value !== value) aa.setConfig(name, value);
-      }
-    },
     render(on) {
       if (on) {
         for (const [name, value] of RENDER) {

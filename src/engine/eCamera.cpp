@@ -272,8 +272,9 @@ static tSettingItem<REAL> s_mercamxydist("CAMERA_MER_XYDIST",mercamxydist);
 static tSettingItem<REAL> s_mercamz("CAMERA_MER_Z",mercamz);
 
 // glancing configuration of 0.4. CAMERA_GLANCE_MODE -1 (the default) keeps this game's own glance (CAMERA_GLANCE_SNAP,
-// CAMERA_GLANCE_FORWARD_SNAP, CAMERA_GLANCE_HOLD and the custom glance camera); 0, 1 and 2 are 0.4's ways to turn the camera
-// to a glance, and any higher number turns it at once. The other settings here apply to 0.4's glance only.
+// CAMERA_GLANCE_FORWARD_SNAP, CAMERA_GLANCE_HOLD, CAMERA_GLANCE_TAKEOVER and the custom glance camera); 0, 1 and 2 are 0.4's
+// ways to turn the camera to a glance, and any higher number turns it at once. The other settings here apply to 0.4's glance
+// only. The mode and the switches are saved in user.cfg (the Settings page sets them).
 static int glanceMode = -1;
 static REAL glanceAngularVelocity = 4*M_PI; //!< angular velocity if target direction perpendicular to current one
 static bool se_glanceReturn = true;     // if true, releasing glance keys automatically glances forward
@@ -285,16 +286,16 @@ static REAL glanceAngularVelocityBonus = 12.; //!< factor to glanceAngularVeloci
 static REAL smartcamGlancingBack = 20;
 static REAL smartcamGlancingHeight = 10;
 
-static tSettingItem<int>  s_glanceMode("CAMERA_GLANCE_MODE",glanceMode);
+static tConfItem<int>  s_glanceMode("CAMERA_GLANCE_MODE",glanceMode);
 static tSettingItem<REAL> s_glanceRotSpeed("CAMERA_GLANCE_ANGULAR_VELOCITY",glanceAngularVelocity);
-static tSettingItem<bool>  s_glanceReturn("CAMERA_GLANCE_RETURN",se_glanceReturn);
+static tConfItem<bool>  s_glanceReturn("CAMERA_GLANCE_RETURN",se_glanceReturn);
 
 // the custom and in-cycle cameras turn to the cycle model's heading (0.2.9, 0.4) instead of the driving direction
 static bool se_followModelTurn = false;
 static tConfItem<bool> se_followModelTurnConf( "CAMERA_FOLLOW_MODEL_TURN", se_followModelTurn );
 static tSettingItem<REAL>  s_glanceReturnStop("CAMERA_GLANCE_RETURN_STOP",se_glanceReturnStop);
 static tSettingItem<REAL>  s_glanceReturnStopSmart("CAMERA_GLANCE_RETURN_STOP_SMART",se_glanceReturnStopSmart);
-static tSettingItem<bool>  s_glanceStacking("CAMERA_GLANCE_STACKING",se_glanceStacking);
+static tConfItem<bool>  s_glanceStacking("CAMERA_GLANCE_STACKING",se_glanceStacking);
 static tSettingItem<REAL> s_glanceRotSpeedBonus("CAMERA_GLANCE_ANGULAR_VELOCITY_BONUS",glanceAngularVelocityBonus);
 static tSettingItem<REAL> s_smartcamGlanceBack("CAMERA_SMART_GLANCING_BACK",smartcamGlancingBack);
 static tSettingItem<REAL> s_smartcamGlanceHeight("CAMERA_SMART_GLANCING_HEIGHT",smartcamGlancingHeight);
@@ -316,6 +317,12 @@ static REAL s_customBack = 30, s_customRise = 20, s_customBackSpeed = 0, s_custo
 static REAL s_glanceBack = 30, s_glanceRise = 20, s_glanceBackSpeed = 0, s_glanceRiseSpeed = 0 , s_glancePitch = -.7;
 static REAL s_serverCustomBack = 30, s_serverCustomRise = 20, s_serverCustomBackSpeed = 0, s_serverCustomRiseSpeed = 0, s_serverCustomPitch = -.7, s_serverCustomTurnSpeed=-1, s_serverCustomTurnSpeed180 = 2;
 static REAL s_serverGlanceBack = 30, s_serverGlanceRise = 20, s_serverGlanceBackSpeed = 0, s_serverGlanceRiseSpeed = 0, s_serverGlancePitch = -.7;
+
+// a replay's camera: one fixed custom camera, the same on every screen (the stock one of
+// config/settings_visual.cfg), the glance the same; the player's own camera settings stay as they are and
+// apply in the player's own games
+static REAL const s_replayBack = 6, s_replayRise = 4, s_replayBackSpeed = .5, s_replayRiseSpeed = .4, s_replayPitch = -.58;
+static REAL const s_replayTurnSpeed = 4, s_replayTurnSpeed180 = 4, s_replayFov = 90;
 
 
 static tSettingItem<REAL> s_iBack("CAMERA_CUSTOM_BACK", s_customBack);
@@ -348,7 +355,7 @@ static nSettingItem<REAL> s_iSGRiseSpeed("CAMERA_SERVER_GLANCE_RISE_FROMSPEED", 
 static nSettingItem<REAL> s_iSGPitch("CAMERA_SERVER_GLANCE_PITCH", s_serverGlancePitch);
 
 static bool se_takeOverGlancing = true;
-static tSettingItem< bool > se_takeOverGlancingConf( "CAMERA_GLANCE_TAKEOVER", se_takeOverGlancing );
+static tConfItem< bool > se_takeOverGlancingConf( "CAMERA_GLANCE_TAKEOVER", se_takeOverGlancing );
 
 // turn speed of internal camera
 static REAL s_inTurnSpeed=40;
@@ -405,7 +412,7 @@ static void se_SetWatchedObject( eCamera * cam, eGameObject * obj )
 void eCamera::MyInit(){
     if (localPlayer){
         mode=localPlayer->startCamera;
-        fov=localPlayer->startFOV;
+        fov=se_replayMode ? s_replayFov : localPlayer->startFOV;
     }
 
     // find center: the object our player controls
@@ -511,6 +518,8 @@ void eCamera::PlaceBehindCenter()
 
     glanceRequests_.clear();
     glanceReturning_ = false;
+    glanceModeSeen_ = glanceMode;
+    SoundOwnUpdate();
 
     glancingForward=glancingBack=glancingLeft=glancingRight=false;
     glancingLast = false;
@@ -621,6 +630,7 @@ void eCamera::SwitchView(){
 }
 
 bool eCamera::Act(uActionCamera *Act,REAL x){
+    GlanceModeCheck();
     eCoord objdir=CenterCamDir();
 
     int turn=0;
@@ -688,22 +698,25 @@ bool eCamera::Act(uActionCamera *Act,REAL x){
         mu=-x;
     else if (se_switchView==*Act && x>0)
         SwitchView();
-    else if (glanceMode >= 0 && se_glanceForward==*Act)
-        Glance04(0, x>0);
-    else if (glanceMode >= 0 && se_glanceBack==*Act)
-        Glance04(1, x>0);
-    else if (glanceMode >= 0 && se_glanceRight==*Act)
-        Glance04(2, x>0);
-    else if (glanceMode >= 0 && se_glanceLeft==*Act)
-        Glance04(3, x>0);
-    else if (se_glanceForward==*Act)
-        glancingForward=(x>0);
-    else if (se_glanceBack==*Act)
-        glancingBack=(x>0);
-    else if (se_glanceLeft==*Act)
-        glancingLeft=(x>0);
-    else if (se_glanceRight==*Act)
-        glancingRight=(x>0);
+    else if (se_glanceForward==*Act || se_glanceBack==*Act || se_glanceRight==*Act || se_glanceLeft==*Act){
+        // forward, back, right, left
+        int const key = se_glanceForward==*Act ? 0 : se_glanceBack==*Act ? 1 : se_glanceRight==*Act ? 2 : 3;
+        bool * const flags[4] = { &glancingForward, &glancingBack, &glancingRight, &glancingLeft };
+        // a key that goes up ends its glance of both kinds
+        if (x <= 0)
+            *flags[key] = false;
+        if (glanceMode >= 0)
+            Glance04(key, x>0);
+        else if (x > 0)
+            *flags[key] = true;
+        else
+            for ( size_t i = 0; i < glanceRequests_.size(); ++i )
+                if ( glanceRequests_[i].key == key )
+                {
+                    glanceRequests_.erase( glanceRequests_.begin() + i );
+                    break;
+                }
+    }
     else
         return false;
 
@@ -1636,13 +1649,13 @@ void eCamera::Render(){
 #endif
 
 static bool se_glanceSnap = false;
-static tSettingItem< bool > se_glanceSnapConf( "CAMERA_GLANCE_SNAP", se_glanceSnap );
+static tConfItem< bool > se_glanceSnapConf( "CAMERA_GLANCE_SNAP", se_glanceSnap );
 
 static bool se_glanceSnapForward = true;
-static tSettingItem< bool > se_glanceSnapForwardConf( "CAMERA_GLANCE_FORWARD_SNAP", se_glanceSnapForward );
+static tConfItem< bool > se_glanceSnapForwardConf( "CAMERA_GLANCE_FORWARD_SNAP", se_glanceSnapForward );
 
 static bool se_holdGlancing = false;
-static tSettingItem< bool > se_holdGlancingConf( "CAMERA_GLANCE_HOLD", se_holdGlancing );
+static tConfItem< bool > se_holdGlancingConf( "CAMERA_GLANCE_HOLD", se_holdGlancing );
 
 
 void eCamera::GetPose( Pose & p ) const
@@ -1738,11 +1751,14 @@ void eCamera::SwitchCenter(int d){
 }
 
 void eCamera::Timestep(REAL ts){
+    GlanceModeCheck();
+
     // find net player
     if (!netPlayer && localPlayer)
     {
         netPlayer = localPlayer->netPlayer;
     }
+    SoundOwnUpdate();
 
     // the best center is always our own vehicle. Focus on it if possible.
     if (netPlayer)
@@ -1792,6 +1808,14 @@ void eCamera::Timestep(REAL ts){
                 customTurnSpeed180 = s_serverCustomTurnSpeed180;
             }
         }
+        else if ( se_replayMode )
+        {
+            customBack = s_replayBack + speed * s_replayBackSpeed;
+            customRise = s_replayRise + speed * s_replayRiseSpeed;
+            customPitch = s_replayPitch;
+            customTurnSpeed = s_replayTurnSpeed;
+            customTurnSpeed180 = s_replayTurnSpeed180;
+        }
         else
         {
             customBack = s_customBack + speed * s_customBackSpeed;
@@ -1800,7 +1824,13 @@ void eCamera::Timestep(REAL ts){
         }
 
         // select glance settings
-        if ( ( mode == CAMERA_SERVER_CUSTOM && se_overrideCustomServerCustom ) ||
+        if ( se_replayMode )
+        {
+            glanceBack = s_replayBack + speed * s_replayBackSpeed;
+            glanceRise = s_replayRise + speed * s_replayRiseSpeed;
+            glancePitch = s_replayPitch;
+        }
+        else if ( ( mode == CAMERA_SERVER_CUSTOM && se_overrideCustomServerCustom ) ||
                 se_overrideCustom )
         {
             glanceBack = s_serverGlanceBack + speed * s_serverGlanceBackSpeed;
@@ -2578,6 +2608,16 @@ bool eCamera::ActiveGlance( eCoord & dir ) const
     return false;
 }
 
+void eCamera::GlanceModeCheck()
+{
+    if ( glanceModeSeen_ == glanceMode )
+        return;
+    glanceModeSeen_ = glanceMode;
+    glanceRequests_.clear();
+    glanceReturning_ = false;
+    glancingForward = glancingBack = glancingLeft = glancingRight = false;
+}
+
 void eCamera::Glance04( int key, bool pressed )
 {
     for ( size_t i = 0; i < glanceRequests_.size(); ++i )
@@ -2668,6 +2708,29 @@ void eCamera::s_Timestep(eGrid *grid, REAL time){
 
 #ifndef DEDICATED
 
+// the volume of the player's own engine and of the other sounds of the player's own cycle, as 0.4's SOUND_SELF_FACTOR (1:
+// as loud as before; 0.4's default is 0.25, with a mix that makes all engines together as loud as one)
+static REAL se_soundSelfFactor = 1;
+static tConfItem< REAL > se_soundSelfFactorConf( "SOUND_SELF_FACTOR", se_soundSelfFactor );
+
+REAL se_SoundSelfFactor()
+{
+    return se_soundSelfFactor > 0 ? se_soundSelfFactor : 0;
+}
+
+#endif
+
+void eCamera::SoundOwnUpdate()
+{
+#ifndef DEDICATED
+    ePlayerNetID const * const player = netPlayer;
+    soundOwnObject_ = player ? static_cast< eGameObject const * >( player->Object() ) : nullptr;
+    soundHasPlayer_ = player != nullptr;
+#endif
+}
+
+#ifndef DEDICATED
+
 void eCamera::SoundMix(Uint8 *dest,unsigned int len){
     tASSERT_THIS();
 
@@ -2712,6 +2775,13 @@ void eCamera::SoundMixGameObject(Uint8 *dest,unsigned int len,eGameObject *go){
         else if (mode!=CAMERA_FREE){
             l*=.9;
             r*=.9;
+        }
+        // SOUND_SELF_FACTOR: the player's own cycle (a camera of no player: the object it follows)
+        if ( !soundHasPlayer_ || soundOwnObject_ == go )
+        {
+            REAL const factor = se_SoundSelfFactor();
+            l *= factor;
+            r *= factor;
         }
     }
 

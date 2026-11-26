@@ -36,6 +36,7 @@ typedef enum {CAMERA_IN=0, CAMERA_CUSTOM=1, CAMERA_FREE=2, CAMERA_FOLLOW=3,
 #include "rViewport.h"
 #include "tList.h"
 #include "nObserver.h"
+#include <atomic>
 #include <vector>
 
 class ePlayer;
@@ -118,6 +119,8 @@ protected:
     std::vector< GlanceRequest > glanceRequests_; //!< the glance keys held, the last pressed last
     bool glanceReturning_;                         //!< glancing forward after the last glance key went up (CAMERA_GLANCE_RETURN)
     eCoord glanceReturnDir_;
+    int glanceModeSeen_;                           //!< CAMERA_GLANCE_MODE when the glance state was last set
+    void GlanceModeCheck();                        //!< a new CAMERA_GLANCE_MODE: no glance of either kind is held any more
     bool ActiveGlance( eCoord & dir ) const;       //!< the direction the camera glances in, false if none
     void Glance04( int key, bool pressed );        //!< a glance key (0 forward, 1 back, 2 right, 3 left) went down or up
     eCoord NextDirIfGlancing( eCoord const & dir, eCoord const & targetDir, REAL ts ) const;
@@ -249,7 +252,18 @@ private:
 
     enum HitCacheSize{ hitCacheSize = 3 };
     REAL hitCache_[hitCacheSize];
+
+    // the player's own cycle for the sound mixer (SOUND_SELF_FACTOR), set on the main thread: the mixer only compares
+    // pointers with it and never reads the player
+    std::atomic< bool > soundHasPlayer_;
+    std::atomic< eGameObject const * > soundOwnObject_;
+    void SoundOwnUpdate();
 };
+
+#ifndef DEDICATED
+//! SOUND_SELF_FACTOR, never below 0: what SoundMixGameObject multiplies the volume of the player's own cycle with
+REAL se_SoundSelfFactor();
+#endif
 
 /*
 inline int    NumberOfCameras(){return eCamera::Number();}

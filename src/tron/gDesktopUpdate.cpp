@@ -261,7 +261,10 @@ static void CheckOnce( Shared & shared, unsigned ask )
         // "update and restart" with nothing to restart into says why once, and ends: the newest release did not start here (it was
         // rolled back), or the channel has nothing newer yet. The checks after it say "current" again
         if ( ask && result.release > shared.installed )
-            SetPhase( "failed", "desktop." + std::to_string( result.release ) + " did not start on this computer", 0 );
+        {
+            char name[32];
+            SetPhase( "failed", std::string( "Retrocycles " ) + gUpdReleaseName( result.release, name, sizeof( name ) ) + " did not start on this computer", 0 );
+        }
         else if ( ask )
             SetPhase( "failed", "no newer release is out yet", 0 );
         else

@@ -67,6 +67,8 @@ export const home = {
   "home.embed.leaveFullscreen": "Salir de pantalla completa",
 
   "home.say": "Un juego multijugador gratis de motos de luz en el navegador.",
+  "home.reel.hide": "Ocultar momentos destacados",
+  "home.reel.hidden": "Puedes volver a activar los momentos destacados en Ajustes, Gráficos.",
   "home.docs.aria": "Información y políticas",
   "home.docs.howToPlay": "cómo jugar",
   "home.docs.about": "acerca de",

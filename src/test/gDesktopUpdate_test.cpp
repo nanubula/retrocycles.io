@@ -1071,6 +1071,12 @@ TEST_CASE( "gDesktopUpdate: the state file" )
         CHECK( gUpdParseRelease( "desktop." ) == 0 );
         CHECK( gUpdParseRelease( "desktop.1x" ) == 0 );
         CHECK( gUpdParseRelease( "v0.2.9" ) == 0 );
+        char name[32];
+        CHECK( std::string( gUpdReleaseName( 90000, name, sizeof( name ) ) ) == "0.9.0 beta" );
+        CHECK( std::string( gUpdReleaseName( 90001, name, sizeof( name ) ) ) == "0.9.0.1 beta" );
+        CHECK( std::string( gUpdReleaseName( 100000, name, sizeof( name ) ) ) == "0.10.0 beta" );
+        CHECK( std::string( gUpdReleaseName( 1000000, name, sizeof( name ) ) ) == "1.0.0" );
+        CHECK( std::string( gUpdReleaseName( 999999999, name, sizeof( name ) ) ) == "999.99.99.99" );
         char package[8];
         CHECK( gUpdParseReleaseFile( "desktop.3\r\nwin\r\n", package, sizeof( package ) ) == 3 );
         CHECK( std::string( package ) == "win" );

@@ -60,6 +60,13 @@ static int Known( char const * path )
         n = Token( path + 7 );
         return n == 32 && path[7 + n] == 0;
     }
+    if ( Starts( path, "pickup/" ) )
+    {
+        /* a match's number */
+        for ( n = 0; path[7 + n] >= '0' && path[7 + n] <= '9'; ++n )
+            ;
+        return n >= 1 && n <= 18 && path[7 + n] == 0;
+    }
     if ( strcmp( path, "tournaments" ) == 0 )
         return 1;
     if ( Starts( path, "tournaments/" ) )

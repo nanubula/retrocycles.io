@@ -8,7 +8,8 @@
 //   published tronstats clips. PLAY plays one in our viewer from the pickup match when the platform
 //   has that match; else OPEN ON TRONSTATS opens it there in a new tab. A player who is not matched sees
 //   no tab and no word about it.
-// - Signed out: one calm line and SIGN IN. Clips off on the platform: no section at all (RecentGames).
+// - Signed out: one calm line and SIGN IN. Clips off on the platform: no section at all (RecentGames), or the drafts
+//   alone, which are on this device (also signed out, and where the platform's list does not read).
 // - Keys (RecentGames hands them here): Up/Down move along the rows, Home / End, Enter plays.
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { clockText } from "../platform/history";
@@ -38,7 +39,7 @@ export function clipModeWord(mode: string | null): string | null {
   return modeWord(serverModeOf(mode)) ?? pickupModeWord(mode) ?? modeWord(mode);
 }
 
-const KIND_WORD = { room: "clips.kind.room", pickup: "clips.kind.pickup", device: "clips.kind.device" } as const;
+const KIND_WORD = { room: "clips.kind.room", pickup: "clips.kind.pickup", device: "clips.kind.device", tournament: "clips.kind.tournament" } as const;
 
 interface ClipsSectionProps {
   clips: ClipsState;
@@ -147,7 +148,7 @@ export const ClipsSection = forwardRef<ClipsHandle, ClipsSectionProps>(function 
 
       <div className="sb-main rg-main">
         <section className="sb-board rg-board" aria-label={ts ? t("clips.tab.tronstats") : t("clips.list")}>
-          {signedOut ? (
+          {signedOut && !drafts.length ? (
             <div className="sb-none rg-none">
               <h3 className="sb-none-h">{t("clips.signedOutH")}</h3>
               <p className="sb-none-say">{t("clips.signedOutSay")}</p>
@@ -157,11 +158,11 @@ export const ClipsSection = forwardRef<ClipsHandle, ClipsSectionProps>(function 
                 </button>
               </div>
             </div>
-          ) : clips.status === "failed" ? (
+          ) : clips.status === "failed" && !drafts.length ? (
             <div className="sb-none rg-none">
               <p className="sb-none-say">{t("clips.loadFailed")}</p>
             </div>
-          ) : clips.status !== "ready" ? null : ts ? (
+          ) : clips.status !== "ready" && !drafts.length ? null : ts ? (
             !tsClips.length ? (
               <div className="sb-none rg-none">
                 <h3 className="sb-none-h">{t("clips.ts.noneH")}</h3>
@@ -278,7 +279,7 @@ export const ClipsSection = forwardRef<ClipsHandle, ClipsSectionProps>(function 
         </section>
 
         <aside className="sb-detail rg-detail" aria-label={t("clips.detail")}>
-          {clips.status === "ready" &&
+          {(clips.status === "ready" || drafts.length > 0) &&
             (ts ? (
               tsNow && <TronstatsDetails key={tsNow.id} c={tsNow} canWatch={canWatch} onPlay={() => onPlayTronstats(tsNow)} />
             ) : draftShown ? (

@@ -3,35 +3,44 @@
 // server's CYCLE_RUBBER in cells (rubberCells: one a unit up to ten, then bigger cells with ticks
 // inside, like a health bar) and the units left in figures, full and green at the start, draining as it is used, amber from
 // half, red near the end (a blend between the state colours where the browser mixes colours, the
-// tiers otherwise); the brakes under it, a bar with its figure (bright while braking, amber and EMPTY
-// when nearly out); the speed in a column of its own at the rail's right. The rail grows with the
-// window (hud.css --hu). From half the rubber
-// used on, the screen's edges warm, amber and then red,
+// tiers otherwise). The rubber has the rail's whole width, its word and figure over the cells; under it the brakes, a bar
+// with its figure (bright while braking, amber and EMPTY when nearly out), and the speed at the line's right. The rail
+// grows with the window (hud.css --hu: the brake was hard to read at 1440p). From
+// half the rubber used on, the screen's edges warm, amber and then red,
 // so a player grinding a wall sees it without looking down, unless the player
 // turned that glow off (Settings > HUD, settings/hudStyle.ts useRubberGlow). The brake bar only
 // where there is a brake to press: not with touch buttons that have no brake key, nor in Discord on a
 // phone; the speed stays. Read from
-// aa.getCycle() (the cycle the camera follows) on animation frames, drawn at most every 50 ms;
-// nothing but the alive count while that cycle is dead. Takes no pointer, no focus. When the player turned it on
+// aa.getCycle() (the cycle the camera follows) on animation frames, at most every 50 ms;
+// nothing but the alive count while that cycle is dead. Takes no pointer, no focus.
+//
+// It shares the main thread with the game, so a reading is written straight into the elements (no React render), only what
+// changed, and only as transforms, opacities, colours and text: nothing here reads the layout, and no track changes its
+// width. React renders when the cycle comes or goes and when the server's rubber changes.
+//
+// When the player turned it on
 // (Settings > HUD, useAliveCount): the player's team and the enemies still riding, in a box of its
 // own at the bottom right (on a touch device at the top), the team's figure in blue and the enemies' in red
 // (hud.css), from the "players" event (alive, teamId; it comes at most every half second).
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Aa, AaCycle, AaPlayer } from "../aa/types";
 import { num, t } from "../i18n";
 import { useAliveCount, useRubberGlow } from "../settings/hudStyle";
 import { localPlayer, teamKey } from "./hudSides";
 
 const DRAW_MS = 50;
+// the figures change at most this often: each is a style and a layout of its own, and nobody reads them faster
+const FIGURES_MS = 100;
 
 function clamp01(v: number): number {
   return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
 }
 
-// the rubber's colour for the share left: green at full, amber at half, red at none
+// the rubber's colour for the share left: green at full, amber at half, red at none; in steps of 4 % (each step is a
+// new style and a paint)
 function meterMix(left: number): string {
-  if (left >= 0.5) return `color-mix(in oklab, var(--meter-ok) ${Math.round(((left - 0.5) / 0.5) * 100)}%, var(--meter-warn))`;
-  return `color-mix(in oklab, var(--meter-warn) ${Math.round((left / 0.5) * 100)}%, var(--meter-danger))`;
+  if (left >= 0.5) return `color-mix(in oklab, var(--meter-ok) ${Math.round(((left - 0.5) / 0.5) * 25) * 4}%, var(--meter-warn))`;
+  return `color-mix(in oklab, var(--meter-warn) ${Math.round((left / 0.5) * 25) * 4}%, var(--meter-danger))`;
 }
 
 // the rail's cells for a server's CYCLE_RUBBER: one cell a unit up to ten (5
@@ -74,43 +83,119 @@ export function aliveCounts(players: AaPlayer[]): { team: number; enemies: numbe
   return { team, enemies };
 }
 
-export function CycleHud({ aa, brakes = true, players = [], touch = false }: { aa: Aa; brakes?: boolean; players?: AaPlayer[]; touch?: boolean }) {
-  const [cycle, setCycle] = useState<AaCycle | null>(null);
+// a figure's text: the text node itself, kept (a new node would be a style and a layout of its own)
+function write(el: HTMLElement | null, text: string): void {
+  if (!el) return;
+  const node = el.firstChild;
+  if (node) node.nodeValue = text;
+  else el.textContent = text;
+}
+
+// the brake's word by its state; all three stand in one cell, so the track does not move when the word changes
+const BRAKE_WORDS = [
+  ["", "game.hud.brake"],
+  ["on", "game.hud.braking"],
+  ["low", "game.hud.empty"]
+] as const;
+
+export const CycleHud = memo(function CycleHud({ aa, brakes = true, players = [], touch = false }: { aa: Aa; brakes?: boolean; players?: AaPlayer[]; touch?: boolean }) {
+  // the server's rubber while the watched cycle is alive, null while it is not: all the rail's elements depend on
+  const [max, setMax] = useState<number | null>(null);
   const glowOn = useRubberGlow();
   const aliveOn = useAliveCount();
+  const root = useRef<HTMLDivElement | null>(null);
+  const cellsBox = useRef<HTMLDivElement | null>(null);
+  const edge = useRef<HTMLDivElement | null>(null);
+  const rubberText = useRef<HTMLSpanElement | null>(null);
+  const brakeFill = useRef<HTMLElement | null>(null);
+  const brakeText = useRef<HTMLSpanElement | null>(null);
+  const speedText = useRef<HTMLSpanElement | null>(null);
+  // what stands in the elements now, so a reading writes only what changed
+  const drawn = useRef<Record<string, string | number>>({});
+  const last = useRef<AaCycle | null>(null);
+  const figuresAt = useRef(0);
+
+  const draw = () => {
+    const cycle = last.current;
+    const box = root.current;
+    const row = cellsBox.current;
+    if (!cycle || !cycle.alive || !box || !row) return;
+    const was = drawn.current;
+    const now = performance.now();
+    const figures = now - figuresAt.current >= FIGURES_MS || was.speed === undefined;
+    if (figures) figuresAt.current = now;
+    const put = (key: string, value: string | number, apply: () => void) => {
+      if (was[key] === value) return;
+      was[key] = value;
+      apply();
+    };
+    const limit = cycle.rubberMax > 0 ? cycle.rubberMax : 0;
+    const used = limit > 0 ? clamp01(cycle.rubber / limit) : 0;
+    const left = 1 - used;
+    const tier = used >= 0.8 ? "danger" : used >= 0.5 ? "warn" : "ok";
+    put("tier", tier, () => (box.dataset.tier = tier));
+    const mix = meterMix(left);
+    put("mix", mix, () => row.style.setProperty("--meter-mix", mix));
+    const leftUnits = left * limit;
+    rubberCells(limit).cells.forEach((c, i) => {
+      // 1/200 of a cell is under a pixel
+      const share = Math.round(clamp01(limit > 0 ? (leftUnits - c.start) / c.size : left * 10 - i) * 200) / 200;
+      put("cell" + i, share, () => {
+        const fill = row.children[i]?.firstElementChild as HTMLElement | null | undefined;
+        if (fill) fill.style.transform = "scaleX(" + share + ")";
+      });
+    });
+    const shown = limit > 0 ? Math.round(leftUnits * 10) : Math.round(left * 100);
+    if (figures) put("rubber", shown, () => write(rubberText.current, limit > 0 ? units(leftUnits) : String(shown)));
+    const brake = clamp01(cycle.brake);
+    const state = cycle.braking ? "on" : brake < 0.15 ? "low" : "";
+    put("brakeState", state, () => (box.dataset.brake = state));
+    const share = Math.round(brake * 400) / 400;
+    put("brake", share, () => {
+      if (brakeFill.current) brakeFill.current.style.transform = "scaleX(" + share + ")";
+    });
+    const percent = Math.round(brake * 100);
+    if (figures) put("brakeText", percent, () => write(brakeText.current, String(percent)));
+    const speed = Math.round(cycle.speed);
+    if (figures) put("speed", speed, () => write(speedText.current, String(speed)));
+    // the edges: nothing under half used, then warming to the full glow at the end
+    const heat = Math.max(0, (used - 0.5) / 0.5);
+    const glow = heat > 0 ? Math.round((0.27 + 0.73 * heat) * 50) / 50 : 0;
+    put("glow", glow, () => {
+      if (edge.current) edge.current.style.opacity = String(glow);
+    });
+  };
+  const drawRef = useRef(draw);
+  drawRef.current = draw;
 
   useEffect(() => {
     let frame = 0;
-    let last = -DRAW_MS;
-    const tick = (t: number) => {
+    let at = -DRAW_MS;
+    const tick = (now: number) => {
       frame = requestAnimationFrame(tick);
-      if (t - last < DRAW_MS) return;
-      last = t;
+      if (now - at < DRAW_MS) return;
+      at = now;
+      let cycle: AaCycle | null = null;
       try {
-        setCycle(aa.getCycle ? aa.getCycle() : null);
+        cycle = aa.getCycle ? aa.getCycle() : null;
       } catch {
-        setCycle(null);
+        cycle = null;
       }
+      last.current = cycle;
+      setMax(cycle && cycle.alive ? (cycle.rubberMax > 0 ? cycle.rubberMax : 0) : null);
+      drawRef.current();
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [aa]);
 
-  const alive = aliveOn ? aliveCounts(players) : null;
-
-  // the two tracks stand in the screen's middle: the rail is centred as a whole by its CSS, and the
-  // labels left of the tracks are narrower than the figures right of them, so the rail moves right by the difference
-  // (--rail-shift, used by the desktop window's rule in hud.css; the game's own drawing does the same, gHudModern.cpp)
-  const rail = useRef<HTMLDivElement | null>(null);
-  const cellsBox = useRef<HTMLDivElement | null>(null);
+  // after a render the elements may be new: everything is written again
   useLayoutEffect(() => {
-    const r = rail.current;
-    const c = cellsBox.current;
-    if (!r || !c) return;
-    const shift = r.offsetWidth / 2 - (c.offsetLeft + c.offsetWidth / 2);
-    const now = parseFloat(r.style.getPropertyValue("--rail-shift")) || 0;
-    if (Math.abs(shift - now) >= 0.5) r.style.setProperty("--rail-shift", shift.toFixed(1) + "px");
+    drawn.current = {};
+    drawRef.current();
   });
+
+  const alive = aliveOn ? aliveCounts(players) : null;
   const aliveBox = alive && (
     <div className="hud-alive" id="hud-alive">
       <span className="hud-side">
@@ -129,7 +214,7 @@ export function CycleHud({ aa, brakes = true, players = [], touch = false }: { a
   );
 
   // the cycle is dead: the alive count stays (who is left to watch), the meters go
-  if (!cycle || !cycle.alive) {
+  if (max === null) {
     return aliveBox ? (
       <div className="cyclehud" id="cycle-hud" data-touch={touch ? "1" : undefined} aria-hidden="true">
         {aliveBox}
@@ -137,33 +222,24 @@ export function CycleHud({ aa, brakes = true, players = [], touch = false }: { a
     ) : null;
   }
 
-  const used = cycle.rubberMax > 0 ? clamp01(cycle.rubber / cycle.rubberMax) : 0;
-  const left = 1 - used;
-  const tier = used >= 0.8 ? "danger" : used >= 0.5 ? "warn" : "ok";
-  const max = cycle.rubberMax > 0 ? cycle.rubberMax : 0;
-  const leftUnits = left * max;
   const { cells, minor } = rubberCells(max);
-  const brake = clamp01(cycle.brake);
-  const brakeState = cycle.braking ? "on" : brake < 0.15 ? "low" : "";
-  // the edges: nothing under half used, then warming to the full glow at the end
-  const heat = Math.max(0, (used - 0.5) / 0.5);
-  const glow = tier === "danger" ? "255, 90, 95" : "255, 181, 71";
 
   return (
-    <div className="cyclehud" id="cycle-hud" data-tier={tier} data-brake={brakeState} data-brakes={brakes ? undefined : "none"} data-touch={touch ? "1" : undefined} aria-hidden="true"
-      style={{ "--meter-mix": meterMix(left) } as CSSProperties}>
-      {glowOn && heat > 0 && (
-        <div
-          className="hud-edge"
-          style={{ boxShadow: `inset 0 0 ${Math.round(40 + 60 * heat)}px ${Math.round(4 + 20 * heat)}px rgba(${glow}, ${(0.15 + 0.4 * heat).toFixed(2)})` }}
-        />
+    <div className="cyclehud" id="cycle-hud" ref={root} data-brakes={brakes ? undefined : "none"} data-touch={touch ? "1" : undefined} aria-hidden="true">
+      {glowOn && (
+        <div className="hud-edge" ref={edge}>
+          <i />
+          <i />
+          <i />
+          <i />
+        </div>
       )}
       {aliveBox}
-      <div className="hud-rail" ref={rail}>
+      <div className="hud-rail" key={max}>
         <div className="hud-row">
           <span className="hud-key">{t("game.hud.rubber")}</span>
           <span className="hud-pct" id="hud-rubber">
-            {max > 0 ? units(leftUnits) : Math.round(left * 100)}
+            <span className="hud-num" ref={rubberText} />
             <small>{max > 0 ? "/ " + units(max) : "%"}</small>
           </span>
         </div>
@@ -172,7 +248,7 @@ export function CycleHud({ aa, brakes = true, players = [], touch = false }: { a
             const ticks = minor > 0 ? Math.ceil(c.size / minor - 1e-6) - 1 : 0;
             return (
               <i key={i} style={{ flexGrow: c.size }}>
-                <b style={{ width: (clamp01(max > 0 ? (leftUnits - c.start) / c.size : left * 10 - i) * 100).toFixed(1) + "%" }} />
+                <b />
                 {Array.from({ length: ticks }, (_, t) => (
                   <u key={t} style={{ left: ((((t + 1) * minor) / c.size) * 100).toFixed(2) + "%" }} />
                 ))}
@@ -181,20 +257,26 @@ export function CycleHud({ aa, brakes = true, players = [], touch = false }: { a
           })}
         </div>
         <div className="hud-row hud-brake">
-          <span className="hud-key">{brakeState === "on" ? t("game.hud.braking") : brakeState === "low" ? t("game.hud.empty") : t("game.hud.brake")}</span>
+          <span className="hud-key">
+            {BRAKE_WORDS.map(([state, word]) => (
+              <span key={word} data-for={state}>
+                {t(word)}
+              </span>
+            ))}
+          </span>
           <span className="hud-bar">
-            <b style={{ width: (brake * 100).toFixed(1) + "%" }} />
+            <b ref={brakeFill} />
           </span>
           <span className="hud-brake-pct" id="hud-brake">
-            {Math.round(brake * 100)}
+            <span className="hud-num" ref={brakeText} />
             <small>%</small>
           </span>
           <span className="hud-speed" id="hud-speed">
-            {Math.round(cycle.speed)}
+            <span className="hud-num" ref={speedText} />
             <small>{t("game.hud.speedUnit")}</small>
           </span>
         </div>
       </div>
     </div>
   );
-}
+});

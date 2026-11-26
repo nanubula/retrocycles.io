@@ -74,6 +74,8 @@ export const home = {
 
   // ---- the documents line
   "home.say": "Ein kostenloses Multiplayer-Lightcycle-Spiel im Browser.",
+  "home.reel.hide": "Höhepunkte ausblenden",
+  "home.reel.hidden": "Höhepunkte kannst du unter Einstellungen, Grafik wieder einschalten.",
   "home.docs.aria": "Über uns und Richtlinien",
   "home.docs.howToPlay": "spielanleitung",
   "home.docs.about": "über",

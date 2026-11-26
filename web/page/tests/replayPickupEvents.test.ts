@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { eventsOfPack, withKillPoints, type PackEvent } from "../src/components/tournaments/history/replay/pure.ts";
-import { isSumo, planShots, ringDistance, ringShare, sumoDistance, sumoSpec, sumoZone, wideSpec, zoneRadiusAt, SUMO_FOV, SUMO_LEAST, SUMO_RING, WIDE_ZOOM } from "../src/components/tournaments/history/replay/director.ts";
+import { isSumo, planShots, ringDistance, ringShare, sumoDistance, sumoSpec, sumoZone, wideSpec, zoneRadiusAt, SUMO_FOV, SUMO_LEAST, SUMO_RING, SUMO_TURN, WIDE_ZOOM } from "../src/components/tournaments/history/replay/director.ts";
 import type { ReplayEvent, RoundFacts, Side } from "../src/components/tournaments/history/replay/model.ts";
 import type { RoundInfo } from "../src/aa/types.ts";
 
@@ -102,6 +102,7 @@ test("sumo: the wide orbit closes in and is the whole round; a death takes no ch
   const wide = wideSpec({ bounds: { x0: 0, y0: 0, x1: 200, y1: 200 }, sumo: true });
   assert.equal(wide.mode, "orbit");
   assert.deepEqual("zoom" in wide ? wide.zoom : null, WIDE_ZOOM);
+  assert.ok(wide.mode === "orbit" && wide.speed === SUMO_TURN.speed && wide.angle === SUMO_TURN.angle && wide.spinAt === 0);
   assert.equal("zoom" in wideSpec({ bounds: null, sumo: false }), false);
   const plan = planShots(facts(true, kills()));
   assert.deepEqual(
@@ -129,6 +130,7 @@ test("sumo: the orbit goes round the zone, its ring 60% of the picture at the st
   assert.ok(Math.abs(zoneRadiusAt(zone, 60) - (39.37 - 0.7071 * 15.7)) < 1e-6);
   assert.equal(zoneRadiusAt(zone, 500), 0);
   const spec = wideSpec({ bounds: { x0: 0, y0: 0, x1: 300, y1: 300 }, sumo: true, zones: [zone], length: 99 });
+  assert.ok(spec.mode === "orbit" && spec.speed === SUMO_TURN.speed && spec.angle === SUMO_TURN.angle && spec.spinAt === 0);
   assert.ok(spec.mode === "orbit" && spec.x === 85 && spec.y === 85 && spec.zoom && spec.fov === SUMO_FOV);
   if (spec.mode !== "orbit" || !spec.zoom || spec.radius === undefined || spec.height === undefined) return;
   const d0 = Math.hypot(spec.radius, spec.height);

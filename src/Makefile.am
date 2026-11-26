@@ -123,7 +123,13 @@ else
 render_sdl3=
 endif
 
-librender_a_SOURCES=${render_extra} ${render_gles} ${render_sdl3} render/rConsole.cpp render/rConsoleGraph.cpp render/rConsole.h render/rFont.cpp\
+if ENABLE_FREETYPE
+render_freetype=render/rFontTTF.cpp
+else
+render_freetype=
+endif
+
+librender_a_SOURCES=${render_extra} ${render_gles} ${render_sdl3} ${render_freetype} render/rFontTTF.h render/rConsole.cpp render/rConsoleGraph.cpp render/rConsole.h render/rFont.cpp\
 	render/rFont.h render/rGL.h render/rGL.cpp render/rGLRender.cpp render/rModel.cpp render/rModel.h render/rRender.cpp\
     render/rDisplayList.h render/rDisplayList.cpp \
 	render/rRender.h render/rScreen.cpp render/rScreen.h render/rSDL.h render/rSysdep.cpp render/rSysdep.h\
@@ -213,7 +219,7 @@ endif
 
 armagetronad_main_SOURCES = tron/gFloor.cpp tron/gArmagetron.cpp tron/gStadium.cpp tron/gStadium.h
 armagetronad_main_CXXFLAGS =$(libtron_a_CXXFLAGS)
-armagetronad_main_LDADD=libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a -lz
+armagetronad_main_LDADD=libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a $(FREETYPE_LIBS) -lz
 
 armagetronad_main_master_SOURCES = network/master.cpp
 armagetronad_main_master_CXXFLAGS =$(libtron_a_CXXFLAGS)
@@ -231,14 +237,14 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/eRectangle_test.cpp test/eAxis_test.cpp \
 	test/tMath_test.cpp test/tSysTime_test.cpp test/tCommandLine_test.cpp \
 	test/tEventQueue_test.cpp test/tDirectories_test.cpp test/md5_test.cpp test/memtest_adhoc_test.cpp \
-	test/eTimer_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp \
+	test/eTimer_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp test/eCamera_sound_test.cpp \
 	test/ePath_test.cpp test/gRouteGuide_test.cpp test/gHudFeedSort_test.cpp test/gHudChatSort_test.cpp test/gHudChatLine_test.cpp test/gHudSuggest_test.cpp test/gHudScoresSort_test.cpp \
 	test/ePlayer_test.cpp test/ePlayerNetID_test.cpp test/eTeam_test.cpp \
 	test/nSocket_test.cpp test/nNetwork_test.cpp test/nMessage_test.cpp \
 	test/nTransport_test.cpp test/nTransportRtc_test.cpp \
 	test/nNetObject_test.cpp test/nServerInfo_test.cpp test/tCrypt_test.cpp \
 	test/tConfiguration_test.cpp \
-	test/tSettingsImport_test.cpp test/cCockpit_test.cpp \
+	test/tSettingsImport_test.cpp test/cCockpit_test.cpp test/rFont_test.cpp test/rScreen_display_test.cpp \
 	test/tCredentialStore_test.cpp \
 	test/gDesktopSignIn_test.cpp tron/gDesktopSignIn.cpp \
 	test/gDesktopLink_test.cpp tron/gDesktopLink.c tron/gDesktopLink.h \
@@ -255,11 +261,11 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 unit_tests_CXXFLAGS =$(libtron_a_CXXFLAGS) -iquote @srcdir@/thirdparty/doctest $(update_includes)
 unit_tests_CFLAGS =$(AM_CFLAGS) $(update_includes)
 # twice: the engine reaches back into tron on this line, and a test does not pull all of tron in by itself
-unit_tests_LDADD=libtron.a libengine.a libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a -lz
+unit_tests_LDADD=libtron.a libengine.a libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a $(FREETYPE_LIBS) -lz
 unit_tests_SOURCES+=$(platform_test_sources) $(update_test_sources) $(integrity_test_sources) $(crash_test_sources)
 chat_prefix_test_SOURCES = test/chat_prefix_test.cpp
 chat_prefix_test_CXXFLAGS = $(libtron_a_CXXFLAGS)
-chat_prefix_test_LDADD=libtron.a libengine.a libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a -lz
+chat_prefix_test_LDADD=libtron.a libengine.a libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a $(FREETYPE_LIBS) -lz
 if ENABLE_GLES
 # the page's session code (libtron) reaches the attract scene, and that the stadium
 unit_tests_SOURCES+=tron/gStadium.cpp

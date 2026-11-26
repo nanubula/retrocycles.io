@@ -73,6 +73,9 @@ class RoundBuilder
 public:
     RoundBuilder( uint32_t serial, int64_t unixTime );
 
+    //! when the round's recording begins (unix seconds), if later than the builder was made
+    void SetBegin( int64_t unixTime ) { unixTime_ = unixTime; }
+
     //! the round's map and setting lines ("NAME value\n"), known when it comes into play
     void SetInfo( std::string const & map, std::string const & settings );
 
@@ -85,13 +88,16 @@ public:
     void Zone( gRecord::Zone const & zone );
     void ZoneGone( float t, uint16_t id );
 
-    //! a new cycle of a player (a life); returns its handle for the calls below
-    int NewLife( uint16_t player );
+    //! a new cycle of a player (a life); returns its handle for the calls below. Riding: it rode before the recording
+    //! began (a round joined in its middle); its path up to the first sync comes from its walls, as far back as they join.
+    int NewLife( uint16_t player, bool riding = false );
     void LifeSync( int life, Sync const & sync );
+    void DropLife( int life );      //!< it is of another round: nothing of it is written
     void LifeWall( int life, WallStart const & wall );
 
-    //! the round's setup is complete: what came before it is the setup
-    void SetupDone( float t );
+    //! the round's setup is complete: what came before it is the setup. Joined: the recording begins at t, in a round
+    //! that runs already (the start is then t, not the first sync's time)
+    void SetupDone( float t, bool joined = false );
     bool IsSetUp() const { return setupDone_; }
 
     //! What the server's text said about a death at game time t (gRecordLocalText.h): the victim, the killer (0: not
@@ -104,7 +110,7 @@ public:
     bool Ok() const { return ok_; }
 
     //! Builds the round's events, ending at t with this winner (0: none), and writes the compact file to out. False with a
-    //! reason if the round cannot be written.
+    //! reason if the round cannot be written. The round can go on after it (the builder keeps what it has).
     bool Finish( float t, uint16_t winnerTeam, std::vector< uint8_t > & out, std::string & why, TurnDirFunc turnDir = 0,
                  void * turnData = 0, BuildStats * stats = 0 );
 
@@ -123,6 +129,7 @@ private:
         uint16_t player = 0;
         uint32_t serial = 0;
         uint64_t seq = 0;       //!< when its first sync came
+        bool riding = false;    //!< it rode before the recording began
         std::vector< Sync > syncs;
         std::vector< WallStart > walls;
     };
@@ -149,7 +156,7 @@ private:
     uint64_t seq_ = 0, setupSeq_ = 0;
     size_t count_ = 0;
     float setupT_ = 0;
-    bool setupDone_ = false, ok_ = true;
+    bool setupDone_ = false, joined_ = false, ok_ = true;
     std::vector< gRecord::Event > events_;
 };
 
