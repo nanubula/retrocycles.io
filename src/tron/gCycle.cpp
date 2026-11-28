@@ -5242,7 +5242,10 @@ void gCycle::RenderName( const eCamera* cam ) {
         name = tString( shown.c_str() );
     else if ( sg_displayColoredNameOverCycles )
         name = this->player->GetColoredName();
+    // the name follows the cycle smoothly: on whole pixels it stepped as the cycle moved, and shook
+    rTextField::SetMoving( true );
     DisplayTextAutoWidth(xp, yp, name, rCHEIGHT_NORMAL, 0, 0);
+    rTextField::SetMoving( false );
     rTextField::SetDefaultColor( tColor( 1, 1, 1 ) );
 
     ProjMatrix();

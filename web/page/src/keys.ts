@@ -45,6 +45,25 @@ export function moveOffOldDefaults(aa: Aa): boolean {
 const MOUSE_MOTION = [324, 325, 326, 327];
 const MOUSE_CAMERA_DONE = "rc.mouseCameraOff";
 
+// The desktop client imported an old install's key map before this page's first load (the Classic package's offer at
+// its first start; IMPORT_KEEP_ON_SYNC, src/tron/gSettingsImport.cpp): the binds are the player's own, and the
+// once-only changes below leave them, as they do when the import comes after the first load (Settings > IMPORT)
+function keyMapImported(aa: Aa): boolean {
+  try {
+    return aa.getConfig("IMPORT_KEEP_ON_SYNC")?.value === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markDone(key: string) {
+  try {
+    window.localStorage.setItem(key, "1");
+  } catch {
+    // no storage: the check runs again on the next load
+  }
+}
+
 // A browser whose user.cfg still has default.cfg's mouse-motion camera binds loses them, once
 // (the localStorage flag: a mouse bound again later, by hand in the console, stays). Saved.
 export function dropMouseCamera(aa: Aa): boolean {
@@ -52,6 +71,10 @@ export function dropMouseCamera(aa: Aa): boolean {
     if (window.localStorage.getItem(MOUSE_CAMERA_DONE)) return false;
   } catch {
     // no storage: the check below runs on every load, harmless
+  }
+  if (keyMapImported(aa)) {
+    markDone(MOUSE_CAMERA_DONE);
+    return false;
   }
   let bindings: AaBinding[];
   try {
@@ -73,7 +96,8 @@ export function dropMouseCamera(aa: Aa): boolean {
 
 // F8 is the clip key, not default.cfg's instant chat 8: a browser whose
 // user.cfg still has that stock binding (SDLK_F8 = 289) loses it, once (the localStorage flag: F8 bound again later
-// stays, and the clip key's Settings row says which control has it). A player's own binding of F8 stays. Saved.
+// stays, and the clip key's Settings row says which control has it). A player's own binding of F8 stays, also an
+// imported one that is the same as the stock binding (keyMapImported). Saved.
 const F8 = 289;
 const STOCK_F8_DONE = "rc.f8InstantChatOff";
 
@@ -82,6 +106,10 @@ export function dropStockF8(aa: Aa): boolean {
     if (window.localStorage.getItem(STOCK_F8_DONE)) return false;
   } catch {
     // no storage: the check below runs on every load (a player's own F8 binding is never the stock one)
+  }
+  if (keyMapImported(aa)) {
+    markDone(STOCK_F8_DONE);
+    return false;
   }
   let bindings: AaBinding[];
   try {

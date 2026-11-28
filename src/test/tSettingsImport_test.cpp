@@ -110,6 +110,36 @@ TEST_SUITE("tSettingsImport")
         CHECK( Has( result.machine, "LAST_USE_SDL" ) );
     }
 
+    TEST_CASE("fewer SOUND_SOURCES than this game's own stay out, in old files and 0.4's")
+    {
+        Install install;
+        install.root = "/old";
+        install.file = "/old/var/user.cfg";
+        install.version = "0.2.8";
+        for ( bool const utf8 : { false, true } )
+            for ( char const * line : { "SOUND_SOURCES 2\n", "SOUND_SOURCES 10\n", "SOUND_SOURCES 31\n", "SOUND_SOURCES x\n" } )
+            {
+                CAPTURE( utf8 );
+                CAPTURE( line );
+                Result const few = Run( line, utf8, AllSaved_ );
+                CHECK( Count( few.saved, "SOUND_SOURCES" ) == 0 );
+                CHECK( few.fewSoundSources );
+                CHECK( Report( install, few ).find( "Skipped, SOUND_SOURCES below 32: kept 32. With fewer, sounds cut each other off.\n" ) != std::string::npos );
+            }
+        for ( char const * value : { "32", "40" } )
+        {
+            Result const many = Run( std::string( "SOUND_SOURCES " ) + value + "\n", false, AllSaved_ );
+            CHECK( Has( many.saved, std::string( "SOUND_SOURCES " ) + value ) );
+            CHECK_FALSE( many.fewSoundSources );
+            CHECK( Report( install, many ).find( "SOUND_SOURCES" ) == std::string::npos );
+        }
+        // the rest of the sound lines come along
+        Result const rest = Run( "SOUND_QUALITY 3\nSOUND_CHANNELS 2\nSOUND_SOURCES 2\n", false, AllSaved_ );
+        CHECK( Has( rest.saved, "SOUND_QUALITY 3" ) );
+        CHECK( Has( rest.saved, "SOUND_CHANNELS 2" ) );
+        CHECK( soundSourcesLeast == 32 );
+    }
+
     TEST_CASE("names sort by what they are here")
     {
         Result const result = Run( "show_fps 1\nCAMERA_GLANCE_RETURN 2 # kept\nINCLUDE cam.cfg\nNO_SUCH_THING 1\n  # comment\n\n\n" );
@@ -327,6 +357,7 @@ TEST_SUITE("tSettingsImport")
             CHECK( Report( install, skipped ).find( "SOUND_SELF_FACTOR 0.25 (0.4's default): kept this game's own engine volume" ) != std::string::npos );
         }
         CHECK_FALSE( result.selfVolumeDefault );
+        CHECK_FALSE( result.fewSoundSources );
         // an old file's line is not 0.4's
         std::istringstream old( "SOUND_SELF_FACTOR 0.25\n" );
         Result fromOld;
@@ -727,5 +758,109 @@ TEST_SUITE("tSettingsImport")
         std::string const command = "rm -rf '" + root + "'";
         CHECK( std::system( command.c_str() ) == 0 );
     }
+
+    TEST_CASE("two imports, then the undo: the files from before the first, and none where there was none")
+    {
+        char dir[] = "/tmp/rc-import-testXXXXXX";
+        REQUIRE( mkdtemp( dir ) != nullptr );
+        std::string const root( dir );
+        std::string const user = root + "/user.cfg", userBackup = user + ".before-import", userAbsent = user + ".absent-before-import";
+        std::string const autoexec = root + "/autoexec.cfg", autoexecBackup = autoexec + ".before-import", autoexecAbsent = autoexec + ".absent-before-import";
+        auto const read = []( std::string const & path ) {
+            std::ifstream in( path.c_str() );
+            if ( !in.good() )
+                return std::string( "(none)" );
+            std::stringstream text;
+            text << in.rdbuf();
+            return text.str();
+        };
+        auto const exists = []( std::string const & path ) { return std::ifstream( path.c_str() ).good(); };
+
+        // user.cfg is there, autoexec.cfg is not
+        std::ofstream( user.c_str() ) << "PLAYER_1 Before\n";
+        CHECK( !HasBefore( userBackup, userAbsent ) );
+
+        // the first import
+        KeepBefore( user, userBackup, userAbsent );
+        KeepBefore( autoexec, autoexecBackup, autoexecAbsent );
+        CHECK( HasBefore( userBackup, userAbsent ) );
+        CHECK( HasBefore( autoexecBackup, autoexecAbsent ) );
+        CHECK( !exists( autoexecBackup ) );
+        std::ofstream( user.c_str() ) << "PLAYER_1 First\n";
+        std::ofstream( autoexec.c_str() ) << "LAG_O_METER_SCALE 1e309\n";
+
+        // the second import keeps what the first kept
+        KeepBefore( user, userBackup, userAbsent );
+        KeepBefore( autoexec, autoexecBackup, autoexecAbsent );
+        CHECK( read( userBackup ) == "PLAYER_1 Before\n" );
+        CHECK( !exists( autoexecBackup ) );
+        std::ofstream( user.c_str() ) << "PLAYER_1 Second\n";
+
+        // the undo
+        RestoreBefore( user, userBackup, userAbsent );
+        RestoreBefore( autoexec, autoexecBackup, autoexecAbsent );
+        CHECK( read( user ) == "PLAYER_1 Before\n" );
+        CHECK( !exists( autoexec ) );
+        CHECK( !HasBefore( userBackup, userAbsent ) );
+        CHECK( !HasBefore( autoexecBackup, autoexecAbsent ) );
+
+        // a user.cfg that did not exist before either: gone after the undo
+        std::remove( user.c_str() );
+        KeepBefore( user, userBackup, userAbsent );
+        std::ofstream( user.c_str() ) << "PLAYER_1 First\n";
+        KeepBefore( user, userBackup, userAbsent );
+        RestoreBefore( user, userBackup, userAbsent );
+        CHECK( !exists( user ) );
+
+        std::string const command = "rm -rf '" + root + "'";
+        CHECK( std::system( command.c_str() ) == 0 );
+    }
 #endif
+
+    TEST_CASE("an imported name is cut by the characters it shows, never inside a colour code")
+    {
+        CHECK( CutName( "Plain" ) == "Plain" );
+        CHECK( CutName( "SixteenLettersAB" ) == "SixteenLettersA" );
+        // the QA's name: 23 characters show; the codes stay whole and do not count
+        CHECK( CutName( "0xff0000Very0x00ff00LongName0x0000ffWithColours" ) == "0xff0000Very0x00ff00LongName0x0000ffWit" );
+        // 15 shown and a code after them: it would colour nothing
+        CHECK( CutName( "FifteenLettersA0x123456B" ) == "FifteenLettersA" );
+        CHECK( CutName( "Name0x123456" ) == "Name" );
+        CHECK( CutName( "0xRESETTName" ) == "0xRESETTName" );
+        // the piece of a code an earlier cut left at the end
+        CHECK( CutName( "0xff0000Very0x00" ) == "0xff0000Very" );
+        CHECK( CutName( "0x" ) == "" );
+        // what is not a code shows, and counts
+        CHECK( CutName( "0xzzzzzzABCDEFGHIJ" ) == "0xzzzzzzABCDEFG" );
+
+        // the line as the import runs it, and the name the list shows
+        Result const result = Run( "PLAYER_1 0xff0000Very0x00ff00LongName0x0000ffWithColours\n" );
+        REQUIRE( result.saved.size() == 1 );
+        CHECK( result.saved[0] == "PLAYER_1 0xff0000Very0x00ff00LongName0x0000ffWit" );
+    }
+
+    TEST_CASE("a key map without a menu key or turn keys: Esc opens the menu, its own action named")
+    {
+        std::string moved;
+        // a hand-edited 0.4 map: Esc brakes, nothing turns, nothing opens the menu
+        std::vector< KeyBind > binds = { { 27, "CYCLE_BRAKE", 1 }, { 32, "CYCLE_ACCELERATE", 1 }, { 9, "SCORE", 0 } };
+        CHECK( !HasTurnKeys( binds ) );
+        CHECK( MenuKeyLine( binds, moved ) == "KEYBOARD 27 PLAYER_BIND INGAME_MENU 0" );
+        CHECK( moved == "CYCLE_BRAKE" );
+
+        // Esc free: the same line, nothing moved
+        binds = { { 100, "CYCLE_TURN_LEFT", 1 }, { 107, "CYCLE_TURN_RIGHT", 1 } };
+        CHECK( HasTurnKeys( binds ) );
+        CHECK( MenuKeyLine( binds, moved ) == "KEYBOARD 27 PLAYER_BIND INGAME_MENU 0" );
+        CHECK( moved.empty() );
+
+        // another key opens the menu: nothing changes, Esc keeps its action
+        binds = { { 27, "CYCLE_BRAKE", 1 }, { 109, "INGAME_MENU", 0 }, { 276, "CYCLE_TURN_LEFT", 1 } };
+        CHECK( MenuKeyLine( binds, moved ).empty() );
+        CHECK( moved.empty() );
+
+        // only player 2 turns: player 1 has no turn keys
+        binds = { { 276, "CYCLE_TURN_LEFT", 2 }, { 275, "CYCLE_TURN_RIGHT", 2 } };
+        CHECK( !HasTurnKeys( binds ) );
+    }
 }

@@ -5,8 +5,9 @@
 #
 # <dist>: build_client_mac.sh's output. <launcher>: desktop/release/build_launcher.sh macos. For each package (macos-arm64, macos-arm64-classic):
 #   retrocycles-<version>-<id>.zip and .json   the update package: Retrocycles/app/ as the updater unpacks it (make_package.py)
-#   retrocycles-<version>-<id>.dmg             what a player downloads: "Retrocycles.app" or "Retrocycles Classic.app" and a link to
+#   retrocycles-<version>-<id>.dmg             what a player downloads: "Retrocycles.app" and a link to
 #                                              /Applications. That app is the launcher, with this release in Contents/Resources/app.
+#                                              Both packages have the same app name and bundle id: one replaces the other.
 # Signing: sign_mac.sh (ad hoc without MAC_SIGN_IDENTITY). Notarization: notarize_mac.sh, only with its secrets (NOTARY_*), else it logs
 # NOTARIZATION SKIPPED. The update package is made from the signed app/ before the outer app exists, so its hashes are the signed bytes.
 set -e
@@ -38,10 +39,19 @@ pack() { # package id, game folder, app name, bundle id
   bash "$here/notarize_mac.sh" "$disk/$name.app"
   ln -s /Applications "$disk/Applications"
   rm -f "$base.dmg"
-  hdiutil create -quiet -volname "$name" -srcfolder "$disk" -fs HFS+ -format UDZO -ov "$base.dmg"
+  # hdiutil can fail for a moment ("Resource busy") on build machines: try again, and print its error
+  local try
+  for try in 1 2 3 4 5; do
+    if hdiutil create -volname "$name" -srcfolder "$disk" -fs HFS+ -format UDZO -ov "$base.dmg"; then break; fi
+    [ "$try" = 5 ] && { echo "hdiutil create failed 5 times" >&2; exit 1; }
+    echo "hdiutil create failed (try $try), trying again in 10 s" >&2
+    rm -f "$base.dmg"
+    sleep 10
+  done
+
   if [ -n "$MAC_SIGN_IDENTITY" ]; then codesign --force --sign "$MAC_SIGN_IDENTITY" --timestamp "$base.dmg"; fi
   rm -rf "$base" "$disk"
 }
 pack macos-arm64 "$dist/armagetronad" "Retrocycles" io.retrocycles.desktop
-pack macos-arm64-classic "$dist/armagetronad-classic" "Retrocycles Classic" io.retrocycles.desktop.classic
+pack macos-arm64-classic "$dist/armagetronad-classic" "Retrocycles" io.retrocycles.desktop
 ls -la "$out"

@@ -15,14 +15,14 @@ system=$1; dist=$2; launcher=$3; n=$4; out=$5
 here=$(dirname "$0")
 v=$(bash "$here/version.sh" name "$n")
 mkdir -p "$out"
-pack() { # package id, game folder, classic 0|1
-  local id=$1 game=$2 classic=$3 base="$out/retrocycles-$v-$1"
+pack() { # package id, game folder
+  local id=$1 game=$2 base="$out/retrocycles-$v-$1"
   rm -rf "$base"
   python3 "$here/make_package.py" stage --game "$game" --launcher "$launcher" --id "$id" --release "$n" --out "$base"
   if [ "$system" = windows ]; then
     python3 "$here/make_package.py" pack --stage "$base"
     if [ -z "$NO_INSTALLER" ]; then
-      makensis -V2 -DSOURCE="$(cd "$base/Retrocycles" && pwd)" -DOUTFILE="$(cd "$out" && pwd)/retrocycles-$v-$id-setup.exe" -DCLASSIC="$classic" -DVERSION="$(bash "$here/version.sh" label "$n")" "$here/installer.nsi"
+      makensis -V2 -DSOURCE="$(cd "$base/Retrocycles" && pwd)" -DOUTFILE="$(cd "$out" && pwd)/retrocycles-$v-$id-setup.exe" -DVERSION="$(bash "$here/version.sh" label "$n")" "$here/installer.nsi"
     fi
   else
     python3 "$here/make_package.py" pack --stage "$base" --tar
@@ -31,7 +31,7 @@ pack() { # package id, game folder, classic 0|1
       (
         # the script looks for AppRun beside itself
         cp "$here/AppRun" /tmp/AppRun
-        bash /tmp/build_appimage.sh "$base/Retrocycles" "$(cd "$out" && pwd)/retrocycles-$v-$id.AppImage" "$classic"
+        bash /tmp/build_appimage.sh "$base/Retrocycles" "$(cd "$out" && pwd)/retrocycles-$v-$id.AppImage"
       )
     fi
   fi
@@ -39,12 +39,12 @@ pack() { # package id, game folder, classic 0|1
 }
 case "$system" in
 windows)
-  pack windows-x64 "$dist/armagetronad" 0
-  pack windows-x64-classic "$dist/armagetronad-classic" 1
+  pack windows-x64 "$dist/armagetronad"
+  pack windows-x64-classic "$dist/armagetronad-classic"
   ;;
 linux)
-  pack linux-x64 "$dist/armagetronad" 0
-  pack linux-x64-classic "$dist/armagetronad-classic" 1
+  pack linux-x64 "$dist/armagetronad"
+  pack linux-x64-classic "$dist/armagetronad-classic"
   ;;
 *)
   echo "usage: $0 windows|linux <dist> <launcher> <N> <out>" >&2; exit 2 ;;

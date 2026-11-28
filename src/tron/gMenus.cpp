@@ -738,7 +738,7 @@ uMenuItemToggle hud2
  "$pref_showhud_help",subby_ShowHUD);
 
 #ifndef DEDICATED
-// the HUD to show: the page's (desktop client, INTERFACE_HUD 1), the classic one (gHud.cpp) or a 0.4 HUD (COCKPIT_FILE)
+// the HUD to show: MODERN (desktop client, INTERFACE_HUD 2), the classic one (gHud.cpp) or a 0.4 HUD (COCKPIT_FILE)
 class gHudStyleMenuItem : public uMenuItemSelection<int>
 {
     int choice_;
@@ -791,7 +791,7 @@ class gHudStyleMenuItem : public uMenuItemSelection<int>
     {
         if ( InterfaceHud() )
         {
-            std::stringstream line( choice < 0 ? "INTERFACE_HUD 1" : "INTERFACE_HUD 0" );
+            std::stringstream line( choice < 0 ? "INTERFACE_HUD 2" : "INTERFACE_HUD 0" );
             tConfItemBase::LoadLine( line );
         }
         if ( choice < 0 )

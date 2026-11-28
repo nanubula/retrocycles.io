@@ -39,6 +39,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <GLES2/gl2.h>
 
+#include <cstddef>
+#include <cstdint>
+
 typedef double GLdouble;
 typedef double GLclampd;
 
@@ -211,6 +214,12 @@ void glDeleteLists(GLuint list, GLsizei range);
 //! keeps returning 0 so that rDisplayList stays on immediate mode
 GLuint sr_GLES2GenLists(GLsizei range);
 
+//! a game list's state when it is called (glCallList, the COMPETITIVE tier), count words of it: caller holds the caller's
+//! state and gets the result. A word that differs between base (the state at glNewList) and list (the list's state) is
+//! the list's, and so are the bits of touched (what the list's commands set, also to the value it had); the rest stays
+//! the caller's, as in GL
+void sr_GLES2MergeListWords(uint32_t* caller, uint32_t const* base, uint32_t const* list, uint32_t const* touched, size_t count);
+
 // --- GLU --------------------------------------------------------------------
 typedef struct GLUquadric GLUquadric;
 typedef GLUquadric GLUquadricObj;
@@ -250,6 +259,9 @@ void sr_GLES2Flush();
 
 //! 1 or 2: the WebGL major version of the context the layer runs on (0 before init)
 int sr_GLES2ContextVersion();
+
+//! the last glViewport: x, y, width, height (all 0 before the first)
+void sr_GLES2Viewport(GLint viewport[4]);
 
 //! per pixel lighting for the draws that follow: with it, lit geometry is shaded
 //! in the fragment shader (normal and eye position interpolated, the same two

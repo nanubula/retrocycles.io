@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "rFont.h"
+#include <cmath>
 
 // The TrueType font in rTextField's cells (rFont.cpp): FONT_TYPE's values, the glyph size for a cell, and where a glyph goes
 
@@ -116,5 +117,87 @@ TEST_SUITE("rFont")
         CHECK( sr_TrueTypeBaseline( Armagetronad(), cell.ppemY, 20 ) == doctest::Approx( cell.baseline + 2 ) );
         rTrueTypeFace const none;
         CHECK( sr_TrueTypeBaseline( none, 10, 16 ) == 0 );
+    }
+
+    TEST_CASE("a glyph moves the pen by its own advance, never by more than the cell")
+    {
+        // 450 pixels from the middle of the area to its edge: 9 pixels are .02 screen units
+        CHECK( sr_TrueTypeAdvance( 9, 450, .05f ) == doctest::Approx( .02 ) );
+        CHECK( sr_TrueTypeAdvance( 0, 450, .05f ) == 0 );
+        // wider than the cell: the cell's width
+        CHECK( sr_TrueTypeAdvance( 40, 450, .05f ) == doctest::Approx( .05 ) );
+        // a character the font has no glyph for takes the whole cell, as do bad areas
+        CHECK( sr_TrueTypeAdvance( -1, 450, .05f ) == doctest::Approx( .05 ) );
+        CHECK( sr_TrueTypeAdvance( 9, 0, .05f ) == doctest::Approx( .05 ) );
+    }
+
+    TEST_CASE("a line of any glyphs is never wider than its characters in cells")
+    {
+        // cells of 8 by 16 pixels in an area 900 pixels wide; advances of glyphs at this size, also wider than the
+        // cell (a rounding up, or a glyph wider than the font's widest ASCII character) and a missing glyph
+        rTrueTypeCell const cell = sr_TrueTypeCell( Armagetronad(), 8, 16, 1 );
+        REAL const half = 450, cellWidth = 8 / half;
+        int const units[] = { 640, 300, 0, 512, 1100, 200, 640, 640, -1, 410 };
+        int const count = sizeof( units ) / sizeof( units[0] );
+        REAL width = 0;
+        for ( int i = 0; i < count; ++i )
+        {
+            int const advance = units[i] < 0 ? -1 : ( units[i] * cell.ppemX + 512 ) / 1024;
+            REAL const step = sr_TrueTypeAdvance( advance, half, cellWidth );
+            CHECK( step >= 0 );
+            CHECK( step <= cellWidth );
+            width += step;
+        }
+        CHECK( width <= count * cellWidth + 1E-6 );
+        // narrow glyphs make the line shorter than its cells
+        CHECK( width < count * cellWidth );
+    }
+
+    TEST_CASE("a glyph whose box is its own advance starts at the pen")
+    {
+        rTrueTypeCell const cell = sr_TrueTypeCell( Armagetronad(), 8, 16, 1 );
+        int x = 0, y = 0;
+        // pen at 100.4 pixels, advance 5, the bitmap one pixel right of the pen
+        sr_TrueTypeGlyphPlace( cell, 100.4f, 50, 5, 5, 1, 9, x, y );
+        CHECK( x == 101 );
+        sr_TrueTypeGlyphPlace( cell, 105.4f, 50, 7, 7, 1, 9, x, y );
+        CHECK( x == 106 );
+    }
+
+    TEST_CASE("moving text: the glyphs keep their distances and the line moves by fractions of a pixel")
+    {
+        rTrueTypeCell const cell = sr_TrueTypeCell( Armagetronad(), 8, 16, 1 );
+        // a line of two glyphs, advances 7 and 5, as the pen moves by a tenth of a pixel each frame
+        REAL lastX = 0;
+        for ( int frame = 0; frame <= 20; ++frame )
+        {
+            REAL const pen = 100.3f + frame * .1f;
+            REAL x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+            sr_TrueTypeGlyphPlaceExact( cell, pen, 50.7f, 7, 7, 1, 9, x0, y0 );
+            sr_TrueTypeGlyphPlaceExact( cell, pen + 7, 50.7f, 5, 5, 0, 8, x1, y1 );
+            CHECK( x0 == doctest::Approx( pen + 1 ) );
+            CHECK( x1 - x0 == doctest::Approx( 6 ) );
+            CHECK( y1 - y0 == doctest::Approx( 1 ) );
+            if ( frame > 0 )
+                CHECK( x0 - lastX == doctest::Approx( .1 ).epsilon( .01 ) );
+            lastX = x0;
+            // the rounded place is the exact one to the nearest pixel
+            int rx = 0, ry = 0;
+            sr_TrueTypeGlyphPlace( cell, pen, 50.7f, 7, 7, 1, 9, rx, ry );
+            CHECK( std::fabs( rx - x0 ) <= .5f + 1E-4f );
+            CHECK( std::fabs( ry - y0 ) <= .5f + 1E-4f );
+        }
+    }
+
+    TEST_CASE("TextWidth with the bitmap font: the widest line in cells, without color codes")
+    {
+        // FONT_TYPE 0 in the tests: no TrueType font
+        CHECK( rTextField::TextWidth( "abc", .1f, .2f ) == doctest::Approx( .3 ) );
+        CHECK( rTextField::TextWidth( "0xff0000abc", .1f, .2f ) == doctest::Approx( .3 ) );
+        CHECK( rTextField::TextWidth( "0xff0000abc", .1f, .2f, rTextField::COLOR_IGNORE ) == doctest::Approx( 1.1 ) );
+        CHECK( rTextField::TextWidth( "ab\nabcd\na", .1f, .2f ) == doctest::Approx( .4 ) );
+        // a short code at the end is text
+        CHECK( rTextField::TextWidth( "a0xff", .1f, .2f ) == doctest::Approx( .5 ) );
+        CHECK( rTextField::TextWidth( "", .1f, .2f ) == 0 );
     }
 }

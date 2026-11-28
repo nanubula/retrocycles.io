@@ -80,8 +80,9 @@ struct Canvas
 //! a run of text in one size: `size` the font size in pixels (the em), `spacing` the space after each letter in ems,
 //! `tabular` gives every digit the widest digit's place, `narrow` draws the letters that much narrower (MEDIUM: the
 //! page's weight 500 from the one SemiBold font), `face` the face (LABEL unless set), `cutLeft` and `cutRight` the
-//! window's x it is drawn in: a letter across one is cut there, as a text field's edge cuts its text. The text
-//! is Latin-1
+//! window's x it is drawn in: a letter across one is cut there, as a text field's edge cuts its text; `cutTop` and
+//! `cutBottom` the same for y (a scrolled list's box). The text is Latin-1; in LABEL and LABEL_REGULAR the bytes 0x80..0x8F
+//! are the Esc menu's Polish letters (gHudMenuSort.h gMenuWord), from LABEL's atlas
 struct Text
 {
     std::string text;
@@ -89,15 +90,17 @@ struct Text
     bool tabular;
     REAL narrow;
     Face face;
-    REAL cutLeft, cutRight;
+    REAL cutLeft, cutRight, cutTop, cutBottom;
 
-    Text( std::string const & t, REAL s, REAL letterSpacing = 0, bool tab = false ): text( t ), size( s ), spacing( letterSpacing ), tabular( tab ), narrow( 1 ), face( LABEL ), cutLeft( -1e9f ), cutRight( 1e9f ) {}
+    Text( std::string const & t, REAL s, REAL letterSpacing = 0, bool tab = false ): text( t ), size( s ), spacing( letterSpacing ), tabular( tab ), narrow( 1 ), face( LABEL ), cutLeft( -1e9f ), cutRight( 1e9f ), cutTop( -1e9f ), cutBottom( 1e9f ) {}
 
     REAL Advance( unsigned char c ) const;
     REAL Width() const;
     //! the quads of the text with its left end at x and its baseline at y; a letter whose right end would pass
     //! `clip` is left out
-    void Quads( Canvas const & canvas, REAL x, REAL y, Colour const & c, REAL clip = 1e9 ) const;
+    void Quads( Canvas const & canvas, REAL x, REAL y, Colour const & c, REAL clip = 1e9, int atlas = -1 ) const;
+    //! true when a letter of the run is in this atlas (0 LABEL's, 1 the chat's)
+    bool Uses( int atlas ) const;
 };
 
 //! the text of the frame: collected while the shapes are drawn, then drawn in one pass over them, each run on its dark

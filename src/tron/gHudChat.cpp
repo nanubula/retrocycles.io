@@ -33,6 +33,7 @@ GNU General Public License for more details.
 #include "gHudDraw.h"
 #include "gHudFeed.h"
 #include "gHudScores.h"
+#include "gHudMenu.h"
 #include "rConsole.h"
 #include "rDisplayList.h"
 #include "rRender.h"
@@ -67,14 +68,14 @@ double const FADE_SECONDS = .16;
 int const FADE_STEPS = 4;
 
 std::vector< gChatLine > sg_lines;
+// the scroll keys' page (ChatOverlay.tsx PAGED_MS): held this long after the last key
+gChatPaging sg_paging;
+double sg_pagedAt = -1;
+double const PAGED_SECONDS = 6;
 
-//! the game feed shows the events: the game's own (gHudFeed.cpp) or the page's with its HUD (INTERFACE_HUD 1)
+//! the game feed shows the events (gHudFeed.cpp)
 bool FeedUp()
 {
-#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
-    if ( gInterfaceIsPage( gInterface_Hud ) )
-        return gHudFeedOn();
-#endif
     return gHudFeedUp();
 }
 
@@ -705,6 +706,37 @@ void gHudChatConsole( std::string const & line, gFeedEvent const * event )
     gChatAppend( sg_lines, sorted, KEEP );
 }
 
+namespace
+{
+// the lines at rest, oldest first: the newest of the last seconds, minus those a PageDown put away
+std::vector< size_t > AtRest( double now, bool typing )
+{
+    std::vector< size_t > rest = gChatAtRest( sg_lines, now, typing ? 1e30 : LINE_SECONDS, REST_LINES, typing || !FeedUp(), typing ? 0 : TEAM_LINE_SECONDS, !se_ChatHidden() );
+    if ( !typing )
+        rest.erase( std::remove_if( rest.begin(), rest.end(), []( size_t i ) { return sg_lines[i].id <= sg_paging.putAway; } ), rest.end() );
+    return rest;
+}
+
+// paged back, and still held
+bool Paged( double now )
+{
+    if ( sg_paging.backTo != 0 && now - sg_pagedAt > PAGED_SECONDS )
+        sg_paging.backTo = 0;
+    return sg_paging.backTo != 0;
+}
+}
+
+void gHudChatScroll( int dir )
+{
+    // the line being typed keeps the lines as they are (the page's open panel takes no page keys)
+    if ( !gHudChatActive() || sg_typed.text != NULL )
+        return;
+    double const now = tRealSysTimeFloat();
+    Paged( now );
+    sg_pagedAt = now;
+    gChatPage( sg_paging, sg_lines, gChatPageable( sg_lines, !FeedUp() ), AtRest( now, false ).size(), REST_LINES, dir );
+}
+
 void gHudChatDraw( int width, int height )
 {
     // TEXT_OUT is the classic console's: these lines stand for the page's, which show whatever it says
@@ -719,14 +751,17 @@ void gHudChatDraw( int width, int height )
     if ( gHudScoresShown() )
         return;
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
-    if ( gDesktopPageHasInput() )
+    // the page's menu or sheet over the game, or the menu the game draws in its place
+    if ( gDesktopPageHasInput() || gHudMenuShown() )
         return;
 #endif
     double const now = tRealSysTimeFloat();
     // while a line is typed the lines stay and the events show, as in the page's open panel (it keeps every line)
     bool const typing = sg_typed.text != NULL;
     // the players' chat shows only while a line is typed (CHAT_ONLY_WHEN_TYPING); the other lines still show
-    std::vector< size_t > const rest = gChatAtRest( sg_lines, now, typing ? 1e30 : LINE_SECONDS, REST_LINES, typing || !FeedUp(), typing ? 0 : TEAM_LINE_SECONDS, !se_ChatHidden() );
+    // paged back by the scroll keys: the page held, at full strength
+    bool const paged = !typing && Paged( now );
+    std::vector< size_t > const rest = paged ? gChatHeld( sg_paging, sg_lines, gChatPageable( sg_lines, !FeedUp() ), REST_LINES ) : AtRest( now, typing );
     if ( rest.empty() )
         return;
 
@@ -740,7 +775,7 @@ void gHudChatDraw( int width, int height )
         gChatLine const & line = sg_lines[ rest[i] ];
         lines[i] = &line;
         shown.ids[i] = line.id;
-        shown.fades[i] = std::min( FADE_STEPS, 1 + int( ( now - line.at ) / FADE_SECONDS * FADE_STEPS ) );
+        shown.fades[i] = paged ? FADE_STEPS : std::min( FADE_STEPS, 1 + int( ( now - line.at ) / FADE_SECONDS * FADE_STEPS ) );
     }
     static rDisplayList list;
     if ( !( shown == sg_shown ) )
@@ -839,6 +874,7 @@ bool gHudChatActive() { return false; }
 void gHudChatSay( ePlayerNetID *, tString const & ) {}
 void gHudChatConsole( std::string const &, gFeedEvent const * ) {}
 void gHudChatDraw( int, int ) {}
+void gHudChatScroll( int ) {}
 bool gHudChatTyping() { return false; }
 void gHudChatLineDraw( int, int ) {}
 bool gHudChatSuggestKey( int, bool, tString &, int &, int ) { return false; }

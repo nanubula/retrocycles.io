@@ -2,7 +2,7 @@
 // servers see it, which requests are for it, and which are answered at once, asked about first, or left to the prompt.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { answerFor, asksFor, communityChoiceOf, communityLoginOf, keptAnswerFor, loginNameOf, teamStepOf } from "../src/platform/communityLogin.ts";
+import { answerFor, asksFor, communityChoiceOf, communityLoginOf, joinLoginWanted, keptAnswerFor, loginLineOf, loginNameOf, teamStepOf } from "../src/platform/communityLogin.ts";
 import type { PlatformConfig, PlatformUser } from "../src/platform/types.ts";
 
 const config = (authority: string, communityAuthority?: string) => ({ apiVersion: "1", authority, communityAuthority, features: {} }) as unknown as PlatformConfig;
@@ -112,6 +112,23 @@ test("a kept password answers at once only for the name the player's /login aske
   assert.equal(loginNameOf("/login @forums"), null);
 });
 
+// A linked ID as the platform lists it is the game's escaped form (Blue\_Comet@forums); a server asks the authority for the
+// name as typed after /login and escapes it only when the login went through (gameNames.ts). Checked on a
+// local dedicated server with a stand-in forums authority: "/login Blue\_Test@forums" asked it for "Blue\_Test"
+// (UNKNOWN_USER); "/login Blue Test@forums" asked for "Blue Test" and logged in as Blue\_Test@forums.
+test("LOG IN with a linked ID sends the plain name, and the kept answer matches the server's request for it", () => {
+  assert.equal(loginLineOf("Blue\\_Comet@forums"), "/login Blue Comet@forums");
+  assert.equal(loginLineOf("cycler@forums"), "/login cycler@forums");
+  assert.equal(loginLineOf("under_score@forums"), "/login under_score@forums");
+  assert.equal(loginNameOf(loginLineOf("Blue\\_Comet@forums")), "Blue Comet");
+  assert.equal(loginNameOf("/login  Blue Comet@forums  "), "Blue Comet");
+  // the server's request names the plain name: the kept password answers it at once after LOG IN
+  const req = { username: "Blue Comet", failed: false, stored: true };
+  assert.equal(keptAnswerFor(req, true, false, false, loginNameOf(loginLineOf("Blue\\_Comet@forums"))), "auto");
+  // the chosen ID stays the platform's form (the setting stores it, the list matches on it)
+  assert.deepEqual(communityChoiceOf("blue\\_comet@forums", ACCOUNT, [{ gid: "Blue\\_Comet@forums", linkedAt: 1, serverId: "page" }]), { kind: "linked", login: "Blue\\_Comet@forums" });
+});
+
 test("the team step: the login running, the teams, the sign-in for no account, else LOG IN", () => {
   const step = (loginRunning: boolean, needsLogin: boolean, accountLogin: boolean, accountsOffered: boolean) =>
     teamStepOf({ loginRunning, needsLogin, accountLogin, accountsOffered });
@@ -130,4 +147,21 @@ test("a signed-in account has a login in the browser as on the desktop; a guest 
   const cfg = config("io", "retrocycles.io");
   assert.equal(communityLoginOf(user("ana"), cfg), "ana@retrocycles.io");
   assert.equal(communityLoginOf(user("g-7f3a9c01", true), cfg), null);
+});
+
+test("a login at each join: every community server, with the exceptions", () => {
+  const want = (needsLogin: boolean, choice: "account" | "linked" | "off", canKeep = true, declined = false, noGlobalIds = false) =>
+    joinLoginWanted({ needsLogin, noGlobalIds, choice, canKeep, declined });
+  // a server that needs a login: as before
+  assert.equal(want(true, "account"), true);
+  assert.equal(want(true, "linked", false, true), true);
+  // one that lets anyone play: the account, and a linked ID where its password can be kept and the player did not say NOT NOW
+  assert.equal(want(false, "account"), true);
+  assert.equal(want(false, "linked"), true);
+  assert.equal(want(false, "linked", false), false);
+  assert.equal(want(false, "linked", true, true), false);
+  // a server that said it checks no global IDs, and the setting off
+  assert.equal(want(false, "account", true, false, true), false);
+  assert.equal(want(false, "off"), false);
+  assert.equal(want(true, "off"), false);
 });

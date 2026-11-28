@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "uInputQueue.h"
+#include "uInput.h"
 #include "rScreen.h"
 #include "tConfiguration.h"
 #include <iostream>
@@ -319,6 +320,28 @@ bool su_GetSDLInput(SDL_Event &tEvent,REAL &time){
     // store event in recording
     if ( ret )
         EventArchiver< tRecordingBlock >::Archive( tEvent, time, ret );
+
+#if !defined( DEDICATED ) && defined( AA_SDL3 )
+    // the desktop client: Alt+Enter turns the full screen on and off, as in most programs on a desktop, and never does
+    // what Enter is bound to (the chat line), in a game, in a menu or in a typed line. Its release goes too
+    {
+        static bool altEnter = false;
+        bool const enter = tEvent.key.keysym.sym == SDLK_RETURN || tEvent.key.keysym.sym == SDLK_KP_ENTER;
+        if ( ret && tEvent.type == SDL_KEYDOWN && enter && ( tEvent.key.keysym.mod & KMOD_ALT ) )
+        {
+            altEnter = true;
+            uAction * const fullscreen = uAction::Find( "TOGGLE_FULLSCREEN" );
+            if ( fullscreen )
+                uActionGlobalFunc::GlobalAct( fullscreen, 1 );
+            return false;
+        }
+        if ( ret && tEvent.type == SDL_KEYUP && enter && altEnter )
+        {
+            altEnter = false;
+            return false;
+        }
+    }
+#endif
 
 #ifndef DEDICATED
     // filter bogus events. Some keys cause key events with wrong keysyms.

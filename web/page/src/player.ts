@@ -5,13 +5,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Aa } from "./aa/types";
 import { checkName } from "./platform/client";
+import { cutName, keepableName } from "./nameRules";
 
 // the client's own default (web/wasm/browser_user.cfg): a browser still carrying it gets a
 // name of its own on load (usePlayer), so a room is not full of "Browser"s
 export const DEFAULT_NAME = "Browser";
-export const NAME_MAX = 16;
 
-// a new player's name: two words of the arena, at most 12 characters, so the game's 16 leave
+// a new player's name: two words of the arena, at most 12 characters, so the 15 a room shows leave
 // room for the 2..9 a room adds to tell two of the same name apart
 const NAME_FIRST = [
   "Neon", "Retro", "Turbo", "Pixel", "Laser", "Hyper", "Cyber", "Quick", "Swift", "Static",
@@ -68,7 +68,7 @@ export function configText(value: string): string {
 }
 
 export function cleanName(value: string): string {
-  return value.trim().slice(0, NAME_MAX) || randomName();
+  return cutName(keepableName(value).trim()).trim() || randomName();
 }
 
 export interface Player {
@@ -98,7 +98,15 @@ export function usePlayer(aa: Aa | null, apiUrl: string | null = null): Player {
       aa.setConfig("PLAYER_1", next);
       aa.saveConfig();
       setRaw(next);
-    } else if (item && item.value) setRaw(configText(item.value).slice(0, NAME_MAX));
+    } else if (item && item.value) {
+      // a name an earlier page or import cut inside a colour code ("0xff0000Very0x00"): kept as a room keeps it
+      const kept = cutName(configText(item.value));
+      if (kept && kept !== configText(item.value)) {
+        aa.setConfig("PLAYER_1", kept);
+        aa.saveConfig();
+      }
+      setRaw(kept || configText(item.value));
+    }
     document.documentElement.style.setProperty("--player", playerColor(aa));
   }, [aa]);
 

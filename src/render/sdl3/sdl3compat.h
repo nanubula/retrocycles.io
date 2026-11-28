@@ -79,17 +79,28 @@ struct sr_WindowEvent
     Uint32 event;   // the SDL3 event type, SDL_EVENT_WINDOW_*
 };
 
+// text outside Latin-1 that the player typed (SDL_EVENT_TEXT_INPUT): rSDL.h's sr_TextOf gives it
+struct sr_TextEvent
+{
+    Uint32 type;
+    Uint64 timestamp;
+    Uint32 windowID;
+    Uint32 slot;    // where rSDL3.cpp keeps the text
+};
+
 union sr_Event
 {
     Uint32 type;
     sr_KeyboardEvent key;
+    sr_TextEvent text;
     sr_MouseMotionEvent motion;
     sr_MouseButtonEvent button;
     sr_WindowEvent window;
     Uint8 padding[64];
 };
 
-//! SDL_PollEvent with the event translated; quit, window, key and mouse events only
+//! SDL_PollEvent with the event translated; quit, window, key and mouse events, and typed text while a text line is
+//! open (rSDL.h sr_TextInput)
 int sr_PollEvent( sr_Event * event );
 
 //! SDL2's SDL_SetEventFilter: the filter sees translated events and returns 0 to drop them

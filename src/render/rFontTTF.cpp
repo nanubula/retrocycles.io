@@ -56,7 +56,7 @@ struct Glyph
 {
     bool loaded = false;
     bool empty = true;     //!< nothing to draw (a space, or no glyph in the font)
-    int advance = 0;       //!< in pixels
+    int advance = -1;      //!< in pixels; -1: the font has no glyph for the character
     int left = 0, top = 0; //!< the bitmap's offset from the pen, FreeType's bitmap_left and bitmap_top
     int width = 0, height = 0;
 };
@@ -101,6 +101,12 @@ std::map< std::pair< int, int >, Atlas > s_atlases;
 Atlas * s_current = 0;     //!< the atlas of the line rTrueTypePrepare got
 Atlas * s_bound = 0;       //!< the atlas whose texture is bound
 unsigned long s_clock = 0;
+// half the size in pixels of the area the line is drawn in (glViewport), as rTrueTypePrepare found it. Screen
+// coordinates -1 to 1 span this area: the HUD's area is as wide as the screen and taller, so its pixels are not the
+// screen's height over 2.
+REAL s_halfWidth = 0, s_halfHeight = 0;
+// rTrueTypeSetMoving: the glyphs keep their place to the fraction of a pixel
+bool s_moving = false;
 
 Settings CurrentSettings()
 {
@@ -247,10 +253,23 @@ void Grow( Atlas & atlas, int rowCount )
         rDisplayList::ClearAll();
 }
 
+// s_halfWidth and s_halfHeight from the viewport the text is drawn in; the screen if there is none yet
+void ReadViewport()
+{
+    GLint viewport[4] = { 0, 0, 0, 0 };
+#ifdef AA_GLES2
+    sr_GLES2Viewport( viewport );
+#else
+    glGetIntegerv( GL_VIEWPORT, viewport );
+#endif
+    s_halfWidth = .5f * ( viewport[2] > 0 ? viewport[2] : sr_screenWidth );
+    s_halfHeight = .5f * ( viewport[3] > 0 ? viewport[3] : sr_screenHeight );
+}
+
 Atlas & AtlasFor( REAL cellWidth, REAL cellHeight )
 {
-    REAL const widthPixels = cellWidth * sr_screenWidth * .5f;
-    REAL const heightPixels = cellHeight * sr_screenHeight * .5f;
+    REAL const widthPixels = cellWidth * s_halfWidth;
+    REAL const heightPixels = cellHeight * s_halfHeight;
     rTrueTypeCell cell = sr_TrueTypeCell( s_measures, widthPixels, heightPixels, s_settings.lineHeight );
     // a few glyph sizes only: the center messages' cells have a size for each length of text
     cell.ppemX = sr_TrueTypeSizeStep( cell.ppemX );
@@ -340,17 +359,18 @@ void Bind( Atlas & atlas )
     if ( s_bound == &atlas && !atlas.dirty )
         return;
     RenderEnd( true );
+    // no texture made or uploaded inside a display list. A list that stops here is drawn at once and binds its own
+    // textures, so it stops before the atlas's texture is bound: the upload must go to the atlas
+    if ( !atlas.texture || atlas.dirty )
+        rDisplayList::Cancel();
     if ( !atlas.texture )
     {
-        // no textures made inside display lists
-        rDisplayList::Cancel();
         glGenTextures( 1, &atlas.texture );
         atlas.dirty = true;
     }
     glBindTexture( GL_TEXTURE_2D, atlas.texture );
     if ( atlas.dirty )
     {
-        rDisplayList::Cancel();
         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
@@ -398,13 +418,15 @@ bool rTrueTypeReady()
     return s_face != 0;
 }
 
-void rTrueTypePrepare( char const * text, int len, REAL cellWidth, REAL cellHeight )
+namespace
 {
-    s_current = 0;
-    // other code binds textures between the lines
-    s_bound = 0;
+
+// the atlas of the cell size in the current viewport, with the glyphs of text loaded; 0 without a font
+Atlas * LoadLine( char const * text, int len, REAL cellWidth, REAL cellHeight )
+{
     if ( !s_face || !sr_glOut )
-        return;
+        return 0;
+    ReadViewport();
     Atlas & atlas = AtlasFor( cellWidth, cellHeight );
     atlas.used = ++s_clock;
     bool sized = false;
@@ -420,28 +442,75 @@ void rTrueTypePrepare( char const * text, int len, REAL cellWidth, REAL cellHeig
         }
         LoadGlyph( atlas, index );
     }
-    s_current = &atlas;
-    Bind( atlas );
+    return &atlas;
+}
+
+// the advance of c in atlas, in screen units (sr_TrueTypeAdvance)
+REAL Advance( Atlas const & atlas, unsigned char c, REAL cellWidth )
+{
+    int const index = int( c ) - firstChar;
+    return sr_TrueTypeAdvance( index < 0 ? -1 : atlas.glyphs[ index ].advance, s_halfWidth, cellWidth );
+}
+
+}
+
+void rTrueTypePrepare( char const * text, int len, REAL cellWidth, REAL cellHeight )
+{
+    s_current = 0;
+    // other code binds textures between the lines
+    s_bound = 0;
+    Atlas * const atlas = LoadLine( text, len, cellWidth, cellHeight );
+    if ( !atlas )
+        return;
+    s_current = atlas;
+    Bind( *atlas );
+}
+
+REAL rTrueTypeAdvance( unsigned char c, REAL cellWidth )
+{
+    if ( !s_current )
+        return cellWidth;
+    return Advance( *s_current, c, cellWidth );
+}
+
+REAL rTrueTypeWidth( char const * text, int len, REAL cellWidth, REAL cellHeight )
+{
+    Atlas const * const atlas = LoadLine( text, len, cellWidth, cellHeight );
+    if ( !atlas )
+        return len * cellWidth;
+    REAL width = 0;
+    for ( int i = 0; i < len; ++i )
+        width += Advance( *atlas, static_cast< unsigned char >( text[i] ), cellWidth );
+    return width;
 }
 
 void rTrueTypeRender( unsigned char c, REAL left, REAL top, REAL cellWidth, REAL cellHeight )
 {
     Atlas * const atlas = s_current;
     int const index = int( c ) - firstChar;
-    if ( !atlas || index < 0 || sr_screenWidth <= 0 || sr_screenHeight <= 0 )
+    if ( !atlas || index < 0 || s_halfWidth <= 0 || s_halfHeight <= 0 )
         return;
     Glyph const & glyph = atlas->glyphs[ index ];
     if ( !glyph.loaded || glyph.empty )
         return;
     Bind( *atlas );
 
-    REAL const halfWidth = sr_screenWidth * .5f, halfHeight = sr_screenHeight * .5f;
+    REAL const halfWidth = s_halfWidth, halfHeight = s_halfHeight;
     // the atlas's glyph size on this cell's own baseline
     rTrueTypeCell cell = atlas->cell;
     cell.baseline = sr_TrueTypeBaseline( s_measures, cell.ppemY, cellHeight * halfHeight );
-    int x = 0, y = 0;
-    sr_TrueTypeGlyphPlace( cell, ( left + 1 ) * halfWidth, ( 1 - top ) * halfHeight, cellWidth * halfWidth,
-                           REAL( glyph.advance ), glyph.left, glyph.top, x, y );
+    REAL x = 0, y = 0;
+    if ( s_moving )
+        sr_TrueTypeGlyphPlaceExact( cell, ( left + 1 ) * halfWidth, ( 1 - top ) * halfHeight, cellWidth * halfWidth,
+                                    REAL( glyph.advance ), glyph.left, glyph.top, x, y );
+    else
+    {
+        int px = 0, py = 0;
+        sr_TrueTypeGlyphPlace( cell, ( left + 1 ) * halfWidth, ( 1 - top ) * halfHeight, cellWidth * halfWidth,
+                               REAL( glyph.advance ), glyph.left, glyph.top, px, py );
+        x = REAL( px );
+        y = REAL( py );
+    }
 
     REAL const l = x / halfWidth - 1, r = ( x + glyph.width ) / halfWidth - 1;
     REAL const t = 1 - y / halfHeight, b = 1 - ( y + glyph.height ) / halfHeight;
@@ -459,6 +528,11 @@ void rTrueTypeRender( unsigned char c, REAL left, REAL top, REAL cellWidth, REAL
     glVertex2f( l, t );
     glTexCoord2f( tl, tb );
     glVertex2f( l, b );
+}
+
+void rTrueTypeSetMoving( bool moving )
+{
+    s_moving = moving;
 }
 
 void rTrueTypeReset()

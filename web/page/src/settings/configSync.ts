@@ -3,7 +3,7 @@
 // (the platform calls, the game's config API, the page's storage, timers), so the tests drive it
 // with mocks; useConfigSync.ts is the hook that wires the real ones. What travels is decided in
 // sync.ts (allowlist, blob, hash, merge); here only allowlisted lines reach importConfig.
-import { buildBlob, hashBlob, mergeBlobs, parseBlob, SYNCED_PAGE_KEYS, SYNC_STATE_KEY } from "./sync.ts";
+import { buildBlob, hashBlob, keepEngineBlob, mergeBlobs, parseBlob, SYNCED_PAGE_KEYS, SYNC_STATE_KEY } from "./sync.ts";
 
 export const PUT_AFTER_MS = 5000;
 const KEEPALIVE_MAX_CHARS = 30000; // a keepalive body is capped at 64 KB (and the text may escape)
@@ -21,6 +21,10 @@ export interface SyncDeps {
   readPage(key: string): string | null;
   writePage(key: string, value: string | null): void;
   applied?(): void; // something was applied: the Settings sheet reads the values again
+  // old settings were imported on this device (the desktop client, IMPORT_KEEP_ON_SYNC in src/tron/gSettingsImport.cpp):
+  // the next start keeps its engine settings over the account's and sends them; keptLocal once they are saved
+  keepLocal?(): boolean;
+  keptLocal?(): void;
   loadState(): string | null;
   saveState(text: string): void;
   setTimer(fn: () => void, ms: number): number;
@@ -108,11 +112,31 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
         return false;
       }
     }
-    for (const [key, value] of Object.entries(parsed.page)) {
+    applyPage(parsed.page);
+    return true;
+  }
+
+  function applyPage(page: Record<string, string | null>) {
+    for (const [key, value] of Object.entries(page)) {
       if (deps.readPage(key) !== value) deps.writePage(key, value);
     }
     deps.applied?.();
-    return true;
+  }
+
+  // after an import here: this device's engine settings stay and go to the account, the account's page keys apply. Not
+  // saved (a conflict, no network): nothing is sent over the account's settings in this session, the next start tries again
+  async function keep(remote: { text: string; version: number }): Promise<void> {
+    const blob = keepEngineBlob(localBlob(), remote.text);
+    applyPage(parseBlob(blob).page);
+    const res = await upload(blob, remote.version, false);
+    if (stopped) return;
+    if (res?.status !== "ok") {
+      deps.log("settings sync: the imported settings are not saved yet");
+      return;
+    }
+    remember({ v: res.version, h: hashBlob(localBlob()) });
+    ready = true;
+    deps.keptLocal?.();
   }
 
   async function upload(text: string, version: number, leaving: boolean): Promise<Write | null> {
@@ -161,8 +185,10 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
     if (h === synced.h) return;
     const res = await upload(blob, synced.v, leaving);
     if (stopped || !res || res.status === "forbidden") return;
-    if (res.status === "ok") remember({ v: res.version, h });
-    else if (!leaving) await resolve();
+    if (res.status === "ok") {
+      remember({ v: res.version, h });
+      if (deps.keepLocal?.()) deps.keptLocal?.(); // an import made while this page ran is on the account now
+    } else if (!leaving) await resolve();
   }
 
   function run(leaving: boolean): Promise<void> {
@@ -193,6 +219,10 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
         return;
       }
       if (stopped || remote.status !== "ok") return;
+      if (deps.keepLocal?.()) {
+        await keep(remote);
+        return;
+      }
       if (remote.version === 0) {
         // nothing saved on the account: this device's settings are uploaded (also a guest just registered)
         ready = true;

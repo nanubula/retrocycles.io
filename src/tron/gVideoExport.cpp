@@ -54,7 +54,9 @@ GNU General Public License for more details.
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #ifndef GL_READ_FRAMEBUFFER
 #define GL_READ_FRAMEBUFFER 0x8CA8
@@ -396,6 +398,53 @@ void End()
 
 // the answers of Probe, by the size and rate asked
 std::map< std::string, bool > s_can;
+
+// a size Probe has no answer for yet
+struct ProbeSize
+{
+    std::string key;
+    int w, h, bitrate;
+    bool hardwareOnly;
+};
+
+// Probe's encoders are opened on a thread of their own: each takes up to a second, and the Settings sheet asks as it
+// opens, also in a game. The thread's answers wait in s_probeFound until the frame (ProbeFrame) takes them
+std::mutex s_probeMutex;
+bool s_probeRunning = false;               //!< a thread asks the encoders
+bool s_probeDone = false;                  //!< and has finished: its answers are in s_probeFound
+std::map< std::string, bool > s_probeFound;
+std::string s_probeAsked;                  //!< the sizes the page asked for last, answered when all are known
+
+std::string ProbeKey( int w, int h, int bitrate, bool hardwareOnly )
+{
+    return std::to_string( w ) + "x" + std::to_string( h ) + "@" + std::to_string( bitrate ) + ( hardwareOnly ? "h" : "" );
+}
+
+void ProbeRun( std::vector< ProbeSize > sizes )
+{
+    std::map< std::string, bool > found;
+    for ( ProbeSize const & s : sizes )
+        found[ s.key ] = gVideoEncoderCan( s.w, s.h, 60, s.bitrate, s.hardwareOnly );
+    std::lock_guard< std::mutex > lock( s_probeMutex );
+    s_probeFound = found;
+    s_probeDone = true;
+}
+
+// the thread's answers into s_can, then the page's last question again: answered now, or a thread for what is new
+void ProbeFrame()
+{
+    {
+        std::lock_guard< std::mutex > lock( s_probeMutex );
+        if ( !s_probeDone )
+            return;
+        for ( auto const & found : s_probeFound )
+            s_can[ found.first ] = found.second;
+        s_probeFound.clear();
+        s_probeDone = false;
+        s_probeRunning = false;
+    }
+    gVideoExport::Probe( s_probeAsked );
+}
 }
 
 void gVideoExport::SetSink( void ( *post )( char const * type, std::string const & json ) )
@@ -405,8 +454,10 @@ void gVideoExport::SetSink( void ( *post )( char const * type, std::string const
 
 void gVideoExport::Probe( std::string const & sizesJson )
 {
+    s_probeAsked = sizesJson;
     nlohmann::json const sizes = nlohmann::json::parse( sizesJson, nullptr, false );
     nlohmann::json out = nlohmann::json::object();
+    std::vector< ProbeSize > unknown;
     if ( sizes.is_array() )
         for ( auto const & s : sizes )
         {
@@ -414,12 +465,26 @@ void gVideoExport::Probe( std::string const & sizesJson )
                 continue;
             int const w = s.value( "w", 0 ), h = s.value( "h", 0 ), bitrate = s.value( "bitrate", 0 );
             bool const hardwareOnly = s.value( "hardwareOnly", false );
-            std::string const key = std::to_string( w ) + "x" + std::to_string( h ) + "@" + std::to_string( bitrate ) + ( hardwareOnly ? "h" : "" );
+            std::string const key = ProbeKey( w, h, bitrate, hardwareOnly );
+            if ( w <= 0 || h <= 0 || bitrate <= 0 )
+                s_can[ key ] = false;
             auto const known = s_can.find( key );
-            bool const can = known != s_can.end() ? known->second : ( s_can[ key ] = w > 0 && h > 0 && bitrate > 0 && gVideoEncoderCan( w, h, 60, bitrate, hardwareOnly ) );
-            out[ s["res"].get< std::string >() ] = can;
+            if ( known != s_can.end() )
+                out[ s["res"].get< std::string >() ] = known->second;
+            else
+                unknown.push_back( ProbeSize{ key, w, h, bitrate, hardwareOnly } );
         }
-    Post( "_videoSupport", out.dump() );
+    // the answer when every size is known; else the thread asks the encoders, and ProbeFrame answers
+    if ( unknown.empty() )
+    {
+        Post( "_videoSupport", out.dump() );
+        return;
+    }
+    std::lock_guard< std::mutex > lock( s_probeMutex );
+    if ( s_probeRunning )
+        return;
+    s_probeRunning = true;
+    std::thread( ProbeRun, unknown ).detach();
 }
 
 bool gVideoExport::Start( gVideoJob const & job, std::string & error )
@@ -573,6 +638,7 @@ bool gVideoExport::Running()
 
 void gVideoExport::Frame()
 {
+    ProbeFrame();
     if ( !s_x )
         return;
     Export & x = *s_x;

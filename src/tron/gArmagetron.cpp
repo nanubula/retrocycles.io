@@ -33,6 +33,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rConsole.h"
 #include "gGame.h"
 #include "gBrowser.h"
+#include "gHudMenu.h"
 #if defined( AA_PAGE_HOST ) && defined( __linux__ ) && !defined( __EMSCRIPTEN__ )
 #include "gPageHostLinux.h"
 #endif
@@ -871,6 +872,10 @@ int filter(const SDL_Event *tEvent){
             if (tEvent->motion.x==sr_screenWidth/2 && tEvent->motion.y==sr_screenHeight/2)
                 return 0;
         if (su_mouseGrab &&
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+                // the Esc menu drawn by the game takes the pointer meanwhile
+                !gHudMenuShown() &&
+#endif
                 tEvent->type!=SDL_MOUSEBUTTONDOWN &&
                 tEvent->type!=SDL_MOUSEBUTTONUP &&
                 ((tEvent->motion.x>=sr_screenWidth-10  || tEvent->motion.x<=10) ||

@@ -962,7 +962,15 @@ EMSCRIPTEN_KEEPALIVE char const * aa_list_config( char const * prefix )
         if ( !item->CanSave() || HiddenFromPage( i->first ) )
             continue; // commands (tConfItemFunc), not values; the stored passwords
         std::ostringstream value;
-        item->WriteVal( value );
+#ifndef __EMSCRIPTEN__
+        // the desktop page's mirror starts from this list: the player's own values, not the attract scene's overrides,
+        // as gBrowserApiConfigChanges tells them later (the mirror is the page's exportConfig, and the account sync's)
+        int own = 0;
+        if ( gSceneOwnLook( i->first, own ) )
+            value << own;
+        else
+#endif
+            item->WriteVal( value );
         if ( !first )
             json += ",";
         first = false;
@@ -1326,7 +1334,8 @@ EMSCRIPTEN_KEEPALIVE int aa_import_config( char const * text )
 void gBrowserApiApplyParts()
 {
     se_browserChatOpenHook = gInterfaceIsPage( gInterface_Chat ) ? &ChatOpen : NULL;
-    su_browserMessScrollHook = gInterfaceIsPage( gInterface_Chat ) ? &ChatScroll : NULL;
+    // the chat drawn by the game pages its own lines; only the classic chat scrolls the classic console
+    su_browserMessScrollHook = gInterfaceIsPage( gInterface_Chat ) ? &ChatScroll : gInterfaceChatModern() ? &gHudChatScroll : NULL;
     se_browserAuthHook = gInterfaceIsPage( gInterface_Menu ) ? &AuthRequest : NULL;
     se_browserScoresHook = sg_pageScoresAsked && gInterfaceIsPage( gInterface_Scores ) ? &ScoresShown : NULL;
 }
@@ -1334,11 +1343,6 @@ void gBrowserApiApplyParts()
 std::string gBrowserApiStateJson()
 {
     return StateJson();
-}
-
-std::string gBrowserApiCycleJson()
-{
-    return CycleJson();
 }
 
 std::string gBrowserApiBindingsJson()

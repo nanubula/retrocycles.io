@@ -44,22 +44,23 @@ if [ ! -f $D/.libcurl-$CURL_VER ]; then
   touch $D/.libcurl-$CURL_VER
   cd /tmp/deps
 fi
-if [ ! -f $D/.libxml2-$XML_VER ]; then
+if [ ! -f $D/.libxml2-$XML_STAMP ]; then
   fetch https://download.gnome.org/sources/libxml2/${XML_VER%.*}/libxml2-$XML_VER.tar.xz libxml2-$XML_VER.tar.xz $XML_SUM; tar xJf libxml2-$XML_VER.tar.xz; cd libxml2-$XML_VER
-  rm -rf $D/lib/libxml2.* $D/lib/pkgconfig/libxml-2.0.pc $D/include/libxml2
+  rm -rf $D/lib/libxml2.* $D/lib/pkgconfig/libxml-2.0.pc $D/include/libxml2 $D/.libxml2-*
   ./configure --prefix=$D $XML_CONFIGURE --with-zlib \
     CFLAGS="-O2 $HARDEN" > /tmp/xml.log 2>&1 || { tail -30 /tmp/xml.log; exit 1; }
   make -j$J > /tmp/xmlmake.log 2>&1 && make install > /tmp/xmli.log 2>&1 || { tail -30 /tmp/xmlmake.log; exit 1; }
-  touch $D/.libxml2-$XML_VER
+  touch $D/.libxml2-$XML_STAMP
   cd /tmp/deps
 fi
 
-if [ ! -f $D/.freetype-$FT_VER ]; then
+if [ ! -f $D/.freetype-$FT_STAMP ]; then
   fetch https://download.savannah.gnu.org/releases/freetype/freetype-$FT_VER.tar.xz freetype-$FT_VER.tar.xz $FT_SUM; tar xJf freetype-$FT_VER.tar.xz; cd freetype-$FT_VER
-  rm -rf $D/lib/libfreetype.* $D/lib/pkgconfig/freetype2.pc $D/include/freetype2
+  rm -rf $D/lib/libfreetype.* $D/lib/pkgconfig/freetype2.pc $D/include/freetype2 $D/.freetype-*
+  ft_modules
   ./configure --prefix=$D $FT_CONFIGURE CFLAGS="-O2 $HARDEN" > /tmp/ft.log 2>&1 || { tail -30 /tmp/ft.log; exit 1; }
   make -j$J > /tmp/ftmake.log 2>&1 && make install > /tmp/fti.log 2>&1 || { tail -30 /tmp/ftmake.log; exit 1; }
-  touch $D/.freetype-$FT_VER
+  touch $D/.freetype-$FT_STAMP
   cd /tmp/deps
 fi
 
@@ -104,6 +105,8 @@ rm -rf /dist/symbols && mkdir -p /dist/symbols && cp "$exe" /dist/symbols/armage
 ! nm -D --defined-only $P/armagetronad | grep -qE " (curl_|Curl_|xml|html|nettle_|FT_)" || { echo "the client exports libcurl, libxml2, nettle or FreeType symbols"; exit 1; }
 data=$(dirname "$(find /tmp/dest -type d -name textures | head -1)")
 cp -a "$data" $P/data
+# the source tree's notes for its developers (AGENTS.md beside the resources) are no game data
+find $P/data -name AGENTS.md -delete
 conf=$(dirname "$(find /tmp/dest -type f -name settings.cfg | head -1)")
 cp -a "$conf" $P/config
 # the browser's key template: a first start with the page includes it (gBrowserDesktop.cpp), and the page moves old maps to it

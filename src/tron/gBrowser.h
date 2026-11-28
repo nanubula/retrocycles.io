@@ -25,6 +25,7 @@ GNU General Public License for more details.
 
 #include "gBrowserQuality.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -180,11 +181,28 @@ void gBrowserApiCall( std::string const & name, std::vector< std::string > const
 //! the mirror the page's desktop host keeps (web/page/src/aa/host/desktop.ts)
 std::string gBrowserApiBootJson();
 std::string gBrowserApiStateJson();
-std::string gBrowserApiCycleJson();
 std::string gBrowserApiBindingsJson();
 std::string gBrowserApiTeamsJson();
 //! config items whose value changed since the last call, as a JSON array; "" when none
 std::string gBrowserApiConfigChanges( std::string const & alsoName = std::string() );
+//! what the page's in-game menu has now (its host_menu, sent while a game runs), for the menu the game draws (gHudMenu.h)
+struct gDesktopMenu
+{
+    bool own;            // something only the page's own menu shows: a challenge to a duel, a server's move, the team choice
+    bool teams, eventPage, friends;
+    std::string invite;  // the room's link, "" where there is none
+    std::map< std::string, std::string > words; // the menu's words in the page's language, UTF-8
+
+    gDesktopMenu(): own( false ), teams( false ), eventPage( false ), friends( false ) {}
+};
+gDesktopMenu const & gDesktopMenuInfo();
+//! the page shows over the running game now (a screen, a choice for the mouse, a page part of the HUD or the chat)
+bool gDesktopPageOverGame();
+//! a lane of the game's menu that is the page's: "leave", "eventPage" (the page does them, the game is left), "settings",
+//! "friends", "teams", "player" (`player` its id): that part of the page opens with the keys
+void gDesktopMenuAct( std::string const & act, int player );
+//! the game's menu opens (true) or closes: the pointer shows while it is up, and is as the page's state says after
+void gDesktopMenuCursor( bool menu );
 #endif
 
 #endif // AA_PAGE_HOST

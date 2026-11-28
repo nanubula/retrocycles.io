@@ -118,6 +118,11 @@ bool se_ScoresShown();
 // open), and with NULL as it closes. The keys stay the classic line's
 typedef bool se_TypedLineHook( tString const * text, int const * cursor, bool console );
 extern se_TypedLineHook * se_typedLineHook;
+// and when the player types text the chat line cannot show (outside Latin-1: an input method's Chinese, Japanese or
+// Korean, an emoji): the page's chat line takes over with the text so far (`typed`, Latin-1, the new text `utf8`
+// going in at `cursor`) when it can, and the game's line closes unsent. false: no page, the line keeps what it can show
+typedef bool se_ChatHandoverHook( tString const & typed, int cursor, std::string const & utf8 );
+extern se_ChatHandoverHook * se_chatHandoverHook;
 #ifdef AA_DESKTOP_TEST_BUILD
 //! a test opens the chat line as the chat key does, with `text` in it and the cursor at `cursor`, and closes it unsent
 //! after `seconds` (windowed pictures with no key press). With the page's chat, the page's line opens with the text

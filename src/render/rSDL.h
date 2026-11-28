@@ -96,6 +96,19 @@ inline void sr_SetKeysymUnicode( SDL_keysym & k, Uint16 unicode ){ k.unicode = u
 
 #endif // SDL_VERSION_ATLEAST(2,0,0)
 
+#if SDL_VERSION_ATLEAST(3,0,0)
+//! the system's typed text (an input method, accented letters made with dead keys, an on-screen keyboard) while a
+//! text line is open, never during play (rSDL3.cpp): a Latin-1 character comes as its key press's character (or a
+//! key press of its own, with no key), text outside Latin-1 as an SDL_EVENT_TEXT_INPUT event (sr_TextOf)
+void sr_TextInput( bool on );
+bool sr_TextInputOn();
+//! the UTF-8 text of an SDL_EVENT_TEXT_INPUT event that sr_PollEvent gave; "" for another event
+char const * sr_TextOf( SDL_Event const & event );
+#else
+inline void sr_TextInput( bool ) {}
+inline bool sr_TextInputOn() { return false; }
+#endif
+
 #else // DEDICATED
 // no SDL at all; the SDL2 branches guarded with this stay off
 #define SDL_VERSION_ATLEAST(a,b,c) 0
@@ -105,6 +118,8 @@ typedef int SDL_Event;
 typedef unsigned char Uint8;
 typedef unsigned int Uint32;
 typedef int SDL_AudioSpec;
+inline void sr_TextInput( bool ) {}
+inline bool sr_TextInputOn() { return false; }
 #endif
 
 #endif

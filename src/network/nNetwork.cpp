@@ -231,6 +231,11 @@ static tSettingItem<int> sn_mav("MAX_PROTOCOL_VERSION",sn_maxVersion);
 static int sn_newFeatureDelay = 0;
 static tSettingItem<int> sn_nfd("NEW_FEATURE_DELAY",sn_newFeatureDelay);
 
+// the rooms' colour code strictness: the room escapes colour codes that are not valid itself, so clients
+// need not. This build keeps the value it is sent, with no warning, and changes nothing with it
+static bool sn_verifyColorCodeStrictly = false;
+static nSettingItem<bool> sn_verifyColorCodeStrictlyConf("VERIFY_COLOR_STRICT", sn_verifyColorCodeStrictly);
+
 // from nConfig.cpp. Adapt version string array there to bump protocol version.
 int sn_GetCurrentProtocolVersion();
 

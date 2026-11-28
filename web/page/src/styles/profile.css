@@ -973,7 +973,88 @@ button.pf-swatch.is-open { outline-color: var(--ink); }
 .pf-session-say { grid-column: 1; font-family: var(--font-ui); font-size: calc(15 * var(--u)); line-height: 1.4; color: var(--ink-quiet); }
 .pf-session .pf-row-end { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 
-/* Linked IDs: the code to type in game */
+/* Linked IDs: a part of the view under its own small head (the login game servers get, the list) */
+.pf-section { margin: calc(26 * var(--u)) 0 0; }
+.pf-section:first-of-type { margin-top: calc(8 * var(--u)); }
+
+.pf-sub {
+  margin: 0;
+  font-size: calc(20 * var(--u));
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-rest);
+}
+
+.pf-sub + .pf-hint { margin: calc(6 * var(--u)) 0 calc(12 * var(--u)); }
+.pf-sub + .pf-rows { margin-top: calc(8 * var(--u)); }
+
+/* one choice of several (role="radio"): a lane with a mark at its left, the ID, a quiet line under it, and IN USE at
+   the right of the chosen one, whose mark fills with ink (the checkbox's square, with no tick: one of a set) */
+.pf-options { border-top: 1px solid var(--hairline); }
+
+.pf-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: calc(18 * var(--u));
+  width: 100%;
+  min-height: calc(72 * var(--u));
+  margin: 0;
+  padding: calc(10 * var(--u)) calc(14 * var(--u)) calc(10 * var(--u)) calc(20 * var(--u));
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  color: var(--ink-rest);
+  transition: color 140ms ease-out, background-color 140ms ease-out;
+}
+
+.pf-option:focus { outline: none; background: rgba(4, 6, 9, 0.96); box-shadow: inset calc(4 * var(--u)) 0 0 var(--ink); color: var(--ink); }
+.pf-option:hover { color: var(--ink); }
+.pf-option.is-on { color: var(--ink); cursor: default; }
+.pf-option:disabled { cursor: default; }
+
+.pf-option-mark {
+  width: calc(24 * var(--u));
+  height: calc(24 * var(--u));
+  border: 1px solid var(--ink-quiet);
+  box-shadow: inset 0 0 0 calc(5 * var(--u)) rgba(4, 6, 9, 0.96);
+  transition: border-color 140ms ease-out, background-color 140ms ease-out;
+}
+.pf-option:hover .pf-option-mark,
+.pf-option:focus .pf-option-mark { border-color: var(--ink); }
+.pf-option.is-on .pf-option-mark { border-color: var(--ink); background: var(--ink); }
+
+.pf-option-text { display: flex; flex-direction: column; gap: calc(6 * var(--u)); min-width: 0; }
+
+.pf-option-id {
+  font-family: var(--font-label);
+  font-size: calc(26 * var(--u));
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+
+.pf-option-note,
+.pf-option-on {
+  font-family: var(--font-label);
+  font-size: calc(15 * var(--u));
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+
+.pf-option-on { color: var(--ink); white-space: nowrap; }
+
+/* a row with two acts (UNLINK's question: UNLINK, KEEP): a clear gap between them */
+.pf-row-acts { display: flex; gap: calc(28 * var(--u)); }
+.pf-row-ask .pf-row-text { font-family: var(--font-ui); font-size: calc(18 * var(--u)); line-height: 1.35; }
+
+/* a game password: the block it is shown in */
 .pf-code-block { margin: calc(26 * var(--u)) 0 0; }
 
 .pf-code {
@@ -1074,6 +1155,14 @@ button.pf-swatch.is-open { outline-color: var(--ink); }
   .pf-row-act { font-size: 13px; }
   .pf-session-device { font-size: 17px; }
   .pf-code { font-size: 44px; }
+  .pf-sub { font-size: 15px; }
+  .pf-option { min-height: 56px; padding: 8px 10px 8px 14px; column-gap: 12px; }
+  .pf-option-mark { width: 20px; height: 20px; box-shadow: inset 0 0 0 4px rgba(4, 6, 9, 0.96); }
+  .pf-option-id { font-size: 18px; }
+  .pf-option-note,
+  .pf-option-on { font-size: 11px; }
+  .pf-row-acts { gap: 18px; }
+  .pf-row-ask .pf-row-text { font-size: 14px; }
   .pf-code.is-long { font-size: 28px; }
 }
 

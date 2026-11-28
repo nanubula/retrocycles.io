@@ -199,6 +199,9 @@ public:
     // pressed,mouse moved ...
     // while menuitem is active; return value: key was used
 
+    //! a field to type in: while it is the menu's item, the system's text input is on (rSDL.h sr_TextInput)
+    virtual bool TakesText() const { return false; }
+
     virtual REAL SpaceRight(){return 0;}
 
     int GetID(){return idnum;}
@@ -428,6 +431,8 @@ public:
     virtual void Render(REAL x,REAL y,REAL alpha=1,bool selected=0);
 
     virtual bool Event(SDL_Event &e);
+
+    virtual bool TakesText() const { return true; }
 
     uMenu *MyMenu(){return menu;}
 

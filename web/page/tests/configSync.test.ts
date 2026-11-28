@@ -360,3 +360,58 @@ test("a pagehide flush during a pending save is sent with keepalive", async () =
   assert.equal(r.calls.put[2].keepalive, true);
   assert.match(r.calls.put[2].text, /COLOR_R_1 4/);
 });
+
+// an import of old settings on the desktop client (IMPORT_KEEP_ON_SYNC)
+function keeping(r: ReturnType<typeof rig>) {
+  let keep = true;
+  r.deps.keepLocal = () => keep;
+  r.deps.keptLocal = () => {
+    keep = false;
+  };
+  return () => keep;
+}
+
+test("after an import, a device that never synced keeps its engine settings and sends them; the account's page keys apply", async () => {
+  const r = rig({ gets: [{ status: "ok", text: remoteText, version: 4 }] });
+  const keep = keeping(r);
+  await createConfigSync(r.deps).start();
+  assert.equal(r.calls.imported.length, 0); // nothing of the account's over the import
+  assert.equal(r.calls.put.length, 1);
+  assert.equal(r.calls.put[0].version, 4);
+  assert.match(r.calls.put[0].text, /COLOR_R_1 15/);
+  assert.match(r.calls.put[0].text, /KEYBOARD 97 PLAYER_BIND CYCLE_TURN_LEFT 1/);
+  assert.doesNotMatch(r.calls.put[0].text, /KEYBOARD 98/); // the account's keys are not added to the imported map
+  assert.match(r.calls.put[0].text, /# rc rc.lang="de"/);
+  assert.ok(r.calls.written.some(([k, v]) => k === "rc.lang" && v === "de"));
+  assert.equal(keep(), false);
+  assert.equal(JSON.parse(r.state()!).users.u1.v, 5);
+});
+
+test("after an import, a save that is not taken keeps the flag and sends nothing more", async () => {
+  const r = rig({ gets: [{ status: "ok", text: remoteText, version: 4 }], puts: [{ status: "conflict", version: 6 }] });
+  const keep = keeping(r);
+  const s = createConfigSync(r.deps);
+  await s.start();
+  assert.equal(r.calls.imported.length, 0);
+  assert.equal(keep(), true);
+  s.changed();
+  assert.equal(r.timers.size, 0); // not ready: nothing goes over the account's settings
+});
+
+test("an import made while the page runs is cleared by the next save", async () => {
+  const r = rig();
+  let keep = false;
+  r.deps.keepLocal = () => keep;
+  r.deps.keptLocal = () => {
+    keep = false;
+  };
+  const s = createConfigSync(r.deps);
+  await s.start();
+  keep = true; // Settings > IMPORT
+  r.setExport(DEVICE_EXPORT.replace("COLOR_R_1 15", "COLOR_R_1 2"));
+  s.changed();
+  r.fire();
+  await tick();
+  assert.equal(r.calls.put.length, 2);
+  assert.equal(keep, false);
+});

@@ -338,9 +338,10 @@ body.is-scores-game .chat { display: none; }
 
 .sc-match td.bt-who { padding-left: 0; }
 .sc-teamhead td { height: calc(52 * var(--u)); border-top: 0; }
-.sc-team + .sc-team .sc-teamhead td { padding-top: calc(18 * var(--u)); }
+.sc-match tbody + .sc-team .sc-teamhead td { padding-top: calc(18 * var(--u)); }
 .sc-teamname { font-size: calc(19 * var(--u)); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--side, var(--ink)); }
-/* MATCH: each name in its side's colour, as the game feed draws it (hudSides.ts); waiting to respawn, the colour faded */
+/* MATCH: each name in its side's colour, as the game feed draws it (hudSides.ts): in a team of two or more the team's,
+   else the player's own (as the swatch); waiting to respawn, the colour faded */
 .sc-match .bt-name { color: var(--side, var(--ink)); }
 .sc-match tr.is-dead .bt-name { color: var(--side, var(--ink-quiet)); opacity: 0.5; }
 .bt td.sc-teamscore { font-size: calc(30 * var(--u)); font-weight: 600; color: var(--ink); }

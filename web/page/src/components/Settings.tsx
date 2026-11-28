@@ -18,11 +18,12 @@ import { keyLabel } from "../keys";
 import { applyReview, applyUndo, copyText, isStock, readPaste, stockText, type Review, type Undo } from "../settings/cfg";
 import { CLASSIC_START_VALUES, CLASSIC_VALUES, lookOf, MODERN_VALUES, noteLook } from "../settings/classicLook";
 import { setMenuBackground, useMenuBackground } from "../settings/menuBackground";
-import { CLASSIC_HUD_VALUES, setAliveCount, setHudStyle, setKillFeed, setRubberGlow, useAliveCount, useHudStyle, useKillFeed, useRubberGlow } from "../settings/hudStyle";
+import { CLASSIC_HUD_VALUES, noteFrameRateSetting, setAliveCount, setHudStyle, setKillFeed, setRubberGlow, useAliveCount, useHudStyle, useKillFeed, useRubberGlow } from "../settings/hudStyle";
 import { HUD_029, classicHudChoice, classicHudOptions, classicHudValues, is04 } from "../settings/hudChoice";
 import { hostCockpitsCheck, isDesktop, onHostCockpits, onHostDisplays, type HostCockpit, type HostDisplay } from "../aa/host/interface";
 import { DISPLAY_AUTO, RATE_AUTO, displayChoice, displayOptions, refreshChoice, refreshOptions } from "../settings/displayChoice";
 import { COMMUNITY_LOGIN_KEY, type CommunityChoice } from "../platform/communityLogin";
+import { plainGid } from "../platform/gameNames";
 import { DesktopUpdateStatus } from "./DesktopUpdate";
 import { CAMERA_PRESETS, GLANCE_029, GLANCE_HELD, LAYOUT_ACTIONS, LAYOUTS, layoutOf, presetOf, type Layout } from "../settings/presets";
 import { ALL_ROWS, actionWords, INSTANT_CHATS, optionText, REFERENCE_SPEED, rowOf, pitchFromTilt, TAB_ROWS, TABS, tiltFromPitch, TOUCH_ROWS, TOUCH_TABS, type Option, type Placed, type Row, type SliderRow, type TabId } from "../settings/schema";
@@ -48,6 +49,7 @@ const headKey = <K extends PlainKey>(k: K): K | "settings.group.computer" => (k 
 import { unescapeValue, type SettingsStore } from "../settings/store";
 import { Choice, clampTo, css, RowShell, Rig, Segment, Slider, Swatches, Switch, TextWell, type GlanceKeys, type RigChange, type RigValues } from "./settings/controls";
 import { ColorText } from "./ColorInput";
+import { stripColors } from "./Colored";
 import { EverySetting } from "./settings/every";
 import { KeyCells, reservedKey, useKeyCapture, useRowNotes, type Capture } from "./settings/keys";
 import { PasteView } from "./settings/paste";
@@ -62,6 +64,7 @@ import { VIDEO_DEFAULT, VIDEO_LIMITS, isVideoLimit, isVideoRes, offeredRes } fro
 import { videoSupport } from "../platform/clipVideo";
 import { LIMIT_WORD } from "./tournaments/history/replay/ClipPanel";
 import { ClipKeyCell } from "./settings/clipKey";
+import { typedName } from "../nameRules";
 
 export const SHARED_COMPUTER_KEY = "rc.sharedComputer";
 const TAB_KEY = "rc.settingsTab";
@@ -192,6 +195,8 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   };
   // re-renders the touch buttons' row after a change (a page setting the store does not track)
   const [, setLayoutSeen] = useState(0);
+  // the letters of a typed name the game cannot keep, taken out of the field (nameRules.ts)
+  const [nameLetters, setNameLetters] = useState<string[]>([]);
   const [tab, setTabState] = useState<TabId>(shownTab(startTab) ?? shownTab(readTab()) ?? "player");
   const [view, setView] = useState<"tab" | "paste">("tab");
   const [query, setQuery] = useState("");
@@ -302,7 +307,8 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     return () => document.removeEventListener("fullscreenchange", on);
   }, []);
 
-  // a body taller than the sheet scrolls; while more is below the foot draws its edge
+  // a body taller than the sheet scrolls; while more is below the foot draws its edge. When the window changes size (a
+  // row of DISPLAY put the game in full screen or out of it) the focused row stays in sight
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const body = bodyRef.current;
@@ -313,9 +319,22 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     watch.observe(body);
     for (const child of Array.from(body.children)) watch.observe(child);
     body.addEventListener("scroll", mark, { passive: true });
+    let height = window.innerHeight;
+    let width = window.innerWidth;
+    const resized = () => {
+      if (window.innerHeight === height && window.innerWidth === width) return;
+      height = window.innerHeight;
+      width = window.innerWidth;
+      const at = document.activeElement;
+      if (!(at instanceof HTMLElement) || !body.contains(at)) return;
+      // after the layout of the new size
+      window.requestAnimationFrame(() => (at.closest<HTMLElement>("[data-row], .st-paste-group") ?? at).scrollIntoView?.({ block: "nearest" }));
+    };
+    window.addEventListener("resize", resized);
     return () => {
       watch.disconnect();
       body.removeEventListener("scroll", mark);
+      window.removeEventListener("resize", resized);
     };
   }, [shown, tab, view, query, moreOpen, instantOpen]);
 
@@ -701,8 +720,24 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   };
 
   // hovering a row gives it the focus (unless a field is being typed in, or a drag is on)
+  // a window that changes size under a pointer at rest (Fullscreen switched on) puts another row under it, and the
+  // browser then says the pointer is over that row (before its resize event): for a second after a change of size the
+  // pointer gives no row the focus, so the focus stays on the row the player is on
+  const quietUntil = useRef(0);
+  const sizeSeen = useRef({ w: window.innerWidth, h: window.innerHeight });
+  const sizeChanged = () => {
+    if (sizeSeen.current.w === window.innerWidth && sizeSeen.current.h === window.innerHeight) return false;
+    sizeSeen.current = { w: window.innerWidth, h: window.innerHeight };
+    quietUntil.current = performance.now() + 1000;
+    return true;
+  };
+  useEffect(() => {
+    window.addEventListener("resize", sizeChanged);
+    return () => window.removeEventListener("resize", sizeChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const hover = (e: React.MouseEvent<HTMLElement>) => {
-    if (e.buttons) return;
+    if (e.buttons || sizeChanged() || performance.now() < quietUntil.current) return;
     const el = (e.target as HTMLElement).closest<HTMLElement>("[data-row]")?.querySelector<HTMLElement>("[data-nav]") ?? (e.target as HTMLElement).closest<HTMLElement>(".st-tab, .st-foot button");
     if (!el || document.activeElement === el || el.contains(document.activeElement) || (el as HTMLButtonElement).disabled) return;
     if (isTextField(document.activeElement) || isTextField(el)) return;
@@ -714,8 +749,10 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
 
   const renderRow = (p: Placed, where: ReactNode): ReactNode => {
     const row = p.row;
-    if (row.showWhen && (value(row.showWhen.name) === row.showWhen.value) === !!row.showWhen.not) return null;
+    const when = isDesktop() && row.deskShowWhen ? row.deskShowWhen : row.showWhen;
+    if (when && (value(when.name) === when.value) === !!when.not) return null;
     if (row.desktopOnly && !isDesktop()) return null;
+    if (row.browserOnly && isDesktop()) return null;
     // the game's own readouts: only under CLASSIC; MODERN draws its own
     if (row.classicHud && hudStyle !== "classic") return null;
     // and the page's own, only under MODERN
@@ -829,8 +866,30 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         );
       case "name":
         return (
-          <RowShell {...common} hint={props.nameRefused ? t("settings.row.name.refused", { name: props.nameRefused.name }) : common.hint}>
-            <TextWell id={row.id} value={name} max={16} colors onCommit={(x) => onName(x)} />
+          <RowShell
+            {...common}
+            hint={
+              nameLetters.length
+                ? t("settings.row.name.letters", { letters: nameLetters.join(" ") })
+                : props.nameRefused
+                  ? t("settings.row.name.refused", { name: props.nameRefused.name })
+                  : common.hint
+            }
+          >
+            <TextWell
+              id={row.id}
+              value={name}
+              clean={(typed) => {
+                const next = typedName(typed);
+                if (next.refused.length) setNameLetters(next.refused);
+                return next.value;
+              }}
+              colors
+              onCommit={(x) => {
+                setNameLetters([]);
+                onName(x);
+              }}
+            />
           </RowShell>
         );
       case "language":
@@ -904,7 +963,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         if (!communityIds) return null;
         const { account, linked, choice } = communityIds;
         const value = choice.kind === "off" ? "off" : choice.kind === "account" ? "account" : choice.login;
-        const options = [{ value: "account", label: account }, ...linked.map((g) => ({ value: g, label: g })), { value: "off", label: t("common.off") }];
+        const options = [{ value: "account", label: account }, ...linked.map((g) => ({ value: g, label: plainGid(g) })), { value: "off", label: t("common.off") }];
         return (
           <RowShell
             {...common}
@@ -1035,30 +1094,6 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
               </RowShell>
             ))}
           </Fragment>
-        );
-      }
-      case "interface-fastest": {
-        const parts = ["INTERFACE_MENU", "INTERFACE_CHAT", "INTERFACE_SCORES", "INTERFACE_HUD"];
-        // the HUD, the chat and the scores are the game's own with 0 (classic) and with 2 (drawn by the game in the page's
-        // look): only 1 is the page's
-        const own = (name: string) => value(name) === "0" || (name !== "INTERFACE_MENU" && value(name) === "2");
-        const done = parts.every(own) && value("DESKTOP_CLOSE_PAGE_IN_GAME") === "1";
-        return (
-          <RowShell {...common} hint={t("settings.row.interface-fastest.hint")}>
-            <button
-              className="st-act"
-              id={"st-" + row.id + "-ctl"}
-              type="button"
-              data-nav=""
-              disabled={done}
-              onClick={() => {
-                for (const name of parts) if (!own(name)) store.set(name, name === "INTERFACE_HUD" ? "2" : "0");
-                store.set("DESKTOP_CLOSE_PAGE_IN_GAME", "1");
-              }}
-            >
-              {t(done ? "settings.act.all-game-done" : "settings.act.all-game")}
-            </button>
-          </RowShell>
         );
       }
       case "link-account":
@@ -1332,7 +1367,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
           );
         }
         return (
-          <div className="st-instant" key={row.id}>
+          <div className="st-instant is-texts" key={row.id}>
             <p className="st-group-say">{t("settings.instant.say")}</p>
             {instantRows(true)}
           </div>
@@ -1390,13 +1425,15 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
             ) : (
               <>
                 <span className="st-instant-n">{n}</span>
-                {said ? <ColorText text={said} /> : t("settings.instant.empty")}
+                <span className="st-instant-said" title={stripColors(said) || undefined}>
+                  {said ? <ColorText text={said} /> : t("settings.instant.empty")}
+                </span>
               </>
             )
           }
         >
           <div className="st-instant-row">
-            {texts && <TextWell id={id + "-text"} value={said} placeholder={t("settings.instant.empty")} colors onCommit={(x) => store.set(stringName, x)} />}
+            {texts && <TextWell id={id + "-text"} value={said} title={stripColors(said) || undefined} placeholder={t("settings.instant.empty")} colors onCommit={(x) => store.set(stringName, x)} />}
             <KeyCells id={id} action={"INSTANT_CHAT_" + n} player={1} bindings={bindings} capture={capture} onCapture={setCapture} onUnbind={(k) => store.unbind(k)} />
           </div>
         </RowShell>
@@ -1423,6 +1460,8 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
           onColour();
           const imported = store.get("PLAYER_1").value;
           if (imported) onName(unescapeValue(imported));
+          // and its frame rate counter: the page sets SHOW_FPS from rc.showFps at every load (hudStyle.ts applyFrameRate)
+          noteFrameRateSetting("SHOW_FPS", store.get("SHOW_FPS").value);
         }}
       />
     );

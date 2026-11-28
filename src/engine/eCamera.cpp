@@ -60,6 +60,11 @@ static bool se_visibilityLowerWall = true; // flag indicating whether walls shou
 static bool se_visibilityLowerWallSmart = false; // same specially for the smart camera
 
 static tSettingItem<REAL> se_viscs("CAMERA_VISIBILITY_RECOVERY_SPEED", se_hitCacheSpeed );
+
+// a room may forbid 0.4's HUD camera: this client has no such camera, so it keeps the value it is sent, with no
+// warning, and changes nothing with it
+static bool se_forbidHudCamera = true;
+static nSettingItem<bool> se_forbidHudCameraConf("FORBID_HUD_CAMERA", se_forbidHudCamera);
 static tSettingItem<REAL> se_viswd("CAMERA_VISIBILITY_WALL_DISTANCE", se_visibilityWallDistance );
 static tSettingItem<REAL> se_viss("CAMERA_VISIBILITY_CLIP_SPEED", se_visibilitySpeed );
 static tSettingItem<REAL> se_vise("CAMERA_VISIBILITY_EXTENSION", se_visibilityExtension );

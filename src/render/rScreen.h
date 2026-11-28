@@ -201,6 +201,9 @@ class rPerFrameTask:public tCallback{
 public:
     rPerFrameTask(VOIDFUNC *f);
     static void DoPerFrameTasks();
+    //! the tasks of this frame now, before the swap, which then skips them: what is drawn after this call stands over
+    //! them (the HUD). Only while the frame is drawn (sr_glOut)
+    static void DoPerFrameTasksNow();
 };
 
 class rRenderIdCallback:public tCallbackString{

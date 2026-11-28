@@ -261,6 +261,59 @@ TEST_SUITE("gHudChatSort")
         CHECK( list.size() == 40 );
     }
 
+    TEST_CASE("the scroll keys page through the kept lines as the page's chat does, a line of the last page in view")
+    {
+        std::vector< gChatLine > list;
+        for ( int i = 0; i < 20; ++i )
+            gChatAppend( list, Chat( "Gdb: line " + std::to_string( i ), "Gdb" ), 40 );
+        // an event among them: left out while the game feed shows the events
+        gChatAppend( list, Console( "Nanu entered the game.", 1 ), 40 );
+        list.back().kind = gChat_Event;
+        CHECK( gChatPageable( list, true ).size() == 21 );
+        std::vector< size_t > const pageable = gChatPageable( list, false );
+        REQUIRE( pageable.size() == 20 );
+
+        gChatPaging paging;
+        CHECK( gChatHeld( paging, list, pageable, 8 ).empty() );
+        // a full page at rest: PageUp shows the page before it, with its newest line the oldest one shown before
+        gChatPage( paging, list, pageable, 8, 8, -1 );
+        std::vector< size_t > held = gChatHeld( paging, list, pageable, 8 );
+        REQUIRE( held.size() == 8 );
+        CHECK( held.front() == 5 );
+        CHECK( held.back() == 12 );
+        // again, then the top: the oldest page stays
+        gChatPage( paging, list, pageable, 8, 8, -1 );
+        held = gChatHeld( paging, list, pageable, 8 );
+        CHECK( held.front() == 0 );
+        CHECK( held.back() == 7 );
+        gChatPage( paging, list, pageable, 8, 8, -1 );
+        CHECK( gChatHeld( paging, list, pageable, 8 ).front() == 0 );
+        // PageDown goes back the same way
+        gChatPage( paging, list, pageable, 8, 8, 1 );
+        held = gChatHeld( paging, list, pageable, 8 );
+        CHECK( held.front() == 7 );
+        CHECK( held.back() == 14 );
+        // End: the newest as they come
+        gChatPage( paging, list, pageable, 8, 8, 0 );
+        CHECK( gChatHeld( paging, list, pageable, 8 ).empty() );
+        CHECK( paging.putAway == 0 );
+
+        // fewer lines on screen than a page (the older ones timed out): the newest page first
+        gChatPage( paging, list, pageable, 2, 8, -1 );
+        held = gChatHeld( paging, list, pageable, 8 );
+        CHECK( held.front() == 12 );
+        CHECK( held.back() == 19 );
+        // PageDown at the newest page puts the lines away
+        gChatPage( paging, list, pageable, 8, 8, 1 );
+        CHECK( paging.backTo == 0 );
+        CHECK( paging.putAway == list[19].id );
+
+        // no lines: nothing to page
+        gChatPaging none;
+        gChatPage( none, list, std::vector< size_t >(), 0, 8, -1 );
+        CHECK( none.backTo == 0 );
+    }
+
     TEST_CASE("the spans: labels, names, channel colours, readable names, points with a true minus")
     {
         std::vector< gChatSpan > const say = gChatSpans( Chat( "0x000000Dark0xffff7f: hi 0x00ff00green", "Dark" ) );

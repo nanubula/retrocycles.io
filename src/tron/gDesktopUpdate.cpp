@@ -6,6 +6,7 @@
 #include "gDesktopUpdateFetch.h"
 #include "gDesktopUpdateState.h"
 #include "gDesktopUpdateWindow.h"
+#include "gHudMenu.h"
 
 #include "nNetwork.h"
 #include "rFont.h"
@@ -499,7 +500,8 @@ static void SignalLauncher()
 
 // ---- "update and restart" ----------------------------------------------------------------------------
 
-// The launcher the player starts (make_package.py names it; a Classic package has config/classic.cfg). An AppImage install has
+// The launcher the player starts (make_package.py names it, the same in both packages). An older Classic install has the
+// Classic name, which its launcher keeps when it replaces itself. An AppImage install has
 // none in its root: then this release's own copy in app/, told where the root is. Empty: no restart (macOS, or no launcher).
 static fs::path LauncherPath( bool & needsRoot )
 {
@@ -511,14 +513,15 @@ static fs::path LauncherPath( bool & needsRoot )
 #else
     fs::path const root = fs::u8path( sg_shared->root );
     std::error_code error;
-    bool const classic = fs::exists( root / "app" / "config" / "classic.cfg", error );
 #ifdef WIN32
-    fs::path const path = root / ( classic ? "Retrocycles Classic.exe" : "Retrocycles.exe" );
-    return fs::exists( path, error ) ? path : fs::path();
+    for ( char const * name : { "Retrocycles.exe", "Retrocycles Classic.exe" } )
+        if ( fs::exists( root / name, error ) )
+            return root / name;
+    return fs::path();
 #else
-    fs::path const path = root / ( classic ? "retrocycles-classic" : "retrocycles" );
-    if ( fs::exists( path, error ) )
-        return path;
+    for ( char const * name : { "retrocycles", "retrocycles-classic" } )
+        if ( fs::exists( root / name, error ) )
+            return root / name;
     fs::path const own = root / "app" / "launcher";
     needsRoot = fs::exists( own, error );
     return needsRoot ? own : fs::path();
@@ -723,7 +726,7 @@ static void UpdateFrame()
     }
     // the classic menus, out of any network game: one line at the bottom for 20 s. The menus hide the console, so it is drawn here, in the frame's
     // own pass. In a match nothing shows; the page has its own notice.
-    if ( uMenu::MenuActive() && sn_GetNetState() == nSTANDALONE && !sg_classicNoticeDone )
+    if ( uMenu::MenuActive() && sn_GetNetState() == nSTANDALONE && !sg_classicNoticeDone && !gHudMenuShown() )
     {
         int const ready = gDesktopUpdateReadyRelease();
         if ( ready > 0 )

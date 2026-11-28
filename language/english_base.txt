@@ -1190,6 +1190,18 @@ hud_modern_chat_key_unmute          unmute
 hud_modern_chat_key_command         command
 hud_modern_chat_key_setting         setting
 hud_modern_console_more             \1 more
+hud_modern_menu_resume              resume
+hud_modern_menu_teams               teams
+hud_modern_menu_event_page          event page
+hud_modern_menu_invite              invite
+hud_modern_menu_friends             friends
+hud_modern_menu_settings            settings
+hud_modern_menu_leave               leave the game
+hud_modern_menu_players             players
+hud_modern_menu_training            training
+hud_modern_menu_esc                 esc
+hud_modern_menu_invite_copied       Link copied. Anyone with it can join this room:
+hud_modern_menu_invite_shown        Copy this link to invite others to this room:
 desktop_page_loading                Loading the Retrocycles menu...\n
 desktop_page_missing_title          Classic interface
 desktop_page_missing_text           The Retrocycles menus cannot run here (\1). The game runs with the classic menus. Installing the Microsoft Edge WebView2 Runtime brings the Retrocycles menus back.

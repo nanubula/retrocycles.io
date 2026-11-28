@@ -30,10 +30,19 @@ static char const * const sg_userCfg = "user.cfg";
 static char const * const sg_userBackup = "user.cfg.before-import";
 static char const * const sg_autoexecCfg = "autoexec.cfg";
 static char const * const sg_autoexecBackup = "autoexec.cfg.before-import";
+// the marker of a file that did not exist before the first import (tSettingsImport::KeepBefore)
+static char const * const sg_userAbsent = "user.cfg.absent-before-import";
+static char const * const sg_autoexecAbsent = "autoexec.cfg.absent-before-import";
 static char const * const sg_undoMarker = "import_undo_at_next_start";
 static char const * const sg_report = "import_report.txt";
 // the files the import copied in (one path a line): undo removes them
 static char const * const sg_copiedList = "import_copied.txt";
+
+// 1 after an import: the account sync's next start keeps this device's settings over the account's and sends them
+// (web/page/src/settings/configSync.ts), then sets it back to 0. Without it, a device that never synced with the account
+// takes the account's settings, and they replace what was imported
+static bool sg_importKeepOnSync = false;
+static tConfItem< bool > sg_importKeepOnSyncConf( "IMPORT_KEEP_ON_SYNC", sg_importKeepOnSync );
 
 static std::string VarPath( char const * name )
 {
@@ -56,20 +65,30 @@ static bool Copy( std::string const & from, std::string const & to )
     return out.good();
 }
 
+// the files an import changes, each with its way back
+struct gImportKept
+{
+    char const * file, * backup, * absent;
+};
+static gImportKept const sg_kept[] = { { sg_userCfg, sg_userBackup, sg_userAbsent }, { sg_autoexecCfg, sg_autoexecBackup, sg_autoexecAbsent } };
+
+static bool CanUndo()
+{
+    for ( gImportKept const & kept : sg_kept )
+        if ( tSettingsImport::HasBefore( VarPath( kept.backup ), VarPath( kept.absent ) ) )
+            return true;
+    return false;
+}
+
 void gSettingsImportBeforeLoad()
 {
     if ( !Exists( VarPath( sg_undoMarker ) ) )
         return;
     std::remove( VarPath( sg_undoMarker ).c_str() );
 
-    // a file with no backup did not exist before the import
-    for ( auto const & pair : { std::make_pair( sg_userCfg, sg_userBackup ), std::make_pair( sg_autoexecCfg, sg_autoexecBackup ) } )
-    {
-        std::string const file = VarPath( pair.first ), backup = VarPath( pair.second );
-        if ( !Copy( backup, file ) )
-            std::remove( file.c_str() );
-        std::remove( backup.c_str() );
-    }
+    // the files from before the first import, or none where there was none
+    for ( gImportKept const & kept : sg_kept )
+        tSettingsImport::RestoreBefore( VarPath( kept.file ), VarPath( kept.backup ), VarPath( kept.absent ) );
 
     // the player's .cfg files, the textures and the HUD files it copied in
     {
@@ -247,19 +266,41 @@ static std::string DateOf( long long time )
     return text;
 }
 
+// the key map now, as tSettingsImport looks at it
+static std::vector< tSettingsImport::KeyBind > KeyBinds()
+{
+    std::vector< tSettingsImport::KeyBind > binds;
+    for ( int key = 0; key < SDLK_NEWLAST; ++key )
+    {
+        uBind * bind = keymap[key];
+        if ( !bind || !bind->act )
+            continue;
+        tSettingsImport::KeyBind entry = { key, std::string( static_cast< char const * >( bind->act->internalName ) ), 0 };
+        for ( int player = 1; player <= uMAX_PLAYERS; ++player )
+            if ( bind->CheckPlayer( player ) )
+            {
+                entry.player = player;
+                break;
+            }
+        binds.push_back( entry );
+    }
+    return binds;
+}
+
 static gSettingsImportCounts DoImport( tSettingsImport::Install const & install )
 {
+    // what the import changed in the key map so the player keeps the menu and the turns: for the report
+    std::vector< std::string > keyNotes;
+
     tSettingsImport::Result const result = tSettingsImport::Read( install, tSettingsImport::ConfigKind );
 
     // the HUD files first: COCKPIT_FILE then takes the name of one
     std::vector< std::string > cockpits, cockpitsKept;
     gSettingsImportCopyCockpits( install, cockpits, cockpitsKept );
 
-    // the way back; the first import's files, if the player imports again
-    if ( !Exists( VarPath( sg_userBackup ) ) )
-        Copy( VarPath( sg_userCfg ), VarPath( sg_userBackup ) );
-    if ( !Exists( VarPath( sg_autoexecBackup ) ) )
-        Copy( VarPath( sg_autoexecCfg ), VarPath( sg_autoexecBackup ) );
+    // the way back: the files from before the first import, also if the player imports again
+    for ( gImportKept const & kept : sg_kept )
+        tSettingsImport::KeepBefore( VarPath( kept.file ), VarPath( kept.backup ), VarPath( kept.absent ) );
 
     {
         tCurrentAccessLevel level( tAccessLevel_Owner, true );
@@ -279,11 +320,29 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
         if ( result.keys > 0 && !keymap[SDLK_ESCAPE] )
             RunLines( std::vector< std::string >( 1, "KEYBOARD 27 PLAYER_BIND INGAME_MENU 0" ) );
 
+        // nor the cycle: no key to turn, the template a first start gets (gDesktopRun); then a key for the menu in any
+        // case (a hand-made map can give Esc to another action), Esc's own action named in the report
+        if ( !tSettingsImport::HasTurnKeys( KeyBinds() ) )
+        {
+            RunLines( std::vector< std::string >( 1, "INCLUDE browser_keys.cfg" ) );
+            keyNotes.push_back( "The old key map has no keys to turn: this game's keys for driving (D F and J K, the arrows) were added." );
+        }
+        std::string moved;
+        std::string const menuLine = tSettingsImport::MenuKeyLine( KeyBinds(), moved );
+        if ( !menuLine.empty() )
+        {
+            RunLines( std::vector< std::string >( 1, menuLine ) );
+            keyNotes.push_back( moved.empty() ? "The old key map has no key for the menu: Esc opens it."
+                                : "The old key map has no key for the menu: Esc opens it, and no longer does " + moved + "." );
+        }
+
         // the camera's turn as the old version had it: 0.2.8 turned to the driving direction
         RunLines( std::vector< std::string >( 1, std::string( "CAMERA_FOLLOW_MODEL_TURN " ) + ( tSettingsImport::EasedCameraTurn( install.version ) ? "1" : "0" ) ) );
 
         // "0.2.8" for 0.4's settings too: this game's migrations move values on from before 0.2.9, and 0.4 kept those
         tConfigMigration::Migrate( tString( "0.2.8" ) );
+
+        sg_importKeepOnSync = true;
 
         tConfItemBase::printChange = printChange;
     }
@@ -302,6 +361,12 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
     {
         std::ofstream out( VarPath( sg_report ).c_str(), std::ios::out | std::ios::trunc );
         out << tSettingsImport::Report( install, result );
+        if ( !keyNotes.empty() )
+        {
+            out << "\nKeys changed so that you can drive and open the menu:\n";
+            for ( std::string const & note : keyNotes )
+                out << "  " << note << "\n";
+        }
         // a 0.4 HUD this game does not have (0.4's own files other than the standard one): the standard HUD shows
         out << tSettingsImport::ReplacedHudNote( result, []( std::string const & name )
             {
@@ -368,7 +433,7 @@ static void ShowList( std::vector< tSettingsImport::Install > const & installs, 
     // the items run bottom up in a menu: the newest last, so it comes first
     std::vector< gImportItem * > items;
     uMenuItemFunction * undo = NULL;
-    if ( withUndo && ( Exists( VarPath( sg_userBackup ) ) || Exists( VarPath( sg_autoexecBackup ) ) ) )
+    if ( withUndo && CanUndo() )
         undo = new uMenuItemFunction( &list, tOutput( "$settings_import_undo_text" ), tOutput( "$settings_import_undo_help" ), &Undo );
     for ( int i = int( installs.size() ) - 1; i >= 0; --i )
     {
@@ -392,7 +457,8 @@ std::vector< gSettingsImportFound > gSettingsImportFind()
         gSettingsImportFound f;
         f.root = installs[i].root;
         f.version = installs[i].version;
-        f.player = installs[i].player;
+        // the page reads UTF-8: the name as the game will show it (Latin-1, the import's cut, "?" for what it cannot keep)
+        f.player = tSettingsImport::Utf8FromLatin1( installs[i].player );
         f.date = DateOf( installs[i].modified );
         found.push_back( f );
     }
@@ -401,7 +467,7 @@ std::vector< gSettingsImportFound > gSettingsImportFind()
 
 bool gSettingsImportCanUndo()
 {
-    return Exists( VarPath( sg_userBackup ) ) || Exists( VarPath( sg_autoexecBackup ) );
+    return CanUndo();
 }
 
 gSettingsImportCounts gSettingsImportRun( std::string const & root )
@@ -428,7 +494,7 @@ void gSettingsImportOffer()
 void gSettingsImportMenu()
 {
     std::vector< tSettingsImport::Install > const installs = tSettingsImport::Find();
-    if ( installs.empty() && !Exists( VarPath( sg_userBackup ) ) )
+    if ( installs.empty() && !CanUndo() )
     {
         uMenu::Message( tOutput( "$settings_import_title" ), tOutput( "$settings_import_none" ), 10 );
         return;

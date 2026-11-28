@@ -1,6 +1,7 @@
 // Finding and reading the settings of old Armagetron installs. This part only reads: it opens old
 // files for reading and hands back lines. It never writes to an old folder and never passes a secret on. The game
-// side (tron/gSettingsImport.cpp) applies the lines.
+// side (tron/gSettingsImport.cpp) applies the lines; KeepBefore and RestoreBefore write only to files it names in this
+// game's own folders.
 #ifndef ArmageTron_tSettingsImport_H
 #define ArmageTron_tSettingsImport_H
 
@@ -58,7 +59,12 @@ struct Result
     std::vector< std::string > badKeys; //!< key names without a key here
     int otherLines = 0;                 //!< lines that do not look like a setting (not even named in the report)
     bool selfVolumeDefault = false;     //!< 0.4's default SOUND_SELF_FACTOR 0.25 was there: this game's own stays
+    bool fewSoundSources = false;       //!< a SOUND_SOURCES below soundSourcesLeast was there: this game's own stays
 };
+
+//! the fewest SOUND_SOURCES the import takes: this game's default (eSound.cpp). With fewer, the mixer's loudness
+//! threshold drops the player's own engine for seconds at a time, and the sound breaks up
+int const soundSourcesLeast = 32;
 
 //! the folders old versions use on this system; depends on APPDATA or HOME
 std::vector< std::string > KnownRoots();
@@ -136,6 +142,14 @@ std::string Latin1FromUtf8( std::string const & text );
 //! the game's Latin-1 to UTF-8
 std::string Utf8FromLatin1( std::string const & text );
 
+//! the most characters a player's name shows: a room keeps a longer name only without its colours, cut to this
+//! (armagetronad_server ePlayer.cpp: the name without colour codes, se_CutString( ..., 16 ) with the closing zero)
+size_t const nameShownMax = 15;
+
+//! a player's name (Latin-1, colour codes 0xRRGGBB in it) cut so that a room keeps it as it is: at most nameShownMax
+//! characters that show, colour codes whole and not counted, no colour code or piece of one at its end
+std::string CutName( std::string const & name );
+
 //! a line of a 0.3 or 0.4 file (user_3_1_utf8.cfg) in this game's terms: the camera numbers of START_CAM_* and ALLOW_CAM_*;
 //! false for a name that means something else here
 bool Map04Line( std::string & upperName, std::string & value );
@@ -143,6 +157,39 @@ bool Map04Line( std::string & upperName, std::string & value );
 //! true for a setting that is never copied, by name or by value (secrets, then machine state)
 bool IsSecret( std::string const & upperName, std::string const & value );
 bool IsMachineState( std::string const & upperName );
+
+// ---- the key map after an import: the player keeps a way to the menu and keys to turn ----
+
+//! one bind of the key map: the key (SDL 1.2 shaped number), its action's name and its player (0: a global action)
+struct KeyBind
+{
+    int key;
+    std::string action;
+    int player;
+};
+
+//! true when a key turns player 1's cycle (CYCLE_TURN_LEFT or CYCLE_TURN_RIGHT)
+bool HasTurnKeys( std::vector< KeyBind > const & binds );
+
+//! no key opens the menu (INGAME_MENU): the line that makes Esc open it. Esc's own action goes; `moved` gets its name
+//! ("" when Esc had none). No line ("") when a key opens the menu already
+std::string MenuKeyLine( std::vector< KeyBind > const & binds, std::string & moved );
+
+//! the key number of Esc
+int const escapeKey = 27;
+
+// ---- the way back: files of this game's own var folder that an import changes (user.cfg, autoexec.cfg) ----
+
+//! before an import changes `file`: at the first import, a copy of it (`backup`), or the marker `absent` when it did not
+//! exist. A later import keeps what the first one kept, so the undo goes back to the settings from before all of them
+void KeepBefore( std::string const & file, std::string const & backup, std::string const & absent );
+
+//! the undo: the backup back in place of `file`, or no `file` when it did not exist before (the marker, or no backup at
+//! all); then the backup and the marker go
+void RestoreBefore( std::string const & file, std::string const & backup, std::string const & absent );
+
+//! true when KeepBefore kept something that RestoreBefore can go back to
+bool HasBefore( std::string const & backup, std::string const & absent );
 
 }
 

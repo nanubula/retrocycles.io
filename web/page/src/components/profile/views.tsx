@@ -6,10 +6,11 @@
 // key in quiet caps, the value, the row's own action at its right end.
 import { useEffect, useState, type ReactNode } from "react";
 import { playedShort } from "../../platform/progression";
-import type { AccountInfo, GamePasswordInfo, LinkCode, LinkedIdInfo, NewGamePassword, PendingLink, PlatformUser, Progression, ProviderInfo, SessionInfo } from "../../platform/types";
+import type { AccountInfo, GamePasswordInfo, LinkedIdInfo, NewGamePassword, PendingLink, PlatformUser, Progression, ProviderInfo, SessionInfo } from "../../platform/types";
 import { XpBar } from "../Rewards";
 import { Act, Cell, Field, Lanes, RowAct, Solid, ViewHead } from "./bits";
 import { ago } from "./messages";
+import { plainGid } from "../../platform/gameNames";
 import { t, tx } from "../../i18n";
 import { DISCORD, fullPageLink } from "../../links";
 import { DocLink } from "../Docs";
@@ -430,33 +431,48 @@ export function Sessions({ sessions, busy, error, onRevoke, onEverywhere, onBack
 
 // ---- Linked IDs ----------------------------------
 
+// The login game servers get: the account's own (handle@retrocycles.io) or a linked old ID. One choice, as radio lanes: the mark fills with
+// ink on the one in use. Selecting one makes it the ID LOG IN sends (rc.communityLogin, communityLogin.ts) and, on the
+// desktop client, the ID our rooms see (PUT /v1/me/play-as). UNLINK is apart from it, in the list below, and asks first.
+export interface LoginChoice {
+  account: string; // "player@retrocycles.io"
+  chosen: string | null; // "account", a linked gid as listed, or null: automatic login is off (Settings)
+  kept: boolean; // the desktop client: the OS password store keeps an old ID's password after the first login
+}
+
 interface LinkedProps {
   account: boolean; // old IDs link to an account, never to a guest
   ids: LinkedIdInfo[] | null; // null: still asking
-  code: LinkCode | null; // the code /link takes in game, once asked for
-  // features.linkByPassword: the ID and its password on this screen, the code
-  // for the desktop game below it
-  byPassword: boolean;
-  onPlayAs?(gid: string | null): void; // the desktop client: which id rooms see
+  byPassword: boolean; // features.linkByPassword: the ID and its password on this screen
+  login: LoginChoice | null; // null: no login to choose (no community authority, a guest)
   busy: boolean;
   error: string | null;
+  onChoose(value: string): void; // "account" or a linked gid
   onLink(gid: string, password: string): void;
-  onCode(): void;
   onUnlink(gid: string): void;
   onSave(): void;
   onBack(): void;
 }
 
-export function LinkedIds({ account, ids, code, byPassword, onPlayAs, busy, error, onLink, onCode, onUnlink, onSave, onBack }: LinkedProps) {
+export function LinkedIds({ account, ids, byPassword, login, busy, error, onChoose, onLink, onUnlink, onSave, onBack }: LinkedProps) {
   const [gid, setGid] = useState("");
   const [password, setPassword] = useState("");
   const [gidError, setGidError] = useState<string | null>(null);
+  // the linked ID whose UNLINK was pressed: its row asks first
+  const [unlinking, setUnlinking] = useState<string | null>(null);
   // linked: the field is done with
   useEffect(() => {
     const typed = gid.trim().toLowerCase();
-    if (typed && ids?.some((l) => l.gid.toLowerCase() === typed)) setGid("");
+    if (typed && ids?.some((l) => l.gid.toLowerCase() === typed || plainGid(l.gid).toLowerCase() === typed)) setGid("");
+    if (unlinking && !ids?.some((l) => l.gid === unlinking)) setUnlinking(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids]);
+  // UNLINK pressed: the keys go to its question, on KEEP (the button pressed is gone); KEEP gives them back to UNLINK
+  useEffect(() => {
+    const i = ids?.findIndex((l) => l.gid === unlinking) ?? -1;
+    if (i >= 0) document.getElementById("unlink-keep-" + i)?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlinking]);
   // the host the answer goes to when it is not one of armagetronad.net's names, until confirmed
   const [unknownHost, setUnknownHost] = useState<string | null>(null);
   const [trustedHost, setTrustedHost] = useState<string | null>(null);
@@ -475,13 +491,31 @@ export function LinkedIds({ account, ids, code, byPassword, onPlayAs, busy, erro
     setPassword("");
     onLink(typed, password);
   };
-  const codeBlock = code && (
-    <div className="pf-code-block" id="link-code" data-expires={code.expiresAt}>
-      <p className="pf-key">{t("profile.linked.codeKey")}</p>
-      <p className="pf-code">{code.code}</p>
-      <p className="pf-say">{tx("profile.linked.codeSay", { n: code.minutes, command: <span className="pf-command">/link {code.code}</span> })}</p>
-    </div>
-  );
+  const chosen = login?.chosen ?? null;
+  const option = (value: string, id: string, shown: string, note: string, first: boolean) => {
+    const on = chosen !== null && (value === "account" ? chosen === "account" : chosen.toLowerCase() === value.toLowerCase());
+    return (
+      <button
+        key={value}
+        id={id}
+        className={"pf-option" + (on ? " is-on" : "")}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        disabled={busy}
+        data-nav=""
+        data-first={first ? "" : undefined}
+        onClick={() => !on && onChoose(value)}
+      >
+        <span className="pf-option-mark" aria-hidden="true" />
+        <span className="pf-option-text">
+          <span className="pf-option-id">{shown}</span>
+          <span className="pf-option-note">{note}</span>
+        </span>
+        {on && <span className="pf-option-on">{t("profile.linked.inUse")}</span>}
+      </button>
+    );
+  };
   return (
     <div className="pf-view" id="linked">
       <ViewHead title={t("profile.linked.title")} say={t("profile.linked.say")} />
@@ -492,89 +526,113 @@ export function LinkedIds({ account, ids, code, byPassword, onPlayAs, busy, erro
             {t("profile.linked.save")}
           </Solid>
         </>
+      ) : ids === null ? (
+        <p className="pf-say">{t("profile.asking")}</p>
       ) : (
         <>
-          {ids === null ? (
-            <p className="pf-say">{t("profile.asking")}</p>
-          ) : (
-            <dl className="pf-rows" id="linked-list">
-              {ids.map((l) => (
-                <Row key={l.gid} id={"linked-" + l.gid} keyText={t("profile.linked.key")} value={l.gid} note={l.playAs ? t("profile.linked.playing") : t("profile.linked.since", { ago: ago(l.linkedAt) })}>
-                  {onPlayAs && (
-                    <RowAct id={"play-as-" + l.gid} disabled={busy} onClick={() => onPlayAs(l.playAs ? null : l.gid)}>
-                      {l.playAs ? t("profile.linked.playHandle") : t("profile.linked.playAs")}
-                    </RowAct>
-                  )}
-                  <RowAct id={"unlink-" + l.gid} disabled={busy} onClick={() => onUnlink(l.gid)}>
-                    {t("profile.linked.unlink")}
-                  </RowAct>
-                </Row>
-              ))}
-              {!ids.length && <Row id="linked-none" keyText={t("profile.linked.key")} value={null} />}
-            </dl>
-          )}
-          {byPassword ? (
-            <>
-              {/* not a <form>, and the fields opt out of password managers (bits.tsx
-                  NO_PASSWORD_MANAGERS): this is another site's login */}
-              <div className="pf-form" id="form-link">
-                <Field
-                  id="link-gid"
-                  label={t("profile.linked.oldId")}
-                  value={gid}
-                  onChange={(v) => {
-                    setGid(v);
-                    setUnknownHost(null);
-                  }}
-                  onEnter={() => link()}
-                  foreign
-                  maxLength={128}
-                  error={gidError ?? undefined}
-                  first
-                />
-                <Field
-                  id="link-password"
-                  label={t("profile.linked.password")}
-                  type="password"
-                  value={password}
-                  onChange={setPassword}
-                  onEnter={() => link()}
-                  foreign
-                  maxLength={256}
-                  hint={t("profile.linked.passwordHint")}
-                />
-                {unknownHost ? (
-                  <div className="pf-confirm" id="link-host" role="alert">
-                    <p className="pf-say">{tx("profile.linked.unknownHost", { host: <span className="pf-command">{unknownHost}</span> })}</p>
-                    <Solid id="link-host-send" disabled={busy || !password} onClick={() => link(true)}>
-                      {t("profile.linked.sendTo", { host: unknownHost })}
-                    </Solid>
-                  </div>
-                ) : (
-                  <Solid id="link-submit" disabled={busy || !gid.trim() || !password} onClick={() => link()}>
-                    {t("profile.linked.submit")}
-                  </Solid>
+          {login && (
+            <section className="pf-section" id="login-as" aria-labelledby="login-as-title">
+              <h4 className="pf-sub" id="login-as-title">
+                {t("profile.linked.loginAs")}
+              </h4>
+              <p className="pf-hint" id="login-as-say">
+                {chosen === null ? t("profile.linked.loginOff") : t("profile.linked.loginAsSay")}
+              </p>
+              <div className="pf-options" role="radiogroup" aria-labelledby="login-as-title" aria-describedby="login-as-say">
+                {option("account", "login-as-account", login.account, t("profile.linked.accountNote"), true)}
+                {ids.map((l, i) =>
+                  option(l.gid, "login-as-" + i, plainGid(l.gid), login.kept ? t("profile.linked.oldNoteKept") : t("profile.linked.oldNote"), false)
                 )}
               </div>
-              {codeBlock}
-            </>
-          ) : code ? (
-            codeBlock
-          ) : (
-            <Solid id="linked-start" first disabled={busy} onClick={onCode}>
-              {t("profile.linked.start")}
-            </Solid>
+            </section>
+          )}
+          <section className="pf-section" aria-labelledby="linked-list-title">
+            <h4 className="pf-sub" id="linked-list-title">
+              {t("profile.linked.listTitle")}
+            </h4>
+            <dl className="pf-rows" id="linked-list">
+              {ids.map((l, i) =>
+                unlinking === l.gid ? (
+                  <div className="pf-row pf-row-ask" id={"linked-" + i} key={l.gid} role="alert">
+                    <dt className="pf-row-key">{t("profile.linked.key")}</dt>
+                    <dd className="pf-row-val">
+                      <span className="pf-row-text">{t("profile.linked.unlinkAsk", { gid: plainGid(l.gid) })}</span>
+                    </dd>
+                    <dd className="pf-row-end pf-row-acts">
+                      <RowAct id={"unlink-yes-" + i} disabled={busy} onClick={() => onUnlink(l.gid)}>
+                        {t("profile.linked.unlinkYes")}
+                      </RowAct>
+                      <RowAct
+                        id={"unlink-keep-" + i}
+                        disabled={busy}
+                        onClick={() => {
+                          setUnlinking(null);
+                          window.setTimeout(() => document.getElementById("unlink-" + i)?.focus({ preventScroll: true }), 0);
+                        }}
+                      >
+                        {t("profile.linked.keep")}
+                      </RowAct>
+                    </dd>
+                  </div>
+                ) : (
+                  <Row key={l.gid} id={"linked-" + i} keyText={t("profile.linked.key")} value={plainGid(l.gid)} note={t("profile.linked.since", { ago: ago(l.linkedAt) })}>
+                    <RowAct id={"unlink-" + i} disabled={busy} onClick={() => setUnlinking(l.gid)}>
+                      {t("profile.linked.unlink")}
+                    </RowAct>
+                  </Row>
+                )
+              )}
+              {!ids.length && <Row id="linked-none" keyText={t("profile.linked.key")} value={null} />}
+            </dl>
+          </section>
+          {byPassword && (
+            // not a <form>, and the fields opt out of password managers (bits.tsx NO_PASSWORD_MANAGERS): this is
+            // another site's login
+            <div className="pf-form" id="form-link">
+              <Field
+                id="link-gid"
+                label={t("profile.linked.oldId")}
+                value={gid}
+                onChange={(v) => {
+                  setGid(v);
+                  setUnknownHost(null);
+                }}
+                onEnter={() => link()}
+                foreign
+                maxLength={128}
+                error={gidError ?? undefined}
+                first={!login}
+              />
+              <Field
+                id="link-password"
+                label={t("profile.linked.password")}
+                type="password"
+                value={password}
+                onChange={setPassword}
+                onEnter={() => link()}
+                foreign
+                maxLength={256}
+                hint={t("profile.linked.passwordHint")}
+              />
+              {unknownHost ? (
+                <div className="pf-confirm" id="link-host" role="alert">
+                  <p className="pf-say">{tx("profile.linked.unknownHost", { host: <span className="pf-command">{unknownHost}</span> })}</p>
+                  <Solid id="link-host-send" disabled={busy || !password} onClick={() => link(true)}>
+                    {t("profile.linked.sendTo", { host: unknownHost })}
+                  </Solid>
+                </div>
+              ) : (
+                <Solid id="link-submit" disabled={busy || !gid.trim() || !password} onClick={() => link()}>
+                  {t("profile.linked.submit")}
+                </Solid>
+              )}
+            </div>
           )}
         </>
       )}
       <Cell text={error} id="form-error" />
       <Lanes>
-        {account && byPassword && !code && (
-          <Act id="linked-start" small disabled={busy} onClick={onCode}>
-            {t("profile.linked.desktopCode")}
-          </Act>
-        )}
-        <Act id="linked-back" small first={account && !!code && !byPassword} onClick={onBack}>
+        <Act id="linked-back" small onClick={onBack}>
           {t("profile.linked.back")}
         </Act>
       </Lanes>

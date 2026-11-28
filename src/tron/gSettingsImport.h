@@ -21,7 +21,7 @@ struct gSettingsImportFound
 {
     std::string root;    //!< its folder: what the page sends back to import it
     std::string version; //!< "0.2.8", "0.4" or the file's SAVED_IN_VERSION
-    std::string player;  //!< first player's name
+    std::string player;  //!< first player's name as the import keeps it, colour codes left out, in UTF-8
     std::string date;    //!< the settings file's day, YYYY-MM-DD
 };
 

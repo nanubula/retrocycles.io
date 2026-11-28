@@ -124,9 +124,9 @@ function hudValues(width: number, height: number, keepAspect: boolean, pageMeter
 // the client can tell the page its cycle's meters (aa.getCycle, a newer bundle)
 export function pageMetersAvailable(aa: Aa | null): boolean {
   if (!aa || typeof aa.getCycle !== "function") return false;
-  // the desktop client: only when the page's meters are the chosen HUD (INTERFACE_HUD 1). With 2 the game draws MODERN
-  // itself (src/tron/gHudModern.cpp), with 0 its classic HUD
-  return !isDesktop() || aa.getConfig("INTERFACE_HUD")?.value === "1";
+  // not on the desktop client: the game draws MODERN itself (INTERFACE_HUD 2, src/tron/gHudModern.cpp), or its classic
+  // HUD (0); the page's meters over the game are the browser's only (src/tron/gInterfacePart.h)
+  return !isDesktop();
 }
 
 // the desktop client draws the game feed itself with its MODERN HUD (INTERFACE_HUD 2, src/tron/gHudFeed.cpp): the chat
@@ -158,6 +158,20 @@ function writeStore(values: Record<string, string> | null) {
   } catch {
     // blocked storage: the values still come back at the game's end
   }
+}
+
+// user.cfg text (aa.exportConfig) with the player's own values for the HUD switches the page holds while a game runs: the
+// account sync sends these, never the page's zeros of the moment
+export function withPlayerHudValues(text: string): string {
+  const own = readStore();
+  if (!own) return text;
+  return text
+    .split("\n")
+    .map((line) => {
+      const name = /^\s*(\S+)/.exec(line)?.[1]?.toUpperCase();
+      return name && NAMES.includes(name) && typeof own[name] === "string" ? `${name} ${own[name]}` : line;
+    })
+    .join("\n");
 }
 
 // the game's HUD while `playing` (a network or local game): `style` the player's choice

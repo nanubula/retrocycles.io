@@ -6,6 +6,51 @@ import type { AaPlayer, AaTeam } from "../aa/types";
 
 export const teamKey = (p: { teamId: number | null; team: string | null }) => p.teamId + ":" + p.team;
 
+// the score table's groups (Scoreboard.tsx MatchView, gHudScoresSort.cpp gScoreGroups): the spectators
+// left out; split by team (teamKey, not the id alone) only when a team has more than one player, the
+// teams best first; in each group the players by score, then by name. name null: no head (everyone in one
+// group, or split, a player alone on a team or on none, placed by their own score among the teams' scores)
+export interface ScoreGroup {
+  key: string;
+  name: string | null;
+  color: string | null;
+  score: number;
+  players: AaPlayer[];
+}
+
+// a row's name colour, as the game feed draws it: in a team of two or more (a group with a head) the team's, else
+// the player's own, as the swatch beside it (the swatch is always the player's own)
+export function scoreNameColour(g: ScoreGroup, p: AaPlayer): string {
+  return g.name !== null && g.color ? g.color : hex15(p.color);
+}
+
+export function scoreGroups(players: AaPlayer[], teamColour: ReadonlyMap<string, string>): ScoreGroup[] {
+  const playing = players.filter((p) => !p.spectating);
+  const byScore = (a: AaPlayer, b: AaPlayer) => b.score - a.score || a.name.localeCompare(b.name);
+  const teams = new Map<string, AaPlayer[]>();
+  playing.forEach((p, i) => {
+    const k = p.teamId == null ? "solo:" + i : teamKey(p);
+    teams.set(k, [...(teams.get(k) ?? []), p]);
+  });
+  // the game's table splits by team only when a team has more than one player
+  if (![...teams.values()].some((m) => m.length > 1)) {
+    return [{ key: "all", name: null, color: null, score: 0, players: playing.sort(byScore) }];
+  }
+  return [...teams.entries()]
+    .map(([k, members]) =>
+      members.length > 1
+        ? {
+            key: k,
+            name: members[0].team,
+            color: teamColour.get(teamKey(members[0])) ?? hex15(members[0].color),
+            score: members[0].teamScore ?? members.reduce((s, p) => s + p.score, 0),
+            players: members.sort(byScore)
+          }
+        : { key: k, name: null, color: null, score: members[0].score, players: members }
+    )
+    .sort((a, b) => b.score - a.score);
+}
+
 // the game's 0-15 colour as "#rrggbb"
 export function hex15(c: readonly number[]): string {
   return "#" + c.slice(0, 3).map((v) => Math.round((Math.max(0, Math.min(15, v)) * 255) / 15).toString(16).padStart(2, "0")).join("");

@@ -243,7 +243,7 @@ export const history = {
   "hist.rp.set.layers": "Na ekranie",
   "hist.rp.set.names": "Nazwy graczy",
   "hist.rp.set.recorded": "Użyj nazw z nagrania",
-  "hist.rp.set.gameNames": "Użyj etykiet nazw z gry",
+  "hist.rp.set.gameNames": "Użyj etykiet nazw rysowanych przez grę",
   "hist.rp.set.graphics": "Grafika",
   "hist.rp.set.quality": "Jakość",
   "hist.rp.set.mirror": "Lustro podłogi",

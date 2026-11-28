@@ -53,6 +53,8 @@ int Glyph( unsigned char c )
         return c - 161 + 95;
     if ( c == static_cast< unsigned char >( MINUS ) )
         return 190;
+    if ( c >= 0x80 && c < 0x80 + HUD_EXTRA )
+        return HUD_GLYPHS + ( c - 0x80 );
     return '?' - 32;
 }
 
@@ -136,12 +138,33 @@ gHudFontTexture & Font( Face face )
     return face == LABEL ? label : chat;
 }
 
+//! one of the Esc menu's Polish letters (Glyph): LABEL's atlas has them for LABEL and LABEL_REGULAR, the UI faces none
+bool Extra( int glyph )
+{
+    return glyph >= HUD_GLYPHS;
+}
+
+//! the glyph a face draws: a Polish letter outside the Akshar faces is "?"
+int FaceGlyph( Face face, int glyph )
+{
+    return Extra( glyph ) && face != LABEL && face != LABEL_REGULAR ? '?' - 32 : glyph;
+}
+
 //! a character's advance in ems
 REAL Em( Face face, int glyph )
 {
+    glyph = FaceGlyph( face, glyph );
+    if ( Extra( glyph ) )
+        return HUD_EXTRA_ADVANCE[ ( face == LABEL ? 0 : HUD_EXTRA ) + glyph - HUD_GLYPHS ] / REAL( HUD_EM );
     if ( face == LABEL )
         return HUD_ADVANCE[ glyph ] / REAL( HUD_EM );
     return CHAT_ADVANCE[ ( face - 1 ) * CHAT_GLYPHS + glyph ] * .001f;
+}
+
+//! the atlas a glyph of a face is drawn from: 0 LABEL's, 1 the chat's
+int AtlasOf( Face face, int glyph )
+{
+    return face == LABEL || Extra( FaceGlyph( face, glyph ) ) ? 0 : 1;
 }
 
 REAL DigitAdvance( Face face )
@@ -189,33 +212,54 @@ REAL Text::Width() const
     return w;
 }
 
-void Text::Quads( Canvas const & canvas, REAL x, REAL y, Colour const & c, REAL clip ) const
+bool Text::Uses( int atlas ) const
 {
-    bool const label = face == LABEL;
-    int const em = label ? HUD_EM : CHAT_EM;
-    int const cellW = label ? HUD_CELL_W : CHAT_CELL_W, cellH = label ? HUD_CELL_H : CHAT_CELL_H;
-    int const columns = label ? HUD_COLUMNS : CHAT_COLUMNS, penX = label ? HUD_PEN_X : CHAT_PEN_X;
-    int const baseline = label ? HUD_BASELINE : CHAT_BASELINE[ face - 1 ];
-    int const first = label ? 0 : ( face - 1 ) * CHAT_GLYPHS;
-    REAL const fontW = label ? HUD_FONT_W : CHAT_FONT_W, fontH = label ? HUD_FONT_H : CHAT_FONT_H;
-    REAL const k = size / em, kx = k * narrow;
+    for ( size_t i = 0; i < text.size(); ++i )
+        if ( AtlasOf( face, Glyph( text[i] ) ) == atlas )
+            return true;
+    return false;
+}
+
+void Text::Quads( Canvas const & canvas, REAL x, REAL y, Colour const & c, REAL clip, int atlas ) const
+{
     glColor4f( c.r, c.g, c.b, c.a );
     for ( size_t i = 0; i < text.size(); ++i )
     {
         unsigned char const ch = text[i];
-        int const g = Glyph( ch );
+        int const g = FaceGlyph( face, Glyph( ch ) );
         REAL const advance = Advance( ch );
         if ( x + advance - spacing * size > clip )
             break;
-        if ( ch != ' ' )
+        // a letter of LABEL's atlas: LABEL's, or a Polish letter of LABEL_REGULAR (its cells after LABEL's own)
+        bool const label = AtlasOf( face, g ) == 0;
+        if ( ch != ' ' && ( atlas < 0 || atlas == ( label ? 0 : 1 ) ) )
         {
+            int const em = label ? HUD_EM : CHAT_EM;
+            int const cellW = label ? HUD_CELL_W : CHAT_CELL_W, cellH = label ? HUD_CELL_H : CHAT_CELL_H;
+            int const columns = label ? HUD_COLUMNS : CHAT_COLUMNS, penX = label ? HUD_PEN_X : CHAT_PEN_X;
+            int const baseline = label ? HUD_BASELINE : CHAT_BASELINE[ face - 1 ];
+            int const first = label ? ( Extra( g ) && face != LABEL ? HUD_EXTRA : 0 ) : ( face - 1 ) * CHAT_GLYPHS;
+            REAL const fontW = label ? HUD_FONT_W : CHAT_FONT_W, fontH = label ? HUD_FONT_H : CHAT_FONT_H;
+            REAL const k = size / em, kx = k * narrow;
             // a digit in a wider place stands in its middle
             REAL const own = ( Em( face, g ) * narrow + spacing ) * size;
             REAL const left = x + ( advance - own ) * .5f - penX * kx, top = y - baseline * k;
             int const n = first + g;
             int const cx = ( n % columns ) * cellW, cy = ( n / columns ) * cellH;
             REAL u0 = cx / fontW, u1 = ( cx + cellW ) / fontW;
-            REAL const v0 = cy / fontH, v1 = ( cy + cellH ) / fontH;
+            REAL v0 = cy / fontH, v1 = ( cy + cellH ) / fontH;
+            REAL y0 = top, y1 = top + cellH * k;
+            REAL const dv = ( v1 - v0 ) / ( y1 - y0 );
+            if ( y0 < cutTop )
+            {
+                v0 += ( cutTop - y0 ) * dv;
+                y0 = cutTop;
+            }
+            if ( y1 > cutBottom )
+            {
+                v1 -= ( y1 - cutBottom ) * dv;
+                y1 = cutBottom;
+            }
             // cut at the window's edges: the quad and its texture alike
             REAL x0 = left, x1 = left + cellW * kx;
             REAL const du = ( u1 - u0 ) / ( x1 - x0 );
@@ -229,16 +273,16 @@ void Text::Quads( Canvas const & canvas, REAL x, REAL y, Colour const & c, REAL 
                 u1 -= ( x1 - cutRight ) * du;
                 x1 = cutRight;
             }
-            if ( x1 > x0 )
+            if ( x1 > x0 && y1 > y0 )
             {
                 glTexCoord2f( u0, v0 );
-                glVertex2f( canvas.X( x0 ), canvas.Y( top ) );
+                glVertex2f( canvas.X( x0 ), canvas.Y( y0 ) );
                 glTexCoord2f( u1, v0 );
-                glVertex2f( canvas.X( x1 ), canvas.Y( top ) );
+                glVertex2f( canvas.X( x1 ), canvas.Y( y0 ) );
                 glTexCoord2f( u1, v1 );
-                glVertex2f( canvas.X( x1 ), canvas.Y( top + cellH * k ) );
+                glVertex2f( canvas.X( x1 ), canvas.Y( y1 ) );
                 glTexCoord2f( u0, v1 );
-                glVertex2f( canvas.X( x0 ), canvas.Y( top + cellH * k ) );
+                glVertex2f( canvas.X( x0 ), canvas.Y( y1 ) );
             }
         }
         x += advance;
@@ -247,12 +291,12 @@ void Text::Quads( Canvas const & canvas, REAL x, REAL y, Colour const & c, REAL 
 
 void TextPass::Draw( Canvas const & canvas, REAL hu )
 {
-    // one pass per atlas: LABEL's, then the chat's
+    // one pass per atlas: LABEL's, then the chat's (a run of LABEL_REGULAR with a Polish letter is in both)
     for ( int atlas = 0; atlas < 2; ++atlas )
     {
         bool any = false;
         for ( size_t i = 0; i < runs.size() && !any; ++i )
-            any = ( runs[i].text.face == LABEL ) == ( atlas == 0 );
+            any = runs[i].text.Uses( atlas );
         Face const face = atlas == 0 ? LABEL : UI;
         if ( !any || !Font( face ).Ready() )
             continue;
@@ -266,12 +310,12 @@ void TextPass::Draw( Canvas const & canvas, REAL hu )
             REAL const at[9][2] = { { 0, 2 * d }, { d, 0 }, { -d, 0 }, { 0, d }, { 0, -d }, { s, s }, { -s, s }, { s, -s }, { -s, -s } };
             for ( size_t i = 0; i < runs.size(); ++i )
             {
-                if ( ( runs[i].text.face == LABEL ) != ( atlas == 0 ) )
+                if ( !runs[i].text.Uses( atlas ) )
                     continue;
                 for ( int k = 0; k < 9; ++k )
                 {
                     Colour const dark = { 4 / 255.f, 6 / 255.f, 9 / 255.f, ( k ? .72f : .45f ) * runs[i].colour.a };
-                    runs[i].text.Quads( canvas, runs[i].x + at[k][0], runs[i].y + at[k][1], dark, runs[i].clip + at[k][0] );
+                    runs[i].text.Quads( canvas, runs[i].x + at[k][0], runs[i].y + at[k][1], dark, runs[i].clip + at[k][0], atlas );
                 }
             }
         }
@@ -281,16 +325,16 @@ void TextPass::Draw( Canvas const & canvas, REAL hu )
             REAL const d = std::max( REAL( 1 ), hu );
             for ( size_t i = 0; i < runs.size(); ++i )
             {
-                if ( ( runs[i].text.face == LABEL ) != ( atlas == 0 ) )
+                if ( !runs[i].text.Uses( atlas ) )
                     continue;
-                runs[i].text.Quads( canvas, runs[i].x, runs[i].y + d, dark, runs[i].clip );
-                runs[i].text.Quads( canvas, runs[i].x - d * .5f, runs[i].y + d * .5f, dark, runs[i].clip );
-                runs[i].text.Quads( canvas, runs[i].x + d * .5f, runs[i].y + d * .5f, dark, runs[i].clip );
+                runs[i].text.Quads( canvas, runs[i].x, runs[i].y + d, dark, runs[i].clip, atlas );
+                runs[i].text.Quads( canvas, runs[i].x - d * .5f, runs[i].y + d * .5f, dark, runs[i].clip, atlas );
+                runs[i].text.Quads( canvas, runs[i].x + d * .5f, runs[i].y + d * .5f, dark, runs[i].clip, atlas );
             }
         }
         for ( size_t i = 0; i < runs.size(); ++i )
-            if ( ( runs[i].text.face == LABEL ) == ( atlas == 0 ) )
-                runs[i].text.Quads( canvas, runs[i].x, runs[i].y, runs[i].colour, runs[i].clip );
+            if ( runs[i].text.Uses( atlas ) )
+                runs[i].text.Quads( canvas, runs[i].x, runs[i].y, runs[i].colour, runs[i].clip, atlas );
         RenderEnd();
         glDisable( GL_TEXTURE_2D );
     }

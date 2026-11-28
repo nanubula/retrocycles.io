@@ -34,7 +34,7 @@ export interface PlatformFeatures {
   quickplay?: boolean; // Quick Play asks POST /v1/quickplay for a room (absent on older platforms: off)
   analytics?: boolean; // the page sends its usage events, POST /v1/events (absent: off)
   moveOffers?: boolean; // GET /v1/me may carry moveOffer, a closer server (absent: off)
-  linking?: boolean; // Linked IDs: link codes, /link in official rooms, /v1/me/linked-ids (absent: off)
+  linking?: boolean; // Linked IDs: /v1/me/linked-ids (the page links with the password; absent: off)
   linkByPassword?: boolean; // with linking: link an old id with its password on the page
   gamePasswords?: boolean; // the platform's armathentication authority and /v1/me/game-passwords (absent: off)
   friends?: boolean; // friends, requests, blocks and a room's players
@@ -158,13 +158,6 @@ export interface SessionInfo {
   device: string; // "Chrome on Windows"
   current: boolean;
   sharedComputer: boolean;
-}
-
-// POST /v1/me/link-codes: the one-time code /link takes in an official room
-export interface LinkCode {
-  code: string; // "K7Q-4M2"
-  expiresAt: number;
-  minutes: number; // how long it works
 }
 
 // ---- friends and mutes (contract section 1, "Friends", "Mutes")

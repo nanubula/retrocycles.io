@@ -34,11 +34,18 @@ export interface ClientView {
   error: { text: string; n: number } | null;
   // menuOpen events (the game's INGAME_MENU key), counted so each press toggles
   menuPresses: number;
+  // the last menuOpen's way back: the desktop client opens this menu again on the lane the player left it by (a step
+  // back out of Settings, host_menu_back); null for a press of the key
+  menuBack: { act: string; id: number } | null;
+  // the desktop client's own Esc menu chose a lane that is the page's (the `menuAct` event); a new object each time
+  menuAct: { act: string; id: number | null } | null;
   // chatOpen events (the game's CHAT key, or a template instant chat), counted so each
   // press opens the chat line again, with the prefill of the last one; the first one in an
   // official room also shows the code of conduct
   chatPresses: number;
   chatPrefill: string;
+  // the last chatOpen was a handover of the desktop client's own line (AaChatOpenEvent.handover)
+  chatHandover: boolean;
   // consoleOpen events (the game's CONSOLE_INPUT key, ` by default), counted: each press
   // opens the chat panel on its Console view
   consolePresses: number;
@@ -87,9 +94,12 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
     scene: null,
     error: null,
     menuPresses: 0,
+    menuBack: null,
+    menuAct: null,
     scores: { shown: false, n: 0 },
     chatPresses: 0,
     chatPrefill: "",
+    chatHandover: false,
     consolePresses: 0,
     rounds: { started: 0, ended: 0 },
     players: [],
@@ -125,11 +135,25 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
           aa.on("error", (e: AaErrorEvent) =>
             setView((v) => ({ ...v, error: { text: e.text, n: (v.error ? v.error.n : 0) + 1 } }))
           ),
-          aa.on("menuOpen", () => setView((v) => ({ ...v, menuPresses: v.menuPresses + 1 }))),
+          aa.on("menuOpen", (e: { back?: string; id?: number }) =>
+            setView((v) => ({
+              ...v,
+              menuPresses: v.menuPresses + 1,
+              menuBack: typeof e?.back === "string" && e.back ? { act: e.back, id: typeof e.id === "number" ? e.id : 0 } : null
+            }))
+          ),
+          aa.on("menuAct", (e: { act?: string; id?: number }) =>
+            setView((v) => ({ ...v, menuAct: { act: String(e?.act ?? ""), id: typeof e?.id === "number" ? e.id : null } }))
+          ),
           aa.on("consoleOpen", () => setView((v) => ({ ...v, consolePresses: v.consolePresses + 1 }))),
           aa.on("scores", (e: { show?: boolean }) => setView((v) => ({ ...v, scores: { shown: !!e?.show, n: v.scores.n + 1 } }))),
           aa.on("chatOpen", (e: AaChatOpenEvent) =>
-            setView((v) => ({ ...v, chatPresses: v.chatPresses + 1, chatPrefill: e && typeof e.prefill === "string" ? e.prefill : "" }))
+            setView((v) => ({
+              ...v,
+              chatPresses: v.chatPresses + 1,
+              chatPrefill: e && typeof e.prefill === "string" ? e.prefill : "",
+              chatHandover: !!e?.handover
+            }))
           ),
           // the game's TOGGLE_FULLSCREEN key (p by default): toggled here, at once, while the
           // key press's user activation still allows it (not through React state)

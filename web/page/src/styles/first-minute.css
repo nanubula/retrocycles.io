@@ -252,6 +252,11 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
 
 .gm[hidden] { display: none; }
 
+/* in the menu over a game a pointer that moves gives a lane the focus (GameMenu.tsx hover), as the game-drawn menu
+   does; one that only rests where the menu opened (often on LEAVE THE GAME) leaves it at rest, so only the focused
+   lane is bright */
+.gm .lane:hover:not(:focus) { color: var(--ink-rest); font-weight: 400; }
+
 /* its way out (SheetClose, the sheets' close cell): after the panels, at their top; a press
    off the menu that would lose a typed report note flashes it instead (App.tsx) */
 .gm > .sheet-x { order: 99; margin: 0; }

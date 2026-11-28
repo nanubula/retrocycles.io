@@ -182,7 +182,8 @@ void GLmeter_subby(float value,float max, float locx, float locy, float size, co
     int length = title.Len();
     if ( length > 0 )
     {
-        rTextField titletext(locx-tw*length/2.0,locy,tw,th); // centered
+        // centered; TrueType text by its own width
+        rTextField titletext(locx-(rTextField::SmoothFont() ? rTextField::TextWidth(title,tw,th) : tw*length)/2.0,locy,tw,th);
         titletext << "0xff3333" << title;
     }
 }
@@ -493,7 +494,9 @@ static void display_hud_subby( ePlayer* player ){
                                 int length = message.Len();
 
                                 REAL const w = sg_CharWidth( .15*size, .3*size );
-                                rTextField speed_fastest(subby_FastestLocX-((w*(length-1.5))/2.0),subby_FastestLocY,w,.3*size);
+                                // centered; TrueType text by its own width
+                                REAL const left = rTextField::SmoothFont() ? subby_FastestLocX-((rTextField::TextWidth(message,w,.3*size)-w*1.5)/2.0) : subby_FastestLocX-((w*(length-1.5))/2.0);
+                                rTextField speed_fastest(left,subby_FastestLocY,w,.3*size);
                             /*   rTextField speed_fastest(.7-((.15*size*(length-1.5))/2.0),.65,.15*size,.3*size); */
 
                                 speed_fastest << messageColor << message;
@@ -536,7 +539,9 @@ static void display_hud_subby( ePlayer* player ){
                                 int length = message.Len();
                                 float size = subby_AlivePeopleSize;
                                 REAL const w = sg_CharWidth( .15*size, .3*size );
-                                rTextField enemies_alive(subby_AlivePeopleLocX-((w*(length-1.5))/2.0),subby_AlivePeopleLocY,w,.3*size);
+                                // centered; TrueType text by its own width
+                                REAL const left = rTextField::SmoothFont() ? subby_AlivePeopleLocX-((rTextField::TextWidth(message,w,.3*size)-w*1.5)/2.0) : subby_AlivePeopleLocX-((w*(length-1.5))/2.0);
+                                rTextField enemies_alive(left,subby_AlivePeopleLocY,w,.3*size);
                                 enemies_alive << "0xfefefe" << message;
                             }
                         }
@@ -553,7 +558,9 @@ static void display_hud_subby( ePlayer* player ){
                                 int length = message.Len();
                                 float size = subby_PingSize;
                                 REAL const w = sg_CharWidth( .15*size, .3*size );
-                                rTextField ping(subby_PingLocX-((w*(length-1.5))/2.0),subby_PingLocY,w,.3*size);
+                                // centered; TrueType text by its own width
+                                REAL const left = rTextField::SmoothFont() ? subby_PingLocX-((rTextField::TextWidth(message,w,.3*size)-w*1.5)/2.0) : subby_PingLocX-((w*(length-1.5))/2.0);
+                                rTextField ping(left,subby_PingLocY,w,.3*size);
                                 ping << "0xfefefe" << message;
                             }
                         }
@@ -623,7 +630,8 @@ static void display_fps_subby()
     }
     else
 #endif
-    if(sr_FPSOut){
+    // the 0.4 HUD shows the frame rate itself
+    if(sr_FPSOut && !cCockpitActive()){
         c2 << "0xffffffFPS: " <<fps;
     }
     // Show the time

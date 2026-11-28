@@ -55,7 +55,7 @@ UI_SOURCES := uInput.cpp uInputQueue.cpp uMenu.cpp
 TRON_SOURCES := \
 	gAIBase.cpp gAICharacter.cpp gArena.cpp gCamera.cpp gCycle.cpp \
 	gCycleMovement.cpp gExplosion.cpp gGame.cpp gHud.cpp gHudModern.cpp gHudDraw.cpp gHudFeed.cpp gHudFeedSort.cpp \
-	gHudChat.cpp gHudChatSort.cpp gHudChatLine.cpp gHudSuggest.cpp gHudScores.cpp gHudScoresSort.cpp \
+	gHudChat.cpp gHudChatSort.cpp gHudChatLine.cpp gHudSuggest.cpp gHudScores.cpp gHudScoresSort.cpp gHudMenu.cpp gHudMenuSort.cpp \
 	gLanguageMenu.cpp \
 	gLogo.cpp gMenus.cpp gParser.cpp gParticles.cpp gSensor.cpp gServerBrowser.cpp \
 	gSparks.cpp gSpawn.cpp gStuff.cpp gTeam.cpp gWall.cpp gWinZone.cpp gRouteGuide.cpp \

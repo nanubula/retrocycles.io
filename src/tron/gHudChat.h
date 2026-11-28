@@ -27,8 +27,9 @@ struct gFeedEvent;
 //! (web/page/src/components/ChatOverlay.tsx, styles/chat.css) with the same place, sizes, colours, strips and words.
 //! The newest 8 lines of the last 12 seconds at the top left, the newest at the foot: chat, team chat, whispers, the
 //! room's lines, joins and leaves, and the events while no game feed shows them (gHudFeed.h). The console at rest then
-//! draws none of its lines (rConsole::s_quietLine); full screen and scrolled back it shows them all, and these lines
-//! step aside. The line being typed is the classic chat line, drawn here in the page's look (gHudChatLineDraw).
+//! draws none of its lines (rConsole::s_quietLine); full screen it shows them all, and these lines step aside. The scroll
+//! keys page through these lines (gHudChatScroll), not the console. The line being typed is the classic chat line,
+//! drawn here in the page's look (gHudChatLineDraw).
 
 //! true while these lines are the chosen chat (the desktop client's INTERFACE_CHAT 2)
 bool gHudChatActive();
@@ -39,6 +40,11 @@ void gHudChatSay( ePlayerNetID * sender, tString const & line );
 //! a console line that is no chat line's copy (gHudFeed.cpp's console hook): `event` is the line already sorted as an
 //! event, NULL when it is none
 void gHudChatConsole( std::string const & line, gFeedEvent const * event );
+
+//! the console's scroll keys (MESS_UP/MESS_DOWN/MESS_END: `dir` -1, 1, 0) while these lines are the chat: they page
+//! through the kept lines as the page's chat does (ChatOverlay.tsx page), held on screen 6 s after the last key; the
+//! classic console does not scroll then (gBrowserApi.cpp, su_browserMessScrollHook)
+void gHudChatScroll( int dir );
 
 //! draws the lines in the whole window, `width` x `height` pixels, in the window's -1..1 coordinates
 void gHudChatDraw( int width, int height );

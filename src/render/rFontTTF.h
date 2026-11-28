@@ -16,8 +16,9 @@ GNU General Public License for more details.
 
 // rFontTTF.h: rTextField's text from a TrueType font (FONT_TYPE 1 to 6), with FreeType. Only builds with AA_FREETYPE
 // compile rFontTTF.cpp (configure --enable-freetype, the desktop client). The glyphs of each cell size go into one
-// texture of their own, rendered at that size in screen pixels, and each character is one quad in its rTextField cell,
-// so the text keeps the bitmap font's layout.
+// texture of their own, rendered at that size in the pixels of the area the text is drawn in (glViewport: the HUD's
+// area is taller than the screen). Each character is one quad, and the next one starts after its own advance, as 0.4's
+// FTGL fonts do; no advance is wider than the cell, so a line is never wider than in the bitmap font.
 
 #ifndef ArmageTron_rFontTTF_H
 #define ArmageTron_rFontTTF_H
@@ -42,8 +43,19 @@ bool rTrueTypeReady();
 //! for a line, outside BeginQuads.
 void rTrueTypePrepare( char const * text, int len, REAL cellWidth, REAL cellHeight );
 
-//! draws c in the cell whose top left corner is left, top (screen coordinates, -1 to 1)
+//! draws c in the cell whose top left corner is left, top (screen coordinates, -1 to 1). The glyph's advance goes in the
+//! middle of cellWidth: pass rTrueTypeAdvance to draw it at left.
 void rTrueTypeRender( unsigned char c, REAL left, REAL top, REAL cellWidth, REAL cellHeight );
+
+//! the advance of c in screen units in the line rTrueTypePrepare got (sr_TrueTypeAdvance); cellWidth without one
+REAL rTrueTypeAdvance( unsigned char c, REAL cellWidth );
+
+//! the width of text on one line in screen units: the sum of the advances, at most len times cellWidth. Loads the glyphs
+//! in the current viewport; binds nothing.
+REAL rTrueTypeWidth( char const * text, int len, REAL cellWidth, REAL cellHeight );
+
+//! on: the glyphs drawn from now on keep their place to the fraction of a pixel (rTextField::SetMoving)
+void rTrueTypeSetMoving( bool moving );
 
 //! drops the font and its textures; the next rTrueTypeReady loads them again
 void rTrueTypeReset();

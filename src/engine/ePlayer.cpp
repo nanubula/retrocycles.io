@@ -1624,6 +1624,7 @@ double se_loginTypedAt = -1;
 se_BrowserScoresHook * se_browserScoresHook = NULL;
 se_ScoresDrawnHook * se_scoresDrawnHook = NULL;
 se_TypedLineHook * se_typedLineHook = NULL;
+se_ChatHandoverHook * se_chatHandoverHook = NULL;
 
 #ifdef SE_OS_PASSWORDS
 static tString se_PendingMethodCongested()
@@ -4386,6 +4387,17 @@ public:
 
     virtual bool Event(SDL_Event &e){
 #ifndef DEDICATED
+#if defined( AA_PAGE_HOST ) && SDL_VERSION_ATLEAST(3,0,0)
+        // text the line cannot show (rSDL.h sr_TextInput): the page's chat line goes on with it
+        if ( e.type == SDL_EVENT_TEXT_INPUT && se_chatHandoverHook
+             && (*se_chatHandoverHook)( *content, cursorPos, std::string( sr_TextOf( e ) ) ) )
+        {
+            *content = "";
+            cursorPos = 0;
+            MyMenu()->Exit();
+            return true;
+        }
+#endif
         if (e.type==SDL_KEYDOWN &&
                 (e.key.keysym.sym==SDLK_KP_ENTER || e.key.keysym.sym==SDLK_RETURN)){
 
@@ -7049,6 +7061,8 @@ void ePlayerNetID::DisplayScores()
         ::Color(1,1,1);
         float wmult = rTextField::AspectWidthMultiplier();
         rTextField c(-.7*wmult,.6,(10/W)*wmult,18/H);
+        // the columns line up by character count
+        c.SetFixedCells(true);
 
         // print team ranking if there actually is a team with more than one player
         int maxPlayers = 20;

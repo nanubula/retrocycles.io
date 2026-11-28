@@ -27,7 +27,10 @@ GNU General Public License for more details.
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
+#include <string>
 #include <string.h>
+#include <vector>
 
 #ifdef __APPLE__
 #include <string>
@@ -47,8 +50,8 @@ GNU General Public License for more details.
 // SDL3 event to the client's event: SDL2's layout, SDL 1.2's keysym numbering
 // (as sr_TranslateEvent in rScreen.cpp does for SDL2); false if the client has no use for it
 // The character SDL 1.2 put into the keysym: what the player's layout types with these modifiers,
-// so chat and menu fields work on non-US keyboards (no dead keys: SDL3's text input would have them).
-// The game's fields take Latin-1, so a character above it stays out, as it did with SDL 1.2.
+// so chat and menu fields work on non-US keyboards. While a text line is open the system's text replaces it
+// (sr_PollEvent: dead keys, input methods). The game's fields take Latin-1, so a character above it stays out here.
 static Uint16 sr_TypedCharacter( SDL_Scancode scancode, SDL_Keymod mod, int sym )
 {
     Uint16 const usLayout = sr_UnicodeFromKeysym( sym, mod );
@@ -192,7 +195,7 @@ static bool sr_FromSDL3( SDL_Event const & in, sr_Event & out )
             return true;
         }
 
-        // text input (the characters come from the key events), and everything
+        // typed text (sr_PollEvent takes it while a text line is open), and everything
         // the SDL2 client never looked at
         return false;
     }
@@ -204,34 +207,186 @@ bool sr_TranslateEvent( sr_Event & )
     return true;
 }
 
+// *** typed text ***
+
+// The system's text input is on only while a text line is open (uMenu: an item that takes text), so play never sees
+// it (and an input method stays off then). While it is on, a key press that types a character is followed in SDL's
+// queue by its text (SDL_EVENT_TEXT_INPUT, made from the same key message): the text is the character, so a dead key
+// and the letter after it give one accented letter, and a key the input method takes gives none. Text that comes
+// alone (an input method's result, an on-screen keyboard) is a key press of its own with no key (sym 0), one for each
+// Latin-1 character. Text with anything outside Latin-1 is one SDL_EVENT_TEXT_INPUT event (sr_TextOf).
+static bool sr_textOn = false;
+
+void sr_TextInput( bool on )
+{
+    if ( on == sr_textOn || !sr_window )
+        return;
+    sr_textOn = on;
+    if ( on )
+        SDL_StartTextInput( sr_window );
+    else
+        SDL_StopTextInput( sr_window );
+}
+
+bool sr_TextInputOn()
+{
+    return sr_textOn;
+}
+
+// the texts of the last SDL_EVENT_TEXT_INPUT events given out: a few, for events the client keeps in its own queue
+static int const sr_textSlots = 16;
+static std::string sr_texts[ sr_textSlots ];
+static Uint32 sr_nextTextSlot = 0;
+
+char const * sr_TextOf( sr_Event const & event )
+{
+    if ( event.type != SDL_EVENT_TEXT_INPUT )
+        return "";
+    return sr_texts[ event.text.slot % sr_textSlots ].c_str();
+}
+
+// UTF-8 to code points; a broken sequence is one U+FFFD
+static std::vector< Uint32 > sr_CodePoints( char const * text )
+{
+    std::vector< Uint32 > out;
+    for ( unsigned char const * c = reinterpret_cast< unsigned char const * >( text ); c && *c; )
+    {
+        int const length = *c >= 0xF0 ? 4 : *c >= 0xE0 ? 3 : *c >= 0xC0 ? 2 : 1;
+        Uint32 code = length == 1 ? *c : *c & ( 0x3F >> ( length - 1 ) );
+        bool good = !( *c >= 0x80 && *c < 0xC0 );
+        int k = 1;
+        for ( ; good && k < length; ++k )
+        {
+            good = ( c[k] & 0xC0 ) == 0x80;
+            code = ( code << 6 ) | ( c[k] & 0x3F );
+        }
+        out.push_back( good ? code : 0xFFFD );
+        c += good ? length : 1;
+    }
+    return out;
+}
+
+static bool sr_Printable( Uint32 code )
+{
+    return code >= 32 && code != 127 && !( code >= 0x80 && code < 0xA0 );
+}
+
+// events made from one SDL event: given out one at a time
+static std::deque< sr_Event > sr_pending;
+
+// SDL's typed text as the client's events, appended to sr_pending, from its character `first` on (the key press that
+// typed it took the ones before)
+static void sr_QueueText( SDL_Event const & in, std::vector< Uint32 > const & codes, size_t first )
+{
+    bool latin1 = true;
+    for ( size_t i = first; i < codes.size(); ++i )
+        latin1 = latin1 && codes[i] < 0x100;
+    if ( !latin1 )
+    {
+        sr_Event text;
+        memset( &text, 0, sizeof( text ) );
+        text.text.type = SDL_EVENT_TEXT_INPUT;
+        text.text.timestamp = in.text.timestamp;
+        text.text.windowID = in.text.windowID;
+        text.text.slot = sr_nextTextSlot++;
+        // what the key press did not take
+        std::string utf8;
+        for ( size_t i = first; i < codes.size(); ++i )
+        {
+            char buffer[5] = { 0, 0, 0, 0, 0 };
+            SDL_UCS4ToUTF8( codes[i], buffer );
+            utf8 += buffer;
+        }
+        sr_texts[ text.text.slot % sr_textSlots ] = utf8;
+        sr_pending.push_back( text );
+        return;
+    }
+    for ( size_t i = first; i < codes.size(); ++i )
+    {
+        if ( !sr_Printable( codes[i] ) )
+            continue;
+        sr_Event key;
+        memset( &key, 0, sizeof( key ) );
+        key.key.type = SDL_EVENT_KEY_DOWN;
+        key.key.timestamp = in.text.timestamp;
+        key.key.windowID = in.text.windowID;
+        key.key.state = SDL_PRESSED;
+        key.key.origin = 3;
+        sr_SetKeysymUnicode( key.key.keysym, static_cast< Uint16 >( codes[i] ) );
+        sr_pending.push_back( key );
+    }
+}
+
+// the text SDL queued right behind a key press, taken out of the queue; false if none
+static bool sr_TextOfKey( SDL_Event & text )
+{
+    return SDL_PeepEvents( &text, 1, SDL_PEEKEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST ) == 1 && text.type == SDL_EVENT_TEXT_INPUT
+        && SDL_PeepEvents( &text, 1, SDL_GETEVENT, SDL_EVENT_TEXT_INPUT, SDL_EVENT_TEXT_INPUT ) == 1;
+}
+
 int sr_PollEvent( sr_Event * event )
 {
     if ( !event )
         return SDL_PollEvent( NULL );
 
-    // the release of the last wheel "button"
-    static sr_Event wheelRelease;
-    static bool wheelReleasePending = false;
-    if ( wheelReleasePending )
+    if ( !sr_pending.empty() )
     {
-        wheelReleasePending = false;
-        *event = wheelRelease;
+        *event = sr_pending.front();
+        sr_pending.pop_front();
         return 1;
     }
 
     SDL_Event in;
     while ( SDL_PollEvent( &in ) )
-        if ( sr_FromSDL3( in, *event ) )
+    {
+        if ( sr_textOn && in.type == SDL_EVENT_TEXT_INPUT )
         {
-            if ( in.type == SDL_EVENT_MOUSE_WHEEL )
-            {
-                wheelRelease = *event;
-                wheelRelease.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
-                wheelRelease.button.state = SDL_RELEASED;
-                wheelReleasePending = true;
-            }
+            // text with no key press before it
+            sr_QueueText( in, sr_CodePoints( in.text.text ), 0 );
+            if ( sr_pending.empty() )
+                continue;
+            *event = sr_pending.front();
+            sr_pending.pop_front();
             return 1;
         }
+        if ( sr_textOn && in.type == SDL_EVENT_KEY_DOWN && in.key.repeat )
+        {
+            // the system's repeat of a held key: the client repeats keys itself (uMenu), so its text goes too
+            SDL_Event text;
+            sr_TextOfKey( text );
+            continue;
+        }
+        if ( !sr_FromSDL3( in, *event ) )
+            continue;
+
+        if ( sr_textOn && in.type == SDL_EVENT_KEY_DOWN )
+        {
+            Uint16 const typed = sr_KeysymUnicode( event->key.keysym );
+            if ( sr_Printable( typed ) )
+            {
+                // the character is what the system typed for this key: none (a dead key, a key of the input method),
+                // or another (the accented letter after a dead key)
+                SDL_Event text;
+                std::vector< Uint32 > codes;
+                if ( sr_TextOfKey( text ) )
+                    codes = sr_CodePoints( text.text.text );
+                Uint16 const first = !codes.empty() && codes[0] < 0x100 && sr_Printable( codes[0] ) ? static_cast< Uint16 >( codes[0] ) : 0;
+                sr_SetKeysymUnicode( event->key.keysym, first );
+                if ( !codes.empty() )
+                    sr_QueueText( text, codes, first ? 1 : 0 );
+            }
+        }
+
+        if ( in.type == SDL_EVENT_MOUSE_WHEEL )
+        {
+            // the release of the wheel "button"
+            sr_Event release = *event;
+            release.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            release.button.state = SDL_RELEASED;
+            sr_pending.push_back( release );
+        }
+        return 1;
+    }
 
     return 0;
 }
@@ -274,6 +429,9 @@ static bool SDLCALL sr_SDL3EventFilter( void *, SDL_Event * event )
     // macOS: the webview is the first responder and takes the input itself
     if ( sr_SDL3InputToPage && sr_IsInputEvent( event->type ) )
         return false;
+    // typed text, and the system's repeats of a held key with the text they type: sr_PollEvent sorts them out
+    if ( sr_textOn && ( event->type == SDL_EVENT_TEXT_INPUT || ( event->type == SDL_EVENT_KEY_DOWN && event->key.repeat ) ) )
+        return true;
 
     sr_Event translated;
     if ( !sr_FromSDL3( *event, translated ) )

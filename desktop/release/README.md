@@ -6,7 +6,7 @@ An install and a portable folder have the same layout. Only the installer adds a
 `retrocycles://` links for the player (`desktop/win/README.md`, "The site's links").
 
     <root>/
-      Retrocycles.exe          the launcher (desktop/launcher/launcher.c): "Retrocycles Classic.exe", retrocycles, retrocycles-classic
+      Retrocycles.exe          the launcher (desktop/launcher/launcher.c), retrocycles on Linux; an older Classic install: "Retrocycles Classic.exe", retrocycles-classic
       app/                     the release that runs. Always this path: firewall rules and driver profiles go by path.
         armagetronad.exe, data/, config/, release.txt ("desktop.N\n<package id>\n"), launcher.exe (this release's launcher)
       versions/desktop.N/      the release before this one, and the next one once it is verified
@@ -287,10 +287,10 @@ the commit of the new version's tag (`git ls-remote --tags https://github.com/ac
 | `build_launcher.sh` | the launcher, for each system |
 | `build_client_linux.sh` | the Linux game folder (`desktop/win/build_client_win.sh` for Windows) |
 | `version.sh` | a release's version and its N, one from the other; `tag` makes the next release's tag |
-| `deps.sh` | the versions, sums and configure options of libcurl and libxml2, for both builds |
+| `deps.sh` | the versions, sums and configure options of libcurl, libxml2 and FreeType (and its font drivers), for both builds |
 | `make_package.py` | `stage` the layout, `pack` the zip, tarball and sidecar json. The portable zip is also the update package: the client takes only what is under `app/`. |
 | `package_release.sh` | all of one system's packages for one release |
-| `installer.nsi` | the per-user installer. `/NOSHELL` and `/DATADIR=` are for tests. Uninstall removes what install and the updater added, and keeps player data unless `/REMOVEDATA` or the player says yes. The OS password store is not cleared. |
+| `installer.nsi` | the per-user installer. Both packages install as "Retrocycles" into one folder, so one replaces the other; an older "Retrocycles Classic" install (its shortcut, Apps & Features entry and files) is removed. `/NOSHELL` and `/DATADIR=` are for tests. Uninstall removes what install and the updater added, and keeps player data unless `/REMOVEDATA` or the player says yes. The OS password store is not cleared. |
 | `build_appimage.sh`, `AppRun` | an AppImage: copies `app/` to the player's folder on first run, then it is a normal install with the same updates |
 | `make_manifest.py` | `new`, `promote`, `renew` |
 | `sign_manifest.sh` | minisign, then a check against `update-keys.txt` |

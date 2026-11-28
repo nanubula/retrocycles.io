@@ -3623,6 +3623,18 @@ private:
     bool & guard_;
 };
 
+// which walls take rubber when a cycle grinds them: its own, an enemy's, a team mate's, the rim. The rooms send these;
+// the client predicts its own cycle's rubber with the same rule
+static bool sg_cycleRubberDepleteSelf = true;
+static bool sg_cycleRubberDepleteTeam = true;
+static bool sg_cycleRubberDepleteEnemy = true;
+static bool sg_cycleRubberDepleteRim = true;
+
+static nSettingItemWatched<bool> sg_cycleRubberDepleteSelfConf("CYCLE_RUBBER_DEPLETE_SELF", sg_cycleRubberDepleteSelf, nConfItemVersionWatcher::Group_Bumpy, 12);
+static nSettingItemWatched<bool> sg_cycleRubberDepleteEnemyConf("CYCLE_RUBBER_DEPLETE_ENEMY", sg_cycleRubberDepleteEnemy, nConfItemVersionWatcher::Group_Bumpy, 12);
+static nSettingItemWatched<bool> sg_cycleRubberDepleteTeamConf("CYCLE_RUBBER_DEPLETE_TEAM", sg_cycleRubberDepleteTeam, nConfItemVersionWatcher::Group_Bumpy, 12);
+static nSettingItemWatched<bool> sg_cycleRubberDepleteRimConf("CYCLE_RUBBER_DEPLETE_RIM", sg_cycleRubberDepleteRim, nConfItemVersionWatcher::Group_Bumpy, 12);
+
 // *******************************************************************************************
 // *
 // *	TimestepCore
@@ -3967,8 +3979,43 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
                 // con << "Deep!\n";
             }
 
-            // update rubber usage
-            rubber += rubberneeded / rubberEffectiveness;
+            // update rubber usage: only the kinds of wall that take rubber (CYCLE_RUBBER_DEPLETE_*)
+            gPlayerWall *pWall = maxSpaceHit_ ? (gPlayerWall *)maxSpaceHit_->playerWall : NULL;
+            if (pWall)
+            {
+                gCycle *cycle = pWall->Cycle();
+                if (cycle == this)
+                {
+                    if (sg_cycleRubberDepleteSelf)
+                    {
+                        rubber += rubberneeded / rubberEffectiveness;
+                    }
+                }
+                else
+                {
+                    if (cycle->Team() != this->Team())
+                    {
+                        if (sg_cycleRubberDepleteEnemy)
+                        {
+                            rubber += rubberneeded / rubberEffectiveness;
+                        }
+                    }
+                    else
+                    {
+                        if (sg_cycleRubberDepleteTeam)
+                        {
+                            rubber += rubberneeded / rubberEffectiveness;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                if (sg_cycleRubberDepleteRim)
+                {
+                    rubber += rubberneeded / rubberEffectiveness;
+                }
+            }
 
             numTries = int((sg_rubberCycleTime * ( rubber_granted - rubber ) - 1 )/(sg_rubberCycleTime * step*1.5 + 1));
             int numTriesSpace = int(space*10/verletSpeed_);

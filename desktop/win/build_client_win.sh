@@ -71,7 +71,7 @@ cd /tmp/deps
 if [ ! -f $D/.zlib-$ZLIB_VER ]; then
   fetch https://zlib.net/fossils/zlib-$ZLIB_VER.tar.gz zlib-$ZLIB_VER.tar.gz $ZLIB_SUM; tar xzf zlib-$ZLIB_VER.tar.gz; cd zlib-$ZLIB_VER
   make -f win32/Makefile.gcc PREFIX=$H- BINARY_PATH=$D/bin INCLUDE_PATH=$D/include LIBRARY_PATH=$D/lib install > /tmp/zlib.log 2>&1 || { tail -20 /tmp/zlib.log; exit 1; }
-  rm -f $D/lib/libz.dll.a $D/.libpng-* $D/.libcurl-* $D/.libxml2-*
+  rm -f $D/lib/libz.dll.a $D/.libpng-* $D/.libcurl-* $D/.libxml2-* $D/.freetype-*
   touch $D/.zlib-$ZLIB_VER
   cd /tmp/deps
 fi
@@ -94,21 +94,22 @@ if [ ! -f $D/.libcurl-$CURL_VER ]; then
   touch $D/.libcurl-$CURL_VER
   cd /tmp/deps
 fi
-if [ ! -f $D/.libxml2-$XML_VER ]; then
+if [ ! -f $D/.libxml2-$XML_STAMP ]; then
   fetch https://download.gnome.org/sources/libxml2/${XML_VER%.*}/libxml2-$XML_VER.tar.xz libxml2-$XML_VER.tar.xz $XML_SUM; tar xJf libxml2-$XML_VER.tar.xz; cd libxml2-$XML_VER
-  rm -rf $D/lib/libxml2.* $D/include/libxml2
+  rm -rf $D/lib/libxml2.* $D/include/libxml2 $D/.libxml2-*
   ./configure --host=$H --prefix=$D $XML_CONFIGURE --with-zlib=$D \
     CFLAGS="-O2 $HARDEN" > /tmp/xml.log 2>&1 || { tail -30 /tmp/xml.log; exit 1; }
   make -j$J > /tmp/xmlmake.log 2>&1 && make install > /tmp/xmli.log 2>&1 || { tail -30 /tmp/xmlmake.log; exit 1; }
-  touch $D/.libxml2-$XML_VER
+  touch $D/.libxml2-$XML_STAMP
   cd /tmp/deps
 fi
-if [ ! -f $D/.freetype-$FT_VER ]; then
+if [ ! -f $D/.freetype-$FT_STAMP ]; then
   fetch https://download.savannah.gnu.org/releases/freetype/freetype-$FT_VER.tar.xz freetype-$FT_VER.tar.xz $FT_SUM; tar xJf freetype-$FT_VER.tar.xz; cd freetype-$FT_VER
-  rm -rf $D/lib/libfreetype.* $D/lib/pkgconfig/freetype2.pc $D/include/freetype2
+  rm -rf $D/lib/libfreetype.* $D/lib/pkgconfig/freetype2.pc $D/include/freetype2 $D/.freetype-*
+  ft_modules
   ./configure --host=$H --prefix=$D $FT_CONFIGURE CFLAGS="-O2 $HARDEN" > /tmp/ft.log 2>&1 || { tail -30 /tmp/ft.log; exit 1; }
   make -j$J > /tmp/ftmake.log 2>&1 && make install > /tmp/fti.log 2>&1 || { tail -30 /tmp/ftmake.log; exit 1; }
-  touch $D/.freetype-$FT_VER
+  touch $D/.freetype-$FT_STAMP
   cd /tmp/deps
 fi
 # the WebView2 SDK (NuGet), for its headers only. The loader is compiled in: desktop/win/webview2_loader
@@ -189,9 +190,16 @@ $H-strip -o $P/armagetronad-stripped.exe $P/armagetronad.exe
 $H-objdump -p $P/armagetronad-stripped.exe | grep -q "format RSDS signature" || { echo "the client has no build id"; exit 1; }
 cp $D/bin/SDL$SDL.dll $D/bin/SDL${SDL}_image.dll $D/bin/SDL${SDL}_mixer.dll $P/
 cp "$($H-gcc -print-file-name=libwinpthread-1.dll)" $P/
+# the release DLLs carry their debug sections and symbol tables (2.3 MB of the 6.6): strip them, before they are signed and hashed.
+# Their exports stay, and a crash report names a DLL frame by module and offset, which strip does not change.
+$H-strip $P/SDL$SDL.dll $P/SDL${SDL}_image.dll $P/SDL${SDL}_mixer.dll $P/libwinpthread-1.dll
 cp /tmp/s/desktop/win/webview2_loader/LICENSE $P/LICENSE-webview.txt
 data=$(dirname "$(find /tmp/dest -type d -name textures | head -1)")
 cp -a "$data" $P/data
+# the source tree's notes for its developers (AGENTS.md beside the resources) are no game data, and the Unix install scripts
+# (data/scripts: sysinstall, relocate, rcd_*) never run on Windows
+find $P/data -name AGENTS.md -delete
+rm -rf $P/data/scripts
 conf=$(dirname "$(find /tmp/dest -type f -name settings.cfg | head -1)")
 cp -a "$conf" $P/config
 # the browser's key template: a first start with the page includes it (gBrowserDesktop.cpp), and the page moves old maps to it

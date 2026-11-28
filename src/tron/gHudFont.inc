@@ -19,3 +19,10 @@ int const HUD_ADVANCE[191] = {
     33, 33, 33, 33, 52, 31, 32, 32, 32, 32, 18, 18, 18, 18, 33, 34,
     32, 32, 32, 32, 32, 31, 32, 34, 34, 34, 34, 33, 34, 33, 31,
 };
+// the Polish letters of the Esc menu (bytes 0x80..0x8F: Ą ą Ć ć Ę ę Ł ł Ń ń Ś ś Ź ź Ż ż), after the characters above, face after face:
+// Akshar SemiBold, then Akshar Regular. Their advances in pixels at HUD_EM
+int const HUD_EXTRA = 16, HUD_EXTRA_FACES = 2;
+int const HUD_EXTRA_ADVANCE[32] = {
+    35, 33, 34, 31, 30, 32, 28, 18, 39, 34, 33, 30, 32, 30, 32, 30,
+    32, 30, 31, 28, 27, 28, 25, 15, 34, 31, 30, 27, 30, 28, 30, 28,
+};

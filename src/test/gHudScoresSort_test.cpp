@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "gHudScoresSort.h"
+#include "gHudFeedSort.h"
 
 // Tests for the score table's order and layout (src/tron/gHudScoresSort.h), the C++ copy of the page's scoreboard on its
 // MATCH tab (web/page/src/components/Scoreboard.tsx MatchView, styles/boards.css): the groups and their order, the
@@ -108,6 +109,7 @@ TEST_SUITE("gHudScoresSort")
         players.back().r = 9;
         players.push_back( Player( 4, "d", 2 ) );
         players.push_back( Player( 5, "e", 4 ) );
+        players.push_back( Player( 6, "f", 0, 8, 30 ) );
         std::vector< gScoreGroup > const groups = gScoreGroups( players );
         REQUIRE( groups.size() == 4 );
         // team 8 (30), team 7 (10), then the players with no team as their own groups with no head (their sum)
@@ -122,6 +124,92 @@ TEST_SUITE("gHudScoresSort")
         CHECK( groups[2].score == 4 );
         CHECK( Names( players, groups[2] ) == std::vector< std::string >( 1, "e" ) );
         CHECK( groups[3].score == 2 );
+    }
+
+    TEST_CASE("a local game: every team's id is 0, so a team is its id and its name")
+    {
+        // a free for all: each rider on a team of one named after them; one group, no heads
+        std::vector< gScoreEntry > players;
+        players.push_back( Player( 0, "Armagetron", 3, 0, 3 ) );
+        players.back().teamName = "Armagetron";
+        players.push_back( Player( 0, "Outlook", 1, 0, 1 ) );
+        players.back().teamName = "Outlook";
+        players.push_back( Player( 0, "Nanu4", 2, 0, 2 ) );
+        players.back().teamName = "Nanu4";
+        std::vector< gScoreGroup > groups = gScoreGroups( players );
+        REQUIRE( groups.size() == 1 );
+        CHECK_FALSE( groups[0].team );
+        std::vector< std::string > const all = { "Armagetron", "Nanu4", "Outlook" };
+        CHECK( Names( players, groups[0] ) == all );
+
+        // two teams of two: the names part them
+        players.clear();
+        char const * const names[] = { "a", "b", "c", "d" };
+        for ( int i = 0; i < 4; ++i )
+        {
+            players.push_back( Player( 0, names[i], i, 0, i % 2 ? 7 : 5 ) );
+            players.back().teamName = i % 2 ? "Team gold" : "Team blue";
+        }
+        groups = gScoreGroups( players );
+        REQUIRE( groups.size() == 2 );
+        CHECK( groups[0].name == "Team gold" );
+        CHECK( groups[0].score == 7 );
+        CHECK( groups[1].name == "Team blue" );
+        std::vector< std::string > const gold = { "d", "b" };
+        CHECK( Names( players, groups[0] ) == gold );
+    }
+
+    TEST_CASE("split: a player alone on a team has no head, placed by their own score among the teams")
+    {
+        // the local Training game: an AI team of two (3), Armagetron alone (team score 9, own 4), the player alone (-2)
+        std::vector< gScoreEntry > players;
+        players.push_back( Player( 0, "Player 1", -2, 0, -2 ) );
+        players.back().teamName = "Player 1";
+        players.back().g = 0;
+        players.back().b = 0;
+        players.push_back( Player( 0, "Excel", 3, 0, 3 ) );
+        players.back().teamName = "AI team";
+        players.back().teamB = 0;
+        players.push_back( Player( 0, "Armagetron", 4, 0, 9 ) );
+        players.back().teamName = "Armagetron";
+        players.back().teamR = 3;
+        players.push_back( Player( 0, "Outlook", 0, 0, 3 ) );
+        players.back().teamName = "AI team";
+        players.back().teamB = 0;
+        std::vector< gScoreGroup > const groups = gScoreGroups( players );
+        REQUIRE( groups.size() == 3 );
+        CHECK_FALSE( groups[0].team );
+        CHECK( groups[0].score == 4 );
+        CHECK( groups[0].r == 15 ); // its own colour, not the team's (3)
+        CHECK( Names( players, groups[0] ) == std::vector< std::string >( 1, "Armagetron" ) );
+        CHECK( groups[1].team );
+        CHECK( groups[1].name == "AI team" );
+        std::vector< std::string > const ai = { "Excel", "Outlook" };
+        CHECK( Names( players, groups[1] ) == ai );
+        CHECK_FALSE( groups[2].team );
+        CHECK( Names( players, groups[2] ) == std::vector< std::string >( 1, "Player 1" ) );
+
+        // laid out: one head, the AI team's; 18u above it after Armagetron's row
+        gScoreTable table;
+        table.players = players;
+        gScoreLayout const layout = gScoreLay( table, gScoreWords(), 1280, 720, FONT, &Measure );
+        gScoreText const * head = Find( layout, "AI TEAM" );
+        gScoreText const * alone = Find( layout, "Armagetron" );
+        gScoreText const * outlook = Find( layout, "Outlook" );
+        gScoreText const * you = Find( layout, "Player 1" );
+        REQUIRE( head );
+        REQUIRE( alone );
+        REQUIRE( outlook );
+        REQUIRE( you );
+        CHECK_FALSE( Find( layout, "ARMAGETRON" ) );
+        CHECK_FALSE( Find( layout, "PLAYER 1" ) );
+        CHECK_FALSE( Find( layout, "1 PLAYER" ) );
+        // after Armagetron's row the head has its 18u more above (its line 9u lower: 49.83 px apart at 1280)
+        CHECK( head->baseline - alone->baseline == doctest::Approx( 49.83 ).epsilon( .002 ) );
+        CHECK( outlook->baseline < you->baseline );
+        // the name of a player alone in their own colour, as the swatch; in the AI team the team's
+        CHECK( you->rgb == gFeedReadable( 0xff0000 ) );
+        CHECK( outlook->rgb == 0xffff00 );
     }
 
     TEST_CASE("names in the page's order: letters without case first, then lower case first")
@@ -143,7 +231,11 @@ TEST_SUITE("gHudScoresSort")
 
     TEST_CASE("the box, the tabs, the heads and the rows where the page puts them at 1280 x 720")
     {
-        gScoreTable const table = TeamsRoom();
+        gScoreTable table = TeamsRoom();
+        // Vex in their own colour, the others white
+        table.players[2].r = 12;
+        table.players[2].g = 6;
+        table.players[2].b = 15;
         gScoreWords const words;
         gScoreLayout const layout = gScoreLay( table, words, 1280, 720, FONT, &Measure );
         float const u = 1280 * .000651f;
@@ -194,9 +286,14 @@ TEST_SUITE("gHudScoresSort")
         CHECK( Find( layout, "YOU" ) );
         gScoreText const * vex = Find( layout, "Vex" );
         REQUIRE( vex );
-        // the names in their team's colour (a team of two or more); waiting to respawn, faded
+        // the names in their team's colour (a team of two or more), the swatches the player's own; waiting to respawn,
+        // both faded
         CHECK( vex->rgb == 0x4477ff );
         CHECK( vex->alpha == doctest::Approx( .5f ) );
+        bool vexSwatch = false;
+        for ( size_t i = 0; i < layout.rects.size(); ++i )
+            vexSwatch = vexSwatch || ( layout.rects[i].rgb == 0xcc66ff && std::abs( layout.rects[i].alpha - .3f ) < .001f );
+        CHECK( vexSwatch );
         CHECK( neon->rgb == 0x4477ff );
         CHECK( neon->alpha == doctest::Approx( 1.f ) );
         CHECK( you->rgb == 0xffcc00 );

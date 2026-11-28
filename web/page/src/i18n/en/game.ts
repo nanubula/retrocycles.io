@@ -139,7 +139,7 @@ export const game = {
   "game.auth.asks": "{server} asks you to log in.",
   // {said}: the server's own words, quoted
   "game.auth.asksSays": "{server} asks you to log in. It says: {said}",
-  "game.auth.notYours": "This is the password for {user}, not your Retrocycles password. Only continue if you meant to log in here.",
+  "game.auth.notYours": "This is the password for {user}, not your Retrocycles.io password. Only continue if you meant to log in here.",
   "game.auth.enter": "enter the password",
   "game.auth.notNow": "not now",
   "game.auth.ownAccount": "This is your Retrocycles account. You do not need a password. The server and its admins will see the ID {user}.",
@@ -151,7 +151,7 @@ export const game = {
   "game.auth.refused": "That password was refused. Try again.",
   "game.auth.account": "account",
   "game.auth.password": "password",
-  "game.auth.hint": "The password for this account, not your Retrocycles password. It's sent hashed, never as plain text.",
+  "game.auth.hint": "The password for this account, not your Retrocycles.io password. It's sent hashed, never as plain text.",
 
   // ---- the HUD rail (tiny labels over the meters, keep them short; the game's terms)
   "game.hud.rubber": "Rubber",

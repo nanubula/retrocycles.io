@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -323,6 +324,22 @@ void ReadLines( std::istream & in, bool utf8, Lookup const & lookup, Result & re
                 continue;
             }
         }
+        // the old games' stock is 10 sources, and a player of 0.2.8 can have 2 (often with the sound off): this game's
+        // own number stays (soundSourcesLeast)
+        if ( name == "SOUND_SOURCES" )
+        {
+            char * end = 0;
+            long const sources = std::strtol( value.c_str(), &end, 10 );
+            if ( end == value.c_str() || sources < soundSourcesLeast )
+            {
+                result.fewSoundSources = true;
+                continue;
+            }
+        }
+
+        // a player's name as a room keeps it: a longer one would end in a colour code cut in two
+        if ( name.size() == 8 && name.compare( 0, 7, "PLAYER_" ) == 0 && name[7] >= '1' && name[7] <= '4' )
+            value = CutName( value );
 
         switch ( lookup( name ) )
         {
@@ -733,7 +750,8 @@ bool Inspect( std::string const & root, Install & install )
     // 0.4's own HUD files: in resource/ and the downloaded ones in resource/automatic/
     install.cockpits = FindCockpits( root + "/resource" );
 
-    install.player = StripColors( FirstValue( install, "PLAYER_1" ) );
+    // the name as the import keeps it (ReadLines), without its colours
+    install.player = StripColors( CutName( FirstValue( install, "PLAYER_1" ) ) );
     std::string const saved = FirstValue( install, "SAVED_IN_VERSION" );
     if ( !saved.empty() )
         install.version = saved;
@@ -843,7 +861,117 @@ std::string Report( Install const & install, Result const & result )
         out << "Skipped, lines that are not settings: " << result.otherLines << "\n";
     if ( result.selfVolumeDefault )
         out << "Skipped, SOUND_SELF_FACTOR 0.25 (0.4's default): kept this game's own engine volume\n";
+    if ( result.fewSoundSources )
+        out << "Skipped, SOUND_SOURCES below " << soundSourcesLeast << ": kept " << soundSourcesLeast << ". With fewer, sounds cut each other off.\n";
     return out.str();
+}
+
+// a colour code at i: 0x and six hex digits, or 0xRESETT (tColor::VerifyColorCode, tColoredString::RemoveColorsLoose)
+static bool IsColourCode( std::string const & text, size_t i )
+{
+    if ( i + 8 > text.size() || text[i] != '0' || text[i + 1] != 'x' )
+        return false;
+    if ( text.compare( i + 2, 6, "RESETT" ) == 0 )
+        return true;
+    for ( size_t k = i + 2; k < i + 8; ++k )
+        if ( !std::isxdigit( static_cast< unsigned char >( text[k] ) ) )
+            return false;
+    return true;
+}
+
+std::string CutName( std::string const & name )
+{
+    std::string out;
+    size_t shown = 0;
+    for ( size_t i = 0; i < name.size() && shown < nameShownMax; )
+    {
+        if ( IsColourCode( name, i ) )
+        {
+            out += name.substr( i, 8 );
+            i += 8;
+            continue;
+        }
+        out += name[i++];
+        ++shown;
+    }
+    // no colour code at the end: it colours nothing. A piece of one ("0x00" of an earlier cut) is no code at all
+    for ( ;; )
+    {
+        if ( out.size() >= 8 && IsColourCode( out, out.size() - 8 ) )
+        {
+            out.resize( out.size() - 8 );
+            continue;
+        }
+        size_t const piece = out.rfind( "0x" );
+        if ( piece != std::string::npos && out.size() - piece < 8 )
+        {
+            bool hex = true;
+            for ( size_t k = piece + 2; k < out.size(); ++k )
+                hex = hex && std::isxdigit( static_cast< unsigned char >( out[k] ) );
+            if ( hex )
+            {
+                out.resize( piece );
+                continue;
+            }
+        }
+        return out;
+    }
+}
+
+bool HasTurnKeys( std::vector< KeyBind > const & binds )
+{
+    for ( KeyBind const & bind : binds )
+        if ( bind.player == 1 && ( bind.action == "CYCLE_TURN_LEFT" || bind.action == "CYCLE_TURN_RIGHT" ) )
+            return true;
+    return false;
+}
+
+std::string MenuKeyLine( std::vector< KeyBind > const & binds, std::string & moved )
+{
+    moved.clear();
+    for ( KeyBind const & bind : binds )
+        if ( bind.action == "INGAME_MENU" )
+            return std::string();
+    for ( KeyBind const & bind : binds )
+        if ( bind.key == escapeKey )
+            moved = bind.action;
+    std::ostringstream line;
+    line << "KEYBOARD " << escapeKey << " PLAYER_BIND INGAME_MENU 0";
+    return line.str();
+}
+
+static bool CopyFile( std::string const & from, std::string const & to )
+{
+    std::ifstream in( from.c_str(), std::ios::in | std::ios::binary );
+    if ( !in.good() )
+        return false;
+    std::ofstream out( to.c_str(), std::ios::out | std::ios::binary | std::ios::trunc );
+    out << in.rdbuf();
+    return out.good();
+}
+
+void KeepBefore( std::string const & file, std::string const & backup, std::string const & absent )
+{
+    // the first import's: a later one would keep the first one's file as the one from before
+    if ( HasBefore( backup, absent ) )
+        return;
+    if ( IsFile( file ) )
+        CopyFile( file, backup );
+    else
+        std::ofstream( absent.c_str(), std::ios::out | std::ios::trunc ) << "1\n";
+}
+
+void RestoreBefore( std::string const & file, std::string const & backup, std::string const & absent )
+{
+    if ( !IsFile( backup ) || !CopyFile( backup, file ) )
+        std::remove( file.c_str() );
+    std::remove( backup.c_str() );
+    std::remove( absent.c_str() );
+}
+
+bool HasBefore( std::string const & backup, std::string const & absent )
+{
+    return IsFile( backup ) || IsFile( absent );
 }
 
 }

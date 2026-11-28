@@ -27,14 +27,17 @@ interface AuthPromptProps {
   serverName: string; // the room as the page knows it
   account?: string | null; // the account's own login, when the request is for it: LOG IN answers without a password (onAccount)
   kept?: boolean; // `account` is a login the OS store keeps (name@forums), not the Retrocycles account
+  // "remember on this computer" starts ticked: the request is for the linked old ID chosen for game servers (Profile >
+  // Linked IDs), so its password is typed once and LOG IN answers by itself after that
+  rememberFirst?: boolean;
   onAccount?(): void;
   onAnswer(username: string, password: string, remember: boolean): void;
   onCancel(): void;
 }
 
-export function AuthPrompt({ request, asked, serverName, account, kept, onAccount, onAnswer, onCancel }: AuthPromptProps) {
+export function AuthPrompt({ request, asked, serverName, account, kept, rememberFirst, onAccount, onAnswer, onCancel }: AuthPromptProps) {
   const [user, setUser] = useState(request.username);
-  const [remember, setRemember] = useState(false);
+  const [remember, setRemember] = useState(!!rememberFirst);
   // an ID it can log in with (the account, a kept password) starts on that question, also after a /login of the player's
   const [confirmed, setConfirmed] = useState(!(account && onAccount) && (asked || request.failed));
   const passwordRef = useRef<HTMLInputElement>(null);

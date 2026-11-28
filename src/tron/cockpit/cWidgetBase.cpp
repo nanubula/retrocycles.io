@@ -474,6 +474,11 @@ static int TextColumns(tString const &text) {
 }
 
 REAL TextLength(tString const &text, REAL h) {
+#ifndef DEDICATED
+    // TrueType text by its own width, as TextLine draws it
+    if (rTextField::SmoothFont())
+        return rTextField::TextWidth(text, h * sc_charAspect, h);
+#endif
     return TextColumns(text) * h * sc_charAspect;
 }
 

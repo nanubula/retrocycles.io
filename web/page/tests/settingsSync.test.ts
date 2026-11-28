@@ -186,3 +186,14 @@ test("the rubber warning glow travels, off and back on", () => {
   assert.equal(parseBlob(buildBlob("", {})).page["rc.rubberGlow"], null);
   assert.equal(parseBlob(buildBlob("", { "rc.rubberGlow": "on" })).page["rc.rubberGlow"], null);
 });
+
+test("keepEngineBlob: this device's engine lines only, the account's page keys", async () => {
+  const { keepEngineBlob } = await import("../src/settings/sync.ts");
+  const local = buildBlob("COLOR_R_1 15\nKEYBOARD 97 PLAYER_BIND CYCLE_TURN_LEFT 1", { "rc.hudStyle": "classic", "rc.showFps": "1" });
+  const remote = buildBlob("COLOR_R_1 3\nSHOW_RUBBER 0\nKEYBOARD 98 PLAYER_BIND CYCLE_TURN_RIGHT 1", { "rc.lang": "de" });
+  const kept = parseBlob(keepEngineBlob(local, remote));
+  assert.deepEqual(kept.engineLines, ["COLOR_R_1 15", "KEYBOARD 97 PLAYER_BIND CYCLE_TURN_LEFT 1"]);
+  assert.equal(kept.page["rc.lang"], "de");
+  assert.equal(kept.page["rc.hudStyle"], null);
+  assert.equal(kept.page["rc.showFps"], "1"); // SHOW_FPS, which the import set
+});

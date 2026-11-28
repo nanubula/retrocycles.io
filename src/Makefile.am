@@ -141,7 +141,7 @@ libtron_a_SOURCES=${tron_gles} tron/gAIBase.cpp tron/gAIBase.h tron/gAICharacter
 	tron/gHud.cpp tron/gHud.h tron/gHudModern.cpp tron/gHudModern.h tron/gHudFont.inc\
 	tron/gHudDraw.cpp tron/gHudDraw.h tron/gHudFeed.cpp tron/gHudFeed.h tron/gHudFeedSort.cpp tron/gHudFeedSort.h\
 	tron/gHudChat.cpp tron/gHudChat.h tron/gHudChatSort.cpp tron/gHudChatSort.h tron/gHudChatLine.cpp tron/gHudChatLine.h tron/gHudSuggest.cpp tron/gHudSuggest.h tron/gHudFontChat.inc\
-	tron/gHudScores.cpp tron/gHudScores.h tron/gHudScoresSort.cpp tron/gHudScoresSort.h tron/gLanguageMenu.cpp tron/gLanguageMenu.h tron/gLogo.cpp tron/gLogo.h\
+	tron/gHudScores.cpp tron/gHudScores.h tron/gHudScoresSort.cpp tron/gHudScoresSort.h tron/gHudMenu.cpp tron/gHudMenu.h tron/gHudMenuSort.cpp tron/gHudMenuSort.h tron/gLanguageMenu.cpp tron/gLanguageMenu.h tron/gLogo.cpp tron/gLogo.h\
 	tron/gSettingsImport.cpp tron/gSettingsImport.h\
 	tron/gMenus.cpp tron/gMenus.h tron/gParser.cpp tron/gParser.h tron/gParticles.cpp tron/gParticles.h\
 	tron/gSensor.cpp tron/gSensor.h tron/gServerBrowser.cpp tron/gServerBrowser.h tron/gSparks.cpp tron/gSparks.h\
@@ -238,7 +238,7 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/tMath_test.cpp test/tSysTime_test.cpp test/tCommandLine_test.cpp \
 	test/tEventQueue_test.cpp test/tDirectories_test.cpp test/md5_test.cpp test/memtest_adhoc_test.cpp \
 	test/eTimer_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp test/eCamera_sound_test.cpp \
-	test/ePath_test.cpp test/gRouteGuide_test.cpp test/gHudFeedSort_test.cpp test/gHudChatSort_test.cpp test/gHudChatLine_test.cpp test/gHudSuggest_test.cpp test/gHudScoresSort_test.cpp \
+	test/ePath_test.cpp test/gRouteGuide_test.cpp test/gHudFeedSort_test.cpp test/gHudChatSort_test.cpp test/gHudChatLine_test.cpp test/gHudSuggest_test.cpp test/gHudScoresSort_test.cpp test/gHudMenuSort_test.cpp test/gInterfacePart_test.cpp \
 	test/ePlayer_test.cpp test/ePlayerNetID_test.cpp test/eTeam_test.cpp \
 	test/nSocket_test.cpp test/nNetwork_test.cpp test/nMessage_test.cpp \
 	test/nTransport_test.cpp test/nTransportRtc_test.cpp \
@@ -268,7 +268,7 @@ chat_prefix_test_CXXFLAGS = $(libtron_a_CXXFLAGS)
 chat_prefix_test_LDADD=libtron.a libengine.a libtron.a libengine.a libnetwork.a libui.a librender.a libtools.a $(FREETYPE_LIBS) -lz
 if ENABLE_GLES
 # the page's session code (libtron) reaches the attract scene, and that the stadium
-unit_tests_SOURCES+=tron/gStadium.cpp
+unit_tests_SOURCES+=tron/gStadium.cpp test/rGLES2_list_test.cpp
 chat_prefix_test_SOURCES+=tron/gStadium.cpp
 endif
 

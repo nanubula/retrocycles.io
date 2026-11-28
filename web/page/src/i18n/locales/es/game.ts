@@ -117,7 +117,7 @@ export const game = {
   "game.auth.logInAsk": "¿iniciar sesión?",
   "game.auth.asks": "{server} te pide que inicies sesión.",
   "game.auth.asksSays": "{server} te pide que inicies sesión. Dice: {said}",
-  "game.auth.notYours": "Es la contraseña de {user}, no tu contraseña de Retrocycles. Continúa solo si querías iniciar sesión aquí.",
+  "game.auth.notYours": "Es la contraseña de {user}, no tu contraseña de Retrocycles.io. Continúa solo si querías iniciar sesión aquí.",
   "game.auth.enter": "escribe la contraseña",
   "game.auth.notNow": "ahora no",
   "game.auth.ownAccount": "Es tu cuenta de Retrocycles. No necesitas contraseña. El servidor y sus administradores verán el ID {user}.",
@@ -129,7 +129,7 @@ export const game = {
   "game.auth.refused": "Contraseña rechazada. Inténtalo de nuevo.",
   "game.auth.account": "cuenta",
   "game.auth.password": "contraseña",
-  "game.auth.hint": "La contraseña de esta cuenta, no tu contraseña de Retrocycles. Se envía cifrada, nunca como texto plano.",
+  "game.auth.hint": "La contraseña de esta cuenta, no tu contraseña de Retrocycles.io. Se envía cifrada, nunca como texto plano.",
 
   "game.hud.rubber": "Rubber",
   "game.hud.brake": "Freno",

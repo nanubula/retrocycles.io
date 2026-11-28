@@ -123,7 +123,7 @@ export const game = {
   "game.auth.logInAsk": "anmelden?",
   "game.auth.asks": "{server} bittet dich, dich anzumelden.",
   "game.auth.asksSays": "{server} bittet dich, dich anzumelden. Er sagt: {said}",
-  "game.auth.notYours": "Das ist das Passwort für {user}, nicht dein Retrocycles-Passwort. Mach nur weiter, wenn du dich hier anmelden wolltest.",
+  "game.auth.notYours": "Das ist das Passwort für {user}, nicht dein Retrocycles.io-Passwort. Mach nur weiter, wenn du dich hier anmelden wolltest.",
   "game.auth.enter": "Passwort eingeben",
   "game.auth.notNow": "nicht jetzt",
   "game.auth.ownAccount": "Das ist dein Retrocycles-Konto. Du brauchst kein Passwort. Der Server und seine Admins sehen die ID {user}.",
@@ -135,7 +135,7 @@ export const game = {
   "game.auth.refused": "Das Passwort wurde abgelehnt. Versuch es nochmal.",
   "game.auth.account": "Konto",
   "game.auth.password": "Passwort",
-  "game.auth.hint": "Das Passwort für dieses Konto, nicht dein Retrocycles-Passwort. Es wird gehasht gesendet, nie als Klartext.",
+  "game.auth.hint": "Das Passwort für dieses Konto, nicht dein Retrocycles.io-Passwort. Es wird gehasht gesendet, nie als Klartext.",
 
   // ---- the HUD rail
   "game.hud.rubber": "Gummi",

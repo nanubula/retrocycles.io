@@ -5,7 +5,7 @@
 // note under a tile, the server list's cursor, whether the Profile is up; the session
 // state itself is the client's (useClient), never copied, and who is signed in is the
 // platform store's (platform/session.ts, usePlatform).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useClient } from "./aa/useClient";
 import { t, useLang } from "./i18n";
 import type { AaConsoleEvent, AaHandshakeEvent, AaMoveEvent, AaPlayer, SessionState, ServerEntry } from "./aa/types";
@@ -31,7 +31,7 @@ import { SettingsCell } from "./components/SettingsCell";
 import type { TabId } from "./settings/schema";
 import { useSettingsStore } from "./settings/store";
 import { useConfigSync } from "./settings/useConfigSync";
-import { swatch, type CardSocial, type GameMenuHandle } from "./components/GameMenu";
+import { laneOf, swatch, type CardSocial, type GameMenuHandle, type MenuDirect } from "./components/GameMenu";
 import { Stage, type StageBox } from "./components/Stage";
 import type { ServerBrowserHandle } from "./components/ServerBrowser";
 import { Strip, type Note } from "./components/Strip";
@@ -42,7 +42,7 @@ import { markNewsSeen, refreshNews, settleNews, useNews } from "./platform/news"
 import { ChatDock, type ChatDockHandle } from "./components/ChatDock";
 import { friendsAccount, friendsOn, mutesOn, refreshFriends, refreshMutes, setMute, socialText, socialText as messageText, useFriends, useMutes, useRoomPlayers } from "./platform/friends";
 import { askFriend, getCommunityOtp, getLinkedIds, reportPresence, sendMessage } from "./platform/client";
-import { COMMUNITY_LOGIN_KEY, PENDING_MS, answerFor, asksFor, communityChoiceOf, communityLoginOf, keptAnswerFor, loginNameOf, teamStepOf, type PendingLogin } from "./platform/communityLogin";
+import { COMMUNITY_LOGIN_KEY, PENDING_MS, answerFor, asksFor, communityChoiceOf, communityLoginOf, joinLoginWanted, keptAnswerFor, loginLineOf, loginNameOf, teamStepOf, type PendingLogin } from "./platform/communityLogin";
 import { onMessage, useConversations, useEventStream, useUnread } from "./platform/messages";
 import { directEntry } from "./chat/sort";
 import type { FriendInfo, LinkedIdInfo, PageState } from "./platform/types";
@@ -86,7 +86,7 @@ import { DISCORD_PLATFORM, DISCORD_SHARED_LINK, DISCORD_SHARED_ROOM, discordInvi
 import { DiscordTogether, EmbedPlay, FullGameCell, FullscreenCell, fullscreenOffered } from "./components/Embed";
 import { gameDrawsFeed, pageMetersAvailable, touchPrimary, useCompact, useGameHud } from "./compact";
 import { useHudStyle, useKillFeed } from "./settings/hudStyle";
-import { desktopCanPlay, hostAppReady, hostUpdateRejoinTaken, isDesktop, isTooOldReason, keepHostContext, onHostUpdate, partIsPage, resumeHostContext } from "./aa/host/interface";
+import { desktopCanPlay, hostAppReady, hostMenu, hostMenuBack, hostUpdateRejoinTaken, isDesktop, isTooOldReason, keepHostContext, onHostUpdate, partIsPage, resumeHostContext } from "./aa/host/interface";
 import { DESKTOP_DEVICE_PAGE, DESKTOP_RETURN } from "./platform/desktopSignIn";
 import { DesktopDevice } from "./components/DesktopDevice";
 import { DesktopReturn } from "./components/DesktopReturn";
@@ -194,13 +194,15 @@ function storeTeamWatch(urls: ReadonlySet<string>, key = TEAM_WATCH_KEY): void {
     // private mode: for this run only
   }
 }
-// the servers that said they let only logged-in players play (NO_PLAY_ACCESS): the desktop client logs in to them at
-// the next join. Not before a server said so: a login tells the server who the player is, and the server says it in
-// its chat
+// the servers that said they let only logged-in players play (NO_PLAY_ACCESS): the connecting screen waits for the login
+// at the next join (its login step), and the team step says LOG IN when it does not go through
 const TEAM_LOGIN_KEY = "rc.teams.login";
-function loadTeamLogin(): Set<string> {
+// the servers that said they check no global IDs (NO_GLOBAL_ID): no login at a join there
+const TEAM_NO_LOGIN_KEY = "rc.teams.noGlobalId";
+const NO_GLOBAL_ID = /global id not available|does not support authentication/i;
+function loadTeamLogin(key = TEAM_LOGIN_KEY): Set<string> {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(TEAM_LOGIN_KEY) ?? "[]");
+    const v: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   } catch {
     return new Set();
@@ -208,6 +210,11 @@ function loadTeamLogin(): Set<string> {
 }
 // a login that the page started and that did not end (no "logged in" line, no failure): the team step comes anyway
 const JOIN_LOGIN_MS = 15000;
+// and at least this long after the last /login the page sent
+const JOIN_LOGIN_SENT_MS = 8000;
+// the room's spam protection silences a player (SPAM PROTECTION: you are silenced for the next N seconds.), and drops a
+// /login it gets meanwhile without an answer
+const SILENCED = /SPAM PROTECTION: you are silenced for the next ([\d.]+) seconds/i;
 const LOGIN_FAILED = /login failed|logins with the same account/i;
 
 // how often a network game's ping is read for play_stats
@@ -278,7 +285,7 @@ export function App() {
   useLang();
   const canvas = useMemo(() => document.getElementById("canvas") as HTMLCanvasElement | null, []);
   const client = useClient(canvas);
-  const { aa, phase, state, scene, error, menuPresses, chatPresses, chatPrefill, consolePresses, rounds, players, auth, scores } = client;
+  const { aa, phase, state, scene, error, menuPresses, menuBack, menuAct, chatPresses, chatPrefill, chatHandover, consolePresses, rounds, players, auth, scores } = client;
   const platform = usePlatform();
   // the desktop client with no network connection (offline.ts): Training and the settings work, the rest says it needs the internet.
   // A platform that gave no answer at the start is asked again when the connection is back, and from time to time while it is
@@ -413,6 +420,8 @@ export function App() {
   // view (a chat tab, or the Console)
   const [chatTab, setChatTab] = useState<ChatTab>("all");
   const [chatOpen, setChatOpen] = useState(false);
+  // a line the desktop client's own chat handed over (useClient chatHandover) is open
+  const [handoverLine, setHandoverLine] = useState(false);
   const [chatView, setChatView] = useState<PanelView>("all");
   // the room carries UTF-8 chat (an official room): Korean, Chinese, Japanese
   const [chatUtf8, setChatUtf8] = useState(false);
@@ -430,6 +439,12 @@ export function App() {
   const settingsCellRef = useRef<HTMLButtonElement>(null);
   const newsCellRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<GameMenuHandle>(null);
+  // the desktop client's own Esc menu (src/tron/gHudMenu.h) opened a part of this menu, or Settings: the view it opens
+  // on, and the lane Esc goes back to in the game's menu (hostMenuBack)
+  const menuDirect = useRef<MenuDirect | null>(null);
+  const menuBackTo = useRef<{ act: string; id: number } | null>(null);
+  // the lane the menu opens on next (laneOf): the one the player left it by
+  const menuFocus = useRef<string | null>(null);
   const chatRef = useRef<ChatOverlayHandle>(null);
   // a friend's room to join once the page is back on the home screen (JOIN from inside a game
   // leaves first), and the spectator switch for the next game and what it was before
@@ -1193,8 +1208,15 @@ export function App() {
       settingsStore.saveNow();
       window.setTimeout(() => {
         if (document.body.classList.contains("is-game")) {
-          if (toMenu) setMenuOpen(true);
-          else canvas?.focus({ preventScroll: true });
+          // the desktop client: Esc goes back to the Esc menu that is right now, the game's own or this one, on
+          // SETTINGS (Settings may have put the chat or the HUD in the page, or taken them out); the game chooses
+          if (toMenu && isDesktop()) {
+            canvas?.focus({ preventScroll: true });
+            hostMenuBack("settings", 0);
+          } else if (toMenu) {
+            menuFocus.current = laneOf("settings", 0);
+            setMenuOpen(true);
+          } else canvas?.focus({ preventScroll: true });
         } else settingsCellRef.current?.focus({ preventScroll: true });
       }, 0);
     },
@@ -2262,7 +2284,15 @@ export function App() {
     setMenuOpen((open) => !open);
   };
   useEffect(() => {
-    if (menuPresses > 0) menuKey.current();
+    if (menuPresses === 0) return;
+    // the desktop client's way back out of Settings or a part its own menu opened: this menu, open, on that lane
+    if (menuBack && inGame && !settingsUp) {
+      menuFocus.current = laneOf(menuBack.act, menuBack.id);
+      setMenuOpen(true);
+      return;
+    }
+    menuKey.current();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menuPresses]);
 
   // Esc in full screen is the menu key too (fullscreen.ts escapeInFullscreen): locked to the page
@@ -2290,8 +2320,14 @@ export function App() {
   // closed, the focus goes back to the canvas and the keys to the game
   const menuWasOpen = useRef(false);
   useEffect(() => {
-    if (menuOpen) menuRef.current?.reset();
-    else if (menuWasOpen.current && document.body.classList.contains("is-game") && !profile) canvas?.focus({ preventScroll: true });
+    if (menuOpen) {
+      menuRef.current?.reset(menuDirect.current, menuFocus.current);
+      menuDirect.current = null;
+      menuFocus.current = null;
+    } else {
+      menuBackTo.current = null;
+      if (menuWasOpen.current && document.body.classList.contains("is-game") && !profile) canvas?.focus({ preventScroll: true });
+    }
     menuWasOpen.current = menuOpen;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menuOpen]);
@@ -2327,7 +2363,19 @@ export function App() {
   const loginRunRef = useRef(loginRun);
   loginRunRef.current = loginRun;
   const loginTried = useRef(false); // once in a stay in a room
+  // the page's /login sent again once the room's silence ends (SILENCED), while it waits
+  const loginAgain = useRef<number | null>(null);
+  const loginAgainDue = useRef(0);
+  const loginAgainSent = useRef(false); // once in a login run
+  // the kept passwords sent once on a server in this run (keptAnswerFor's `tried`), by "server|name": a 0.2.9 server
+  // does not say that a login failed, so one is not sent again unasked. One the server took (its "logged in" line) is
+  // sent again at the next join
+  const keptTried = useRef(new Set<string>());
   const teamLogin = useRef(loadTeamLogin());
+  const teamNoLogin = useRef(loadTeamLogin(TEAM_NO_LOGIN_KEY));
+  // the player said NOT NOW (or CANCEL) to a linked ID's password at a join to a server that lets anyone play: no more
+  // logins at a join to such servers in this run (servers that need a login still ask)
+  const openDeclined = useRef(false);
   // the team the player chose when the server said "log in first": chosen again once the login went through
   const teamWanted = useRef<{ join: number } | { create: true } | null>(null);
   useEffect(() => {
@@ -2339,7 +2387,7 @@ export function App() {
     loginTried.current = false;
     teamWanted.current = null;
     if (!communitySession || !aa) return;
-    return aa.on("console", (e: AaConsoleEvent) => {
+    const off = aa.on("console", (e: AaConsoleEvent) => {
       if (NO_PLAY_ACCESS.test(e.text)) {
         setTeamNeedsLogin(true);
         if (url && !teamLogin.current.has(url)) {
@@ -2349,11 +2397,41 @@ export function App() {
       } else if (LOGGED_IN.test(e.text)) {
         const me = meNowRef.current;
         if (me && stripColors(e.text).includes(stripColors(me.name))) {
+          for (const k of [...keptTried.current]) if (k.startsWith(loginServer() + "|")) keptTried.current.delete(k);
           setTeamNeedsLogin(false);
           setLoginRun((r) => (r === "running" ? "done" : r));
         }
-      } else if (LOGIN_FAILED.test(e.text)) setLoginRun((r) => (r === "running" ? "failed" : r));
+      } else if (LOGIN_FAILED.test(e.text)) {
+        setLoginRun((r) => (r === "running" ? "failed" : r));
+        if (NO_GLOBAL_ID.test(e.text) && url && !teamNoLogin.current.has(url)) {
+          teamNoLogin.current.add(url);
+          storeTeamWatch(teamNoLogin.current, TEAM_NO_LOGIN_KEY);
+        }
+      }
+      else {
+        // the page's /login came while the room silenced the player (on a local server: a join soon after
+        // others from the same address; the room keeps the spam count per address): it was dropped. Once more, once.
+        // The silence the room names counts the dropped /login; a new one adds as much again, so twice that long
+        const silenced = SILENCED.exec(e.text);
+        if (!silenced || loginRunRef.current !== "running" || loginAgainSent.current || Date.now() - loginTypedAt.current > 3000) return;
+        const due = Date.now() + parseFloat(silenced[1]) * 2000 + 1000;
+        if (loginAgain.current !== null) {
+          if (due <= loginAgainDue.current) return;
+          window.clearTimeout(loginAgain.current);
+        }
+        loginAgainDue.current = due;
+        loginAgain.current = window.setTimeout(() => {
+          loginAgain.current = null;
+          loginAgainSent.current = true;
+          if (loginRunRef.current === "running") loginAsChosenRef.current(true);
+        }, due - Date.now());
+      }
     });
+    return () => {
+      off();
+      if (loginAgain.current !== null) window.clearTimeout(loginAgain.current);
+      loginAgain.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [communitySession, aa, roomFrom?.url]);
   useEffect(() => {
@@ -2414,7 +2492,7 @@ export function App() {
   const communityLogin = platform.mode === "platform" ? communityLoginOf(platform.user, platform.config) : null;
   const communityOn = () => settingsStore.page(COMMUNITY_LOGIN_KEY) !== "off";
   // the account's linked old IDs (name@forums): LOG IN uses one by default, so the player keeps the rights server admins
-  // gave it. Read at sign-in and each time Settings opens (a link made meanwhile)
+  // gave it. Read at sign-in and each time Settings or the Profile opens or closes (a link made or chosen meanwhile)
   const [linkedIds, setLinkedIds] = useState<LinkedIdInfo[] | null>(null);
   const linkingOn = platform.mode === "platform" && platform.config.features.linking === true;
   useEffect(() => {
@@ -2427,16 +2505,23 @@ export function App() {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [communityLogin, linkingOn, settingsOpen]);
+  }, [communityLogin, linkingOn, settingsOpen, profileOpen]);
   const communityChoice = () => communityChoiceOf(settingsStore.page(COMMUNITY_LOGIN_KEY), communityLogin, linkedIds);
-  // LOG IN with a linked old ID: /login name@forums. A password the OS store keeps answers at once (keptAnswerFor: the
+  // LOG IN with a linked old ID: /login name@forums, with the plain name ("Blue Comet@forums", loginLineOf). A password the OS store keeps answers at once (keptAnswerFor: the
   // player started it); else the prompt asks for it, with "remember on this computer"
   const startLinkedLogin = (gid: string) => {
+    const line = loginLineOf(gid);
     loginTypedAt.current = Date.now();
-    loginWanted.current = loginNameOf("/login " + gid);
-    if (!aa?.chat("/login " + gid)) window.setTimeout(() => chatRef.current?.open("/login " + gid), 0);
+    loginWanted.current = loginNameOf(line);
+    if (!aa?.chat(line)) window.setTimeout(() => chatRef.current?.open(line), 0);
+  };
+  // the name of the linked old ID chosen for game servers, as a server's request names it (lower case), else null
+  const chosenLinkedName = () => {
+    const choice = communityChoice();
+    return choice.kind === "linked" ? loginNameOf(loginLineOf(choice.login))?.toLowerCase() ?? null : null;
   };
   const pendingLogin = useRef<PendingLogin | null>(null);
+
   const approvedLogins = useRef(new Set<string>());
   const loginServer = () => roomFromRef.current?.url ?? sessionName;
   const answerWithAccount = async (request: NonNullable<typeof auth>) => {
@@ -2484,7 +2569,6 @@ export function App() {
     }
   };
   // a login the OS password store keeps (W5, name@forums): the game asks the page first; the same rule as the account
-  const keptTried = useRef(new Set<string>());
   const keptKey = (request: NonNullable<typeof auth>) => loginServer() + "|" + request.username.toLowerCase();
   const answerKept = (request: NonNullable<typeof auth>) => {
     if (!aa?.authStored) return;
@@ -2518,22 +2602,36 @@ export function App() {
     else if (choice.kind === "linked") startLinkedLogin(choice.login);
     else window.setTimeout(() => chatRef.current?.open("/login "), 0);
   };
-  // joinLogin: on a server that lets only logged-in players play, a
-  // player with an account logs in without a question (the page starts the /login: the player's own act, as LOG IN).
-  // At a join when the server said so before (rc.teams.login), with the connecting screen on its login step; else when
-  // the server keeps the player off a team. The team step comes when the server's "logged in" line comes, on a failure,
-  // or after JOIN_LOGIN_MS; a team chosen meanwhile is chosen again
+  const loginAsChosenRef = useRef(loginAsChosen);
+  loginAsChosenRef.current = loginAsChosen;
+  // joinLogin: a player with an account
+  // logs in at each join to a community server without a question (the page starts the /login: the player's own act,
+  // as LOG IN). On a server that said it lets only logged-in players play (rc.teams.login), or that keeps the player off a
+  // team, the connecting screen waits on its login step, and the team step comes when the server's "logged in" line
+  // comes, on a failure, or after JOIN_LOGIN_MS; a team chosen meanwhile is chosen again. On a server that lets anyone
+  // play the login runs while the player plays, and a failure shows nothing; which servers and IDs: joinLoginWanted
   const autoLoginOn = !!communityLogin && communityOn() && communityChoice().kind !== "off";
   useEffect(() => {
-    if (!communitySession || !teamNeedsLogin || loginTried.current || !autoLoginOn || !aa) return;
+    if (!communitySession || loginTried.current || !autoLoginOn || !aa) return;
+    const wanted = joinLoginWanted({
+      needsLogin: teamNeedsLogin,
+      noGlobalIds: teamNoLogin.current.has(roomFromRef.current?.url ?? ""),
+      choice: communityChoice().kind,
+      canKeep: !!aa.authStored,
+      declined: openDeclined.current
+    });
+    if (!wanted) return;
+    // not before the client has this player: a /login with no player reaches no one (at a join to a server
+    // in rc.teams.login it went 0.9 s after the join with no player yet, was lost, and the login ran out after
+    // JOIN_LOGIN_MS with LOG IN on the team step)
     const me = meNowRef.current;
-    if (me && (me.teamId !== null || me.nextTeamId !== null)) return;
+    if (!me || (teamNeedsLogin && (me.teamId !== null || me.nextTeamId !== null))) return;
     loginTried.current = true;
     setLoginRun("running");
-    if (!gameShown) setJoinHold(true);
+    if (teamNeedsLogin && !gameShown) setJoinHold(true);
     loginAsChosen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [communitySession, teamNeedsLogin, autoLoginOn, aa]);
+  }, [communitySession, teamNeedsLogin, autoLoginOn, aa, !!meNow]);
   useEffect(() => {
     if (loginRun !== "running") {
       setJoinHold(false);
@@ -2548,10 +2646,17 @@ export function App() {
       }
       return;
     }
-    const late = window.setTimeout(() => {
+    loginAgainSent.current = false;
+    // not while a /login waits out the room's silence (loginAgain), nor soon after one went
+    const fail = () => {
+      if (loginAgain.current !== null || Date.now() - loginTypedAt.current < JOIN_LOGIN_SENT_MS) {
+        late = window.setTimeout(fail, 500);
+        return;
+      }
       console.info("community login: no answer in " + JOIN_LOGIN_MS / 1000 + " s");
       setLoginRun((r) => (r === "running" ? "failed" : r));
-    }, JOIN_LOGIN_MS);
+    };
+    let late = window.setTimeout(fail, JOIN_LOGIN_MS);
     return () => window.clearTimeout(late);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loginRun]);
@@ -2566,7 +2671,7 @@ export function App() {
   // one LOG IN (login). Without a platform that has accounts, LOG IN opens the chat's /login line
   const accountLogin = !!communityLogin;
   const accountsOffered = platform.mode === "platform" && platform.config.features.accounts === true;
-  const teamStep: TeamStep = teamStepOf({ loginRunning: loginRun === "running", needsLogin: teamNeedsLogin, accountLogin, accountsOffered });
+  const teamStep: TeamStep = teamStepOf({ loginRunning: loginRun === "running" && teamNeedsLogin, needsLogin: teamNeedsLogin, accountLogin, accountsOffered });
   const spectateHere = () => {
     const url = roomFrom?.url;
     if (spectatorBefore.current === null && aa) spectatorBefore.current = aa.getConfig("SPECTATOR_MODE_1")?.value ?? "0";
@@ -2673,6 +2778,11 @@ export function App() {
   // "seen" flag (components/Docs.tsx), so the line says what applies before anyone types.
   useEffect(() => {
     if (chatPresses === 0 || !inGame || menuOpen || profile) return;
+    // the desktop client's own line handed over (text it cannot show): the page's line shows for this one line
+    if (chatHandover) {
+      setHandoverLine(true);
+      document.body.classList.remove("is-classic-chat");
+    }
     chatRef.current?.open(chatPrefill);
     if (!rewardGame || conductLineSeen()) return;
     markConductLineSeen();
@@ -3768,9 +3878,9 @@ export function App() {
     if (playingNow) nudgeScroll();
   }, [playingNow]);
 
-  // the desktop client's classic chat: the page's overlay steps aside
+  // the desktop client's classic chat: the page's overlay steps aside (but for a line the game handed over)
   useEffect(() => {
-    document.body.classList.toggle("is-classic-chat", !partIsPage(aa, "chat"));
+    document.body.classList.toggle("is-classic-chat", !partIsPage(aa, "chat") && !handoverLine);
   });
 
   useEffect(() => {
@@ -3790,6 +3900,7 @@ export function App() {
       const was = chatOpenRef.current;
       chatOpenRef.current = open;
       setChatOpen(open);
+      if (!open) setHandoverLine(false);
       setChatSeen(lastChatId.current());
       setChatView(view);
       if (open || !was) return;
@@ -3951,7 +4062,10 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [friendsUp]);
 
-  useEffect(() => {
+  // shown before the browser paints or runs a timer: the Esc menu's SETTINGS closes the menu in the same render, and on
+  // the desktop client a sheet that came a frame later gave the keys back to the game in between, so the page hid over
+  // the game and came back (a flash in fullscreen)
+  useLayoutEffect(() => {
     if (settingsUp) {
       setSettingsShown(true);
       return;
@@ -4581,6 +4695,74 @@ export function App() {
     return () => document.removeEventListener("keydown", handler);
   }, []);
 
+  // the room's invite link and a watched match's event page, for the menu here and the desktop client's own
+  const menuInvite =
+    privateCode && session === "playing"
+      ? privateRoomLink(privateCode)
+      : gameCode && session === "playing"
+        ? inviteLink(gameCode, myInvite, roomFrom?.entry.direct?.key ?? null)
+        : null;
+  const menuEventPage =
+    tourWatch && session === "playing"
+      ? () => {
+          const v: TourView = { kind: "event", slug: tourWatch.slug, tab: "overview" };
+          leaveGame();
+          openTourView(v);
+        }
+      : null;
+
+  // the desktop client draws its Esc menu in a game itself (src/tron/gHudMenu.h: a page over a full screen game flashes
+  // black as it comes and goes). It gets this menu's lanes and words (host_menu); what only this menu shows (a
+  // challenge, a server's move, the team choice) keeps the Esc key's menu here
+  const hostMenuText =
+    isDesktop() && inGame
+      ? JSON.stringify({
+          own: !!menuDuel || moveAskLine?.kind === "ask" || !!teamChoice,
+          teams: !!teamSwitch && !teamChoice,
+          eventPage: !!menuEventPage,
+          friends: !!friendsAccount(platform),
+          invite: menuInvite ?? "",
+          words: {
+            resume: t("game.menu.resume"),
+            teams: t("game.menu.teams"),
+            eventPage: t("game.menu.eventPage"),
+            invite: t("game.menu.invite"),
+            friends: t("game.menu.friends"),
+            settings: t("game.menu.settings"),
+            leave: t("game.menu.leave"),
+            players: t("game.players.title"),
+            training: t("game.players.training"),
+            you: t("game.players.you"),
+            bot: t("game.players.bot"),
+            esc: t("common.esc"),
+            inviteCopied: t("game.menu.inviteCopied"),
+            inviteShown: t("game.menu.inviteShown")
+          }
+        })
+      : null;
+  useEffect(() => {
+    if (hostMenuText) hostMenu(hostMenuText);
+  }, [hostMenuText]);
+  // a lane of that menu that is the page's (the menuAct event): LEAVE THE GAME and EVENT PAGE as here; SETTINGS, FRIENDS,
+  // TEAMS and a player's card open that part of the page, and Esc there goes back to the game's menu
+  const menuActNow = useRef<(act: string, id: number | null) => void>(() => {});
+  menuActNow.current = (act, id) => {
+    if (!inGame) return;
+    if (act === "leave") return leaveGame();
+    if (act === "eventPage") return menuEventPage?.();
+    if (act === "settings") return openSettings();
+    const view: MenuDirect | null =
+      act === "player" && id !== null ? { kind: "card", id } : act === "friends" ? { kind: "friends" } : act === "teams" ? { kind: "teams" } : null;
+    if (!view) return;
+    if (view.kind === "friends") void refreshFriends().catch(() => {});
+    menuDirect.current = view;
+    menuBackTo.current = { act, id: id ?? 0 };
+    setMenuOpen(true);
+  };
+  useEffect(() => {
+    if (menuAct) menuActNow.current(menuAct.act, menuAct.id);
+  }, [menuAct]);
+
   // ---- the page --------------------------------------------------------------------
 
   return (
@@ -4879,6 +5061,7 @@ export function App() {
         onWantOpen={() => openProfile()}
         onClose={closeProfile}
         colour={plateColour}
+        communityLogin={{ value: settingsStore.page(COMMUNITY_LOGIN_KEY), set: (v) => settingsStore.setPage(COMMUNITY_LOGIN_KEY, v) }}
       />
 
       <Friends
@@ -4954,22 +5137,19 @@ export function App() {
           players={players.length ? players : state?.players ?? []}
           canReport={canReport}
           level={myLevel}
-          invite={privateCode && session === "playing" ? privateRoomLink(privateCode) : gameCode && session === "playing" ? inviteLink(gameCode, myInvite, roomFrom?.entry.direct?.key ?? null) : null}
+          invite={menuInvite}
           onInvite={DISCORD && session === "playing" && !privateCode ? () => void discordInvite(gameCode) : null}
           onLeave={leaveGame}
           // a tournament match watched (WATCH LIVE): its event page, one step away (the game is left; the page opens on the event)
-          onEventPage={
-            tourWatch && session === "playing"
-              ? () => {
-                  const v: TourView = { kind: "event", slug: tourWatch.slug, tab: "overview" };
-                  leaveGame();
-                  openTourView(v);
-                }
-              : null
-          }
+          onEventPage={menuEventPage}
           fullGame={EMBED ? fullPageLink("embed-menu") : null}
           onFullGame={leaveForFullGame}
           onCloseMenu={() => setMenuOpen(false)}
+          onBackOut={() => {
+            const to = menuBackTo.current;
+            setMenuOpen(false);
+            if (to) hostMenuBack(to.act, to.id);
+          }}
           onSettings={openSettings}
           onReport={report}
           social={cardSocial}
@@ -5047,11 +5227,16 @@ export function App() {
               serverName={sessionName}
               account={authAnswer === "ask" ? communityLogin : keptAnswer === "ask" ? auth.username : null}
               kept={authAnswer !== "ask" && keptAnswer === "ask"}
+              rememberFirst={!!auth.canRemember && chosenLinkedName() === auth.username.toLowerCase()}
               onAccount={() => (authAnswer === "ask" ? void answerWithAccount(auth) : answerKept(auth))}
               onAnswer={(user, password, remember) =>
                 answerAuth(() => (auth.canRemember && aa?.authRemember ? aa.authRemember(user, password, remember) : aa?.auth(user, password)))
               }
-              onCancel={() => answerAuth(() => aa?.authCancel())}
+              onCancel={() => {
+                // NOT NOW to a linked ID's password the page asked for at a join to a server that lets anyone play
+                if (!teamNeedsLogin && chosenLinkedName() === auth.username.toLowerCase()) openDeclined.current = true;
+                answerAuth(() => aa?.authCancel());
+              }}
             />
           )}
           {!profile && !menuOpen && !authUp && !summary && !offer && conductLine && <ConductLine />}

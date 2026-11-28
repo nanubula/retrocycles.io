@@ -20,11 +20,13 @@ SDL3, SDL3_image and SDL3_mixer, and the Khronos GLES headers from the image. Ea
 stops the build (`desktop/release/README.md`, "Downloads"). Nothing links against a GLES library: every entry
 point comes from the context at run time (`rGLES2Native.h`), so one exe runs on the driver's GLES (WGL ES profile) or on ANGLE.
 The portable folder is `out/armagetronad` (the build deletes it first, so keep run folders somewhere else): the exe, the
-stripped exe, the SDL DLLs, `libwinpthread-1.dll`, `data/` and `config/`.
+stripped exe, the SDL DLLs, `libwinpthread-1.dll`, `data/` and `config/`. The DLLs are stripped too (the official releases carry
+their debug sections). `data/` has no `AGENTS.md` notes and no Unix install scripts (`data/scripts`).
 
 The game downloads the resources a server names (maps and their DTDs) with libcurl (`--enable-curl`): HTTP and HTTPS only,
-TLS by Schannel with the Windows certificate store, no other library. libxml2 only parses. The build stops if the exe imports a
-libcurl or libxml2 DLL.
+TLS by Schannel with the Windows certificate store, no other library. libxml2 only parses and validates DTDs: `deps.sh` builds it
+without XPath, schemas, RELAX NG, XInclude, HTML and the other parts the game never calls, and FreeType with the TrueType and
+OpenType (CFF) drivers only. The build stops if the exe imports a libcurl or libxml2 DLL.
 
 The game and the launcher (`desktop/release/build_launcher.sh`) are built with `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=2` and
 `--dynamicbase,--nxcompat,--high-entropy-va`. libssp, which both checks need, is linked static. The build stops if the exe imports
@@ -42,7 +44,9 @@ the exe or on PATH.
 
 `build_client_win.sh` also writes `out/armagetronad-classic`: the same folder plus `config/classic.cfg`
 (`desktop/classic/classic.cfg`). That file makes it the Classic package: at its first start the game reads it, shows no
-first-run screens and offers the old installs it finds (`tools/tSettingsImport`, `tron/gSettingsImport`).
+first-run screens and offers the old installs it finds (`tools/tSettingsImport`, `tron/gSettingsImport`). The updater gets the
+package that `app/release.txt` names. Both packages are named Retrocycles (program file, shortcut, Apps & Features, window):
+installing one replaces the other.
 
 The user folder of the SDL3 client is `%APPDATA%\Retrocycles Desktop`, `~/.retrocycles` or
 `~/Library/Application Support/Retrocycles`. The import looks at `%APPDATA%\Armagetron`, `%APPDATA%\Armagetron Experimental` and
@@ -135,6 +139,18 @@ the game bring it back in about 0.5 to 1 s windowed, 1.5 to 1.7 s exclusive. The
 wait for the page, and the console says that it loads. A game with one part set to the page never closes it. `classic.cfg` is
 read only at a first start, so a user folder that exists keeps its value.
 
+**The Esc menu in a game.** With `INTERFACE_MENU 1` the game draws the page's in-game menu itself during a game
+(`src/tron/gHudMenu.cpp`, `gHudMenuSort.cpp`: the page's home view of `GameMenu.tsx` in the same place, sizes, lanes, order,
+words and colours, in the HUD's fonts). A page over a borderless full screen game makes Windows change how it shows the
+frames (Legacy Flip to Composed and back), and the player sees each change as a black flash; this menu does not show the
+page. The page sends its lanes and words in its language (`host_menu`: TEAMS, EVENT PAGE, INVITE with the room's link,
+FRIENDS). RESUME, INVITE (the link to the clipboard) and LEAVE THE GAME act at once. SETTINGS, FRIENDS, TEAMS and a
+player's card open that part of the page directly (the `menuAct` event: one change when it opens, one when it closes), and Esc
+there goes back to the game's menu on the same lane (`host_menu_back`). The keys are the classic menu's (Up, Down, Tab,
+Enter, Space, Esc); the game's own keys wait while it is open, as with the page's menu. The page's own menu still opens
+where the page is over the game already (the team bar, a page part of the HUD or the chat) or has something only it shows (a
+challenge to a duel, a server's move, the team choice). No setting: `INTERFACE_MENU 0` keeps the classic menu.
+
 **A screen or a choice over a classic game.** The page says what it holds over a running game without the keys
 (`host_show`, from `web/page/src/aa/host/desktop.ts`): an element marked `data-aa-show="page"` (the connecting screen's
 login step) makes the game show the page; one marked `data-aa-pointer="page"` (the team bar) also gives it the mouse and
@@ -165,6 +181,9 @@ rewrites `fonts/cjk/faces.css` so that the address of each slice is `<siteUrl>/f
 `platform.production.json`), and corrects `fonts/NOTICE.txt`. `chat/text.ts` links the local `faces.css` the first time a CJK
 line shows, and the webview gets only the slices it draws. If a slice does not come, the next family in `chat.css` draws the
 line. The rest of the page does not use these fonts.
+
+`build_page.sh` also leaves out what only the site uses: the share images, `robots.txt`, the sitemaps, the search engines' key
+files, and `fonts/armagetron.ttf` (every desktop webview reads the WOFF2 copy).
 
 The site must send `Access-Control-Allow-Origin` on `/fonts/cjk/*`, because a font is always a CORS fetch and the origin of the
 page is `https://desktop.retrocycles.invalid`. Without the header the desktop client shows the system font for CJK text.

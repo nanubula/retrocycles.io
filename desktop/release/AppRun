@@ -8,9 +8,14 @@ number() {
     sed -n '1s/^desktop\.\([0-9]*\).*/\1/p' "$1" 2>/dev/null
 }
 
+# the package id (release.txt's second line): the other package's copy is replaced at any release
+package() {
+    sed -n '2p' "$1" 2>/dev/null
+}
+
 have=$(number "$root/app/release.txt")
 new=$(number "$seed/release.txt")
-if [ -z "$have" ] || [ "$new" -gt "$have" ]; then
+if [ -z "$have" ] || [ "$new" -gt "$have" ] || [ "$(package "$seed/release.txt")" != "$(package "$root/app/release.txt")" ]; then
     mkdir -p "$root"
     tmp="$root/app.new"
     rm -rf "$tmp"

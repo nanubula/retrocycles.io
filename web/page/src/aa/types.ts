@@ -199,6 +199,9 @@ export interface AaConsoleEvent {
 // the game's chat key (action CHAT) or a template instant chat: the page opens its chat line
 export interface AaChatOpenEvent {
   prefill: string;
+  // the desktop client's own chat line (INTERFACE_CHAT 2) got text it cannot show (an input method's Chinese, Japanese
+  // or Korean, an emoji): this line goes on here, over the game, for this one line
+  handover?: boolean;
 }
 
 export interface AaErrorEvent {

@@ -175,6 +175,14 @@ void uMenu::OnEnter(){
     exitFlag=0;
     yOffset=menuTop;
     REAL lastt=0;
+
+    // the system's text input as it was, at the end (rSDL.h): on only while a field to type in is the item
+    struct TextInputBack
+    {
+        bool before;
+        TextInputBack(): before( sr_TextInputOn() ) {}
+        ~TextInputBack() { sr_TextInput( before ); }
+    } textInputBack;
     REAL ts=0;
     bool snapScroll = false;
 
@@ -226,6 +234,7 @@ void uMenu::OnEnter(){
             selected = items.Len()-1;
 
 #ifndef DEDICATED
+        sr_TextInput( items[selected]->TakesText() );
         {
             SDL_Event tEvent;
             uInputProcessGuard inputProcessGuard;
@@ -836,8 +845,46 @@ void uMenuItemString::Render(REAL x,REAL y,
 #endif
 }
 
+// UTF-8 to the field's Latin-1: what the game cannot show is left out
+static std::string su_Latin1Of( char const * utf8 )
+{
+    std::string out;
+    for ( unsigned char const * c = reinterpret_cast< unsigned char const * >( utf8 ); *c; )
+    {
+        int const length = *c >= 0xF0 ? 4 : *c >= 0xE0 ? 3 : *c >= 0xC0 ? 2 : 1;
+        if ( length == 1 && *c >= 32 && *c < 127 )
+            out += static_cast< char >( *c );
+        else if ( length == 2 && *c <= 0xC3 && ( c[1] & 0xC0 ) == 0x80 )
+        {
+            unsigned char const latin1 = static_cast< unsigned char >( ( ( *c & 0x03 ) << 6 ) | ( c[1] & 0x3F ) );
+            if ( latin1 >= 0xA0 )
+                out += static_cast< char >( latin1 );
+        }
+        for ( int k = 0; k < length && *c; ++k )
+            ++c;
+    }
+    return out;
+}
+
 bool uMenuItemString::Event(SDL_Event &e){
 #ifndef DEDICATED
+#if SDL_VERSION_ATLEAST(3,0,0)
+    // typed text with letters outside Latin-1 (rSDL.h sr_TextInput): the field keeps the ones the game can show
+    if ( e.type == SDL_EVENT_TEXT_INPUT )
+    {
+        for ( char const ch : su_Latin1Of( sr_TextOf( e ) ) )
+        {
+            if ( content->Len() >= maxLength_ )
+                break;
+            for ( int i = content->Len() - 1; i >= cursorPos; i-- )
+                ( *content )[i + 1] = ( *content )[i];
+            ( *content )[content->Len() - 1] = 0;
+            ( *content )[cursorPos] = ch;
+            cursorPos++;
+        }
+        return true;
+    }
+#endif
     if (e.type!=SDL_KEYDOWN)
         return false;
     bool ret=true;

@@ -117,7 +117,7 @@ export const game = {
   "game.auth.logInAsk": "entrar?",
   "game.auth.asks": "{server} pede que você entre.",
   "game.auth.asksSays": "{server} pede que você entre. Diz: {said}",
-  "game.auth.notYours": "Esta é a senha de {user}, não a sua senha do Retrocycles. Só continue se você queria entrar aqui.",
+  "game.auth.notYours": "Esta é a senha de {user}, não a sua senha do Retrocycles.io. Só continue se você queria entrar aqui.",
   "game.auth.enter": "digite a senha",
   "game.auth.notNow": "agora não",
   "game.auth.ownAccount": "Esta é a sua conta Retrocycles. Você não precisa de senha. O servidor e os admins dele verão o ID {user}.",
@@ -129,7 +129,7 @@ export const game = {
   "game.auth.refused": "Essa senha foi recusada. Tente de novo.",
   "game.auth.account": "conta",
   "game.auth.password": "senha",
-  "game.auth.hint": "A senha desta conta, não a sua senha do Retrocycles. Ela vai com hash, nunca em texto puro.",
+  "game.auth.hint": "A senha desta conta, não a sua senha do Retrocycles.io. Ela vai com hash, nunca em texto puro.",
 
   "game.hud.rubber": "Borracha",
   "game.hud.brake": "Freio",

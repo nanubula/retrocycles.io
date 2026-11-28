@@ -9,6 +9,8 @@
 // The menu is marked data-aa-keys="page", so while the focus is inside it the client leaves
 // every key to the page (web/wasm/API.md "Setup"); Escape steps back (report -> card -> home ->
 // closed), and closing gives the keys back to the game.
+// The desktop client draws the home view itself in a game (src/tron/gHudMenu.h) and opens a card, the friends or the
+// teams here directly (reset with that view): Esc on that view goes back to the game's menu (onBackOut).
 import { MenuTeams, type TeamChoice } from "./TeamBar";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AaPlayer } from "../aa/types";
@@ -25,6 +27,22 @@ import { touchPrimary } from "../compact";
 import { t } from "../i18n";
 
 type View = { kind: "home" } | { kind: "card"; id: number } | { kind: "report"; id: number } | { kind: "friends" } | { kind: "teams" };
+// a view the desktop client's own menu opens directly
+export type MenuDirect = { kind: "card"; id: number } | { kind: "friends" } | { kind: "teams" };
+
+// the home view's lane for a part the menu opened (menuAct names: "settings", "teams", "friends", "player" and its id):
+// the focus goes back there when the player steps back out of that part
+export function laneOf(act: string, id: number): string | null {
+  if (act === "settings") return "#menu-settings";
+  if (act === "teams") return "#menu-teams-lane";
+  if (act === "friends") return "#menu-friends";
+  if (act === "player") return "#player-" + id;
+  return null;
+}
+
+// Enter and Space act only this long after the menu opened: a key typed for the sheet that just closed never acts
+// here, on LEAVE THE GAME least of all
+const SETTLE_MS = 150;
 
 // the account's friends in the game (App.tsx): the list, asked again when the view opens
 export interface MenuFriends {
@@ -75,8 +93,9 @@ export interface MenuMoveAsk {
 }
 
 export interface GameMenuHandle {
-  // the menu just opened: home, the focus on its first action
-  reset(): void;
+  // the menu just opened: home, the focus on its first action or on `focus` (a lane, laneOf); or `direct`, that view,
+  // whose Esc leaves the menu
+  reset(direct?: MenuDirect | null, focus?: string | null): void;
 }
 
 interface GameMenuProps {
@@ -97,6 +116,8 @@ interface GameMenuProps {
   fullGame?: string | null;
   onFullGame?(): void;
   onClose(): void;
+  // Esc on the view reset() opened directly (the desktop client's menu is drawn by the game): back to that menu
+  onBackOut?: (() => void) | null;
   // the Settings sheet in the menu's place
   onSettings(): void;
   onReport(target: ReportTarget, reason: ReasonId, note: string): Promise<ReportResult>;
@@ -120,10 +141,11 @@ export function swatch(p: AaPlayer): string {
 }
 
 export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameMenu(
-  { open, local, serverName, players, canReport, level, invite, onInvite, onLeave, onEventPage, fullGame, onFullGame, onClose, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch },
+  { open, local, serverName, players, canReport, level, invite, onInvite, onLeave, onEventPage, fullGame, onFullGame, onClose, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch },
   ref
 ) {
   const [view, setView] = useState<View>({ kind: "home" });
+  const [direct, setDirect] = useState<MenuDirect | null>(null);
   // a player who left keeps the card readable: the last copy we saw
   const [lastSeen, setLastSeen] = useState<Record<number, AaPlayer>>({});
   const [reason, setReason] = useState<ReasonId | null>(null);
@@ -138,14 +160,20 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
   const focusNext = useRef<string | null>(null);
 
   useImperativeHandle(ref, () => ({
-    reset() {
-      setView({ kind: "home" });
+    reset(to, focus) {
+      setView(to ?? { kind: "home" });
+      setDirect(to ?? null);
       setNotice(null);
       setFailure(null);
       setCopied(null);
-      focusNext.current = "#menu-resume";
+      focusNext.current = to ? null : (focus ?? "#menu-resume");
     }
   }));
+
+  const openedAt = useRef(0);
+  useEffect(() => {
+    if (open) openedAt.current = performance.now();
+  }, [open]);
 
   useEffect(() => {
     if (!players.length) return;
@@ -219,8 +247,11 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
   // the friend chosen in the friends view (its JOIN and SPECTATE showing)
   const [chosenFriend, setChosenFriend] = useState<string | null>(null);
 
+  // the view the game's menu opened: Esc goes back there
+  const atDirect = !!direct && direct.kind === view.kind && (direct.kind !== "card" || (view.kind === "card" && view.id === direct.id));
   const back = () => {
-    if (view.kind === "friends" && chosenFriend) {
+    if (atDirect && !(view.kind === "friends" && chosenFriend)) (onBackOut ?? onClose)();
+    else if (view.kind === "friends" && chosenFriend) {
       focusNext.current = "#mf-" + chosenFriend;
       setChosenFriend(null);
       setView({ ...view });
@@ -305,6 +336,10 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
       e.preventDefault();
       if (view.kind === "report") void send();
     } else if ((e.key === "Enter" || e.key === " ") && !field) {
+      if (e.repeat || performance.now() - openedAt.current < SETTLE_MS) {
+        e.preventDefault();
+        return;
+      }
       if (target.tagName === "BUTTON") {
         e.preventDefault();
         if (!(target as HTMLButtonElement).disabled) target.click();

@@ -384,22 +384,24 @@ char const sc_file0[] = R"aacockpit(<?xml version="1.0" encoding="ISO-8859-1" st
                 <Text value="Rubber" />
             </Caption>
             <Background>
-                <Gradient orientation="value">
-                    <Color r="0." g="1." b="0." alpha=".0" at="0." />
-                    <Color r="0." g="1." b="0." alpha=".1" at=".3" />
-                    <Color r="1." g="1." b="1." alpha=".2" at=".4" />
-                    <Color r="1." g="1." b="1." alpha=".2" at="1." />
-                </Gradient>
+                <Solid>
+                    <Color r="1." g="1." b="1." alpha=".5" />
+                </Solid>
             </Background>
             <Foreground>
                 <Gradient orientation="value">
-                    <Color r="0." g="1." b="0." alpha=".7" at="0." />
-                    <Color r="0." g="1." b="0." alpha=".7" at=".3" />
-                    <Color r="1." g="1." b="0." alpha=".7" at=".6" />
-                    <Color r="1." g="0." b="0." alpha=".7" at=".8" />
-                    <Color r="1." g="0." b="0." alpha=".7" at="1." />
+                    <Color r="0." g="1." b="0." alpha=".9" at="0." />
+                    <Color r="0." g="1." b="0." alpha=".9" at=".3" />
+                    <Color r="1." g="1." b="0." alpha=".9" at=".6" />
+                    <Color r="1." g="0." b="0." alpha=".9" at=".8" />
+                    <Color r="1." g="0." b="0." alpha=".9" at="1." />
                 </Gradient>
             </Foreground>
+            <LineColor>
+                <Solid>
+                    <Color r="0" g="0" b="0" alpha="0" />
+                </Solid>
+            </LineColor>
         </BarGauge>
         <BarGauge part="brakes" camera="^in">
             <DataSet>
@@ -417,16 +419,21 @@ char const sc_file0[] = R"aacockpit(<?xml version="1.0" encoding="ISO-8859-1" st
             </Caption>
             <Background>
                 <Solid>
-                    <Color r="1." g="1." b="1." alpha=".2" />
+                    <Color r="1." g="1." b="1." alpha=".5" />
                 </Solid>
             </Background>
             <Foreground>
                 <Gradient orientation="value">
-                    <Color r="1." g="0." b="0." alpha=".7" at="0." />
-                    <Color r="1." g="1." b="0." alpha=".7" at=".5" />
-                    <Color r="0." g="1." b="0." alpha=".7" at="1." />
+                    <Color r="1." g="0." b="0." alpha=".9" at="0." />
+                    <Color r="1." g="1." b="0." alpha=".9" at=".5" />
+                    <Color r="0." g="1." b="0." alpha=".9" at="1." />
                 </Gradient>
             </Foreground>
+            <LineColor>
+                <Solid>
+                    <Color r="0" g="0" b="0" alpha="0" />
+                </Solid>
+            </LineColor>
         </BarGauge>
 
         <!-- Example configuration for a Enemies: x Mates: y display -->
@@ -592,6 +599,11 @@ char const sc_file0[] = R"aacockpit(<?xml version="1.0" encoding="ISO-8859-1" st
                     <Color r="0." g="1." b="0." alpha="1." />
                 </Solid>
             </Foreground>
+            <LineColor>
+                <Solid>
+                    <Color r="0" g="0" b="0" alpha="0" />
+                </Solid>
+            </LineColor>
         </BarGauge>
         <Map part="map" camera="^in">
             <Position x="0.73" y="-0.72" />

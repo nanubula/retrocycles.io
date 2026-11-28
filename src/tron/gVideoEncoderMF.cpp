@@ -312,7 +312,7 @@ gVideoEncoder * gVideoEncoderCreate()
     return Started() ? new gVideoEncoderMF : nullptr;
 }
 
-bool gVideoEncoderCan( int width, int height, int fps, int bitrate, bool hardwareOnly )
+static bool Can( int width, int height, int fps, int bitrate, bool hardwareOnly )
 {
     if ( !Started() )
         return false;
@@ -334,6 +334,16 @@ bool gVideoEncoderCan( int width, int height, int fps, int bitrate, bool hardwar
     fflush( stdout );
     writer.Abort();
     DeleteFileW( path.c_str() );
+    return ok;
+}
+
+bool gVideoEncoderCan( int width, int height, int fps, int bitrate, bool hardwareOnly )
+{
+    // gVideoExport::Probe asks on a thread of its own: COM for it, before Started can make it a single threaded one
+    HRESULT const com = CoInitializeEx( nullptr, COINIT_MULTITHREADED );
+    bool const ok = Can( width, height, fps, bitrate, hardwareOnly );
+    if ( SUCCEEDED( com ) )
+        CoUninitialize();
     return ok;
 }
 

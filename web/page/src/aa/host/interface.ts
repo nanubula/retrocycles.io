@@ -236,6 +236,33 @@ export function hostAppReady(): void {
   hostSend("host_app_ready");
 }
 
+// the in-game menu's lanes and words, for the menu the desktop client draws in a game (src/tron/gHudMenu.h). Its font
+// has Latin-1 and the Polish letters (src/tron/gHudMenuSort.h gMenuExtraLetters): another letter goes as its plain
+// letter, else "?"
+const MENU_LETTERS = "\u0104\u0105\u0106\u0107\u0118\u0119\u0141\u0142\u0143\u0144\u015a\u015b\u0179\u017a\u017b\u017c";
+export function latin1(text: string): string {
+  let out = "";
+  for (const ch of text) {
+    if (ch.charCodeAt(0) <= 0xff || MENU_LETTERS.includes(ch)) out += ch;
+    else {
+      const base = ch.normalize("NFD").charAt(0);
+      out += base.charCodeAt(0) <= 0xff ? base : "?";
+    }
+  }
+  return out;
+}
+
+export function hostMenu(json: string): void {
+  const menu = JSON.parse(json) as { words?: Record<string, string> };
+  if (menu.words) for (const k of Object.keys(menu.words)) menu.words[k] = latin1(menu.words[k]);
+  hostSend("host_menu", JSON.stringify(menu));
+}
+
+// Esc out of the part of the page the game's menu opened: that menu again, on the lane it came from
+export function hostMenuBack(act: string, id: number): void {
+  hostSend("host_menu_back", act, id);
+}
+
 // what this page wants back when it reloads in a running game (the webview closes in a classic game)
 export function keepHostContext(json: string): void {
   hostSend("host_context", json);
@@ -300,11 +327,8 @@ export { desktopCanPlay } from "./desktopAddress";
 
 export function partIsPage(aa: Aa | null, part: InterfacePart): boolean {
   if (!aa || !isDesktop()) return true;
-  const value = aa.getConfig(SETTING[part])?.value;
-  // INTERFACE_CHAT 2: the game draws the chat lines in the page's look (src/tron/gHudChat.cpp) and types in its own
-  // chat line, so the chat is not the page's
-  if (part === "chat") return value !== "0" && value !== "2";
-  // INTERFACE_SCORES 2: the game draws the score table in the page's look (src/tron/gHudScores.cpp)
-  if (part === "scores") return value !== "0" && value !== "2";
-  return value !== "0";
+  // the desktop client's chat and score table are the game's: drawn in the page's look (2, src/tron/gHudChat.cpp,
+  // gHudScores.cpp) or classic (0). The page's own over the game is the browser's only (src/tron/gInterfacePart.h)
+  if (part === "chat" || part === "scores") return false;
+  return aa.getConfig(SETTING[part])?.value !== "0";
 }

@@ -131,9 +131,12 @@ test("the first start: the unsigned steps go with one flag per system; Linux alw
   assert.match(unsigned, /More info/);
   assert.match(unsigned, /Run anyway/);
   assert.match(unsigned, /Open Anyway/);
-  assert.match(unsigned, /xattr -dr com\.apple\.quarantine &quot;\/Applications\/Retrocycles Classic\.app&quot;/);
+  // the Classic package's app is Retrocycles too; only its files say classic
+  assert.match(unsigned, /xattr -dr com\.apple\.quarantine &quot;\/Applications\/Retrocycles\.app&quot;/);
+  assert.match(unsigned, /<b>Retrocycles\.exe<\/b>/);
+  assert.ok(!unsigned.includes("Retrocycles Classic") && !unsigned.includes("retrocycles-classic<"));
   assert.match(unsigned, /chmod \+x retrocycles-0\.9\.1-linux-x64-classic\.AppImage/);
-  assert.match(unsigned, /\.\/Retrocycles\/retrocycles-classic/);
+  assert.match(unsigned, /\.\/Retrocycles\/retrocycles</);
   assert.match(unsigned, /sudo apt install libwebkit2gtk-4\.1-0/);
   const signed = renderFirstStart("standard", r, { windows: false, macos: false });
   assert.ok(!/Windows protected|Run anyway|Open Anyway|quarantine|Smart App Control/.test(signed));

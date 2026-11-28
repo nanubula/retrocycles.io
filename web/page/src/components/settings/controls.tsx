@@ -351,7 +351,8 @@ function TypeIn({ initial, unit, onDone }: { initial: string; unit?: string; onD
 
 // ---- text --------------------------------------------------------------------------------------
 
-export function TextWell({ id, value, max, disabled, placeholder, colors, onCommit }: { id: string; value: string; max?: number; disabled?: boolean; placeholder?: string; colors?: boolean; onCommit(v: string): void }) {
+// clean: what a typed text becomes in the field (the player's name: limitName)
+export function TextWell({ id, value, max, disabled, placeholder, title, colors, clean, onCommit }: { id: string; value: string; max?: number; disabled?: boolean; placeholder?: string; title?: string; colors?: boolean; clean?(v: string): string; onCommit(v: string): void }) {
   const [draft, setDraft] = useState(value);
   const focused = useRef(false);
   useEffect(() => {
@@ -366,12 +367,13 @@ export function TextWell({ id, value, max, disabled, placeholder, colors, onComm
       maxLength={max}
       disabled={disabled}
       placeholder={placeholder}
+      title={title}
       spellCheck={false}
       autoComplete="off"
       aria-labelledby={"st-" + id + "-key"}
       data-nav=""
       onFocus={() => (focused.current = true)}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => setDraft(clean ? clean(e.target.value) : e.target.value)}
       onBlur={() => {
         focused.current = false;
         if (draft !== value) onCommit(draft);

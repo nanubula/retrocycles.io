@@ -340,6 +340,73 @@ std::vector< size_t > gChatAtRest( std::vector< gChatLine > const & list, double
     return shown;
 }
 
+std::vector< size_t > gChatPageable( std::vector< gChatLine > const & list, bool events )
+{
+    std::vector< size_t > out;
+    for ( size_t i = 0; i < list.size(); ++i )
+        if ( events || list[i].kind != gChat_Event )
+            out.push_back( i );
+    return out;
+}
+
+namespace
+{
+// where the held page ends in pageable: after the line held, or (that line gone) after the last one up to its id
+size_t HeldEnd( gChatPaging const & paging, std::vector< gChatLine > const & list, std::vector< size_t > const & pageable, size_t count )
+{
+    size_t end = 0;
+    for ( size_t i = 0; i < pageable.size(); ++i )
+        if ( list[ pageable[i] ].id == paging.backTo )
+            end = i + 1;
+    if ( end == 0 )
+        while ( end < pageable.size() && list[ pageable[end] ].id <= paging.backTo )
+            ++end;
+    return std::max( end, std::min( count, pageable.size() ) );
+}
+}
+
+void gChatPage( gChatPaging & paging, std::vector< gChatLine > const & list, std::vector< size_t > const & pageable, size_t shown, size_t count, int dir )
+{
+    size_t const n = pageable.size();
+    size_t const end = paging.backTo == 0 ? n : HeldEnd( paging, list, pageable, count );
+    auto const held = [&]( size_t e ) {
+        e = std::min( n, e );
+        paging.backTo = list[ pageable[ e > 0 ? e - 1 : 0 ] ].id;
+    };
+    if ( dir == 0 )
+        paging.backTo = 0;
+    else if ( dir < 0 )
+    {
+        if ( n == 0 )
+            return;
+        // less than a page on screen (the older lines gone): the newest page first
+        if ( paging.backTo == 0 && shown < std::min( count, n ) )
+            held( end );
+        else
+            held( std::max( count, end > count - 1 ? end - ( count - 1 ) : 0 ) );
+    }
+    else if ( paging.backTo != 0 && end < n )
+        held( end + count - 1 );
+    else
+    {
+        // at the newest: the lines go away
+        paging.backTo = 0;
+        if ( n > 0 )
+            paging.putAway = list[ pageable[ n - 1 ] ].id;
+    }
+}
+
+std::vector< size_t > gChatHeld( gChatPaging const & paging, std::vector< gChatLine > const & list, std::vector< size_t > const & pageable, size_t count )
+{
+    std::vector< size_t > out;
+    if ( paging.backTo == 0 )
+        return out;
+    size_t const end = HeldEnd( paging, list, pageable, count );
+    for ( size_t i = end > count ? end - count : 0; i < end; ++i )
+        out.push_back( pageable[i] );
+    return out;
+}
+
 int gChatSize( gChatKind kind )
 {
     switch ( kind )

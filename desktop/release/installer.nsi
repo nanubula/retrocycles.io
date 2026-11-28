@@ -1,6 +1,10 @@
 ; The per-user Windows installer. No admin rights, nothing outside the player's own folders.
 ;
-;   makensis -DSOURCE=<stage>/Retrocycles -DOUTFILE=<setup.exe> -DCLASSIC=0|1 -DRELEASE=N desktop/release/installer.nsi
+;   makensis -DSOURCE=<stage>/Retrocycles -DOUTFILE=<setup.exe> -DVERSION=<label> desktop/release/installer.nsi
+;
+; Both packages are "Retrocycles": the same folder, shortcut, Apps & Features entry and links, so one replaces the other.
+; SOURCE says which package it is (app/config/classic.cfg, app/release.txt). An older Classic install had its own name: the
+; installer removes it (OLD_CLASSIC_KEY), but never the player's data.
 ;
 ; Switches, also for tests in a scratch folder:
 ;   /D=<folder>       where to install (NSIS's own, must be the last argument)
@@ -19,14 +23,11 @@ ManifestDPIAware true
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
 
-!if ${CLASSIC} == 1
-  !define PRODUCT "Retrocycles Classic"
-  !define KEYNAME "RetrocyclesClassic"
-!else
-  !define PRODUCT "Retrocycles"
-  !define KEYNAME "Retrocycles"
-!endif
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${KEYNAME}"
+!define PRODUCT "Retrocycles"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Retrocycles"
+; the Classic package's own entry before both packages had one name
+!define OLD_CLASSIC "Retrocycles Classic"
+!define OLD_CLASSIC_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\RetrocyclesClassic"
 ; retrocycles:// links (src/tron/gDesktopLink.h), for this player only: the last package installed takes them
 !define LINK_KEY "Software\Classes\retrocycles"
 !define EXE "${PRODUCT}.exe"
@@ -52,6 +53,8 @@ UninstallIcon "..\..\tron.ico"
 
 Var NoShell
 Var DataDir
+Var OldDir
+Var OldMoved
 
 Section "Install"
   ${GetParameters} $0
@@ -69,12 +72,35 @@ Section "Install"
   ${EndIf}
   ClearErrors
 
+  ; an older Classic install in its own folder (only with shortcuts: a /NOSHELL test never touches another install). A game
+  ; that runs there holds its app/, as below.
+  StrCpy $OldDir ""
+  StrCpy $OldMoved "0"
+  ${If} $NoShell == "0"
+    ReadRegStr $OldDir HKCU "${OLD_CLASSIC_KEY}" "InstallLocation"
+  ${EndIf}
+  ClearErrors
+  ${If} $OldDir != ""
+  ${AndIf} $OldDir != $INSTDIR
+  ${AndIf} ${FileExists} "$OldDir\app\*.*"
+    Rename "$OldDir\app" "$OldDir\app.old"
+    ${If} ${Errors}
+      MessageBox MB_OK|MB_ICONSTOP "Please close ${OLD_CLASSIC} and run this again." /SD IDOK
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
+    StrCpy $OldMoved "1"
+  ${EndIf}
+
   SetOutPath "$INSTDIR"
   ; a game that runs here holds app/: this says so before anything is deleted
   ClearErrors
   ${If} ${FileExists} "$INSTDIR\app\*.*"
     Rename "$INSTDIR\app" "$INSTDIR\app.old"
     ${If} ${Errors}
+      ${If} $OldMoved == "1"
+        Rename "$OldDir\app.old" "$OldDir\app"
+      ${EndIf}
       MessageBox MB_OK|MB_ICONSTOP "Please close ${PRODUCT} and run this again." /SD IDOK
       SetErrorLevel 2
       Quit
@@ -113,6 +139,23 @@ Section "Install"
     WriteRegStr HKCU "${LINK_KEY}\DefaultIcon" "" '"$INSTDIR\${EXE}",0'
     WriteRegStr HKCU "${LINK_KEY}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
   ${EndIf}
+
+  ; the older Classic install: its shortcut, its Apps & Features entry and its files, as its uninstaller would. The data stays.
+  ${If} $OldDir != ""
+    Delete "$SMPROGRAMS\${OLD_CLASSIC}.lnk"
+    DeleteRegKey HKCU "${OLD_CLASSIC_KEY}"
+    Delete "$OldDir\${OLD_CLASSIC}.exe"
+    Delete "$OldDir\${OLD_CLASSIC}.exe.old"
+    Delete "$OldDir\${OLD_CLASSIC}.exe.new"
+    ${If} $OldDir != $INSTDIR
+      RMDir /r "$OldDir\app.old"
+      RMDir /r "$OldDir\versions"
+      RMDir /r "$OldDir\update"
+      Delete "$OldDir\install.ini"
+      Delete "$OldDir\uninstall.exe"
+      RMDir "$OldDir"
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
@@ -140,7 +183,7 @@ Section "Uninstall"
     ${EndIf}
   ${EndIf}
 
-  ; the player's settings stay unless the player asks: both packages share this folder
+  ; the player's settings stay unless the player asks: both packages use this folder
   ${If} $DataDir != ""
     ${GetParameters} $0
     ClearErrors
@@ -148,7 +191,7 @@ Section "Uninstall"
     ${IfNot} ${Errors}
       RMDir /r "$DataDir"
     ${ElseIfNot} ${Silent}
-      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also remove your settings, key map and saved games from$\n$DataDir?$\n$\nBoth Retrocycles and Retrocycles Classic use this folder." IDNO keep
+      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also remove your settings, key map and saved games from$\n$DataDir?" IDNO keep
       RMDir /r "$DataDir"
       keep:
     ${EndIf}

@@ -19,13 +19,16 @@ import { claim } from "../platform/analytics";
 import * as api from "../platform/client";
 import { onExternalResult, openExternalPopup } from "../platform/external";
 import { answerCheck } from "../platform/linking";
+import { communityChoiceOf, communityLoginOf } from "../platform/communityLogin";
+import { plainGid } from "../platform/gameNames";
 import { progressionOn, refreshProgression, useProgression } from "../platform/progression";
 import { loadPageConfig, refreshPlatformUser, setPlatformUser } from "../platform/session";
 import { desktopDeviceSignIn, desktopPasswordSignIn, desktopSignIn, DesktopSignInStopped, desktopSignUp, stopBrowserSignIn } from "../platform/desktopSignIn";
 import { isDesktop } from "../aa/host/interface";
 import { offlineNow } from "../offline";
-import type { AccountInfo, ExternalResult, GamePasswordInfo, LinkCode, LinkedIdInfo, NewGamePassword, PendingLink, PlatformState, PlatformUser, ProviderInfo, SessionInfo } from "../platform/types";
-import { NAME_MAX, randomName, signedInName } from "../player";
+import type { AccountInfo, ExternalResult, GamePasswordInfo, LinkedIdInfo, NewGamePassword, PendingLink, PlatformState, PlatformUser, ProviderInfo, SessionInfo } from "../platform/types";
+import { randomName, signedInName } from "../player";
+import { typedName } from "../nameRules";
 import { SHARED_COMPUTER_KEY } from "./Settings";
 import { ColorInput } from "./ColorInput";
 import { SheetClose } from "./SheetClose";
@@ -34,7 +37,7 @@ import { Notice, focusFirstInvalid } from "./profile/bits";
 import { ForgotForm, HandleForm, PasswordForm, ResetForm, SignInForm, SignUpForm, type FieldErrors, type SignUpValues } from "./profile/forms";
 import { externalText, fieldTexts, problemText } from "./profile/messages";
 import { t } from "../i18n";
-import { AccountHome, AccountView, ConfirmLink, GamePasswords, GuestHome, LinkedIds, Sessions, Verified } from "./profile/views";
+import { AccountHome, AccountView, ConfirmLink, GamePasswords, GuestHome, LinkedIds, Sessions, Verified, type LoginChoice } from "./profile/views";
 
 // ?gamepasswords shows the Game passwords lane (hidden for now: it confuses new players)
 const GAME_PASSWORDS = new URLSearchParams(location.search).has("gamepasswords");
@@ -79,6 +82,9 @@ interface ProfileProps {
   onWantOpen(): void; // a popup result arrived while the stage was closed
   onClose(): void; // the head's close cell, clicked
   colour: PlateColour | null; // the cycle colour the swatch sets (null: no client yet)
+  // the login game servers get (rc.communityLogin, communityLogin.ts): Linked IDs' choice. The value as stored (null:
+  // nothing chosen), and its setter
+  communityLogin?: { value: string | null; set(value: string): void } | null;
 }
 
 type FocusTarget = "name" | "name-select" | "body";
@@ -102,7 +108,6 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [sessions, setSessions] = useState<SessionInfo[] | null>(null);
   const [linkedIds, setLinkedIds] = useState<LinkedIdInfo[] | null>(null);
-  const [linkCode, setLinkCode] = useState<LinkCode | null>(null);
   const [gamePasswords, setGamePasswords] = useState<GamePasswordInfo[] | null>(null);
   const [newGamePassword, setNewGamePassword] = useState<NewGamePassword | null>(null);
   const [pending, setPending] = useState<PendingLink | null>(null);
@@ -397,27 +402,29 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
   // ---- Linked IDs ---------------------------------------------------------------------
 
   const showLinked = () => {
-    setLinkCode(null);
     setLinkedIds(null);
     go("linked");
     if (apiUrl && isAccount) void run(async () => setLinkedIds(await api.getLinkedIds(apiUrl)));
   };
 
-  // "Play as": rooms that take the login token see this id
-  const playAs = (gid: string | null) =>
-    apiUrl &&
+  // the login game servers get: the account's own or a linked old ID (communityLogin.ts communityChoiceOf; null when
+  // the platform names no community authority)
+  const communityAccount = platform.mode === "platform" ? communityLoginOf(user, platform.config) : null;
+  let loginChoice: LoginChoice | null = null;
+  if (communityAccount && props.communityLogin) {
+    const choice = communityChoiceOf(props.communityLogin.value, communityAccount, linkedIds);
+    loginChoice = { account: communityAccount, chosen: choice.kind === "off" ? null : choice.kind === "account" ? "account" : choice.login, kept: isDesktop() };
+  }
+  // the choice is the ID LOG IN sends, and in the desktop client also the ID our rooms see ("play as": rooms that take
+  // the login token)
+  const chooseLogin = (value: string) => {
+    props.communityLogin?.set(value);
+    const said = t("profile.linked.chosen", { gid: value === "account" ? communityAccount ?? "" : plainGid(value) });
+    if (!apiUrl || !isDesktop()) return setNotice(said);
     void run(async () => {
-      await api.setPlayAs(apiUrl, gid);
+      await api.setPlayAs(apiUrl, value === "account" ? null : value);
       setLinkedIds(await api.getLinkedIds(apiUrl));
-      setNotice(gid ? t("profile.linked.playAsSaid", { gid }) : t("profile.linked.playAsHandle"));
-    });
-
-  const newLinkCode = () => {
-    if (!apiUrl) return;
-    void run(async () => {
-      setLinkCode(await api.createLinkCode(apiUrl));
-      setNotice(null);
-      setFocusTick((n) => n + 1);
+      setNotice(said);
     });
   };
 
@@ -429,8 +436,7 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       const check = await api.startLinkCheck(apiUrl, gid);
       const linked = await api.finishLinkCheck(apiUrl, check.check, answerCheck(check, password));
       setLinkedIds(await api.getLinkedIds(apiUrl));
-      setLinkCode(null);
-      setNotice(t("profile.notice.idLinked", { gid: linked.gid }));
+      setNotice(t("profile.notice.idLinked", { gid: plainGid(linked.gid) }));
       setFocusTick((n) => n + 1);
     });
 
@@ -443,31 +449,9 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
         if (!(e instanceof api.PlatformError && e.code === "not_linked")) throw e;
       }
       setLinkedIds(await api.getLinkedIds(apiUrl));
-      setNotice(t("profile.notice.unlinked", { name: gid }));
+      setNotice(t("profile.notice.unlinked", { name: plainGid(gid) }));
       setFocusTick((n) => n + 1);
     });
-
-  // while a code is shown, the list follows the game: a /link there shows up here, and the
-  // code makes way for a new one once it is used or has run out
-  useEffect(() => {
-    if (view !== "linked" || !linkCode || !apiUrl) return;
-    const known = new Set((linkedIds ?? []).map((l) => l.gid.toLowerCase()));
-    const timer = window.setInterval(async () => {
-      if (Date.now() / 1000 > linkCode.expiresAt) {
-        setLinkCode(null);
-        setNotice(t("profile.notice.codeExpired"));
-        return;
-      }
-      const now = await api.getLinkedIds(apiUrl).catch(() => null);
-      if (!now) return;
-      const added = now.find((l) => !known.has(l.gid.toLowerCase()));
-      if (!added) return;
-      setLinkedIds(now);
-      setLinkCode(null);
-      setNotice(t("profile.notice.idLinked", { gid: added.gid }));
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [view, linkCode, apiUrl, linkedIds]);
 
   // ---- game passwords ------------------------------------------------------------------
 
@@ -886,13 +870,12 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
         <LinkedIds
           account={isAccount}
           ids={linkedIds}
-          code={linkCode}
           byPassword={linkByPassword}
-          onPlayAs={isDesktop() ? playAs : undefined}
+          login={loginChoice}
           busy={busy}
           error={error}
+          onChoose={chooseLogin}
           onLink={(gid, password) => void linkWithPassword(gid, password)}
-          onCode={newLinkCode}
           onUnlink={(gid) => void unlinkGid(gid)}
           onSave={() => go("signup")}
           onBack={() => go("home")}
@@ -949,12 +932,15 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
               id="profile-name"
               ref={titleRef}
               value={draft}
-              maxLength={NAME_MAX}
               spellCheck={false}
               autoComplete="off"
               aria-label={t("profile.aria.name")}
               aria-describedby="profile-who"
-              onChange={(e) => setDraft(e.target.value.slice(0, NAME_MAX))}
+              onChange={(e) => {
+                const next = typedName(e.target.value);
+                setDraft(next.value);
+                if (next.refused.length) setNotice(t("profile.notice.nameLetters", { letters: next.refused.join(" ") }));
+              }}
               onBlur={commitName}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {

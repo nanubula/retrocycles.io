@@ -515,6 +515,8 @@ void gServerMenu::Render(REAL y,
         REAL const xAspectMultiplier = rTextField::AspectWidthMultiplier();
         rTextField c(-.9f * xAspectMultiplier, y+text_height*.5, text_width * xAspectMultiplier, text_height);
         c.SetWidth(1000);
+        // the columns line up by character count
+        c.SetFixedCells(true);
 
         c.SetIndent(5);
 

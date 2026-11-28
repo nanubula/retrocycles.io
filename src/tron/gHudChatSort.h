@@ -71,6 +71,28 @@ void gChatAppend( std::vector< gChatLine > & list, gChatLine const & line, size_
 //! (CHAT_ONLY_WHEN_TYPING: the server's lines, the votes and the events still show)
 std::vector< size_t > gChatAtRest( std::vector< gChatLine > const & list, double now, double life, size_t count, bool events, double teamLife = 0, bool chat = true );
 
+//! the console's scroll keys at rest page through the kept lines (ChatOverlay.tsx page): `backTo` is the id of the last
+//! line held on screen (0: not paged back, the newest lines as they come and go), and the lines up to `putAway` stay off
+//! at rest (a PageDown at the newest page put them away)
+struct gChatPaging
+{
+    int backTo = 0;
+    int putAway = 0;
+};
+
+//! the lines the scroll keys page through: every kept line, the events left out when `events` is false (ChatOverlay.tsx
+//! restAll)
+std::vector< size_t > gChatPageable( std::vector< gChatLine > const & list, bool events );
+
+//! a scroll key: `dir` -1 a page older, 1 a page newer (at the newest page the lines go away), 0 back to the newest.
+//! `pageable` from gChatPageable, `shown` the lines at rest on screen now, `count` the lines of a page. A page keeps one
+//! line of the one before in view
+void gChatPage( gChatPaging & paging, std::vector< gChatLine > const & list, std::vector< size_t > const & pageable, size_t shown, size_t count, int dir );
+
+//! the page held on screen, oldest first (indices into list): always a full one when there are lines enough; empty when
+//! not paged back
+std::vector< size_t > gChatHeld( gChatPaging const & paging, std::vector< gChatLine > const & list, std::vector< size_t > const & pageable, size_t count );
+
 //! a player's chat line: say, team or whisper (onlyWhenTyping.ts isPlayerChat)
 bool gChatIsPlayerChat( gChatKind kind );
 

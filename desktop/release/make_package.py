@@ -61,7 +61,8 @@ def stage(a):
     with open(os.path.join(app, "release.txt"), "w", encoding="ascii", newline="\n") as f:
         f.write("desktop.%d\n%s\n" % (a.release, a.id))
     # the launcher of this release, twice: where the player starts it, and in app/ where the update path gets it from
-    name = ("Retrocycles Classic" if classic else "Retrocycles") if windows else ("retrocycles-classic" if classic else "retrocycles")
+    # one name for both packages, so that one replaces the other (installer.nsi)
+    name = "Retrocycles" if windows else "retrocycles"
     if windows:
         name += ".exe"
     if not macos:

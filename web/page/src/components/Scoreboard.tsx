@@ -13,7 +13,7 @@
 import { useMemo, type CSSProperties } from "react";
 import type { AaPlayer, AaTeam } from "../aa/types";
 import { readable } from "./ChatOverlay";
-import { hex15, teamKey } from "./hudSides";
+import { hex15, scoreGroups, scoreNameColour } from "./hudSides";
 import type { BoardInfo, BoardSort, BoardWindow } from "../platform/types";
 import { boardColumns, boardSorts, useBoard, type TallyLine } from "../platform/leaderboards";
 import { BoardTable, ModeSwitch, qualifyWords } from "./BoardTable";
@@ -97,39 +97,10 @@ export function Scoreboard(props: ScoreboardProps) {
   );
 }
 
-interface Group {
-  key: string;
-  name: string | null; // null: everyone (no team has more than one player)
-  color: string | null;
-  score: number;
-  players: AaPlayer[];
-}
-
 function MatchView({ players, teams, tally, roomName, unverified }: ScoreboardProps) {
-  // each team's colour by its key (hudSides.ts teamKey)
+  // each team's colour by its key (hudSides.ts teamKey: in a local game every team's id is 0)
   const teamColour = useMemo(() => new Map((teams ?? []).map((tm) => [tm.id + ":" + tm.name, hex15(tm.color)] as const)), [teams]);
-  const groups = useMemo<Group[]>(() => {
-    const playing = players.filter((p) => !p.spectating);
-    const byScore = (a: AaPlayer, b: AaPlayer) => b.score - a.score || a.name.localeCompare(b.name);
-    const teams = new Map<string, AaPlayer[]>();
-    for (const p of playing) {
-      const k = p.teamId == null ? "solo:" + p.id : String(p.teamId);
-      teams.set(k, [...(teams.get(k) ?? []), p]);
-    }
-    // the game's table splits by team only when a team has more than one player
-    if (![...teams.values()].some((m) => m.length > 1)) {
-      return [{ key: "all", name: null, color: null, score: 0, players: playing.sort(byScore) }];
-    }
-    return [...teams.entries()]
-      .map(([k, members]) => ({
-        key: k,
-        name: members[0].team,
-        color: teamColour.get(teamKey(members[0])) ?? swatch(members[0]),
-        score: members[0].teamScore ?? members.reduce((s, p) => s + p.score, 0),
-        players: members.sort(byScore)
-      }))
-      .sort((a, b) => b.score - a.score);
-  }, [players, teamColour]);
+  const groups = useMemo(() => scoreGroups(players, teamColour), [players, teamColour]);
   const count = groups.reduce((n, g) => n + g.players.length, 0);
   let place = 0;
   return (
@@ -169,11 +140,11 @@ function MatchView({ players, teams, tally, roomName, unverified }: ScoreboardPr
               const line = tally?.get(p.name);
               const dead = p.alive === false;
               return (
-                <tr key={p.id} className={(p.local && !p.bot ? "is-you" : "") + (dead ? " is-dead" : "")}>
+                <tr key={p.id + ":" + p.name} className={(p.local && !p.bot ? "is-you" : "") + (dead ? " is-dead" : "")}>
                   <td className="bt-rank">{num(place)}</td>
                   <td className="bt-who">
                     <i className="sc-swatch" style={{ background: swatch(p) }} />
-                    <span className="bt-name" style={side(g.color && g.players.length > 1 ? g.color : swatch(p))}>{p.name}</span>
+                    <span className="bt-name" style={side(scoreNameColour(g, p))}>{p.name}</span>
                     {(p.local || p.bot) && <span className="bt-mark">{p.bot ? t("game.players.bot") : t("game.players.you")}</span>}
                   </td>
                   <td className="bt-num bt-main">{num(p.score)}</td>

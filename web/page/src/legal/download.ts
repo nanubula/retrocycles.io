@@ -1,4 +1,4 @@
-// The download pages (/download/ for Retrocycles, /download/classic/ for Retrocycles Classic): which
+// The download pages (/download/ for Retrocycles, /download/classic/ for its Classic package): which
 // release and which files they offer, and their parts as HTML. tools/legal-pages.ts renders the
 // parts when the site is built (<!--rc:download-->, <!--rc:systems-->, <!--rc:firststart--> and
 // <!--rc:os-icons-->) from the releases that GitHub listed then; ./downloadPage.ts renders them again in
@@ -74,9 +74,8 @@ const NEEDS: Record<System, string> = {
   linux: "64-bit PC (x86_64), with WebKitGTK 4.1."
 };
 
-export function appName(edition: Edition): string {
-  return edition === "classic" ? "Retrocycles Classic" : "Retrocycles";
-}
+// the app's name, in both packages: the Classic package installs as Retrocycles too, and replaces the other
+const APP = "Retrocycles";
 
 // the newest release of the channel in an API answer: stable takes full releases only, test takes
 // pre-releases too. Drafts and other tags (the server's, desktop-channels) never count.
@@ -253,14 +252,14 @@ const NOTE_END = `</div></section>`;
 // says so. Without script all three show; with it one system at a time, the visitor's or the downloaded one.
 export function renderFirstStart(edition: Edition, releases: Releases, unsigned = UNSIGNED): string {
   if (releases.state === "none") return "";
-  const app = appName(edition);
+  const app = APP;
   const files = releases.state === "release" ? editionFiles(releases.release, edition) : [];
   const fileName = (system: System, main: boolean, fallback: string) =>
     files.find((f) => f.system === system && f.main === main)?.name ?? fallback;
   const classic = edition === "classic" ? "-classic" : "";
   const appImage = fileName("linux", true, `retrocycles-*-linux-x64${classic}.AppImage`);
   const tarball = fileName("linux", false, `retrocycles-*-linux-x64${classic}.tar.gz`);
-  const launcher = edition === "classic" ? "retrocycles-classic" : "retrocycles";
+  const launcher = "retrocycles";
   const out: string[] = [];
   out.push(`<div class="dl-install-head">`);
   out.push(`<h2 id="first-start-head" tabindex="-1">How to install</h2>`);

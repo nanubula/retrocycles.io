@@ -47,6 +47,9 @@ unsigned char Upper( unsigned char c )
 {
     if ( ( c >= 'a' && c <= 'z' ) || ( c >= 0xe0 && c <= 0xfe && c != 0xf7 ) )
         return c - 32;
+    // the Esc menu's Polish letters (gHudMenuSort.h gMenuWord): small ones on odd bytes, after their capitals
+    if ( c >= 0x80 && c < 0x90 && ( c & 1 ) )
+        return c - 1;
     return c;
 }
 
@@ -149,9 +152,11 @@ std::vector< gScoreGroup > gScoreGroups( std::vector< gScoreEntry > const & play
     };
     ByScore const byScore = { players };
 
-    // the teams in the order their first player comes; a player with no team is a team of one
+    // the teams in the order their first player comes; a player with no team is a team of one. A team is its id and its
+    // name (hudSides.ts teamKey): in a local game every team's id is 0 (the ids are network ids)
+    typedef std::pair< int, std::string > TeamKey;
     std::vector< std::vector< size_t > > teams;
-    std::map< int, size_t > teamOf;
+    std::map< TeamKey, size_t > teamOf;
     for ( size_t i = 0; i < players.size(); ++i )
     {
         gScoreEntry const & p = players[i];
@@ -162,10 +167,11 @@ std::vector< gScoreGroup > gScoreGroups( std::vector< gScoreEntry > const & play
             teams.push_back( std::vector< size_t >( 1, i ) );
             continue;
         }
-        std::map< int, size_t >::const_iterator found = teamOf.find( p.teamId );
+        TeamKey const key( p.teamId, p.teamName );
+        std::map< TeamKey, size_t >::const_iterator found = teamOf.find( key );
         if ( found == teamOf.end() )
         {
-            teamOf[ p.teamId ] = teams.size();
+            teamOf[ key ] = teams.size();
             teams.push_back( std::vector< size_t >( 1, i ) );
         }
         else
@@ -193,14 +199,15 @@ std::vector< gScoreGroup > gScoreGroups( std::vector< gScoreEntry > const & play
     {
         gScoreEntry const & first = players[ teams[t][0] ];
         gScoreGroup group;
-        // a player with no team stands alone, with no head
-        group.team = first.hasTeam;
+        // a team of two or more has a head; a player alone (on a team of one or on none) is a plain row, placed by
+        // their own score among the teams
+        group.team = first.hasTeam && teams[t].size() > 1;
         group.name = first.teamName;
-        group.r = first.hasTeam ? first.teamR : first.r;
-        group.g = first.hasTeam ? first.teamG : first.g;
-        group.b = first.hasTeam ? first.teamB : first.b;
+        group.r = group.team ? first.teamR : first.r;
+        group.g = group.team ? first.teamG : first.g;
+        group.b = group.team ? first.teamB : first.b;
         group.score = 0;
-        if ( first.hasTeam )
+        if ( group.team )
             group.score = first.teamScore;
         else
             for ( size_t i = 0; i < teams[t].size(); ++i )
@@ -423,14 +430,13 @@ gScoreLayout gScoreLay( gScoreTable const & table, gScoreWords const & words, fl
     Box const swatch( lay.U( 17 ), lay.U( 3 ) );
 
     int place = 0;
-    bool previousTeam = false;
     for ( size_t gi = 0; gi < groups.size(); ++gi )
     {
         gScoreGroup const & group = groups[gi];
         if ( group.team )
         {
-            // .sc-teamhead: 52u, no rule; after another team's rows 18u more above it
-            float const padTop = previousTeam ? lay.U( 18 ) : 0;
+            // .sc-teamhead: 52u, no rule; after other rows (a team's or a player's alone) 18u more above it
+            float const padTop = gi > 0 ? lay.U( 18 ) : 0;
             Box who = strut;
             who.Add( lay.Line( 19 ) );
             who.Add( lay.Line( 14 ) );
@@ -451,7 +457,6 @@ gScoreLayout gScoreLay( gScoreTable const & table, gScoreWords const & words, fl
             lay.PutRight( lay.Text( Number( group.score ), 30, 0, true, INK ), columnRight[0], scoreBase );
             y += height;
         }
-        previousTeam = group.team;
 
         for ( size_t i = 0; i < group.players.size(); ++i )
         {
@@ -476,9 +481,9 @@ gScoreLayout gScoreLay( gScoreTable const & table, gScoreWords const & words, fl
             // waiting to respawn: the swatch faded, the name quiet
             lay.Rect( whoX, whoBase - swatch.above, lay.U( 20 ), lay.U( 20 ), Swatch( p.r, p.g, p.b ), dead ? .3f : 1 );
             // the name in its side's colour, as the game feed draws it (gHudFeed.cpp Sides::Colour): a team of two or
-            // more gives its colour, a player alone keeps their own; waiting to respawn, the colour faded
-            bool const teamColour = group.team && group.players.size() > 1;
-            int const nameRgb = gFeedReadable( teamColour ? Swatch( group.r, group.g, group.b ) : Swatch( p.r, p.g, p.b ) );
+            // more (one with a head) gives its colour, a player alone keeps their own, as the swatch; waiting to
+            // respawn, the colour faded
+            int const nameRgb = gFeedReadable( group.team ? Swatch( group.r, group.g, group.b ) : Swatch( p.r, p.g, p.b ) );
             gScoreText const name = lay.Text( p.name, 23, .01f, you, nameRgb, dead ? .5f : 1 );
             float const nameX = whoX + lay.U( 20 ) + lay.U( 12 );
             if ( p.local || p.bot )

@@ -299,6 +299,21 @@ void sr_TrueTypeGlyphPlace( rTrueTypeCell const & cell, REAL cellLeft, REAL cell
     y = int( floorf( cellTop + cell.baseline + .5f ) ) - bitmapTop;
 }
 
+void sr_TrueTypeGlyphPlaceExact( rTrueTypeCell const & cell, REAL cellLeft, REAL cellTop, REAL cellWidth,
+                                 REAL advance, int bitmapLeft, int bitmapTop, REAL & x, REAL & y )
+{
+    x = cellLeft + ( cellWidth - advance ) * .5f + bitmapLeft;
+    y = cellTop + cell.baseline - bitmapTop;
+}
+
+REAL sr_TrueTypeAdvance( int advance, REAL halfWidth, REAL cellWidth )
+{
+    if ( advance < 0 || halfWidth <= 0 )
+        return cellWidth;
+    REAL const width = advance / halfWidth;
+    return width < cellWidth ? width : cellWidth;
+}
+
 static REAL sr_smallFontThresholdWidth  = 5;
 static REAL sr_smallFontThresholdHeight = 8;
 
@@ -310,7 +325,7 @@ rTextField::rTextField(REAL Left,REAL Top,
                        rFont *f)
         :parIndent(0),
         left(Left),top(Top),cwidth(Cwidth),cheight(Cheight),
-        F(f),x(0),y(0),realx(0),cursor(0),cursorPos(0){
+        F(f),x(0),y(0),realx(0),penx(0),fixedCells(false),cursor(0),cursorPos(0){
     if ( !sr_fontSharp && ( cwidth*sr_screenWidth < sr_bigFontThresholdWidth*2 || cheight*sr_screenHeight < sr_bigFontThresholdHeight*2 ) )
         F=&rFont::s_defaultFontSmall;
     if (cwidth*sr_screenWidth <= sr_smallFontThresholdWidth*2 + 1E-4)
@@ -366,6 +381,56 @@ bool rTextField::SmoothFont()
 #endif
 }
 
+void rTextField::SetMoving( bool moving )
+{
+#if defined( AA_FREETYPE ) && !defined( DEDICATED )
+    rTrueTypeSetMoving( moving );
+#else
+    (void)moving;
+#endif
+}
+
+REAL rTextField::TextWidth( char const * text, REAL cwidth, REAL cheight, ColorMode colorMode )
+{
+#if defined( AA_FREETYPE ) && !defined( DEDICATED )
+    bool const smooth = SmoothFont();
+#endif
+    REAL widest = 0;
+    std::string line;
+    for ( char const * c = text; ; )
+    {
+        if ( *c == '\0' || *c == '\n' )
+        {
+            REAL width = cwidth * line.size();
+#if defined( AA_FREETYPE ) && !defined( DEDICATED )
+            if ( smooth )
+                width = rTrueTypeWidth( line.c_str(), int( line.size() ), cwidth, cheight );
+#endif
+            if ( width > widest )
+                widest = width;
+            if ( *c == '\0' )
+                break;
+            line.clear();
+            ++c;
+            continue;
+        }
+        // a color code, as StringOutput finds it
+        if ( colorMode == COLOR_USE && c[0] == '0' && c[1] == 'x' )
+        {
+            int i = 2;
+            while ( i < 8 && c[i] )
+                ++i;
+            if ( i == 8 )
+            {
+                c += 8;
+                continue;
+            }
+        }
+        line += *c++;
+    }
+    return widest;
+}
+
 REAL rTextField::Pixelize(REAL xy, int WidthHeight)
 {
     auto pixelIn = static_cast<int>(.5f * xy * WidthHeight);
@@ -418,6 +483,18 @@ void rTextField::FlushLine(int len,bool newline){
 
     if (sr_glOut)
     {
+        bool const smooth = len > 0 && SmoothFont();
+        // TrueType: each character takes its own advance, unless the field keeps cells
+        bool const proportional = smooth && !fixedCells;
+#ifdef AA_FREETYPE
+        std::string line;
+        if ( smooth )
+        {
+            for ( i = 0; i < len; ++i )
+                line += buffer[realx + i];
+        }
+#endif
+
         // render bright background
         if ( color_.IsDark() )
         {
@@ -431,6 +508,13 @@ void rTextField::FlushLine(int len,bool newline){
                 REAL t=top-y*cheight;
                 REAL r=l + cwidth * len;
                 REAL b=t - cheight;
+#ifdef AA_FREETYPE
+                if ( proportional )
+                {
+                    l = left + penx;
+                    r = l + rTrueTypeWidth( line.c_str(), len, cwidth, cheight );
+                }
+#endif
 
                 BeginQuads();
 
@@ -453,18 +537,12 @@ void rTextField::FlushLine(int len,bool newline){
         }
 
 
-        bool const smooth = len > 0 && SmoothFont();
         if ( len > 0 )
         {
             RenderEnd(true);
 #ifdef AA_FREETYPE
             if ( smooth )
-            {
-                std::string line;
-                for ( i = 0; i < len; ++i )
-                    line += buffer[realx + i];
                 rTrueTypePrepare( line.c_str(), len, cwidth, cheight );
-            }
 #endif
             glColor4f(r * blendColor_.r_,g * blendColor_.g_,b * blendColor_.b_,a * blendColor_.a_);
             sr_lastSelected = 0;
@@ -472,18 +550,27 @@ void rTextField::FlushLine(int len,bool newline){
         for (i=0;i<=len;i++){
             REAL l=left+realx*cwidth;
             REAL t=top-y*cheight;
+            if ( proportional )
+                l = left + penx;
 
             if (0 <= cursorPos--){
                 cursor_x=l;
                 cursor_y=t;
             }
             if (i<len){
+                REAL advance = cwidth;
 #ifdef AA_FREETYPE
-                if ( smooth )
+                if ( proportional )
+                {
+                    advance = rTrueTypeAdvance( buffer[realx], cwidth );
+                    rTrueTypeRender(buffer[realx],l,t,advance,cheight);
+                }
+                else if ( smooth )
                     rTrueTypeRender(buffer[realx],l,t,cwidth,cheight);
                 else
 #endif
                 F->Render(buffer[realx],l,t,l+cwidth,t-cheight);
+                penx += advance;
                 realx++;
             }
         }
@@ -502,6 +589,7 @@ void rTextField::FlushLine(int len,bool newline){
     if (newline){
         y++;
         realx=x=0;
+        penx=0;
     }
     else
     {
@@ -691,7 +779,11 @@ void DisplayText(REAL x,REAL y,REAL w,REAL h,const char *text,int center,int cur
         w = availw/REAL(colorlen);
     }
 
-    rTextField c(x-(center+1)*colorlen*.5*w,y+h*.5,w,h);
+    // the left edge: TrueType text by its own width, bitmap text by its characters
+    REAL textLeft = x-(center+1)*colorlen*.5*w;
+    if ( center != -1 && rTextField::SmoothFont() )
+        textLeft = x-(center+1)*.5f*rTextField::TextWidth( text, w, h, colorMode );
+    rTextField c(textLeft,y+h*.5,w,h);
     if (center==-1)
         c.SetWidth(int((.95-x)/c.GetCWidth()));
     else

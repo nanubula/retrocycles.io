@@ -116,6 +116,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
     X( Uniform4fv, void, ( GLint, GLsizei, GLfloat const * ) ) \
     X( UniformMatrix4fv, void, ( GLint, GLsizei, GLboolean, GLfloat const * ) ) \
     X( UseProgram, void, ( GLuint ) ) \
+    X( VertexAttrib4f, void, ( GLuint, GLfloat, GLfloat, GLfloat, GLfloat ) ) \
     X( VertexAttribPointer, void, ( GLuint, GLint, GLenum, GLboolean, GLsizei, void const * ) ) \
     X( Viewport, void, ( GLint, GLint, GLsizei, GLsizei ) )
 

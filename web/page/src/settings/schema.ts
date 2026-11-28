@@ -60,6 +60,10 @@ interface RowBase {
   hudNot04?: boolean;
   // only in the desktop client (the browser's window is the browser's)
   desktopOnly?: boolean;
+  // only in the browser (the setting is in the browser build only: UNCAPPED_FPS, gBrowserWasm.cpp)
+  browserOnly?: boolean;
+  // on the desktop client, shown while this says so in place of showWhen (the frame cap: no UNCAPPED_FPS there)
+  deskShowWhen?: { name: string; value: string; not?: boolean };
 }
 
 export interface ToggleRow extends RowBase {
@@ -110,7 +114,7 @@ export interface TextRow extends RowBase {
 
 // rows that are more than one setting, or none of the game's
 export interface SpecialRow extends RowBase {
-  kind: "update-status" | "fps-now" | "name" | "colour" | "rig-custom" | "rig-glance" | "glance-copy" | "glance-held" | "layout" | "touch-layout" | "camera-preset" | "hud-style" | "classic-hud" | "rubber-glow" | "kill-feed" | "alive-count" | "graphics-preset" | "fullscreen" | "fullscreen-display" | "refresh-rate" | "shared" | "community-login" | "kept-logins" | "link-account" | "link-privacy" | "duels" | "duel-blocks" | "audio" | "every-setting" | "config-file" | "instant-chats" | "language" | "interface-fastest" | "menu-background" | "record-games" | "record-cap" | "record-open" | "clip-key" | "clip-before" | "clip-res" | "clip-limit";
+  kind: "update-status" | "fps-now" | "name" | "colour" | "rig-custom" | "rig-glance" | "glance-copy" | "glance-held" | "layout" | "touch-layout" | "camera-preset" | "hud-style" | "classic-hud" | "rubber-glow" | "kill-feed" | "alive-count" | "graphics-preset" | "fullscreen" | "fullscreen-display" | "refresh-rate" | "shared" | "community-login" | "kept-logins" | "link-account" | "link-privacy" | "duels" | "duel-blocks" | "audio" | "every-setting" | "config-file" | "instant-chats" | "language" | "menu-background" | "record-games" | "record-cap" | "record-open" | "clip-key" | "clip-before" | "clip-res" | "clip-limit";
 }
 
 export interface KeyRow extends RowBase {
@@ -182,11 +186,6 @@ const atSpeed = (v: number) => (v > 0 ? t("settings.speed.at", { v: trim(v * REF
 // ---- the tabs ------------------------------------------------------------------------------
 
 // the desktop client's interface parts: classic or the page's
-const UPDATE_CHANNEL_OPTIONS: Option[] = [
-  { value: "0", label: "settings.opt.stable" },
-  { value: "1", label: "settings.opt.test" }
-];
-
 const CRASH_REPORT_OPTIONS: Option[] = [
   { value: "0", label: "settings.opt.crash-ask" },
   { value: "1", label: "settings.opt.crash-always" },
@@ -198,17 +197,16 @@ const INTERFACE_OPTIONS: Option[] = [
   { value: "0", label: "settings.opt.classic" }
 ];
 
-// the chat has a third choice on the desktop client: 2, its lines at rest drawn by the game in the page's look
-// (src/tron/gHudChat.cpp), typed in the game's own chat line
-const INTERFACE_CHAT_OPTIONS: Option[] = [
-  { value: "1", label: "settings.opt.page" },
+// the chat on the desktop client: 2, its lines at rest drawn by the game in the page's look (src/tron/gHudChat.cpp),
+// typed in the game's own chat line, or 0, classic. The page's own chat over the game (1) is the browser's only: the
+// game loads a 1 as 2 (src/tron/gInterfacePart.h)
+export const INTERFACE_CHAT_OPTIONS: Option[] = [
   { value: "2", label: "settings.opt.chat-modern" },
   { value: "0", label: "settings.opt.classic" }
 ];
 
-// and the scores: 2, the page's table drawn by the game (src/tron/gHudScores.cpp)
-const INTERFACE_SCORES_OPTIONS: Option[] = [
-  { value: "1", label: "settings.opt.page" },
+// and the scores: 2, the page's table drawn by the game (src/tron/gHudScores.cpp), or 0
+export const INTERFACE_SCORES_OPTIONS: Option[] = [
   { value: "2", label: "settings.opt.chat-modern" },
   { value: "0", label: "settings.opt.classic" }
 ];
@@ -581,6 +579,7 @@ export const TAB_ROWS: Record<TabId, Tab> = {
               { value: "0", label: "settings.opt.matchDisplay" },
               { value: "1", label: "settings.opt.uncapped" }
             ],
+            browserOnly: true,
             keywords: ["vsync", "fps", "uncapped_fps"]
           },
           {
@@ -590,6 +589,9 @@ export const TAB_ROWS: Record<TabId, Tab> = {
             name: "MAX_FPS",
             def: "360",
             showWhen: { name: "UNCAPPED_FPS", value: "1" },
+            // the desktop client caps with MAX_FPS itself (rSysdep.cpp): shown unless VSYNC is on (0; 1 is the driver's
+            // choice, 2 off)
+            deskShowWhen: { name: "ARMAGETRON_VSYNC", value: "0", not: true },
             options: ["60", "120", "144", "180", "240", "300", "360", "480", "600", "720", "900"].map((v): Option => ({ value: v, raw: v + " fps" })).concat([{ value: "0", label: "settings.opt.unlimited" }]),
             keywords: ["max_fps", "limit"]
           },
@@ -835,10 +837,8 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         id: "parts",
         head: "settings.group.interface",
         rows: [
-          // one press: every part the game's own and no page during a game, for the highest frame rate
-          { kind: "interface-fastest", id: "interface-fastest", label: "settings.row.interface-fastest", hint: "settings.row.interface-fastest.hint", keywords: ["fps", "frame rate", "classic", "fastest", "performance"] },
           { kind: "segment", id: "interface-menu", label: "settings.row.interface-menu", hint: "settings.row.interface-menu.hint", name: "INTERFACE_MENU", def: "1", options: INTERFACE_OPTIONS },
-          { kind: "segment", id: "interface-chat", label: "settings.row.interface-chat", hint: "settings.row.interface-play.hint", name: "INTERFACE_CHAT", def: "0", deskDef: "2", options: INTERFACE_CHAT_OPTIONS },
+          { kind: "segment", id: "interface-chat", label: "settings.row.interface-chat", hint: "settings.row.interface-chat.hint", name: "INTERFACE_CHAT", def: "0", deskDef: "2", options: INTERFACE_CHAT_OPTIONS },
           { kind: "segment", id: "interface-scores", label: "settings.row.interface-scores", hint: "settings.row.interface-play.hint", name: "INTERFACE_SCORES", def: "0", deskDef: "2", options: INTERFACE_SCORES_OPTIONS },
           yes("interface-close-page", "DESKTOP_CLOSE_PAGE_IN_GAME", "0", { hint: "settings.row.interface-close-page.hint" })
         ]
@@ -848,7 +848,8 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         head: "settings.group.updates",
         rows: [
           { kind: "update-status", id: "update-status", label: "settings.row.update-status", keywords: ["update", "release", "version"] },
-          { kind: "segment", id: "update-channel", label: "settings.row.update-channel", hint: "settings.row.update-channel.hint", name: "DESKTOP_UPDATE_CHANNEL", def: "0", options: UPDATE_CHANNEL_OPTIONS },
+          // 0 the stable releases, 1 the test releases too (gDesktopUpdate.cpp)
+          yes("update-channel", "DESKTOP_UPDATE_CHANNEL", "0", { hint: "settings.row.update-channel.hint", keywords: ["channel", "test", "beta", "stable", "update"] }),
           {
             kind: "segment",
             id: "crash-reports",

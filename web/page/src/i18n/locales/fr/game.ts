@@ -117,7 +117,7 @@ export const game = {
   "game.auth.logInAsk": "se connecter ?",
   "game.auth.asks": "{server} te demande de te connecter.",
   "game.auth.asksSays": "{server} te demande de te connecter. Message : {said}",
-  "game.auth.notYours": "C'est le mot de passe de {user}, pas ton mot de passe Retrocycles. Continue seulement si tu voulais te connecter ici.",
+  "game.auth.notYours": "C'est le mot de passe de {user}, pas ton mot de passe Retrocycles.io. Continue seulement si tu voulais te connecter ici.",
   "game.auth.enter": "saisis le mot de passe",
   "game.auth.notNow": "pas maintenant",
   "game.auth.ownAccount": "C'est ton compte Retrocycles. Tu n'as pas besoin de mot de passe. Le serveur et ses admins verront l'ID {user}.",
@@ -129,7 +129,7 @@ export const game = {
   "game.auth.refused": "Mot de passe refusé. Réessaie.",
   "game.auth.account": "compte",
   "game.auth.password": "mot de passe",
-  "game.auth.hint": "Le mot de passe de ce compte, pas ton mot de passe Retrocycles. Il est envoyé haché, jamais en clair.",
+  "game.auth.hint": "Le mot de passe de ce compte, pas ton mot de passe Retrocycles.io. Il est envoyé haché, jamais en clair.",
 
   "game.hud.rubber": "Pneus",
   "game.hud.brake": "Frein",

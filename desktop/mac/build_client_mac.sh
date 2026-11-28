@@ -77,6 +77,8 @@ bundle() { # folder, name, classic 0|1
   cp "$D/angle/libEGL.dylib" "$D/angle/libGLESv2.dylib" "$A/Frameworks/"
   cp "$D/angle/LICENSE-ANGLE.txt" "$A/Resources/"
   cp -R "$data" "$A/Resources/data"
+  # the source tree's notes for its developers (AGENTS.md beside the resources) are no game data
+  find "$A/Resources/data" -name AGENTS.md -delete
   cp -R "$conf" "$A/Resources/config"
   # the browser's key template: a first start with the page includes it (gBrowserDesktop.cpp)
   cp "$W/s/web/wasm/browser_keys.cfg" "$A/Resources/config/browser_keys.cfg"
@@ -92,7 +94,7 @@ bundle() { # folder, name, classic 0|1
 }
 bash "$W/s/desktop/mac/make_icon.sh" "$W/s/desktop/icons" "$W/retrocycles.icns"
 bundle "$OUT/armagetronad" "Retrocycles" 0
-bundle "$OUT/armagetronad-classic" "Retrocycles Classic" 1
+bundle "$OUT/armagetronad-classic" "Retrocycles" 1
 # the game before strip -x, for desktop/release/symbolize.sh: a CI artifact of the release, never in a package. Its LC_UUID is the
 # build id of the crash reports (src/tron/gCrashCapture.cpp).
 rm -rf "$OUT/symbols" && mkdir -p "$OUT/symbols" && cp "$exe" "$OUT/symbols/armagetronad"

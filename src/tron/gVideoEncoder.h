@@ -59,7 +59,7 @@ public:
 //! a writer, or nullptr on a system without one
 gVideoEncoder * gVideoEncoderCreate();
 //! whether this system writes a video of this size at fps at that bitrate; hardwareOnly: only with the GPU's encoder.
-//! Asks the encoder itself (some tens of ms on Windows): call it once per size and keep the answer
+//! Asks the encoder itself (up to a second on Windows): call it off the game's thread, once per size
 bool gVideoEncoderCan( int width, int height, int fps, int bitrate, bool hardwareOnly );
 //! one picture (RGBA, top row first, width x height) written to path (a JPEG); false and why if it cannot. Only the
 //! pipe's writer has one (gVideoEncoderPipe.cpp)

@@ -3,6 +3,8 @@
 // hooks talk to aa; the calls themselves are in platform/client.ts.
 import { useEffect, useRef } from "react";
 import type { Aa } from "../aa/types";
+import { isDesktop } from "../aa/host/interface";
+import { withPlayerHudValues } from "../compact";
 import { getMyConfig, putMyConfig } from "../platform/client";
 import { LANGS, setLang, useLang } from "../i18n";
 import type { Lang } from "../i18n";
@@ -12,6 +14,32 @@ import type { ConfigSync } from "./configSync";
 import { applyFrameRate, noteFrameRateSetting, setHudStyle, useHudStyle } from "./hudStyle";
 import type { SettingsStore } from "./store";
 import { SYNC_STATE_KEY } from "./sync";
+
+// the desktop client keeps its own HUD style: it is INTERFACE_HUD there (hudStyle.ts followInterfaceHud), a part of the
+// interface as INTERFACE_CHAT and INTERFACE_SCORES are, which stay on the device; the Classic package starts with the
+// classic one. The account's value is kept here as it came ("" for none) and goes back unchanged, so the browser keeps its
+// choice; before the first one came, this device's own, as a page before this one sent it
+const HUD_KEY = "rc.hudStyle";
+const ACCOUNT_HUD_KEY = "rc.accountHudStyle";
+// IMPORT_KEEP_ON_SYNC (src/tron/gSettingsImport.cpp): old settings were imported on this device
+const IMPORT_KEEP = "IMPORT_KEEP_ON_SYNC";
+
+function accountHud(own: string | null): string | null {
+  try {
+    const kept = localStorage.getItem(ACCOUNT_HUD_KEY);
+    return kept === null ? own : kept || null;
+  } catch {
+    return own;
+  }
+}
+
+function setAccountHud(value: string | null) {
+  try {
+    localStorage.setItem(ACCOUNT_HUD_KEY, value ?? "");
+  } catch {
+    // blocked storage: read again from the account next time
+  }
+}
 
 export interface ConfigSyncUser {
   id: string;
@@ -32,12 +60,13 @@ export function useConfigSync(aa: Aa | null, ready: boolean, apiUrl: string | nu
       userId,
       get: () => getMyConfig(apiUrl),
       put: (text, version, keepalive) => putMyConfig(apiUrl, text, version, keepalive),
-      exportConfig: () => aa.exportConfig(),
+      exportConfig: () => withPlayerHudValues(aa.exportConfig()),
       importConfig: (text) => aa.importConfig(text),
-      readPage: (key) => storeRef.current.page(key),
+      readPage: (key) => (key === HUD_KEY && isDesktop() ? accountHud(storeRef.current.page(key)) : storeRef.current.page(key)),
       writePage(key, value) {
         // the page's own setters, so what is on screen follows at once
-        if (key === "rc.hudStyle") setHudStyle(value === "classic" ? "classic" : "modern");
+        if (key === HUD_KEY && isDesktop()) setAccountHud(value);
+        else if (key === HUD_KEY) setHudStyle(value === "classic" ? "classic" : "modern");
         else if (key === "rc.showFps") {
           noteFrameRateSetting("SHOW_FPS", value === "1" ? "1" : "0");
           applyFrameRate(aa, value === "1");
@@ -46,6 +75,11 @@ export function useConfigSync(aa: Aa | null, ready: boolean, apiUrl: string | nu
         } else storeRef.current.setPage(key, value);
       },
       applied: () => storeRef.current.touch(),
+      keepLocal: () => aa.getConfig(IMPORT_KEEP)?.value === "1",
+      keptLocal() {
+        aa.setConfig(IMPORT_KEEP, "0");
+        aa.saveConfig();
+      },
       loadState: () => {
         try {
           return localStorage.getItem(SYNC_STATE_KEY);

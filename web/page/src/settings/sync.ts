@@ -184,6 +184,19 @@ export function hashBlob(text: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
+// the page key that holds an engine setting (SHOW_FPS: hudStyle.ts applyFrameRate sets it from rc.showFps)
+const ENGINE_PAGE_KEYS: ReadonlySet<string> = new Set(["rc.showFps"]);
+
+// after an import of old settings on this device (configSync.ts keepLocal): this device's engine lines, all of them and
+// only them (the import replaced the key map: none of the account's keys are added), and the account's page keys, this
+// device's where the account has none and for the ones that hold an engine setting
+export function keepEngineBlob(local: string, remote: string): string {
+  const l = read(local);
+  const r = read(remote);
+  for (const [k, v] of r.page) if (!ENGINE_PAGE_KEYS.has(k) || !l.page.has(k)) l.page.set(k, v);
+  return render(l);
+}
+
 // the retry after a version conflict: every setting of both, the account's (remote) where both
 // have one, this device's where only it has one
 export function mergeBlobs(local: string, remote: string): string {

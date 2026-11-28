@@ -413,11 +413,26 @@ static tCallback *rPerFrameTask_anchor;
 
 bool sr_True(){return true;}
 
+// this frame's tasks ran already (DoPerFrameTasksNow)
+static bool sr_perFrameTasksDone = false;
+
 rPerFrameTask::rPerFrameTask(VOIDFUNC *f):tCallback(rPerFrameTask_anchor, f){}
 void rPerFrameTask::DoPerFrameTasks(){
+    if ( sr_perFrameTasksDone )
+    {
+        sr_perFrameTasksDone = false;
+        return;
+    }
     // prevent console rendering, that can cause nasty recursions
     rNoAutoDisplayAtNewlineCallback noAutoDisplay( sr_True );
     Exec(rPerFrameTask_anchor);
+}
+
+void rPerFrameTask::DoPerFrameTasksNow(){
+    if ( !sr_glOut || sr_perFrameTasksDone )
+        return;
+    DoPerFrameTasks();
+    sr_perFrameTasksDone = true;
 }
 
 

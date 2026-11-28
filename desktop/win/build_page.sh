@@ -28,6 +28,18 @@ if grep -q 'rel="preload" href="./client_opt' "$OUT/index.html"; then
 fi
 # the site's download pages are for browsers: the desktop game never shows them
 rm -rf "$OUT"/download
+# nor the files for search engines and link previews: the pages name the share images by their address on the site
+rm -rf "$OUT"/share "$OUT"/robots.txt "$OUT"/sitemap*.xml "$OUT"/BingSiteAuth.xml
+for f in "$OUT"/*.txt; do
+  case "$(basename "$f" .txt)" in *[!0-9a-f]*) ;; ????????????????????????????????) rm -f "$f" ;; esac  # the IndexNow key
+done
+# every desktop webview (WebView2, WebKitGTK 4.1, WKWebView) reads WOFF2: the TrueType copy of the page's Armagetron font is for
+# older browsers only, and faces.css names it after the WOFF2 one
+[ -f "$OUT"/fonts/armagetron.woff2 ] || { echo "fonts/armagetron.woff2 is missing" >&2; exit 1; }
+rm -f "$OUT"/fonts/armagetron.ttf
+if grep -rqE '(src|href)="(\./|/)?share/' "$OUT" --include=*.html --include=*.js --include=*.css; then
+  echo "the page uses share/ itself" >&2; exit 1
+fi
 rm -rf "$OUT"/fonts/cjk/kr "$OUT"/fonts/cjk/jp "$OUT"/fonts/cjk/sc "$OUT"/fonts/cjk/tc
 sed -i.bak -E "s#url\(\"(kr|jp|sc|tc)/#url(\"$SITE/fonts/cjk/\1/#g" "$OUT/fonts/cjk/faces.css" && rm -f "$OUT/fonts/cjk/faces.css.bak"
 if grep -q 'url("[^h]' "$OUT/fonts/cjk/faces.css" || [ -n "$(find "$OUT/fonts/cjk" -name '*.woff2')" ]; then

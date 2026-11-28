@@ -50,14 +50,16 @@ namespace gVideoExport
 //! where the messages go (gBrowserDesktop.cpp)
 void SetSink( void ( *post )( char const * type, std::string const & json ) );
 //! the sizes asked for, each {"res", "w", "h", "bitrate", "hardwareOnly"}: which this system writes at 60 fps (asked
-//! once per size and kept), as _videoSupport
+//! once per size and kept), as _videoSupport. A size not asked before is asked on a thread: the answer comes at a
+//! later Frame
 void Probe( std::string const & sizesJson );
 //! a video of the replay that plays; false and why when it cannot start
 bool Start( gVideoJob const & job, std::string & error );
 //! stops a video being made (the file goes)
 void Cancel();
 bool Running();
-//! once a frame, out of the swap: a video that stalled ends, one that finished its frames is closed
+//! once a frame, out of the swap: Probe's answers from its thread go out, a video that stalled ends, one that
+//! finished its frames is closed
 void Frame();
 //! the finished file to where the player chooses (a Save dialog with name in the Videos folder)
 void Save( std::string const & name );

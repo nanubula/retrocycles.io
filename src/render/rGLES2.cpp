@@ -516,6 +516,13 @@ std::vector<uint16_t> s_idx;
 GLenum s_batchMode = GL_TRIANGLES; // GL_TRIANGLES, GL_LINES or GL_POINTS
 FixedState s_batchState;
 unsigned s_batchVersion = 0;
+// while a list is compiled: the bits of each FixedState word a command of the list set, also when it set the value the
+// word had (Touch); s_batchTouched: those of the batch
+FixedState s_touched;
+FixedState s_batchTouched;
+// while a list is compiled: a command of the list set the current color (glColor, a color array). Until then the
+// list's vertices take the color current when the list is called, as in GL (a zone: glColor, then its list)
+bool s_recordColorSet = false;
 unsigned const MAX_BATCH_VERTICES = 65000;
 
 // the open glBegin block
@@ -783,6 +790,8 @@ struct ListBatch
     Mat4 modelview; // relative to the modelview the list was compiled under
     GLenum mode;
     unsigned firstVertex, vertexCount, firstIndex, indexCount;
+    FixedState touched; // the state the list's commands had set by this batch (s_touched)
+    bool callerColor;   // no command of the list set the color by this batch: glCallList draws it in the current one
 };
 struct DisplayList
 {
@@ -791,23 +800,21 @@ struct DisplayList
     std::vector<uint16_t> idx;
     GLuint vbo, ibo;
     FixedState endState; // what executing the list leaves behind
+    FixedState endTouched; // the state the list's commands set (s_touched at glEndList)
     bool emissive;       // a batch feeds the bloom: keep the vertices on the CPU too
     bool game;           // from glGenLists (native COMPETITIVE tier): state the list did not set comes from the caller, as in GL
     FixedState base;     // the state at glNewList, what tells the list's own state from the caller's
 };
 
-// GL semantics for a game list: a word of the state the list changed comes from the list, every other word from the
-// caller (a cycle's texture, a material). FixedState is plain 4 byte fields.
-FixedState MergeListState(FixedState const& caller, FixedState const& base, FixedState const& list)
+// GL semantics for a game list: the state the list set comes from the list, all other state from the caller (a cycle's
+// texture, a material). FixedState is plain 4 byte fields.
+FixedState MergeListState(FixedState const& caller, FixedState const& base, FixedState const& list, FixedState const& touched)
 {
     static_assert(sizeof(FixedState) % 4 == 0, "FixedState is compared word by word");
     FixedState out = caller;
-    uint32_t* o = reinterpret_cast<uint32_t*>(&out);
-    uint32_t const* b = reinterpret_cast<uint32_t const*>(&base);
-    uint32_t const* l = reinterpret_cast<uint32_t const*>(&list);
-    for (size_t i = 0; i < sizeof(FixedState) / 4; ++i)
-        if (b[i] != l[i])
-            o[i] = l[i];
+    sr_GLES2MergeListWords(reinterpret_cast<uint32_t*>(&out), reinterpret_cast<uint32_t const*>(&base),
+                           reinterpret_cast<uint32_t const*>(&list), reinterpret_cast<uint32_t const*>(&touched),
+                           sizeof(FixedState) / 4);
     return out;
 }
 std::map<GLuint, DisplayList> s_lists;
@@ -815,6 +822,23 @@ GLuint s_nextList = 1;
 DisplayList* s_recording = 0;
 Mat4 s_recordBaseInverse;
 FixedState s_recordSaved;
+
+// a command of the list being compiled sets field (or these bits of it): the list's value of it counts when the list is
+// called, also when it is the value the state had at glNewList (glBindTexture of the bound texture, glEnable of an
+// enabled capability)
+template <class T>
+void Touch(T const& field, uint32_t bits = 0xFFFFFFFFu)
+{
+    static_assert(sizeof(T) % 4 == 0, "FixedState is plain 4 byte fields");
+    if (!s_recording)
+        return;
+    size_t const first = size_t(reinterpret_cast<char const*>(&field) - reinterpret_cast<char const*>(&s_state)) / 4;
+    uint32_t* touched = reinterpret_cast<uint32_t*>(&s_touched);
+    for (size_t i = first; i < first + sizeof(T) / 4; ++i)
+        touched[i] |= bits;
+    // the next vertex starts a batch with it
+    MarkStateChange();
+}
 
 void RecordBatch();
 
@@ -1136,6 +1160,8 @@ void RecordBatch()
     b.state = s_batchState;
     b.modelview = Mul(s_recordBaseInverse, s_batchState.matrix[MAT_MODELVIEW]);
     b.mode = s_batchMode;
+    b.touched = s_batchTouched;
+    b.callerColor = !s_recordColorSet;
     b.firstVertex = l.verts.size();
     b.vertexCount = s_verts.size();
     b.firstIndex = l.idx.size();
@@ -1656,7 +1682,7 @@ void EmitVertex(float x, float y, float z, float w)
     GLenum mode = DrawModeFor(s_beginMode);
     if (s_batchVersion != s_stateVersion)
     {
-        if (memcmp(&s_state, &s_batchState, sizeof(FixedState)))
+        if (memcmp(&s_state, &s_batchState, sizeof(FixedState)) || memcmp(&s_touched, &s_batchTouched, sizeof(FixedState)))
         {
             if (!s_idx.empty())
             {
@@ -1664,6 +1690,7 @@ void EmitVertex(float x, float y, float z, float w)
                 Flush();
             }
             s_batchState = s_state;
+            s_batchTouched = s_touched;
         }
         s_batchVersion = s_stateVersion;
     }
@@ -1786,6 +1813,8 @@ void EmitArrayVertex(unsigned index)
             s_normal[i] = ReadArray(s_normalArray, index, i);
     if (s_colorArray.enabled)
     {
+        if (s_recording)
+            s_recordColorSet = true;
         for (int i = 0; i < 3; ++i)
             s_color[i] = ReadArray(s_colorArray, index, i);
         s_color[3] = s_colorArray.size > 3 ? ReadArray(s_colorArray, index, 3) : 1;
@@ -1901,6 +1930,12 @@ rGLES2Stats const& sr_GLES2LastFrameStats()
 void sr_GLES2Flush()
 {
     Flush();
+}
+
+void sr_GLES2Viewport(GLint viewport[4])
+{
+    for (int i = 0; i < 4; ++i)
+        viewport[i] = s_viewport[i];
 }
 
 int sr_GLES2ContextVersion()
@@ -2717,6 +2752,8 @@ void glVertex4f(GLfloat x, GLfloat y, GLfloat z, GLfloat w)
 void glColor3f(GLfloat r, GLfloat g, GLfloat b)
 {
     ++s_stats.immediateCalls;
+    if (s_recording)
+        s_recordColorSet = true;
     SetVec4(s_color, r, g, b, 1);
 }
 
@@ -2728,6 +2765,8 @@ void glColor3fv(GLfloat const* v)
 void glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a)
 {
     ++s_stats.immediateCalls;
+    if (s_recording)
+        s_recordColorSet = true;
     SetVec4(s_color, r, g, b, a);
 }
 
@@ -2980,6 +3019,7 @@ void glEnable(GLenum cap)
     EnsureState();
     if (unsigned const clip = ClipPlaneBit(cap))
     {
+        Touch(s_state.clipPlanes, clip);
         if (!(s_state.clipPlanes & clip))
         {
             s_state.clipPlanes |= clip;
@@ -3037,6 +3077,7 @@ void glEnable(GLenum cap)
         LogOnce("glEnable of an unsupported capability ignored");
         return;
     }
+    Touch(s_state.caps, bit);
     if (!(s_state.caps & bit))
     {
         s_state.caps |= bit;
@@ -3049,6 +3090,7 @@ void glDisable(GLenum cap)
     EnsureState();
     if (unsigned const clip = ClipPlaneBit(cap))
     {
+        Touch(s_state.clipPlanes, clip);
         if (s_state.clipPlanes & clip)
         {
             s_state.clipPlanes &= ~clip;
@@ -3095,6 +3137,7 @@ void glDisable(GLenum cap)
     default:
         return;
     }
+    Touch(s_state.caps, bit);
     if (s_state.caps & bit)
     {
         s_state.caps &= ~bit;
@@ -3133,6 +3176,8 @@ GLboolean glIsEnabled(GLenum cap)
 void glBlendFunc(GLenum sfactor, GLenum dfactor)
 {
     EnsureState();
+    Touch(s_state.blendSrc);
+    Touch(s_state.blendDst);
     if (s_state.blendSrc != sfactor || s_state.blendDst != dfactor)
     {
         s_state.blendSrc = sfactor;
@@ -3144,6 +3189,7 @@ void glBlendFunc(GLenum sfactor, GLenum dfactor)
 void glDepthFunc(GLenum func)
 {
     EnsureState();
+    Touch(s_state.depthFunc);
     if (s_state.depthFunc != func)
     {
         s_state.depthFunc = func;
@@ -3155,6 +3201,7 @@ void glDepthMask(GLboolean flag)
 {
     EnsureState();
     int f = flag ? 1 : 0;
+    Touch(s_state.depthMask);
     if (s_state.depthMask != f)
     {
         s_state.depthMask = f;
@@ -3165,6 +3212,7 @@ void glDepthMask(GLboolean flag)
 void glCullFace(GLenum mode)
 {
     EnsureState();
+    Touch(s_state.cullFace);
     if (s_state.cullFace != mode)
     {
         s_state.cullFace = mode;
@@ -3175,6 +3223,7 @@ void glCullFace(GLenum mode)
 void glFrontFace(GLenum mode)
 {
     EnsureState();
+    Touch(s_state.frontFace);
     if (s_state.frontFace != mode)
     {
         s_state.frontFace = mode;
@@ -3185,6 +3234,8 @@ void glFrontFace(GLenum mode)
 void glPolygonOffset(GLfloat factor, GLfloat units)
 {
     EnsureState();
+    Touch(s_state.polyFactor);
+    Touch(s_state.polyUnits);
     if (s_state.polyFactor != factor || s_state.polyUnits != units)
     {
         s_state.polyFactor = factor;
@@ -3196,6 +3247,7 @@ void glPolygonOffset(GLfloat factor, GLfloat units)
 void glLineWidth(GLfloat width)
 {
     EnsureState();
+    Touch(s_state.lineWidth);
     if (s_state.lineWidth != width)
     {
         s_state.lineWidth = width;
@@ -3215,6 +3267,8 @@ void glHint(GLenum, GLenum)
 void glAlphaFunc(GLenum func, GLclampf ref)
 {
     EnsureState();
+    Touch(s_state.alphaFunc);
+    Touch(s_state.alphaRef);
     if (s_state.alphaFunc != func || s_state.alphaRef != ref)
     {
         s_state.alphaFunc = func;
@@ -3501,6 +3555,16 @@ void glDrawElements(GLenum mode, GLsizei count, GLenum type, void const* indices
 // drawn and the state is put back at glEndList. Textures must be uploaded
 // before (a texture upload is not compiled).
 
+void sr_GLES2MergeListWords(uint32_t* caller, uint32_t const* base, uint32_t const* list, uint32_t const* touched, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+    {
+        // a word the list changed is the list's, else the bits its commands set
+        uint32_t const own = base[i] != list[i] ? 0xFFFFFFFFu : touched[i];
+        caller[i] = (caller[i] & ~own) | (list[i] & own);
+    }
+}
+
 GLuint sr_GLES2GenLists(GLsizei range)
 {
     if (range <= 0)
@@ -3541,6 +3605,9 @@ void glNewList(GLuint list, GLenum)
     l = DisplayList();
     l.game = game;
     l.base = s_state;
+    memset(&s_touched, 0, sizeof(s_touched));
+    memset(&s_batchTouched, 0, sizeof(s_batchTouched));
+    s_recordColorSet = false;
     s_recording = &l;
     s_recordSaved = s_state;
     s_recordBaseInverse = Inverse(s_state.matrix[MAT_MODELVIEW]);
@@ -3556,6 +3623,9 @@ void glEndList(void)
     DisplayList& l = *s_recording;
     s_recording = 0;
     l.endState = s_state;
+    l.endTouched = s_touched;
+    memset(&s_touched, 0, sizeof(s_touched));
+    memset(&s_batchTouched, 0, sizeof(s_batchTouched));
 
     // GL_COMPILE: the commands did not happen
     s_state = s_recordSaved;
@@ -3616,7 +3686,7 @@ void glCallList(GLuint list)
         for (size_t i = 0; i < l.batches.size(); ++i)
         {
             ListBatch const& b = l.batches[i];
-            FixedState s = l.game ? MergeListState(s_state, l.base, b.state) : b.state;
+            FixedState s = l.game ? MergeListState(s_state, l.base, b.state, b.touched) : b.state;
             s.matrix[MAT_MODELVIEW] = Mul(modelview, b.modelview);
             s.matrix[MAT_PROJECTION] = projection;
             unsigned const key = ProgramKeyFor(s);
@@ -3625,8 +3695,21 @@ void glCallList(GLuint list)
                                    b.indexCount);
             UseState(s, key);
             SetVertexPointers(b.firstVertex);
+            // a game list's vertices that came before any color of its own: the current color, not the one
+            // current when the list was compiled
+            bool const callerColor = l.game && b.callerColor;
+            if (callerColor)
+            {
+                float c[4];
+                for (int j = 0; j < 4; ++j)
+                    c[j] = s_color[j] < 0 ? 0 : s_color[j] > 1 ? 1 : s_color[j];
+                emscripten_glDisableVertexAttribArray(ATTR_COL);
+                emscripten_glVertexAttrib4f(ATTR_COL, c[0], c[1], c[2], c[3]);
+            }
             emscripten_glDrawElements(b.mode, b.indexCount, GL_UNSIGNED_SHORT,
                                       (void const*)(size_t(b.firstIndex) * sizeof(uint16_t)));
+            if (callerColor)
+                emscripten_glEnableVertexAttribArray(ATTR_COL);
             ++s_stats.draws;
         }
         emscripten_glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
@@ -3639,7 +3722,7 @@ void glCallList(GLuint list)
     // what the list's commands leave behind, minus the matrices
     for (int i = 0; i < 3; ++i)
         l.endState.matrix[i] = s_state.matrix[i];
-    s_state = l.game ? MergeListState(s_state, l.base, l.endState) : l.endState;
+    s_state = l.game ? MergeListState(s_state, l.base, l.endState, l.endTouched) : l.endState;
     for (int i = 0; i < 3; ++i)
         s_state.matrix[i] = l.endState.matrix[i];
     MarkStateChange();
@@ -3672,6 +3755,7 @@ void glBindTexture(GLenum target, GLuint texture)
     EnsureInit();
     if (target != GL_TEXTURE_2D)
         return;
+    Touch(s_state.texture);
     if (s_state.texture != texture)
     {
         s_state.texture = texture;
@@ -3687,18 +3771,32 @@ void glBindTexture(GLenum target, GLuint texture)
     }
 }
 
+// the upload and parameter calls go to the texture the state has bound, as in GL. The context's binding can be
+// another one: a pending batch drawn since binds its own, and so does glCallList, which leaves the state as the
+// list's commands would (a list cancelled while it was compiled, then called: rDisplayList::Cancel)
+static void BindForUpload()
+{
+    FlushIfTextureUsed(s_state.texture);
+    if (s_real.texture != s_state.texture)
+    {
+        emscripten_glBindTexture(GL_TEXTURE_2D, s_state.texture);
+        s_real.texture = s_state.texture;
+        ++s_stats.textureBinds;
+    }
+}
+
 void glTexImage2D(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint,
                   GLenum format, GLenum type, void const* pixels)
 {
     EnsureInit();
-    FlushIfTextureUsed(s_real.texture);
+    BindForUpload();
     TexImage(target, level, internalformat, width, height, format, type, pixels);
 }
 
 void glTexParameteri(GLenum target, GLenum pname, GLint param)
 {
     EnsureInit();
-    FlushIfTextureUsed(s_real.texture);
+    BindForUpload();
     if (param == GL_CLAMP)
         param = GL_CLAMP_TO_EDGE;
     emscripten_glTexParameteri(target, pname, param);
@@ -3725,7 +3823,7 @@ GLint gluBuild2DMipmaps(GLenum target, GLint internalFormat, GLsizei width, GLsi
                         GLenum type, void const* data)
 {
     EnsureInit();
-    FlushIfTextureUsed(s_real.texture);
+    BindForUpload();
     TexImage(target, 0, internalFormat, width, height, format, type, data);
     emscripten_glGenerateMipmap(target);
     return 0;

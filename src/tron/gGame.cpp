@@ -39,6 +39,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <deque>
 #ifdef AA_PAGE_HOST
 #include "gBrowser.h"
+#include "gHudMenu.h"
 #ifndef __EMSCRIPTEN__
 bool gDesktopTakeKey( SDL_Event const & event ); // gBrowserDesktop.cpp
 #ifdef __linux__
@@ -4536,11 +4537,20 @@ static bool ingamemenu_func(REAL x){
         gBrowserApiRequest( "menuOpen" );
 #else
 #ifdef AA_PAGE_HOST
-        // the desktop client: the player's choice (INTERFACE_MENU)
+        // the desktop client: the player's choice (INTERFACE_MENU). In a game the page's menu is drawn by the game
+        // (gHudMenu.h): a page over a full screen game flashes black as it comes and goes. The page's own menu only
+        // where the page is over the game already, or has what only its menu shows
         if ( gInterfaceIsPage( gInterface_Menu ) )
         {
-            se_UserShowScores( false );
-            gBrowserApiRequest( "menuOpen" );
+            if ( gHudMenuShown() )
+                ;  // its own loop takes the key
+            else if ( gHudMenuWanted() )
+                st_ToDo( &gHudMenuOpen );
+            else
+            {
+                se_UserShowScores( false );
+                gBrowserApiRequest( "menuOpen" );
+            }
         }
         else
 #endif

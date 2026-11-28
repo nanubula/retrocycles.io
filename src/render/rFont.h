@@ -115,6 +115,17 @@ int sr_TrueTypeSizeStep( int ppem );
 void sr_TrueTypeGlyphPlace( rTrueTypeCell const & cell, REAL cellLeft, REAL cellTop, REAL cellWidth,
                             REAL advance, int bitmapLeft, int bitmapTop, int & x, int & y );
 
+//! as sr_TrueTypeGlyphPlace, to the fraction of a pixel: for text that moves on the screen (the names over the cycles).
+//! The glyphs of a line keep their distances in whole pixels and the line moves smoothly, as 0.4's FTGL texture fonts
+//! draw; rounded, each place steps by a whole pixel as the line moves, and the text shakes
+void sr_TrueTypeGlyphPlaceExact( rTrueTypeCell const & cell, REAL cellLeft, REAL cellTop, REAL cellWidth,
+                                 REAL advance, int bitmapLeft, int bitmapTop, REAL & x, REAL & y );
+
+//! how far a TrueType glyph moves the pen, in screen units: its advance (pixels) over halfWidth (half the drawing
+//! area's width in pixels), never more than cellWidth. A character the font has no glyph for (advance < 0) takes the
+//! whole cell.
+REAL sr_TrueTypeAdvance( int advance, REAL halfWidth, REAL cellWidth );
+
 // maybe make this a child of std::ostream...
 class rTextField{
     tString buffer;       // buffer where we store stuff before we print it
@@ -124,6 +135,8 @@ class rTextField{
     REAL cwidth,cheight; // character dimensions
     rFont *F;             // the font
     int  x,y,realx;      // current cursor position
+    REAL penx;           // where the next character of the line goes, from left
+    bool fixedCells;     // each character in a cell of cwidth also with a TrueType font (columns by character count)
 
     tColor color_;               //!< current color
     static tColor defaultColor_; //!< default color
@@ -137,6 +150,12 @@ class rTextField{
     void FlushLine(int len,bool newline=true);
     void FlushLine(bool newline=true);
 public:
+    enum ColorMode {
+        COLOR_IGNORE,   // ignore color codes, printing everything verbatim
+        COLOR_USE,      // normal mode: hide color codes and use them
+        COLOR_SHOW      // use color codes, but print them as well
+    };
+
 #define  rCWIDTH_NORMAL  (16/640.0)
 #define  rCHEIGHT_NORMAL (32/480.0)
 
@@ -160,6 +179,20 @@ public:
 
     //! FONT_TYPE says TrueType, and this build draws it: the font has loaded
     static bool SmoothFont();
+
+    //! the width of the widest line of text (without color codes in COLOR_USE): with a TrueType font the sum of the
+    //! characters' advances (never more than one cwidth each), else the characters times cwidth
+    static REAL TextWidth( char const * text, REAL cwidth, REAL cheight, ColorMode colorMode = COLOR_USE );
+
+    //! true: each character keeps a cell of the field's width also with a TrueType font, for text that lines up
+    //! columns by counting characters (the score table, the server list)
+    void SetFixedCells( bool fixed ){
+        fixedCells = fixed;
+    }
+
+    //! on: the TrueType text drawn from now on moves on the screen (the names over the cycles) and keeps its place to
+    //! the fraction of a pixel (sr_TrueTypeGlyphPlaceExact); off (the default): each glyph on whole pixels, sharp
+    static void SetMoving( bool moving );
 
     virtual ~rTextField(); // for future extensions (buffered console?)
 
@@ -217,12 +250,6 @@ public:
     }
 
     // rTextField & operator<<(unsigned char c);
-
-    enum ColorMode {
-        COLOR_IGNORE,   // ignore color codes, printing everything verbatim
-        COLOR_USE,      // normal mode: hide color codes and use them
-        COLOR_SHOW      // use color codes, but print them as well
-    };
 
     rTextField & StringOutput(const char *c, ColorMode colorMode = COLOR_USE );
 

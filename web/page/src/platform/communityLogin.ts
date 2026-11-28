@@ -10,6 +10,7 @@
 // the rights server admins gave it), else the account. A linked ID's password is typed once, then
 // the OS password store keeps it (keptAnswerFor). The servers said yes to are kept in memory only.
 import type { LinkedIdInfo, PlatformConfig, PlatformUser } from "./types";
+import { plainGid } from "./gameNames";
 
 export const COMMUNITY_LOGIN_KEY = "rc.communityLogin";
 
@@ -99,12 +100,30 @@ export function keptAnswerFor(
 }
 
 // The name a typed "/login name@authority" asks for, without the authority. Null when it names none: a bare "/login",
-// and "/login X" without "@", which a server reads as the authority X for the player's own name.
+// and "/login X" without "@", which a server reads as the authority X for the player's own name. The server takes the
+// rest of the line (ePlayer.cpp LogIn: ReadLine, end blanks cut), so a name may have blanks: "/login Blue Comet@forums".
 export function loginNameOf(text: string): string | null {
-  const m = /^\s*\/login\s+(\S+)/i.exec(text);
+  const m = /^\s*\/login\s+(.*?)\s*$/i.exec(text);
   if (!m) return null;
   const at = m[1].lastIndexOf("@");
   return at > 0 ? m[1].slice(0, at) : null;
+}
+
+// The /login line for an ID as the platform lists it (`Blue\_Comet@forums`): the server asks the authority for the name
+// as typed and escapes it itself (gameNames.ts), so the line has the plain name
+export function loginLineOf(gid: string): string {
+  return "/login " + plainGid(gid);
+}
+
+// Whether the page logs in at a join to a community server (every server, also one that lets anyone play). A server
+// that needs a login (it said so before, or keeps the player off a team): always. One that lets anyone play: not where the server said it checks no global IDs; the account, and a linked old ID only where a password can
+// be kept (the desktop client's OS store: the browser would ask at each join) and the player did not say NOT NOW to its
+// password at such a server in this run
+export function joinLoginWanted(s: { needsLogin: boolean; noGlobalIds: boolean; choice: CommunityChoice["kind"]; canKeep: boolean; declined: boolean }): boolean {
+  if (s.choice === "off") return false;
+  if (s.needsLogin) return true;
+  if (s.noGlobalIds) return false;
+  return s.choice === "account" || (s.canKeep && !s.declined);
 }
 
 export type TeamStepKind = "teams" | "account" | "logging" | "login";

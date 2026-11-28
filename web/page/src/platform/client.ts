@@ -24,7 +24,6 @@ import type {
   GamePasswordInfo,
   GameToken,
   IceServersResponse,
-  LinkCode,
   LinkedIdInfo,
   LiveAnswer,
   MoveOffer,
@@ -495,10 +494,7 @@ export function revokeSession(apiUrl: string, id: string): Promise<null> {
   return call<null>(apiUrl, "DELETE", "/v1/me/sessions/" + encodeURIComponent(id), { csrf: true });
 }
 
-// Linked IDs (features.linking): a one-time code for /link, the linked old ids, unlinking one
-export function createLinkCode(apiUrl: string): Promise<LinkCode> {
-  return call<LinkCode>(apiUrl, "POST", "/v1/me/link-codes", { csrf: true });
-}
+// Linked IDs (features.linking): the linked old ids, unlinking one
 
 export function getLinkedIds(apiUrl: string): Promise<LinkedIdInfo[]> {
   return call<LinkedIdInfo[]>(apiUrl, "GET", "/v1/me/linked-ids");

@@ -39,6 +39,8 @@ GNU General Public License for more details.
 #include "gDesktopSignIn.h"
 #include "tCredentialStore.h"
 #include "gGame.h"
+#include "gHudMenu.h"
+#include "gInterfacePart.h"
 #include "gScene.h"
 #include "gReplay.h"
 #include "gVideoExport.h"
@@ -84,19 +86,16 @@ GNU General Public License for more details.
 #include <string>
 #include <vector>
 
-// the player's choice per part: 1 the page, 0 classic. Classic package: classic.cfg sets them to 0. What shows
-// during play is the game's own drawing by default (2, below): a page over the game goes through the compositor, and
-// every frame then waits about two screen refreshes
+// the player's choice per part. The menu: 1 the page's (drawn by the game in a game, gHudMenu.h), 0 classic. The chat,
+// the score table and the HUD: 2 MODERN, drawn by the game in the page's look (gHudChat.cpp, gHudScores.cpp,
+// gHudModern.cpp), the default, or 0 classic; the page's own over the game (1) is the browser's only, and loads as 2
+// (gInterfacePart.h). No page shows over a game for them: a page over the game goes through the compositor, and every
+// frame then waits about two screen refreshes. Classic package: classic.cfg sets them to 0
 static int sg_interfaceMenu = 1, sg_interfaceChat = 2, sg_interfaceScores = 2, sg_interfaceHud = 2;
 static tConfItem< int > sg_interfaceMenuConf( "INTERFACE_MENU", sg_interfaceMenu );
-// the chat has a third choice too: 2, the chat lines at rest drawn by the game in the page's look (gHudChat.cpp), with
-// the chat line drawn the same way and no page over the game. The default
-static tConfItem< int > sg_interfaceChatConf( "INTERFACE_CHAT", sg_interfaceChat );
-// and the scores: 2, the page's table drawn by the game (gHudScores.cpp), with no page over the game. The default
-static tConfItem< int > sg_interfaceScoresConf( "INTERFACE_SCORES", sg_interfaceScores );
-// the HUD has a third choice, and it is the default: 2, the MODERN HUD drawn by the game (gHudModern.cpp), with no page
-// over the game and the classic HUD's frame rate. The Classic package sets 0 (desktop/classic/classic.cfg)
-static tConfItem< int > sg_interfaceHudConf( "INTERFACE_HUD", sg_interfaceHud );
+static gInterfacePartConf sg_interfaceChatConf( "INTERFACE_CHAT", sg_interfaceChat );
+static gInterfacePartConf sg_interfaceScoresConf( "INTERFACE_SCORES", sg_interfaceScores );
+static gInterfacePartConf sg_interfaceHudConf( "INTERFACE_HUD", sg_interfaceHud );
 
 // the notice that no page can run, in full only once
 static bool sg_pageNoticeShown = false;
@@ -224,7 +223,6 @@ struct gDesktopState
     bool pageReady = false;     // the page said it is there: it has its mirror
     bool pageWantsKeys = false; // the focus is in a page field or sheet (host/desktop.ts)
     double eagerUntil = -1;     // a key asked for a page element: the keys go there ahead of its answer
-    bool scoresShown = false;
     bool visible = false;
     bool input = false;
     bool pointer = false;       // the mouse to the page, the keys to the game
@@ -233,7 +231,7 @@ struct gDesktopState
     int pageShows = 0;
     bool exclusiveNow = false;
     int width = 0, height = 0;
-    double nextTick = 0, nextCycle = 0, nextConfig = 0, frameDue = 0;
+    double nextTick = 0, nextConfig = 0, frameDue = 0;
     bool fullscreenTold = false;
     // the classic server list: asked for (MasterAsk), being polled, the master's news due (fetchAt, -1 none); the master
     // is asked once a run and on REFRESH, the servers themselves each time
@@ -258,6 +256,10 @@ struct gDesktopState
     // what waits for the page: events and keys, in order
     std::deque< std::pair< std::string, std::string > > waiting;
     std::string context;        // what the page wants back when it reloads (host_context)
+    gDesktopMenu menu;          // what the page's in-game menu has (host_menu)
+    double menuBackAt = -1;     // the player stepped back out of what the game's menu opened (host_menu_back)
+    std::string menuBackAct;
+    int menuBackPlayer = 0;
     std::string dataFolder;
 
     bool lost = false;          // the page stopped by itself (gPageHost_Ended): classic until it is back
@@ -276,6 +278,11 @@ bool gDesktopPageHasInput()
     return sg.run == Run_Page && sg.input;
 }
 
+gDesktopMenu const & gDesktopMenuInfo()
+{
+    return sg.menu;
+}
+
 bool gInterfaceIsPage( gInterfacePart part )
 {
     if ( sg.run != Run_Page || sg.lost || gPageHostGetState() == gPageHost_Failed )
@@ -283,9 +290,10 @@ bool gInterfaceIsPage( gInterfacePart part )
     switch ( part )
     {
     case gInterface_Menu: return sg_interfaceMenu != 0;
-    case gInterface_Chat: return sg_interfaceChat == 1;
-    case gInterface_Scores: return sg_interfaceScores == 1;
-    case gInterface_Hud: return sg_interfaceHud == 1;
+    // the page's own chat, score table and HUD are the browser's only (gInterfacePart.h)
+    case gInterface_Chat:
+    case gInterface_Scores:
+    case gInterface_Hud: return false;
     }
     return false;
 }
@@ -364,13 +372,26 @@ static void PostNow( char const * type, std::string const & json )
     gPageHostPost( std::string( type ) + "\n" + json );
 }
 
+// the pointer shows for the page's keys or mouse, in a window, and over the game's own Esc menu (gHudMenu.h)
+static bool sg_menuCursor = false;
+static void ShowCursor()
+{
+    SDL_ShowCursor( sg.input || sg.pointer || sg_menuCursor || !currentScreensetting.fullscreen ? 1 : 0 );
+}
+
+void gDesktopMenuCursor( bool menu )
+{
+    sg_menuCursor = menu;
+    ShowCursor();
+}
+
 static void SetInput( bool input )
 {
     if ( input == sg.input )
         return;
     sg.input = input;
     gPageHostSetInput( input );
-    SDL_ShowCursor( input || sg.pointer || !currentScreensetting.fullscreen ? 1 : 0 );
+    ShowCursor();
 }
 
 static void SetPointer( bool pointer )
@@ -379,7 +400,7 @@ static void SetPointer( bool pointer )
         return;
     sg.pointer = pointer;
     gPageHostSetPointer( pointer );
-    SDL_ShowCursor( sg.input || pointer || !currentScreensetting.fullscreen ? 1 : 0 );
+    ShowCursor();
 }
 
 void gDesktopModalMessage()
@@ -399,6 +420,18 @@ void gDesktopModalMessage()
 }
 
 
+// an event that opens a part of the page that takes the keys: the menu, the chat line, the Console, and what the game's
+// own menu opens in the page (gDesktopMenuAct; not LEAVE THE GAME and EVENT PAGE, which leave the game)
+static bool OpensKeys( std::string const & type, std::string const & json )
+{
+    if ( type == "menuOpen" || type == "chatOpen" || type == "consoleOpen" )
+        return true;
+    if ( type != "menuAct" )
+        return false;
+    nlohmann::json const act = nlohmann::json::parse( json, nullptr, false );
+    return act.is_object() && act.contains( "act" ) && act["act"] != "leave" && act["act"] != "eventPage";
+}
+
 void gBrowserHostEmit( char const * type, std::string const & json )
 {
     if ( sg.run != Run_Page )
@@ -406,15 +439,13 @@ void gBrowserHostEmit( char const * type, std::string const & json )
     // the page's element is on its way: its keys, from here on (the first key after Esc or the chat key). Moving the
     // focus takes the webview some 20 ms; gDesktopTakeKey carries what the window gets until then
     double const now = tRealSysTimeFloat();
-    bool const opens = !strcmp( type, "menuOpen" ) || !strcmp( type, "chatOpen" ) || !strcmp( type, "consoleOpen" );
+    bool const opens = OpensKeys( type, json );
     if ( opens )
     {
         // a closed page takes longer: the keys wait with the event
         sg.eagerUntil = now + ( sg.appReady ? .6 : sg_pageLoadSeconds );
         SetInput( true );
     }
-    if ( !strcmp( type, "scores" ) )
-        sg.scoresShown = json.find( "true" ) != std::string::npos;
     // the page is away or on its way: what needs it waits for it, and ApplyInterface brings it back
     bool const move = !strcmp( type, "move" );
     if ( ( !sg.appReady || !sg.waiting.empty() ) && ( opens || move ) )
@@ -425,6 +456,63 @@ void gBrowserHostEmit( char const * type, std::string const & json )
         return;
     }
     Post( type, json );
+}
+
+// the chat line drawn by the game (INTERFACE_CHAT 2) got text it cannot show (outside Latin-1: an input method's
+// Chinese, Japanese or Korean, an emoji): the page's chat line takes over for this one line, with the text so far and the
+// new text at the cursor (se_chatHandoverHook). The page shows its line over the game until it is sent or closed
+static bool ChatHandover( tString const & typed, int cursor, std::string const & utf8 )
+{
+    if ( sg.run != Run_Page || sg.lost || gPageHostGetState() == gPageHost_Failed || !gInterfaceChatModern() )
+        return false;
+    auto const fromLatin1 = []( std::string const & latin1 ) {
+        std::string out;
+        for ( unsigned char const c : latin1 )
+        {
+            if ( c < 0x80 )
+                out += char( c );
+            else
+            {
+                out += char( 0xC0 | ( c >> 6 ) );
+                out += char( 0x80 | ( c & 0x3F ) );
+            }
+        }
+        return out;
+    };
+    std::string const text( static_cast< char const * >( typed ) );
+    size_t const at = std::min( text.size(), size_t( std::max( 0, cursor ) ) );
+    std::string const line = fromLatin1( text.substr( 0, at ) ) + utf8 + fromLatin1( text.substr( at ) );
+    gBrowserLog( "chat line: text outside Latin-1, the page's line takes over" );
+    gBrowserHostEmit( "chatOpen", nlohmann::json( { { "prefill", line }, { "handover", true } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) );
+    return true;
+}
+namespace
+{
+struct gChatHandoverHook
+{
+    gChatHandoverHook() { se_chatHandoverHook = &ChatHandover; }
+};
+gChatHandoverHook const sg_chatHandoverHook;
+}
+
+void gDesktopMenuAct( std::string const & act, int player )
+{
+    if ( sg.run != Run_Page )
+        return;
+    gBrowserLog( "game menu: " + act );
+    // no page to leave through (it did not come back): the game leaves by itself
+    if ( act == "leave" && !sg.appReady )
+    {
+        if ( gBrowserGetState() == gBrowser_Local )
+            gBrowserStopLocal();
+        else
+            gBrowserDisconnect();
+        return;
+    }
+    nlohmann::json event = { { "act", act } };
+    if ( act == "player" )
+        event["id"] = player;
+    gBrowserHostEmit( "menuAct", event.dump() );
 }
 
 double gBrowserHostNow()
@@ -487,15 +575,14 @@ static bool InGame()
     }
 }
 
-// the page shows something over a running game without being asked
-static bool PageShowsInGame()
+bool gDesktopPageOverGame()
 {
-    return sg_interfaceHud == 1 || sg_interfaceChat == 1;
+    return sg.run == Run_Page && !sg.lost && ( sg.visible || sg.pageShows > 0 );
 }
 
 static bool AllClassic()
 {
-    return !sg_interfaceMenu && sg_interfaceChat != 1 && sg_interfaceScores != 1 && sg_interfaceHud != 1;
+    return !sg_interfaceMenu;
 }
 
 // a network game, and the player at this computer on no team now or next round, nor watching by choice (or not there
@@ -554,7 +641,6 @@ static void ForgetPage()
     sg.input = false;
     sg.pointer = false;
     sg.pageShows = 0;
-    sg.scoresShown = false;
     sg.closeAt = -1;
     sg.masterWanted = 0;
     sg.masterQuery = false;
@@ -604,7 +690,7 @@ static void ApplyInterface()
     // itself comes back in a game only when asked
     // the page's own screen or choice over the game (host_show): shown, and with a choice the mouse is the page's
     bool const shows = !sg.lost && sg.pageShows > 0;
-    bool const visible = !inGame || sheet || wanted || shows || ( !sg.lost && ( PageShowsInGame() || ( sg.scoresShown && sg_interfaceScores == 1 ) ) );
+    bool const visible = !inGame || sheet || wanted || shows;
     bool const input = !inGame || sheet;
     bool const pointer = !input && shows && sg.pageShows == 2;
 
@@ -629,7 +715,7 @@ static void ApplyInterface()
         sg.waiting.clear();
 
     // the fullscreen kind follows: exclusive cannot show a page. The menu shows only when asked for (visible)
-    bool const exclusive = !visible && sg_interfaceChat != 1 && sg_interfaceScores != 1 && sg_interfaceHud != 1;
+    bool const exclusive = !visible;
     if ( exclusive != sg.exclusiveNow )
     {
         sg.exclusiveNow = exclusive;
@@ -737,7 +823,7 @@ static void FlushWaiting()
     {
         std::pair< std::string, std::string > const event = sg.waiting.front();
         sg.waiting.pop_front();
-        if ( event.first == "menuOpen" || event.first == "chatOpen" || event.first == "consoleOpen" )
+        if ( OpensKeys( event.first, event.second ) )
             sg.eagerUntil = tRealSysTimeFloat() + .6;
         Post( event.first.c_str(), event.second );
     }
@@ -1061,6 +1147,34 @@ static void Receive( std::string const & text )
         sg.pageWantsKeys = !args.empty() && args[0] == "1";
         sg.eagerUntil = -1;
     }
+    else if ( name == "host_menu" && !args.empty() )
+    {
+        // {own, teams, eventPage, friends, invite, words}: what the page's in-game menu has (App.tsx), for the game's
+        nlohmann::json const m = nlohmann::json::parse( args[0], nullptr, false );
+        gDesktopMenu menu;
+        if ( m.is_object() )
+        {
+            menu.own = m.value( "own", false );
+            menu.teams = m.value( "teams", false );
+            menu.eventPage = m.value( "eventPage", false );
+            menu.friends = m.value( "friends", false );
+            if ( m.contains( "invite" ) && m["invite"].is_string() )
+                menu.invite = m["invite"].get< std::string >();
+            if ( m.contains( "words" ) && m["words"].is_object() )
+                for ( auto const & w : m["words"].items() )
+                    if ( w.value().is_string() )
+                        menu.words[ w.key() ] = w.value().get< std::string >();
+        }
+        sg.menu = menu;
+    }
+    else if ( name == "host_menu_back" && !args.empty() )
+    {
+        // the player stepped back out of the part of the page the game's menu opened: that menu again, once the page
+        // is away (the frame, after ApplyInterface)
+        sg.menuBackAt = tRealSysTimeFloat();
+        sg.menuBackAct = args[0];
+        sg.menuBackPlayer = args.size() > 1 ? atoi( args[1].c_str() ) : 0;
+    }
     else if ( name == "host_show" )
         sg.pageShows = args.empty() ? 0 : atoi( args[0].c_str() );
     else if ( name == "host_log" )
@@ -1093,7 +1207,14 @@ static void Receive( std::string const & text )
     }
     else if ( name == "host_import_run" && !args.empty() )
     {
+        // the attract scene holds the player's HUD, sky and floor switches while it runs and puts its copy back when it
+        // stops: it stops for the import (the imported values are then the player's) and starts again
+        int const scene = gSceneRunning() ? std::max( 1, gSceneState() ) : 0;
+        if ( scene )
+            gBrowserSceneStop();
         gSettingsImportCounts const c = gSettingsImportRun( args[0] );
+        if ( scene )
+            gBrowserScene( scene );
         PushChanges( "" );
         Post( "_importDone", nlohmann::json( { { "ok", c.ok }, { "version", c.version }, { "settings", c.settings }, { "keys", c.keys }, { "secrets", c.secrets }, { "machine", c.machine }, { "unknown", c.unknown }, { "copied", c.copied }, { "cockpits", c.cockpits } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) );
     }
@@ -1500,6 +1621,28 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
     sr_WindowFrame();
     FlushWaiting();
     ApplyInterface();
+    // the Esc menu again after a step back out of the page (host_menu_back): the one that is right now, as the
+    // INGAME_MENU key would choose it, on the lane the player went from. Settings may have changed which one that is
+    // (the chat or the HUD of the page keep the page over the game). The game's menu once the page gave the keys back
+    // and went away: its loop runs no frame of this file, so nothing of the page may stay over it
+    if ( sg.menuBackAt > 0 )
+    {
+        // (the classic menu chosen: the page's menu, which its key opened, as before)
+        bool const pageMenu = !gInterfaceIsPage( gInterface_Menu ) || sg.pageShows > 0 || sg.menu.own;
+        if ( !InGame() || tRealSysTimeFloat() > sg.menuBackAt + 2 )
+            sg.menuBackAt = -1;
+        else if ( pageMenu )
+        {
+            sg.menuBackAt = -1;
+            se_UserShowScores( false );
+            gBrowserHostEmit( "menuOpen", nlohmann::json( { { "back", sg.menuBackAct }, { "id", sg.menuBackPlayer } } ).dump() );
+        }
+        else if ( !sg.input && !sg.visible )
+        {
+            sg.menuBackAt = -1;
+            gHudMenuBack( sg.menuBackAct, sg.menuBackPlayer );
+        }
+    }
     MasterFrame();
     SignInFrame();
     SessionReadFrame();
@@ -1538,11 +1681,6 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
             sg.lastReplay = replay;
             Post( "_replay", replay );
         }
-    }
-    if ( session && sg_interfaceHud == 1 && now >= sg.nextCycle )
-    {
-        sg.nextCycle = now + 1.0 / 30;
-        Post( "_cycle", gBrowserApiCycleJson() );
     }
     if ( now >= sg.nextConfig )
     {

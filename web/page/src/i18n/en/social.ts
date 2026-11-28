@@ -248,7 +248,7 @@ export const social = {
   "social.chat.thatIsYou": "that is you",
 
   // ---- the room's events, said again by the page (chat/sort.ts). {a} {b} {c} are player or
-  // team names; the game's own "core dumped" is its word for a kill (keep its spirit)
+  // team names; "core dumped" is the original game's word for a kill (keep its spirit)
   "social.event.teamKill": "{a} core dumped teammate {b}",
   "social.event.kill": "{a} core dumped {b}",
   "social.event.killBot": "{a} core dumped a bot",

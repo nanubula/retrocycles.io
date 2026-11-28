@@ -68,14 +68,15 @@ struct gScoreGroup
 };
 
 //! the page's groups (MatchView): the spectators left out; split by team only when a team has more than one player,
-//! the teams best first; in each group the players by score, then by name
+//! the teams best first; in each group the players by score, then by name. Split, a player alone on a team (or on none)
+//! is a group of one with no head, placed by their own score among the teams' scores
 std::vector< gScoreGroup > gScoreGroups( std::vector< gScoreEntry > const & players );
 
 //! a before b in the page's name order (localeCompare: letters without case first, then lower case first)
 bool gScoreNameBefore( std::string const & a, std::string const & b );
 
 //! text-transform: uppercase on Latin-1 text
-std::string gScoreUpper( std::string const & text );
+std::string gScoreUpper( std::string const & text );  // also the Esc menu's Polish letters (gMenuWord)
 
 //! the text without its colour codes (0xRRGGBB)
 std::string gScoreStripColours( std::string const & text );

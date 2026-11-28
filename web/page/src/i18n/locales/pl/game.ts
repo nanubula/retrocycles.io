@@ -117,7 +117,7 @@ export const game = {
   "game.auth.logInAsk": "zalogować się?",
   "game.auth.asks": "{server} prosi o zalogowanie.",
   "game.auth.asksSays": "{server} prosi o zalogowanie. Mówi: {said}",
-  "game.auth.notYours": "To hasło do {user}, nie twoje hasło Retrocycles. Kontynuuj tylko, jeśli chcesz się tu zalogować.",
+  "game.auth.notYours": "To hasło do {user}, nie twoje hasło Retrocycles.io. Kontynuuj tylko, jeśli chcesz się tu zalogować.",
   "game.auth.enter": "wpisz hasło",
   "game.auth.notNow": "nie teraz",
   "game.auth.ownAccount": "To twoje konto Retrocycles. Nie potrzebujesz hasła. Serwer i jego administratorzy zobaczą ID {user}.",
@@ -129,7 +129,7 @@ export const game = {
   "game.auth.refused": "To hasło zostało odrzucone. Spróbuj ponownie.",
   "game.auth.account": "konto",
   "game.auth.password": "hasło",
-  "game.auth.hint": "Hasło do tego konta, nie twoje hasło Retrocycles. Jest wysyłane jako skrót, nigdy jawnym tekstem.",
+  "game.auth.hint": "Hasło do tego konta, nie twoje hasło Retrocycles.io. Jest wysyłane jako skrót, nigdy jawnym tekstem.",
 
   "game.hud.rubber": "Guma",
   "game.hud.brake": "Hamulec",
