@@ -105,6 +105,8 @@ rm -rf /dist/symbols && mkdir -p /dist/symbols && cp "$exe" /dist/symbols/armage
 ! nm -D --defined-only $P/armagetronad | grep -qE " (curl_|Curl_|xml|html|nettle_|FT_)" || { echo "the client exports libcurl, libxml2, nettle or FreeType symbols"; exit 1; }
 data=$(dirname "$(find /tmp/dest -type d -name textures | head -1)")
 cp -a "$data" $P/data
+# the window icon (rScreen.cpp): the desktop icon at 128 px, sharp in the taskbar at any display scale
+cp /tmp/s/desktop/icons/128x128/armagetronad.png $P/data/textures/icon.png
 # the source tree's notes for its developers (AGENTS.md beside the resources) are no game data
 find $P/data -name AGENTS.md -delete
 conf=$(dirname "$(find /tmp/dest -type f -name settings.cfg | head -1)")

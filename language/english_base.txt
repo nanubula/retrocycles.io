@@ -929,7 +929,7 @@ use_displaylists_help		Use display lists for rendering the cycles?
 
 #walls
 simple_trail_help           If set to 1, trails are rendered simplified for better performance.
-trail_end_fade_help         If set to 1, the tail end of each trail is half transparent over the length that the server can have removed already (the speed of the cycle times its lag).
+trail_end_fade_help         If set to 1, a lag-o-meter for trails: the tail end of each trail is half transparent over the length that the server can have removed already (the speed of the cycle times its lag).
 trail_end_fade_scale_help   Multiplies the length of the half transparent tail end of TRAIL_END_FADE. 1 is the speed times the lag. Increase it to see the effect at low ping.
 
 #********************************************
@@ -1134,7 +1134,7 @@ input_reload_textures_help          Reloads all textures. Useful for content cre
 input_ingame_menu_tooltip           Press \1 to access the in-game menu.
 input_ingame_menu_text              In-game menu
 input_ingame_menu_help              Triggers the in-game menu. ESC is hardcoded to this function so you don't get trapped in the game :)
-input_page_sheet_text               Open the page menu
+input_page_sheet_text               Open the Retrocycles menu
 input_page_sheet_help               Opens the Retrocycles menu over the game: settings, friends, boards.
 desktop_update_title                Updates
 desktop_update_menu_help            The game updates itself. Here: its update channel, and a check for a new release now.
@@ -2251,8 +2251,24 @@ detail_floor_mirror_ev_help	(Currently no difference to "Objects and Walls".)
 detail_simple_trail_text    Simple Trails:
 detail_simple_trail_help    If activated, cycle trails are displayed in a simplified form without the buildup after the cycle.
 
-detail_trail_end_fade_text  Faded Trail Ends:
-detail_trail_end_fade_help  If activated, the tail end of each trail is half transparent over the length that the server can have removed already. This length is the speed of the cycle times its lag.
+network_opts_trailfade_text	Faded Trail Ends:
+network_opts_trailfade_help	A lag-o-meter for trails: the tail end of each trail is half transparent over the length that the server can have removed already (the speed of the cycle times its lag). A longer faded part means more lag.
+interface_menu_text	Interface
+interface_menu_help	Chooses which parts of the game have the modern Retrocycles look and which have the classic look. Also updates and crash reports.
+interface_esc_menu_text	Esc Menu:
+interface_esc_menu_help	The menu that Esc opens in a game. Modern: the Retrocycles menu. Classic: these menus. The change applies the next time you press Esc.
+interface_chat_text	Chat and Console:
+interface_chat_help	Modern: the game draws the chat in the look of the Retrocycles menus. Classic: the old chat and console lines.
+interface_scores_text	Score Table:
+interface_scores_help	Modern: the game draws the score table in the look of the Retrocycles menus. Classic: the old score table.
+interface_hud_text	HUD:
+interface_hud_help	Modern: the game draws the gauges in the look of the Retrocycles menus. Classic: the old gauges.
+interface_classic_text	Classic
+interface_classic_help	The look of the classic game.
+interface_modern_text	Modern
+interface_modern_help	The look of the Retrocycles menus.
+interface_close_page_text	Close Menus in Games:
+interface_close_page_help	When every part is classic, the Retrocycles menus close during a game. This frees about 155 MB of memory, and the menus then take 1 to 2 seconds to come back.
 
 detail_dither_text		Dithering:
 detail_dither_help		If the colour depth of your current graphic mode does not directly allow the colour that is to be drawn, it is simulated by mixing other colours. Turning it of will improve software rendering performance on some systems; in low resolution modes, turning it off will even improve the visual quality (IMHO).

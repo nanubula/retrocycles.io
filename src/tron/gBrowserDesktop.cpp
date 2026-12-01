@@ -298,6 +298,38 @@ gDesktopMenu const & gDesktopMenuInfo()
     return sg.menu;
 }
 
+// the classic menus' Interface menu, as the page's Interface tab. Items show last made first
+void gInterfaceClassicMenu()
+{
+    uMenu menu( "$interface_menu_text" );
+
+    uMenuItemSelection< int > crashReports( &menu, "$crash_reports_setting_text", "$crash_reports_setting_help", gCrashReportSetting() );
+    crashReports.NewChoice( "$crash_reports_never_text", "$crash_reports_never_help", 2 );
+    crashReports.NewChoice( "$crash_reports_always_text", "$crash_reports_always_help", 1 );
+    crashReports.NewChoice( "$crash_reports_ask_text", "$crash_reports_ask_help", 0 );
+    uMenuItemFunction updates( &menu, "$desktop_update_title", "$desktop_update_menu_help", &gDesktopUpdateClassicMenu );
+
+    uMenuItemToggle closeMenus( &menu, "$interface_close_page_text", "$interface_close_page_help", sg_closePageInGame );
+
+    // 0 classic; the menu's modern is 1, the other parts' 2 (gInterfacePart.h)
+    struct Part
+    {
+        uMenuItemSelection< int > item;
+        Part( uMenu & menu, char const * text, char const * help, int & value, int modern )
+            : item( &menu, text, help, value )
+        {
+            item.NewChoice( "$interface_classic_text", "$interface_classic_help", 0 );
+            item.NewChoice( "$interface_modern_text", "$interface_modern_help", modern );
+        }
+    };
+    Part hud( menu, "$interface_hud_text", "$interface_hud_help", sg_interfaceHud, 2 );
+    Part scores( menu, "$interface_scores_text", "$interface_scores_help", sg_interfaceScores, 2 );
+    Part chat( menu, "$interface_chat_text", "$interface_chat_help", sg_interfaceChat, 2 );
+    Part escMenu( menu, "$interface_esc_menu_text", "$interface_esc_menu_help", sg_interfaceMenu, 1 );
+
+    menu.Enter();
+}
+
 bool gInterfaceIsPage( gInterfacePart part )
 {
     if ( sg.run != Run_Page || sg.lost || gPageHostGetState() == gPageHost_Failed )

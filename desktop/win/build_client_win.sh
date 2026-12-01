@@ -196,6 +196,8 @@ $H-strip $P/SDL$SDL.dll $P/SDL${SDL}_image.dll $P/SDL${SDL}_mixer.dll $P/libwinp
 cp /tmp/s/desktop/win/webview2_loader/LICENSE $P/LICENSE-webview.txt
 data=$(dirname "$(find /tmp/dest -type d -name textures | head -1)")
 cp -a "$data" $P/data
+# the window icon (rScreen.cpp): the desktop icon at 128 px, sharp in the taskbar at any display scale
+cp /tmp/s/desktop/icons/128x128/armagetronad.png $P/data/textures/icon.png
 # the source tree's notes for its developers (AGENTS.md beside the resources) are no game data, and the Unix install scripts
 # (data/scripts: sysinstall, relocate, rcd_*) never run on Windows
 find $P/data -name AGENTS.md -delete

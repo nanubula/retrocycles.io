@@ -149,6 +149,9 @@ enum gInterfacePart
 };
 //! true when the page runs and shows that part
 bool gInterfaceIsPage( gInterfacePart part );
+//! the classic menus' Interface menu (System Setup): classic or modern per part, the menus closed in games, updates
+//! and crash reports, as the page's Interface tab
+void gInterfaceClassicMenu();
 //! true when the game draws the MODERN HUD itself (INTERFACE_HUD 2, gHudModern.cpp): no page part, no classic gauges
 bool gInterfaceHudModern();
 //! true when the game draws the chat lines at rest itself in the page's look (INTERFACE_CHAT 2, gHudChat.cpp): typing is

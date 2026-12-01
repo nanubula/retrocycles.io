@@ -1213,6 +1213,16 @@ static bool lowlevel_sr_InitDisplay(){
             return false;
         }
 
+#ifndef __EMSCRIPTEN__
+        // the window's icon (taskbar, title bar, Alt+Tab). SDL 2 and 3 set it on a window, so only now that one exists:
+        // gArmagetron.cpp's sg_SetIcon runs before it and finds none
+        {
+            rSurface icon( "textures/icon.png" );
+            if ( icon.GetSurface() )
+                SDL_SetWindowIcon( sr_window, icon.GetSurface() );
+        }
+#endif
+
         sr_glContext = SDL_GL_CreateContext( sr_window );
         if ( !sr_glContext )
         {

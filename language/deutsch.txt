@@ -2106,8 +2106,25 @@ detail_floor_mirror_ev_help   (Kein Unterschied zu "Objekte und Wände")
 detail_simple_trail_text      Einfache Wände
 detail_simple_trail_help      Wenn das hier aktiviert ist, werden die Wände der Vehikel nur auf extrem einfache Art dargestellt. In einem Fall half das, einen Absturz im Grafiktreiber zu umgehen.
 
-detail_trail_end_fade_text    Blasse Wandenden
-detail_trail_end_fade_help    Wenn das hier aktiviert ist, ist das hintere Ende jeder Wand halb durchsichtig, und zwar über die Strecke, die der Server schon entfernt haben kann. Diese Strecke ist die Geschwindigkeit des Vehikels mal Lag.
+network_opts_trailfade_text	Blasse Wandenden
+network_opts_trailfade_help	Ein Lag-O-Meter für Spuren: Das hintere Ende jeder Wand ist halb durchsichtig, und zwar über die Strecke, die der Server schon entfernt haben kann (Geschwindigkeit des Vehikels mal Lag). Ein längeres blasses Stück bedeutet mehr Lag.
+interface_menu_text	Oberfläche
+interface_menu_help	Wählt, welche Teile des Spiels das moderne Retrocycles-Aussehen haben und welche das klassische. Dazu Updates und Absturzberichte.
+interface_esc_menu_text	Esc-Menü:
+interface_esc_menu_help	Das Menü, das Esc im Spiel öffnet. Modern: das Retrocycles-Menü. Klassisch: diese Menüs. Die Änderung gilt beim nächsten Druck auf Esc.
+interface_chat_text	Chat und Konsole:
+interface_chat_help	Modern: Das Spiel zeichnet den Chat im Aussehen der Retrocycles-Menüs. Klassisch: die alten Chat- und Konsolenzeilen.
+interface_scores_text	Punktetabelle:
+interface_scores_help	Modern: Das Spiel zeichnet die Punktetabelle im Aussehen der Retrocycles-Menüs. Klassisch: die alte Punktetabelle.
+interface_hud_text	HUD:
+interface_hud_help	Modern: Das Spiel zeichnet die Anzeigen im Aussehen der Retrocycles-Menüs. Klassisch: die alten Anzeigen.
+interface_classic_text	Klassisch
+interface_classic_help	Das Aussehen des klassischen Spiels.
+interface_modern_text	Modern
+interface_modern_help	Das Aussehen der Retrocycles-Menüs.
+interface_close_page_text	Menüs im Spiel schließen:
+interface_close_page_help	Wenn alle Teile klassisch sind, schließen sich die Retrocycles-Menüs während eines Spiels. Das spart etwa 155 MB Speicher, und die Menüs brauchen dann 1 bis 2 Sekunden, um wiederzukommen.
+
 
 detail_dither_text            Rasterung:
 detail_dither_help            Wenn die derzeitigen Einstellungen eine Farbe nicht darstellen können wird sie durch Mischung simuliert. In niedrigen Auflösungen sieht das allerdings nicht gut aus. Auf manchen Systemen erhöht das abschalten die Geschwindigkeit.

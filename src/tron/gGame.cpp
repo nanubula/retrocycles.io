@@ -2473,6 +2473,15 @@ void net_options(){
      "$network_opts_lagometer_help",
      sr_laggometer);
 
+#ifndef DEDICATED
+    // a lag-o-meter for trails (gWall.cpp, where it is a client setting; TRAIL_END_FADE comes from Tom11w's fork)
+    extern bool sg_trailEndFade;
+    uMenuItemToggle tef
+    (&net_menu,"$network_opts_trailfade_text",
+     "$network_opts_trailfade_help",
+     sg_trailEndFade);
+#endif
+
     uMenuItemToggle ai
     (&net_menu,"$network_opts_axesindicator_text",
      "$network_opts_axesindicator_help",
@@ -2857,6 +2866,12 @@ void MainMenu(bool ingame){
     uMenuItemFunction importSettings
     (&Settings,"$settings_import_menu_text",
      "$settings_import_menu_help",&gSettingsImportMenu);
+#if defined( AA_PAGE_HOST )
+    // classic or modern per part, updates and crash reports: as the page's Interface tab (gBrowserDesktop.cpp)
+    uMenuItemFunction interfaceMenu
+    (&Settings,"$interface_menu_text",
+     "$interface_menu_help",&gInterfaceClassicMenu);
+#else
     uMenuItemFunction updateMenu
     (&Settings,"$desktop_update_title",
      "$desktop_update_menu_help",&gDesktopUpdateClassicMenu);
@@ -2866,6 +2881,7 @@ void MainMenu(bool ingame){
     crashReports.NewChoice( "$crash_reports_never_text", "$crash_reports_never_help", 2 );
     crashReports.NewChoice( "$crash_reports_always_text", "$crash_reports_always_help", 1 );
     crashReports.NewChoice( "$crash_reports_ask_text", "$crash_reports_ask_help", 0 );
+#endif
 #endif
 
     uMenuItemSubmenu subm
@@ -2897,7 +2913,6 @@ void MainMenu(bool ingame){
     // WebKitGTK is missing: the install screen, and the page if it is there now (gPageInstallLinux.cpp)
     uMenuItem * pageInstall = ingame ? NULL : gPageHostLinuxMenuItem( &MainMenu );
 #endif
-
     MainMenu.Enter();
 
 #if defined( AA_PAGE_HOST ) && defined( __linux__ ) && !defined( __EMSCRIPTEN__ )

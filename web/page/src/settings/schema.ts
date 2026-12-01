@@ -204,7 +204,7 @@ const CRASH_REPORT_OPTIONS: Option[] = [
 ];
 
 const INTERFACE_OPTIONS: Option[] = [
-  { value: "1", label: "settings.opt.page" },
+  { value: "1", label: "settings.opt.modern" },
   { value: "0", label: "settings.opt.classic" }
 ];
 
@@ -656,9 +656,6 @@ export const TAB_ROWS: Record<TabId, Tab> = {
             keywords: ["trail_glass", "glass", "walls", "trail style", "glow"],
             tier: true
           },
-          // TRAIL_END_FADE (gWall.cpp, from Tom11w's fork): the trail's tail end at half alpha over speed * lag
-          yes("trail-end-fade", "TRAIL_END_FADE", "0", { hint: "settings.row.trail-end-fade.hint", keywords: ["trail_end_fade", "trail", "tail", "fade", "lag"] }),
-          { kind: "slider", id: "trail-end-fade-scale", label: "settings.row.trail-end-fade-scale", hint: "settings.row.trail-end-fade-scale.hint", name: "TRAIL_END_FADE_SCALE", def: 1, min: 0.25, max: 8, step: 0.25, words: (v) => "× " + trim(v), showWhen: { name: "TRAIL_END_FADE", value: "1" }, keywords: ["trail_end_fade_scale", "trail", "tail", "fade", "lag"] },
           {
             kind: "segment",
             id: "floor",
@@ -789,7 +786,6 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         id: "grid",
         head: "settings.group.grid",
         rows: [
-          yes("lag-o-meter", "LAG_O_METER", "1", { keywords: ["lag", "lag_o_meter"] }),
           yes("axes", "AXES_INDICATOR", "0", { keywords: ["axes_indicator", "direction"] }),
           // the names over the cycles (gCycle.cpp; 0.4's settings)
           yes("names-colored", "DISPLAY_COLORED_NAMES_OVER_CYCLES", "0", { hint: "settings.row.names-colored.hint", desktopOnly: true, keywords: ["display_colored_names_over_cycles", "names", "colour", "color"] }),
@@ -903,6 +899,10 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         head: "settings.group.connection",
         rows: [
           yes("predict", "PREDICT_OBJECTS", "0", { hint: "settings.row.predict.hint", keywords: ["predict_objects"] }),
+          yes("lag-o-meter", "LAG_O_METER", "1", { keywords: ["lag", "lag_o_meter", "network"] }),
+          // TRAIL_END_FADE (gWall.cpp, from Tom11w's fork): a lag-o-meter for trails, the tail end at half alpha over speed * lag
+          yes("trail-end-fade", "TRAIL_END_FADE", "0", { hint: "settings.row.trail-end-fade.hint", keywords: ["trail_end_fade", "trail", "tail", "fade", "lag", "lag-o-meter", "network"] }),
+          { kind: "slider", id: "trail-end-fade-scale", label: "settings.row.trail-end-fade-scale", hint: "settings.row.trail-end-fade-scale.hint", name: "TRAIL_END_FADE_SCALE", def: 1, min: 0.25, max: 8, step: 0.25, words: (v) => "× " + trim(v), showWhen: { name: "TRAIL_END_FADE", value: "1" }, keywords: ["trail_end_fade_scale", "trail", "tail", "fade", "lag"] },
           { kind: "slider", id: "ping-charity", label: "settings.row.ping-charity", name: "PING_CHARITY", def: 100, min: 0, max: 300, step: 10, unit: "ms", hint: "settings.row.ping-charity.hint", keywords: ["ping_charity", "lag"] },
           { kind: "slider", id: "in-rate", label: "settings.row.in-rate", name: "MAX_IN_RATE", def: 32, min: 3, max: 64, step: 1, words: (v) => num(v) + " kB/s", keywords: ["max_in_rate", "bandwidth"] },
           { kind: "slider", id: "out-rate", label: "settings.row.out-rate", name: "MAX_OUT_RATE", def: 16, min: 2, max: 32, step: 1, words: (v) => num(v) + " kB/s", keywords: ["max_out_rate", "bandwidth"] }
