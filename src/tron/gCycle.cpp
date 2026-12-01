@@ -55,6 +55,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gArena.h"
 #include "gReplay.h"
 #include "gRecordLocal.h"
+#include "gTrailEndFade.h"
 
 #include "tMath.h"
 #include <stdlib.h>
@@ -4339,12 +4340,18 @@ gCycleWallsDisplayListManager::~gCycleWallsDisplayListManager()
 
 bool gCycleWallsDisplayListManager::CannotHaveList( REAL distance, gCycle const * cycle )
 {
+    gTrailEndFadeBand band;
     return
             ( !cycle->Alive() && gCycle::WallsStayUpDelay() >= 0 && se_GameTime()-cycle->DeathTime()-gCycle::WallsStayUpDelay() > 0 ) 
 
             ||
 
-            ( cycle->ThisWallsLength() > 0 && cycle->GetDistance() - cycle->ThisWallsLength() > distance );
+            ( cycle->ThisWallsLength() > 0 && cycle->GetDistance() - cycle->ThisWallsLength() > distance )
+
+            ||
+
+            // TRAIL_END_FADE: a wall in the moving band at the tail is drawn every frame
+            ( sg_TrailEndFadeBand( cycle, band ) && band.end > distance );
 }
 
 void gCycleWallsDisplayListManager::RenderAllWithDisplayList( eCamera const * camera, gCycle * cycle )

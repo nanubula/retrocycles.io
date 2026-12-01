@@ -47,6 +47,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "eTess2.h"
 #include "nConfig.h"
 #include "gRecordLocal.h"
+#include "gTrailEndFade.h"
 
 #include <fstream>
 
@@ -848,6 +849,26 @@ void gPlayerWall::RenderList(bool list)
 bool sg_simpleTrail = false;
 static tConfItem< bool > sgc_simpleTrail( "SIMPLE_TRAIL", sg_simpleTrail );
 
+// TRAIL_END_FADE comes from Tom11w's fork of Armagetron Advanced
+// (https://gitlab.com/Tom11w/armagetronad, branch macos0.2.9.3.0), GPL-2.0.
+// The stretch at the tail that the server may already have removed (speed * lag from the tail
+// cut) is drawn at half alpha (gTrailEndFade.h); TRAIL_END_FADE_SCALE multiplies its length.
+bool sg_trailEndFade = false;
+static tConfItem< bool > sgc_trailEndFade( "TRAIL_END_FADE", sg_trailEndFade );
+REAL sg_trailEndFadeScale = 1;
+static tConfItem< REAL > sgc_trailEndFadeScale( "TRAIL_END_FADE_SCALE", sg_trailEndFadeScale );
+
+#ifndef DEDICATED
+bool sg_TrailEndFadeBand( gCycle const * cycle, gTrailEndFadeBand & band )
+{
+    if ( !sg_trailEndFade || !cycle || !cycle->Alive() || cycle->BaseWallsLength() <= 0 )
+    {
+        return false;
+    }
+    return gTrailEndFadeBandOf( cycle->GetDistance(), cycle->ThisWallsLength(), cycle->Speed(), cycle->Lag(), sg_trailEndFadeScale, band );
+}
+#endif
+
 #ifndef DEDICATED
 REAL sg_wallRenderScale = 1;
 REAL sg_wallRenderTopScale = 1;
@@ -942,6 +963,11 @@ void gNetPlayerWall::RenderList(bool list, gWallRenderMode renderMode ){
 
         REAL a=1;
 
+        // TRAIL_END_FADE: the band moves every frame, so a wall in it stays out of the display
+        // lists (gCycleWallsDisplayListManager::CannotHaveList, above)
+        gTrailEndFadeBand fadeBand;
+        bool const fade = sg_TrailEndFadeBand( cycle_, fadeBand ) && gTrailEndFadeTouches( fadeBand, BegPos(), EndPos() );
+
 #define SEGLEN 2.5
         //REAL ta=startTime*3;
         //REAL te=endTime*3;
@@ -1006,6 +1032,30 @@ void gNetPlayerWall::RenderList(bool list, gWallRenderMode renderMode ){
                 {
                     p1 = p2 + (p1-p2)*cut;
                     ta = te + (ta-te)*cut;
+                }
+            }
+
+            // TRAIL_END_FADE: the part in the band at half alpha; the rest goes on below. The
+            // band stops where the head's own drawing starts.
+            if ( fade )
+            {
+                gTrailEndFadeBand band = fadeBand;
+                REAL const head = ( time - ( sg_simpleTrail ? gBEG_LEN_GIVEUP : gBEG_LEN ) ) * SEGLEN;
+                if ( band.end > head )
+                    band.end = head;
+                REAL const s = gTrailEndFadeSplit( band, ta * SEGLEN, te * SEGLEN );
+                if ( s >= 1 )
+                {
+                    RenderNormal(p1,p2,ta,te,r,g,b,a*gTrailEndFadeAlpha,renderMode);
+                    continue;
+                }
+                if ( s > 0 )
+                {
+                    eCoord pm = p1 + (p2-p1)*s;
+                    REAL tm = ta + (te-ta)*s;
+                    RenderNormal(p1,pm,ta,tm,r,g,b,a*gTrailEndFadeAlpha,renderMode);
+                    p1 = pm;
+                    ta = tm;
                 }
             }
 
@@ -1106,6 +1156,10 @@ static const bool sg_renderBulkQuads = true;
 void gNetPlayerWall::RenderNormal(const eCoord &p1,const eCoord &p2,REAL ta,REAL te,REAL r,REAL g,REAL b,REAL a, gWallRenderMode mode ){
     REAL hfrac=1;
 
+    // the quads keep the alpha they are given (1, or the TRAIL_END_FADE band's); only the top
+    // line fades out on death
+    REAL const bodyAlpha = a;
+
     if (bool(cycle_) && !cycle_->Alive() && gCycle::WallsStayUpDelay() >= 0 ){
         REAL dt=(se_GameTime()-cycle_->deathTime-gCycle::WallsStayUpDelay())*2;
 
@@ -1167,19 +1221,19 @@ void gNetPlayerWall::RenderNormal(const eCoord &p1,const eCoord &p2,REAL ta,REAL
 
             BeginQuads();
 
-            glColor4f(r*k1,g*k1,b*k1,1);
+            glColor4f(r*k1,g*k1,b*k1,bodyAlpha);
             glTexCoord2f(ta,hfrac);
             glVertex3f(p1.x,p1.y,extrarise);
 
-            glColor4f(r*ts*k1,g*ts*k1,b*ts*k1,1);
+            glColor4f(r*ts*k1,g*ts*k1,b*ts*k1,bodyAlpha);
             glTexCoord2f(ta,0);
             glVertex3f(p1.x,p1.y,extrarise + h*hfrac);
 
-            glColor4f(r*ts*k2,g*ts*k2,b*ts*k2,1);
+            glColor4f(r*ts*k2,g*ts*k2,b*ts*k2,bodyAlpha);
             glTexCoord2f(te,0);
             glVertex3f(p2.x,p2.y,extrarise + h*hfrac);
 
-            glColor4f(r*k2,g*k2,b*k2,1);
+            glColor4f(r*k2,g*k2,b*k2,bodyAlpha);
             glTexCoord2f(te,hfrac);
             glVertex3f(p2.x,p2.y,extrarise);
         }

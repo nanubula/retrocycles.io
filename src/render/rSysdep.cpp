@@ -611,7 +611,13 @@ void sr_LimitFPS()
         const double target_now_time = last_time + SPF;
         if (now_time < target_now_time)
         {
+#if SDL_VERSION_ATLEAST(3,2,0)
+            // to the microsecond: SDL sleeps most of the wait on the system's high-resolution timer and spins the
+            // rest. A wait rounded to whole milliseconds made frames under a cap alternate (4 and 5 ms at 240 fps)
+            SDL_DelayPrecise(Uint64(1e9 * (target_now_time - now_time)));
+#else
             SDL_Delay(round(1000 * (target_now_time - now_time)));
+#endif
             last_time = target_now_time;
         }
         else

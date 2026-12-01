@@ -901,6 +901,8 @@ use_displaylists_help         Sollen display lists für die Vehikel verwendet wer
 
 #walls
 simple_trail_help             Wenn dies auf 1 gesetzt wird, werden die Wände der Vehikel nur vereinfacht dargestellt. Für sehr alte Rechner.
+trail_end_fade_help           Wenn dies auf 1 gesetzt wird, ist das hintere Ende jeder Wand halb durchsichtig, und zwar über die Strecke, die der Server schon entfernt haben kann (Geschwindigkeit des Vehikels mal Lag).
+trail_end_fade_scale_help     Multipliziert die Länge des halb durchsichtigen Wandendes von TRAIL_END_FADE. 1 ist Geschwindigkeit mal Lag. Ein höherer Wert zeigt den Effekt auch bei niedrigem Ping.
 
 #********************************************
 #********************************************
@@ -2103,6 +2105,9 @@ detail_floor_mirror_ev_help   (Kein Unterschied zu "Objekte und Wände")
 
 detail_simple_trail_text      Einfache Wände
 detail_simple_trail_help      Wenn das hier aktiviert ist, werden die Wände der Vehikel nur auf extrem einfache Art dargestellt. In einem Fall half das, einen Absturz im Grafiktreiber zu umgehen.
+
+detail_trail_end_fade_text    Blasse Wandenden
+detail_trail_end_fade_help    Wenn das hier aktiviert ist, ist das hintere Ende jeder Wand halb durchsichtig, und zwar über die Strecke, die der Server schon entfernt haben kann. Diese Strecke ist die Geschwindigkeit des Vehikels mal Lag.
 
 detail_dither_text            Rasterung:
 detail_dither_help            Wenn die derzeitigen Einstellungen eine Farbe nicht darstellen können wird sie durch Mischung simuliert. In niedrigen Auflösungen sieht das allerdings nicht gut aus. Auf manchen Systemen erhöht das abschalten die Geschwindigkeit.

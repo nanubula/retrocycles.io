@@ -504,6 +504,14 @@ static uMenuItemToggle sgm_simpleTrail
  "$detail_simple_trail_text",
  "$detail_simple_trail_help",
  sg_simpleTrail);
+
+// from gWall.cpp (TRAIL_END_FADE, from Tom11w's fork)
+extern bool sg_trailEndFade;
+static uMenuItemToggle sgm_trailEndFade
+(&screen_menu_detail,
+ "$detail_trail_end_fade_text",
+ "$detail_trail_end_fade_help",
+ sg_trailEndFade);
 #endif
 
 static uMenuItemSelection<int> mfd

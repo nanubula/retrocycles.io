@@ -38,6 +38,9 @@ Oscilloscope             : Most default instant chats
 Belenus                  : OpenBSD support sniplets
 hoop                     : Zone rendering settings
 fman23                   : Console commands
+Tom11w                   : Faded trail tail (TRAIL_END_FADE) and the Apple Silicon
+                           grid fix (-ffp-contract=off), from his fork,
+                           https://gitlab.com/Tom11w/armagetronad (GPL-2.0)
 
 Translators who aren't already cited above:
 Rafal Cieslak            : Polish

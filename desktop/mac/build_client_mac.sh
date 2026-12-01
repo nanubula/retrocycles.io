@@ -31,7 +31,10 @@ if [ -n "$BUILD_L2_INC" ] && [ -f "$BUILD_L2_INC" ]; then cp "$BUILD_L2_INC" src
 if [ -n "$BUILD_SHUFFLE_SEED" ] && [ -f "$BUILD_SHUFFLE_SEED" ]; then python3 desktop/release/shuffle.py inc "$BUILD_SHUFFLE_SEED" src/tron/gIntegrityShuffle.inc; fi
 sh bootstrap.sh > "$W/bootstrap.log" 2>&1 || { tail -30 "$W/bootstrap.log"; exit 1; }
 
-FLAGS="-O2 -g1 -arch arm64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+# -ffp-contract=off: on arm64 clang fuses the grid's a*b-c*d area and orientation tests into one fused multiply-add,
+# which can flip the sign of a result near zero; the faces come out flipped and a cycle jumps across the grid. Found and
+# fixed by Tom11w in his fork of Armagetron Advanced (https://gitlab.com/Tom11w/armagetronad, branch macos0.2.9.3.0, GPL-2.0)
+FLAGS="-O2 -g1 -arch arm64 -ffp-contract=off -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 TEST_FLAGS=''; [ "$TEST_BUILD" = 1 ] && TEST_FLAGS='-DAA_DESKTOP_TEST_BUILD'
 configure() { # folder, options...
   local b=$1; shift

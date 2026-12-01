@@ -656,6 +656,9 @@ export const TAB_ROWS: Record<TabId, Tab> = {
             keywords: ["trail_glass", "glass", "walls", "trail style", "glow"],
             tier: true
           },
+          // TRAIL_END_FADE (gWall.cpp, from Tom11w's fork): the trail's tail end at half alpha over speed * lag
+          yes("trail-end-fade", "TRAIL_END_FADE", "0", { hint: "settings.row.trail-end-fade.hint", keywords: ["trail_end_fade", "trail", "tail", "fade", "lag"] }),
+          { kind: "slider", id: "trail-end-fade-scale", label: "settings.row.trail-end-fade-scale", hint: "settings.row.trail-end-fade-scale.hint", name: "TRAIL_END_FADE_SCALE", def: 1, min: 0.25, max: 8, step: 0.25, words: (v) => "× " + trim(v), showWhen: { name: "TRAIL_END_FADE", value: "1" }, keywords: ["trail_end_fade_scale", "trail", "tail", "fade", "lag"] },
           {
             kind: "segment",
             id: "floor",
