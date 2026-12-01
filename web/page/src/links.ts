@@ -25,9 +25,34 @@ export const DISCORD: boolean = (() => {
 
 export const EMBED: boolean = DISCORD || new URLSearchParams(location.search).has("embed");
 
+// The page in another site's frame starts only as the embed (a social post's player: the deploy's frame-ancestors name
+// the sites) or as a Discord Activity on Discord's own host (<app id>.discordsays.com, its proxy). Any other frame gets
+// no page: a site that frames it could lay its own look over the game and the sign-in
+export function frameAllowed(s: { framed: boolean; embed: boolean; discord: boolean; host: string }): boolean {
+  if (!s.framed) return true;
+  if (s.discord) return /(^|\.)discordsays\.com$/i.test(s.host);
+  return s.embed;
+}
+
+export function framed(): boolean {
+  try {
+    return window.top !== window.self;
+  } catch {
+    return true;
+  }
+}
+
 // - /clip/<token>?embed (the clip card's player, the platform's ClipCard: X frames it in a post): the embed plays that
 //   clip alone, in a loop (components/ClipEmbed.tsx), no PLAY; its way out is the clip on the whole page
 export const CLIP_EMBED: string | null = EMBED && !DISCORD ? clipEmbedTokenOf(location.pathname, location.search) : null;
+
+// the sender's invite code an invite link came with (?c=invite&l=<code>; platform/quickplay.ts inviteLink), read before
+// dropCampaignCodes takes it off the address bar: the app's link carries it on (components/AppChoice.tsx)
+export const INVITE_CODE: string | null = (() => {
+  const query = new URLSearchParams(location.search);
+  const l = (query.get("l") ?? "").trim().toLowerCase();
+  return query.get("c") === "invite" && /^[a-z0-9_-]{1,32}$/.test(l) ? l : null;
+})();
 
 export const WEBSOCKET_TRANSPORT: boolean = DISCORD || new URLSearchParams(location.search).get("transport") === "websocket";
 

@@ -31,6 +31,7 @@ export const game = {
   "game.players.training": "training",
   "game.players.you": "you",
   "game.players.bot": "bot",
+  "game.players.noTeam": "no team",
 
   // the friends online, from the menu
   "game.friends.title": "friends",
@@ -60,6 +61,12 @@ export const game = {
   "game.card.requestSent": "request sent",
   "game.card.acceptFriend": "accept friend",
   "game.card.addFriend": "add friend",
+  // why the card of a player in a game has no ADD FRIEND: a guest, or no account the platform knows (a stock client, an old ID)
+  "game.card.guestNoFriend": "{name} plays as a guest. Only players with an account can be friends.",
+  "game.card.noAccountFriend": "{name} does not play with a Retrocycles account here. You cannot add them as a friend.",
+  // under ADD FRIEND on another server's player: the account the request goes to, as the server lists the player's login
+  "game.card.friendTo": "The request goes to the account @{handle}. This server says that {name} uses it.",
+  "game.card.friendToLinked": "The request goes to the account that linked {login}. This server says that {name} uses it.",
   "game.card.mute": "mute",
   "game.card.unmute": "unmute",
   "game.card.report": "report",
@@ -104,6 +111,13 @@ export const game = {
   "game.moveAsk.foot": "Retrocycles doesn't check that server.",
   "game.moveAsk.move": "move",
   "game.moveAsk.stay": "stay",
+  // an invite the desktop app was given while a game runs (App.tsx linkAsk; MoveAsk's panel and the Esc menu)
+  "game.linkAsk.title": "invite",
+  "game.linkAsk.join": "You opened an invite link. Leave this game and join that room?",
+  // {address}: the server's host:port
+  "game.linkAsk.connect": "You opened a Direct Connect link to {address}. Leave this game and open Direct Connect?",
+  "game.linkAsk.goJoin": "join",
+  "game.linkAsk.goConnect": "leave",
   // a server that is not ours, the player on no team (TeamBar.tsx, the in-game menu's Teams)
   "game.teams.label": "Teams",
   "game.teams.say": "Join a team to play.",
@@ -151,6 +165,8 @@ export const game = {
   "game.auth.refused": "That password was refused. Try again.",
   "game.auth.account": "account",
   "game.auth.password": "password",
+  // a request for the account's own login (handle@retrocycles.io) that the page could not answer by itself
+  "game.auth.ownNoPassword": "This is your Retrocycles account. Your account password does not work on game servers. Sign in, and the game logs you in with no password.",
   "game.auth.hint": "The password for this account, not your Retrocycles.io password. It's sent hashed, never as plain text.",
 
   // ---- the HUD rail (tiny labels over the meters, keep them short; the game's terms)
@@ -208,7 +224,7 @@ export const game = {
   "game.score.offline": "The leaderboards can't be read right now.",
   "game.score.qualify": { one: "One kill puts you on this board.", other: "{n} kills put you on this board." },
   "game.score.qualifyKd": { one: "One more kill and you're ranked by K/D.", other: "{n} more kills and you're ranked by K/D." },
-  "game.score.guestKept": "Your place is kept on this browser for 30 days. Save it to your account to keep it and show your name to everyone.",
+  "game.score.guestKept": "This browser keeps your place for 30 days. Save your progress to an account to keep it and to show your name to all players.",
   "game.score.mode": "mode",
   "game.score.modePrev": "Previous mode",
   "game.score.modeNext": "Next mode",
@@ -353,7 +369,7 @@ export const game = {
   "game.duelRoom.wins": "{name} wins",
   "game.duelRoom.over": "Match over",
   "game.duelRoom.scoreSay": "{mine} to {theirs}",
-  "game.duelRoom.rematchSay": "Choose Rematch: when you both do, the match starts over. Otherwise the room closes.",
+  "game.duelRoom.rematchSay": "If you both choose Rematch, a new match starts. If not, the room closes.",
   "game.duelRoom.rematch": "Rematch",
   "game.duelRoom.quickPlay": "Quick Play",
   "game.duelRoom.left": "{name} left the 1v1.",
@@ -366,7 +382,7 @@ export const game = {
   "game.duelRoom.closed": "The 1v1 room closed: no rematch was agreed.",
   "game.duel.cooldown": "That player turned down your challenge. Try again in {minutes} min.",
   "game.duel.cooldownDay": "That player turned down your challenges today. Try again tomorrow.",
-  "game.duel.arrived": "Your opponent has arrived! {name} is ready.",
+  "game.duel.arrived": "Your opponent is here. {name} is ready.",
   "game.duel.go": "Go to 1v1",
   "game.duel.notNow": "Not now",
   "game.duel.goLeaves": "Going leaves this room. {seconds} s to answer.",
@@ -376,15 +392,15 @@ export const game = {
   "game.duel.copied": "Copied",
   "game.duel.inviteExpired": "Your invite link expired.",
   "game.duel.opponentLeft": "{name} left before the room was ready. Your invite is still open.",
-  "game.duel.toldNotNow": "{name} knows you can't come right now. Your invite is still open.",
-  "game.duel.arrivalLapsed": "{name} waited a minute and moved on. Your invite is still open.",
+  "game.duel.toldNotNow": "{name} got the message that you cannot come now. Your invite is still open.",
+  "game.duel.arrivalLapsed": "{name} waited one minute and then left. Your invite is still open.",
   "game.duel.waiting": "Waiting for {name} to accept",
   "game.duel.secondsLeft": "{seconds} s left",
   "game.duel.cancel": "Cancel",
-  "game.duel.moving": "Off to the duel with {name}…",
+  "game.duel.moving": "Moving to the 1v1 with {name}…",
   "game.duel.challenge": "Challenge to 1v1",
   "game.duel.cancelChallenge": "Cancel challenge",
-  "game.duel.sent": "Challenge sent. {name} has a minute to accept; nobody moves until then.",
+  "game.duel.sent": "Challenge sent. {name} has one minute to accept. Nobody moves until then.",
   "game.duel.withdrawn": "Challenge to {name} withdrawn.",
   "game.duel.declined": "{name} declined your challenge.",
   "game.duel.expired": "{name} didn't answer your challenge.",

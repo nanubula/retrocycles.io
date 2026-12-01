@@ -1,9 +1,11 @@
 # The resource proxy of the browser client (README.md "Resources"), a Caddy
 # snippet. Import the file at the top level, then inside the site:
 #   import aa_resource_proxy <upstreams> <cors origin> <local override dir>
-#   upstreams   the hosts the proxy may fetch from, a regex alternation
-#               ("resource.armagetronad.net|maps.example.org:8080"); a host
-#               without a port is dialled with https, host:port with plain http
+#   upstreams   the hosts the proxy may fetch from, separated by "|"
+#               ("resource.armagetronad.net|maps.example.org:8080"). Each one
+#               is an exact name, compared as a whole with the host of the
+#               request; a host without a port is dialled with https,
+#               host:port with plain http
 #   cors origin the Access-Control-Allow-Origin value ("*")
 #   local dir   consulted first, laid out as <host>/<path>
 #
@@ -15,12 +17,28 @@
 # of Cache-Control (the files are versioned by name; the client's IndexedDB
 # cache makes each browser fetch a map once anyway). Nothing is stored on the
 # host (no cache module).
+#
+# The files come from other hosts but are served from the page's origin, so
+# every answer here is inert data: text/plain, nosniff, and a sandbox CSP that
+# allows nothing. The game reads the bytes (fetch, arrayBuffer) and needs no
+# other type. The upstream's cookies, redirects and other headers that would
+# act on this origin are dropped, and the upstream gets none of the player's
+# cookies, credentials, referrer or address.
 (aa_resource_proxy) {
 	handle_path /resource/* {
 		header {
 			defer
 			>Access-Control-Allow-Origin "{args[1]}"
 			>Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+			>Content-Type "text/plain"
+			>X-Content-Type-Options "nosniff"
+			>Content-Security-Policy "default-src 'none'; sandbox"
+			-Set-Cookie
+			-Location
+			-Refresh
+			-Link
+			-Service-Worker-Allowed
+			-Content-Security-Policy-Report-Only
 		}
 		# (handle blocks: Caddy would otherwise sort these respond directives
 		# after the proxy handles below)
@@ -49,38 +67,63 @@
 			file_server
 		}
 
-		# the allowlisted upstreams: {re.up.1} = host[:port], {re.up.2} = /path
-		@up path_regexp up ^/({args[0]})(/.*)$
+		# {re.up.1} = host[:port], {re.up.2} = /path. The host must be one of
+		# the list as a whole: "|" + list + "|" contains "|" + host + "|".
+		@up path_regexp up ^/([A-Za-z0-9.-]+(?::[0-9]{1,5})?)(/.*)$
 		handle @up {
-			# the upstream's no-store is replaced: resource files are versioned by name
-			header {
-				defer
-				>Cache-Control "public, max-age=86400"
-				-Pragma
-				-Expires
-			}
-			@plain path_regexp ^/[^/]+:[0-9]+/
-			handle @plain {
-				rewrite * {re.up.2}
-				header X-AA-Resource "proxy http://{re.up.1}"
-				reverse_proxy {re.up.1} {
-					header_up Host {re.up.1}
+			@listed expression `'|{args[0]}|'.contains('|' + {re.up.1} + '|')`
+			handle @listed {
+				# the upstream's no-store is replaced: resource files are versioned by name
+				header {
+					defer
+					>Cache-Control "public, max-age=86400"
+					-Pragma
+					-Expires
+				}
+				@plain path_regexp ^/[^/]+:[0-9]+/
+				handle @plain {
+					rewrite * {re.up.2}
+					header X-AA-Resource "proxy http://{re.up.1}"
+					reverse_proxy {re.up.1} {
+						import aa_resource_upstream {re.up.1}
+					}
+				}
+				handle {
+					rewrite * {re.up.2}
+					header X-AA-Resource "proxy https://{re.up.1}"
+					reverse_proxy {re.up.1}:443 {
+						import aa_resource_upstream {re.up.1}
+						transport http {
+							tls
+							tls_server_name {re.up.1}
+						}
+					}
 				}
 			}
 			handle {
-				rewrite * {re.up.2}
-				header X-AA-Resource "proxy https://{re.up.1}"
-				reverse_proxy {re.up.1}:443 {
-					header_up Host {re.up.1}
-					transport http {
-						tls
-						tls_server_name {re.up.1}
-					}
-				}
+				respond "not an allowed resource host" 403
 			}
 		}
 		handle {
 			respond "not an allowed resource host" 403
 		}
+	}
+}
+
+# inside reverse_proxy: what the upstream gets, and a redirect that is never
+# passed on (304 is a cache answer, not a redirect, and goes through)
+(aa_resource_upstream) {
+	header_up Host {args[0]}
+	header_up -Cookie
+	header_up -Authorization
+	header_up -Referer
+	header_up -Origin
+	header_up -X-Forwarded-For
+	header_up -X-Forwarded-Proto
+	header_up -X-Forwarded-Host
+	header_up -Forwarded
+	@redirect status 301 302 303 307 308
+	handle_response @redirect {
+		respond "the resource host answered with a redirect" 502
 	}
 }

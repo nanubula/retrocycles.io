@@ -15,6 +15,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { clockText } from "../platform/history";
 import { num, t } from "../i18n";
 import { clipLink, type ClipsApi, type ClipsState } from "../platform/clips";
+import { clipCopied } from "../platform/shareEvents";
 import { cleanTitle, clipSeconds, TITLE_MAX, type MyClip, type TronstatsClip } from "../platform/clipsModel";
 import { serverModeOf } from "../platform/recentModel";
 import { dayGroups } from "../platform/pickupModel";
@@ -357,8 +358,8 @@ function TronstatsRow({ c, on, onFocus, onOpen, onPlay }: { c: TronstatsClip; on
 }
 
 // the address of a clip's link, COPY beside it
-function ClipLink({ token }: { token: string }) {
-  const url = clipLink(token);
+function ClipLink({ token, id }: { token: string; id: string }) {
+  const url = clipLink(token, id);
   const field = useRef<HTMLInputElement>(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -370,6 +371,7 @@ function ClipLink({ token }: { token: string }) {
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
+      clipCopied();
     } catch {
       field.current?.focus();
       field.current?.select();
@@ -498,7 +500,7 @@ function ClipDetails({ c, api, clips, canWatch, onPlay }: { c: MyClip; api: Clip
 
       <div className="sb-d-body rg-d-body rg-link-body">
         <h4 className="sb-roster-h">{t("clip.link")}</h4>
-        <ClipLink token={c.token} />
+        <ClipLink token={c.token} id={c.id} />
       </div>
 
       <div className="sb-d-acts rg-d-acts">

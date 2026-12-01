@@ -165,12 +165,20 @@ export function packViewer(pack: ReplayPack, id: string, chat: boolean, names = 
 export function clipViewer(pack: ReplayPack, id: string, chat: boolean, names: boolean, sides: boolean, whole: (() => Promise<ReplayPack>) | null): { source: TourSource; startedAt: number } {
   const own = packViewer(pack, id, chat, names, sides);
   if (!whole) return own;
+  // the whole round once it came; a fetch that failed is not kept, so the next ask tries again
   let got: Promise<{ pack: ReplayPack; source: TourSource; first: string }> | null = null;
-  const load = () =>
-    (got ??= whole().then((p) => {
+  const load = () => {
+    if (got) return got;
+    const asked = whole().then((p) => {
       const first = packViewer(p, id + "-whole", chat, names, sides);
       return first.source.replays("", "").then((ix) => ({ pack: p, source: first.source, first: ix.recordings[0]?.rounds[0]?.fileUrl ?? "" }));
-    }));
+    });
+    got = asked;
+    asked.catch(() => {
+      if (got === asked) got = null;
+    });
+    return asked;
+  };
   const base = "pack/" + id + "-whole";
   return {
     startedAt: own.startedAt,

@@ -10,6 +10,7 @@ import {
   RELEASES_PAGE,
   SYSTEM_NAME,
   detectSystem,
+  systemOnDevice,
   releasesFrom,
   renderFirstStart,
   renderRelease,
@@ -31,9 +32,10 @@ const install = document.getElementById("first-start");
 function yourSystem(): System | "phone" | null {
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
   const found = detectSystem(nav.userAgent, nav.userAgentData?.platform || nav.platform || "");
-  // an iPad that asks for the desktop site says Macintosh
+  // an iPad that asks for the desktop site says Macintosh (it always has touch)
   if (found === "macos" && nav.maxTouchPoints > 1) return "phone";
-  return found;
+  // an Android device that asks for it says Linux: touch, and no pointer that hovers
+  return systemOnDevice(found, nav.maxTouchPoints, matchMedia("(hover: none) and (pointer: coarse)").matches);
 }
 
 const found = yourSystem();

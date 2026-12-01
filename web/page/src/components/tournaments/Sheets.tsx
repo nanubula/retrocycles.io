@@ -486,7 +486,7 @@ export function RegisterSheet({ e, player, source, edit, onClose, onDone, onSave
                   type="button"
                   className="tn-pl-x"
                   aria-label={t("tour.reg.removePlayer", { n: i + 2 })}
-                  title={t("tour.reg.removePlayer", { n: i + 2 })}
+                  data-tip={t("tour.reg.removePlayer", { n: i + 2 })}
                   disabled={!p.name.trim() && !p.gid.trim() && !p.link && players.length <= target - 1}
                   onClick={() => setPlayers((list) => removeRow(list, i, target - 1))}
                 >

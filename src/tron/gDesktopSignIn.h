@@ -25,6 +25,10 @@ GNU General Public License for more details.
 #include <string>
 #include <vector>
 
+//! the origin of an http or https URL, as "scheme://host[:port]" in lower case (the default port left out); "" for
+//! another scheme, a URL with user info, or one without a host
+std::string gDesktopSignInOrigin( std::string const & url );
+
 class gDesktopSignInListener
 {
 public:

@@ -216,7 +216,7 @@ export const tournaments = {
   "tour.reg.rules": "I have read the rules, and my team will follow them.",
   "tour.reg.register": "Register",
   "tour.reg.save": "Save changes",
-  "tour.reg.doneTitle": "Your team is in",
+  "tour.reg.doneTitle": "Your team is registered",
   "tour.reg.done": "Done",
   "tour.reg.waiting": "The event is full. Your team is on the waiting list.",
   "tour.reg.link": "Team link",

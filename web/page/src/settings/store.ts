@@ -41,7 +41,7 @@ export interface ConfigValue {
   value: string;
   writable: boolean; // false: the room sets it (a server-controlled item while connected)
   known: boolean; // the client has the item at all (an older bundle may not)
-  savable: boolean; // written to user.cfg (the rest: the browser autoexec list, or lost on reload)
+  savable: boolean; // kept across reloads: in user.cfg or the game's list of page settings (the rest is lost on reload)
 }
 
 export interface SettingsStore {

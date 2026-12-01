@@ -18,7 +18,7 @@ export function AnnounceText({ text }: { text: string }) {
     <>
       {textParts(text).map((p, i) =>
         p.url ? (
-          <span key={i} className="an-url" title={t("tour.an.copy")}>
+          <span key={i} className="an-url" data-tip={t("tour.an.copy")}>
             {p.text}
           </span>
         ) : (
@@ -51,7 +51,7 @@ export function AnnounceBand({ a }: { a: Announcement }) {
 // "Your match": one line under the head, the speaker first
 export function AnnounceLine({ a }: { a: Announcement }) {
   return (
-    <p className="ym-announce" id="ym-announce" title={a.text}>
+    <p className="ym-announce" id="ym-announce" data-tip={a.text}>
       <span className="ym-announce-by">{announceBy(a)}</span> <AnnounceText text={a.text} />
     </p>
   );
@@ -63,7 +63,7 @@ export function AnnounceNotice({ n, home, onOpen, onClose }: { n: Notice; home: 
   const stop = home ? 0 : -1;
   return (
     <section className="duel an-notice" id="announce-notice" aria-label={t("tour.an.label")} aria-live="polite">
-      <button className="ym-fold an-close" type="button" id="an-close" tabIndex={stop} aria-label={t("tour.an.close")} title={t("tour.an.close")} onClick={onClose}>
+      <button className="ym-fold an-close" type="button" id="an-close" tabIndex={stop} aria-label={t("tour.an.close")} data-tip={t("tour.an.close")} onClick={onClose}>
         <Icon name="x" className="an-close-icon" />
       </button>
       <div className="duel-top">

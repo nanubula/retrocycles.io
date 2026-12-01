@@ -1,7 +1,7 @@
 // The winners message: for 72 hours after an event's
 // final, the home screen's panel in the "Your match" corner and the Duel Panel's grammar, with the
 // one gold the tournament screens allow: the bar at its left, the crown, the champion's name. The
-// head names the event, then "Redemption win Ladle 183" with the team's mark, the roster, the
+// head names the event, then "Driftglass win Ladle 183" with the team's mark, the roster, the
 // final's series and each game's score (the champion's first, a lost game dimmed), WATCH THE FINAL
 // (solid) and BRACKET (lined), and CLOSE at the top right. Shown once per visitor (App marks it).
 import type { Winners } from "../../platform/winners";
@@ -35,7 +35,7 @@ function Title({ w }: { w: Winners }) {
 export function WinnersPanel({ w, onWatch, onBracket, onClose }: WinnersProps) {
   return (
     <section className="duel wn" id="winners" aria-label={t("tour.win.label")} style={{ ["--team" as string]: w.champion.colour }}>
-      <button className="ym-fold wn-close" type="button" id="wn-close" aria-label={t("tour.win.close")} title={t("tour.win.close")} onClick={onClose}>
+      <button className="ym-fold wn-close" type="button" id="wn-close" aria-label={t("tour.win.close")} data-tip={t("tour.win.close")} onClick={onClose}>
         <Icon name="x" className="wn-close-icon" />
       </button>
       <div className="duel-top">

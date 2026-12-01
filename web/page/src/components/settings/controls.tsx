@@ -3,7 +3,7 @@
 // the desktop menus taught (Left / Right change the value, Enter acts) and the pointer; Up and
 // Down are the sheet's (they move between rows), so the controls let them bubble.
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { REFERENCE_SPEED, type SliderRow } from "../../settings/schema";
+import { CAMERA_LIMITS, REFERENCE_SPEED, type SliderRow } from "../../settings/schema";
 import { num, t as tr, type PlainKey } from "../../i18n";
 import { CYCLE_REAR, CYCLE_SIDE, CYCLE_TOP } from "./cycleShapes";
 import { ColorInput } from "../ColorInput";
@@ -297,7 +297,7 @@ export function Slider({ id, row, value, disabled, onChange }: SliderProps) {
       )}
       <span className="st-line" ref={line} onPointerDown={down} onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && fromPointer(e.clientX)}>
         <i className="st-line-rule" />
-        <i className="st-line-stock" style={{ left: at(row.def) * 100 + "%" }} onDoubleClick={() => !disabled && onChange(row.def)} title={tr("settings.stock")} />
+        <i className="st-line-stock" style={{ left: at(row.def) * 100 + "%" }} onDoubleClick={() => !disabled && onChange(row.def)} data-tip={tr("settings.stock")} />
         <i className="st-line-tick" style={{ left: at(v) * 100 + "%" }} />
       </span>
     </div>
@@ -351,13 +351,26 @@ function TypeIn({ initial, unit, onDone }: { initial: string; unit?: string; onD
 
 // ---- text --------------------------------------------------------------------------------------
 
-// clean: what a typed text becomes in the field (the player's name: limitName)
-export function TextWell({ id, value, max, disabled, placeholder, title, colors, clean, onCommit }: { id: string; value: string; max?: number; disabled?: boolean; placeholder?: string; title?: string; colors?: boolean; clean?(v: string): string; onCommit(v: string): void }) {
+// clean: what a typed text becomes in the field, from the text before the change (the player's name: typedName); not while
+// an input method composes a letter (a dead key's accent, an IME), only once it is done. escSaves: Esc keeps the edit, as
+// Enter does, and goes on to the sheet, which closes in the same press (the player's name), except an
+// empty field, whose Esc puts the text back; else Esc undoes the edit
+export function TextWell({ id, value, max, disabled, placeholder, title, colors, clean, escSaves, onCommit }: { id: string; value: string; max?: number; disabled?: boolean; placeholder?: string; title?: string; colors?: boolean; clean?(v: string, before: string): string; escSaves?: boolean; onCommit(v: string): void }) {
   const [draft, setDraft] = useState(value);
   const focused = useRef(false);
+  // the text before a composition started
+  const composedFrom = useRef(value);
+  // the text last committed, so that Esc and the blur of the closing sheet send it once
+  const sent = useRef<string | null>(null);
   useEffect(() => {
     if (!focused.current) setDraft(value);
+    sent.current = null;
   }, [value]);
+  const commit = () => {
+    if (draft === value || draft === sent.current) return;
+    sent.current = draft;
+    onCommit(draft);
+  };
   const Field = colors ? ColorInput : "input";
   return (
     <Field
@@ -367,21 +380,36 @@ export function TextWell({ id, value, max, disabled, placeholder, title, colors,
       maxLength={max}
       disabled={disabled}
       placeholder={placeholder}
-      title={title}
+      data-tip={title}
       spellCheck={false}
       autoComplete="off"
       aria-labelledby={"st-" + id + "-key"}
       data-nav=""
       onFocus={() => (focused.current = true)}
-      onChange={(e) => setDraft(clean ? clean(e.target.value) : e.target.value)}
+      onChange={(e) => {
+        const v = e.target.value;
+        if ((e.nativeEvent as InputEvent).isComposing) setDraft(v);
+        else setDraft(clean ? clean(v, draft) : v);
+      }}
+      onCompositionStart={() => (composedFrom.current = draft)}
+      onCompositionEnd={(e) => {
+        const v = e.currentTarget.value;
+        setDraft(clean ? clean(v, composedFrom.current) : v);
+      }}
       onBlur={() => {
         focused.current = false;
-        if (draft !== value) onCommit(draft);
+        commit();
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          if (draft !== value) onCommit(draft);
+          commit();
+        } else if (e.key === "Escape" && escSaves && !draft.trim()) {
+          // nothing typed: the text as it was, and the blur of the closing sheet sends nothing
+          sent.current = draft;
+          setDraft(value);
+        } else if (e.key === "Escape" && escSaves) {
+          commit();
         } else if (e.key === "Escape" && draft !== value) {
           e.preventDefault();
           e.stopPropagation();
@@ -432,7 +460,7 @@ export function Swatches({ id, rgb, onPick }: { id: string; rgb: [number, number
           role="radio"
           aria-checked={i === at}
           aria-label={tr(p.name)}
-          title={tr(p.name)}
+          data-tip={tr(p.name)}
           style={{ background: css(p.rgb) }}
           onClick={() => onPick(p.rgb)}
         />
@@ -542,8 +570,7 @@ export function Rig({ id, values, speed, stock, focus, fov, glance, keys, disabl
   // the scale holds still while a drag is on (it would run away from the pointer otherwise)
   const held = useRef<Frame | null>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
-  const titleId = useId();
-  const uid = titleId.replace(/[^a-zA-Z0-9]/g, "");
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
 
   // the drawing fills its box whatever its shape
   useEffect(() => {
@@ -583,18 +610,36 @@ export function Rig({ id, values, speed, stock, focus, fov, glance, keys, disabl
     return { x: p.x * dir, y: -p.y };
   };
 
+  // a drag to the drawing's edge zooms it out a step, so the camera can go on past what the drawing showed
+  // when the drag began (the scale holds still otherwise)
+  const widen = (back: number, rise: number) => {
+    const f = held.current;
+    if (!f) return;
+    const left = f.ahead - bw * f.px;
+    const top = bh * f.px - 30 * f.px;
+    if (-back > left + 24 * f.px && rise < top - 24 * f.px) return;
+    held.current = frameFor([values, stock, { back: back * 1.3, rise: rise * 1.3, tilt: 0 }], bw, bh);
+  };
+
   const apply = (clientX: number, clientY: number) => {
     const p = toWorld(clientX, clientY);
     if (!p) return;
+    const L = CAMERA_LIMITS;
     if (dragRef.current === "cam") {
-      onChange({ back: clamp(-p.x, 0, 40, 0.25), rise: clamp(p.y, 0, 30, 0.25) });
+      const back = clamp(-p.x, L.back.min, L.back.max, 0.25);
+      const rise = clamp(p.y, L.rise.min, L.rise.max, 0.25);
+      widen(back, rise);
+      onChange({ back, rise });
     } else if (dragRef.current === "fast") {
-      onChange({ backSpeed: clamp((-p.x - values.back) / REFERENCE_SPEED, 0, 1.5, 0.05), riseSpeed: clamp((p.y - values.rise) / REFERENCE_SPEED, 0, 1.5, 0.05) });
+      const backSpeed = clamp((-p.x - values.back) / REFERENCE_SPEED, L.fromSpeed.min, L.fromSpeed.max, 0.05);
+      const riseSpeed = clamp((p.y - values.rise) / REFERENCE_SPEED, L.fromSpeed.min, L.fromSpeed.max, 0.05);
+      widen(values.back + backSpeed * REFERENCE_SPEED, values.rise + riseSpeed * REFERENCE_SPEED);
+      onChange({ backSpeed, riseSpeed });
     } else if (dragRef.current === "tilt") {
       const dx = p.x + values.back;
       const dy = values.rise - p.y;
       if (Math.hypot(dx, dy) < px * 10 || dx <= 0) return;
-      onChange({ tilt: clamp((Math.atan2(dy, dx) * 180) / Math.PI, -10, 80, 1) });
+      onChange({ tilt: clamp((Math.atan2(dy, dx) * 180) / Math.PI, L.tilt.min, L.tilt.max, 1) });
     }
   };
 
@@ -706,12 +751,11 @@ export function Rig({ id, values, speed, stock, focus, fov, glance, keys, disabl
           viewBox={`${glance ? -x1 : x0} ${-y1} ${w} ${h}`}
           preserveAspectRatio="xMidYMid meet"
           role="img"
-          aria-labelledby={titleId}
+          aria-label={tr(glance ? "settings.rig.title.glance" : "settings.rig.title.custom", { back: values.back, rise: values.rise, tilt: values.tilt }) + (fast ? tr("settings.rig.title.fast", { back: trimRig(fast.back), rise: trimRig(fast.rise) }) : "")}
           onPointerMove={(e) => dragRef.current && apply(e.clientX, e.clientY)}
           onPointerUp={stop}
           onPointerCancel={stop}
         >
-          <title id={titleId}>{tr(glance ? "settings.rig.title.glance" : "settings.rig.title.custom", { back: values.back, rise: values.rise, tilt: values.tilt }) + (fast ? tr("settings.rig.title.fast", { back: trimRig(fast.back), rise: trimRig(fast.rise) }) : "")}</title>
           <defs>
             <clipPath id={uid + "-room"}>
               <rect x={x0} y={0} width={w} height={y1} />

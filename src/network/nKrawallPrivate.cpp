@@ -459,7 +459,7 @@ int nKrawall::FetchURL(tString const& authority, char const* query, std::ostream
     // con << "Fetching authentication URL " << fullURL.str() << "\n";
 
     // fetch URL
-    int ret = tResourceManager::FetchURI(fullURL.str().c_str(), target);
+    int ret = tResourceManager::FetchURI(fullURL.str().c_str(), target, tResourceManager::FetchOptions( tResourceManager::MaxResourceBytes ));
     if (ret < 0)
         return -1;
     return ret;

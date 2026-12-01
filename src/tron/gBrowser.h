@@ -107,6 +107,8 @@ void gBrowserPersistSave();
 //! the settings gBrowserPersistSave writes to var/autoexec.cfg (tSettingItems the page edits,
 //! not part of user.cfg), as "NAME value" lines; exportConfig appends them
 std::string gBrowserSettingsText();
+//! the item is one of gBrowserSettingsText's: kept across restarts, though not in user.cfg (the page shows it as saved)
+bool gBrowserSettingKept( char const * name );
 
 // gBrowserApi.cpp: hooks the loop calls
 void gBrowserApiInit();                 //!< installs the console/chat/message hooks
@@ -170,6 +172,9 @@ bool gDesktopRun();
 bool gDesktopPageAvailable();
 //! the keys and the mouse are the page's now (the game window's focus moved on purpose)
 bool gDesktopPageHasInput();
+//! the game window got the system's keyboard focus (it came to the front, or the app started): while the keys are the
+//! page's, the webview takes the focus again at the next frame
+void gDesktopWindowFocused();
 //! the game's own full screen message (a server's message of the day, uMenu::Message's loop) begins: the page goes
 //! away for it, and hears of it (the `message` event: its connecting screen gives way). The next frame after the
 //! message shows the page again where it should show

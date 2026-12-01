@@ -94,6 +94,18 @@ public:
 
 bool sr_DesktopScreensizeSupported();
 
+//! whether a window size is the stock one (ARMAGETRON_WINDOWSIZE 5, 640x480: the default since 0.2.8, and what an
+//! imported 0.2.8 config carries), not one the player chose: any other mode, or a size of their own (a drag), is theirs
+bool sr_WindowSizeIsStock( rScreenSize const & size );
+//! the window for a display's usable area (without the taskbar) of areaW x areaH: 16:9 in 80 % of it, even sizes,
+//! at least 640x360 where the area has room, and always room left for the frame and the title bar
+void sr_DefaultWindowSize( int areaW, int areaH, int & w, int & h );
+//! a window of w x h fit into the usable area (the frame and title bar on the screen); false if it fits as it is
+bool sr_FitWindowSize( int areaW, int areaH, int & w, int & h );
+//! the window's place (its own area's top left, x and y) moved so that a window of w x h with its frame and title bar
+//! lies in the usable area at areaX, areaY; false if it lies there already
+bool sr_FitWindowPlace( int areaX, int areaY, int areaW, int areaH, int w, int h, int & x, int & y );
+
 //! the place in the display list that fullscreen takes (ARMAGETRON_DISPLAY_INDEX): the chosen one while a display is
 //! there, else -1, the display the window is on. 0 is that too.
 int sr_FullscreenDisplayIndex( int chosen, int displayCount );

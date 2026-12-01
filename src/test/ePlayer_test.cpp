@@ -5,6 +5,7 @@
 #include "rConsole.h"
 #include "tConfiguration.h"
 #include <sstream>
+#include <stdexcept>
 #include "uInput.h"  // for uMAX_PLAYERS
 
 // Tests for ePlayer system
@@ -293,6 +294,40 @@ TEST_SUITE("ePlayer name highlighting")
     }
 }
 
+TEST_SUITE("ePlayer names from the other end")
+{
+    // "42NakedAnts" with a code before each part: 43 bytes, 11 characters shown
+    char const * const colored = "0xff00004" "0x00ff002" "0xffff00Naked" "0x00ffffAnts";
+
+    TEST_CASE("a client's name is cut at 16 bytes, its color codes counted")
+    {
+        tString name( colored );
+        se_CutRemoteName( name, false );
+        tString const plain = tColoredString::RemoveColors( name );
+        CHECK( plain.Len() < 16 );
+        CHECK( std::string( "42NakedAnts" ).compare( 0, strlen( plain ), static_cast< char const * >( plain ) ) == 0 );
+        CHECK( plain != "42NakedAnts" );
+    }
+
+    TEST_CASE("the server's name keeps its codes while it shows 15 characters or less (a sty+ct server sends them)")
+    {
+        tString name( colored );
+        se_CutRemoteName( name, true );
+        CHECK( name == colored );
+        CHECK( tColoredString::RemoveColors( name ) == "42NakedAnts" );
+    }
+
+    TEST_CASE("a longer name from the server is the plain name, cut as a client's is")
+    {
+        tString name( "0xff0000ABCDEFGH0x00ff00IJKLMNOPQRS" );
+        se_CutRemoteName( name, true );
+        tString cut( "ABCDEFGHIJKLMNOPQRS" );
+        se_CutRemoteName( cut, false );
+        CHECK( name == cut );
+        CHECK( name != "ABCDEFGHIJKLMNOPQRS" );
+    }
+}
+
 TEST_SUITE("ePlayer chat only when typing")
 {
     TEST_CASE("the chat at rest hides only with the setting on, in a game, with no line typed")
@@ -350,6 +385,27 @@ TEST_SUITE("ePlayer chat only when typing")
         se_ChatState( ePlayerNetID::ChatFlags_Console, false );
         CHECK_FALSE( se_ConsoleLineOpen() );
         se_ChatState( ePlayerNetID::ChatFlags_Chat, false );
+    }
+
+    TEST_CASE("a typed line is closed when an exception leaves its menu")
+    {
+        CHECK_FALSE( se_ConsoleLineOpen() );
+        try
+        {
+            eTypedLine line( ePlayerNetID::ChatFlags_Console );
+            CHECK( se_ConsoleLineOpen() );
+            throw std::runtime_error( "the game ended" );
+        }
+        catch ( std::exception const & )
+        {
+        }
+        CHECK_FALSE( se_ConsoleLineOpen() );
+        {
+            eTypedLine line( ePlayerNetID::ChatFlags_Console );
+            line.Close();
+            CHECK_FALSE( se_ConsoleLineOpen() );
+        }
+        CHECK_FALSE( se_ConsoleLineOpen() );
     }
 
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )

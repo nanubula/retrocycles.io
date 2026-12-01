@@ -19,7 +19,8 @@ GNU General Public License for more details.
    While the page is hidden the target is gone, so the window presents as it does without any page.
 
    Input: keys go to whichever window has the focus,
-   so the page gets them through MoveFocus and the game through SetFocus. The window itself keeps every mouse
+   so the page gets them through MoveFocus and the game through SetFocus (SDL's raw keyboard is off meanwhile: it reads the
+   keys of the foreground window, whichever window inside has the focus). The window itself keeps every mouse
    message; while the page has the input, an SDL message hook hands them to the webview before SDL sees them.
 
    AA_WEBVIEW2 comes from desktop/win/build_client_win.sh, with the WebView2 SDK's headers. The loader is compiled in
@@ -61,6 +62,20 @@ static const IID sg_iidWebView3 = {0xa0d6df20, 0x3b92, 0x416d, {0xaa, 0x0c, 0x43
 // the shared buffers (gPageHostShareBuffer)
 static const IID sg_iidEnvironment12 = {0xf503db9b, 0x739f, 0x48dd, {0xb1, 0x51, 0xfd, 0xfc, 0xf2, 0x53, 0xf5, 0x4e}};
 static const IID sg_iidWebView17 = {0x702e75d4, 0xfd44, 0x434d, {0x9d, 0x70, 0x1a, 0x68, 0xa6, 0xb1, 0x19, 0x2a}};
+static const IID sg_iidSettings4 = {0xcb56846c, 0x4168, 0x4d53, {0xb0, 0x4f, 0x03, 0xb6, 0xd6, 0x79, 0x6f, 0xf2}};
+
+// the interface ids of our handlers (WebView2.h), for their QueryInterface
+template < class I > struct gIid;
+#define gIID( I, a, b, c, ... ) \
+    template <> struct gIid< I > { static IID const & Get() { static IID const id = { a, b, c, { __VA_ARGS__ } }; return id; } };
+gIID( ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, 0x4e8a3389, 0xc9d8, 0x4bd2, 0xb6, 0xb5, 0x12, 0x4f, 0xee, 0x6c, 0xc1, 0x4d )
+gIID( ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler, 0x02fab84b, 0x1428, 0x4fb7, 0xad, 0x45, 0x1b, 0x2e, 0x64, 0x73, 0x61, 0x84 )
+gIID( ICoreWebView2WebMessageReceivedEventHandler, 0x57213f19, 0x00e6, 0x49fa, 0x8e, 0x07, 0x89, 0x8e, 0xa0, 0x1e, 0xcb, 0xd2 )
+gIID( ICoreWebView2NewWindowRequestedEventHandler, 0xd4c185fe, 0xc81c, 0x4989, 0x97, 0xaf, 0x2d, 0x3f, 0xa7, 0xab, 0x56, 0x51 )
+gIID( ICoreWebView2NavigationStartingEventHandler, 0x9adbe429, 0xf36d, 0x432b, 0x9d, 0xdc, 0xf8, 0x88, 0x1f, 0xbd, 0x76, 0xe3 )
+gIID( ICoreWebView2CursorChangedEventHandler, 0x9da43ccc, 0x26e1, 0x4dad, 0xb5, 0x6c, 0xd8, 0x96, 0x1c, 0x94, 0xc5, 0x71 )
+gIID( ICoreWebView2ProcessFailedEventHandler, 0x79e0aea4, 0x990b, 0x42d9, 0xaa, 0x1d, 0x0f, 0xcc, 0x2e, 0x5b, 0xc7, 0xf1 )
+#undef gIID
 
 static std::string sg_Narrow( wchar_t const * w )
 {
@@ -84,11 +99,19 @@ static std::wstring sg_Widen( std::string const & s )
 template < class I > struct gCom : I
 {
     ULONG refs = 1;
-    HRESULT STDMETHODCALLTYPE QueryInterface( REFIID, void ** out ) override
+    // IUnknown and the handler's own interface, nothing else
+    HRESULT STDMETHODCALLTYPE QueryInterface( REFIID iid, void ** out ) override
     {
-        *out = this;
-        AddRef();
-        return S_OK;
+        if ( !out )
+            return E_POINTER;
+        if ( IsEqualIID( iid, IID_IUnknown ) || IsEqualIID( iid, gIid< I >::Get() ) )
+        {
+            *out = this;
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
     }
     ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
     ULONG STDMETHODCALLTYPE Release() override
@@ -477,6 +500,15 @@ static HRESULT sg_OnController( ICoreWebView2CompositionController * comp )
         settings->put_AreDefaultContextMenusEnabled( FALSE );
         settings->put_IsZoomControlEnabled( FALSE );
         settings->put_AreDevToolsEnabled( FALSE );
+        // no autofill of form fields and no offer to keep passwords: the game keeps the session itself (an older
+        // runtime has no such settings, and then nothing changes)
+        ICoreWebView2Settings4 * s4 = nullptr;
+        if ( SUCCEEDED( settings->QueryInterface( sg_iidSettings4, reinterpret_cast< void ** >( &s4 ) ) ) && s4 )
+        {
+            s4->put_IsGeneralAutofillEnabled( FALSE );
+            s4->put_IsPasswordAutosaveEnabled( FALSE );
+            s4->Release();
+        }
         // the page's app-region: drag parts, for sg_CaptionAt (an older runtime has no such setting: Alt and a drag only)
         ICoreWebView2Settings9 * s9 = nullptr;
         if ( SUCCEEDED( settings->QueryInterface( sg_iidSettings9, reinterpret_cast< void ** >( &s9 ) ) ) && s9 )
@@ -643,7 +675,10 @@ void gPageHostPost( std::string const & text )
    monitor (the row is off the screen), which the driver cannot flip; the compositor then draws the game and the page.
    With the page hidden it is the monitor's size again, and the game flips as it does without a page. A flip-model swap
    chain of the game's own (ANGLE, or the driver's GL through WGL_NV_DX_interop) would need none of this, but both drew
-   about half the frames of the driver's own swap (desktop/win/README.md, "Present paths") and are gone. */
+   about half the frames of the driver's own swap (desktop/win/README.md, "Present paths") and are gone.
+   Nothing else stops the flip (measured): another window over the game (a pixel, a square of 64, topmost or
+   owned, layered or not), or the window one row higher with its size kept. Capture programs see each change of size and
+   path (README, "Present paths"). */
 static void sg_Overhang()
 {
     if ( !sg_window )
@@ -692,6 +727,8 @@ void gPageHostSetInput( bool page )
     sg_input = page;
     if ( !sg_controller )
         return;
+    // the window stays in the foreground, so SDL's raw keyboard would read the page's keys for the game (rKeyOrigin.h)
+    sr_RawKeyboardForPage( page );
     // SDL keeps a key down whose release the other side gets: its next press would count as a repeat and be dropped.
     // The focus moves inside one top level window, so SDL does not do this itself
     SDL_ResetKeyboard();
@@ -909,6 +946,7 @@ void gPageHostStop()
     sg_visible = false;
     sg_boundsWaiting = false;
     sg_input = false;
+    sr_RawKeyboardForPage( false );
     sg_pointer = false;
     sg_error.clear();
     if ( sg_window )

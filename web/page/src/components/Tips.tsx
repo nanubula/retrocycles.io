@@ -1,5 +1,5 @@
 // The page's tooltips (the browser's own title boxes looked bad). One for the whole page,
-// mounted once: any element with a `title` (or a `data-tip`) gets it, nothing else to do. While it shows, the title
+// mounted once: any element with a `data-tip` (or a `title`, but the page writes data-tip) gets it. While it shows, the title
 // is held back (no second, native box) and the tip describes the element (aria-describedby); it comes back after.
 // - Over the element, centred, under it where there is no room above, inside the window.
 // - After TIP_WAIT of hover, at once when one was showing a moment ago (moving along a row of buttons), on a

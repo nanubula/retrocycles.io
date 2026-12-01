@@ -93,8 +93,16 @@ export interface ReplayState {
   players: ReplayPlayer[];
   teams: ReplayTeam[];
   view?: "game" | "orbit" | "chase" | "fly" | "pose" | "split" | "frame"; // the scripted camera (replayView); absent on older bundles
+  // the player's own view: the players of this round whose view file came (replayViews),
+  // the player whose view is shown (-1: none) and the glance key that player holds now (0 forward, 1 back, 2 right,
+  // 3 left; -1 none)
+  views?: number[];
+  ownView?: number;
+  glance?: number;
   eye?: [number, number, number];
   look?: [number, number, number]; // the point the camera looks at (newer bundles)
+  // the game camera's last picture as drawn, with its glance: eye x, y, z, yaw and pitch (radians) and fov (newer bundles)
+  drawn?: [number, number, number, number, number, number];
 }
 
 // API.md "replayInfo": a round file's facts, read without playing it; times in seconds from the round's start
@@ -107,7 +115,7 @@ export interface RoundInfo {
   map: string;
   winner: number | null; // a team id
   teams: { id: number; name: string; color: [number, number, number]; scoreStart: number; scoreEnd: number }[];
-  players: { id: number; name: string; team: number | null; color: [number, number, number] }[];
+  players: { id: number; name: string; team: number | null; auth?: string | null; color: [number, number, number] }[]; // auth: the public login the recording pairs with the player (newer clients)
   deaths: { t: number; player: number; killer: number | null; cause: "frag" | "suicide" | "teamkill" | "zone" | "other"; x: number; y: number }[];
   zones: { id: number; t: number; x: number; y: number; radius: number; color: [number, number, number]; effect: string; team: number | null; fell: number | null; gone: number | null; radii?: number[] }[];
   bounds: { x0: number; y0: number; x1: number; y1: number } | null;
@@ -121,6 +129,8 @@ export type ReplayViewSpec = { blend?: number; fov?: number } & (
   // zoom: [nearest, seconds]: the orbit closes in as the round goes on (API.md replayView orbit)
   | { mode: "orbit"; x?: number; y?: number; radius?: number; height?: number; speed?: number; angle?: number; watch?: number[]; reach?: number; base?: number; zoom?: [number, number]; spinAt?: number }
   | { mode: "chase"; player: number }
+  // the player's own view: the game camera as the player had it (only for a player of state.views)
+  | { mode: "player"; player: number }
   | { mode: "fly" }
   | { mode: "pose"; eye: [number, number, number]; target: [number, number, number] }
   // both bases side by side, each [x, y, radius] or [x, y, radius, upX, upY] (up: the way the team's
@@ -131,6 +141,8 @@ export type ReplayViewSpec = { blend?: number; fov?: number } & (
   // the listed cycles kept in the picture, looking one way (dir on the floor), pitch degrees down (API.md)
   | { mode: "frame"; players: number[]; dir: [number, number]; at?: [number, number]; in?: number; reach?: number; base?: number; behind?: number; spin?: number; spinAt?: number; high?: number; low?: number; dying?: number[]; pitch?: number; margin?: number; min?: number }
 );
+
+export type GlanceWay = "forward" | "back" | "right" | "left";
 
 export interface ReplayFlyInput {
   move?: [number, number, number]; // forward, right, up; each -1..1, held until the next call
@@ -174,6 +186,12 @@ export interface AaState {
   // the game time the recording of this round began at (RECORD_LOCAL); null: none now; absent on older bundles
   recordSince?: number | null;
   recordUnix?: number | null; // its recordRound event's unixTime
+  // why none is: "off" (RECORD_LOCAL 0 in the game), "between" (rounds), "dropped" (this round's recording stopped);
+  // null while one is; absent on older bundles
+  recordWhy?: "off" | "between" | "dropped" | null;
+  // the id of the player whose cycle the camera follows while it is not this client's own (spectating, or dead); null:
+  // none; absent on older bundles
+  watching?: number | null;
   fps: number | null;
   synced: boolean;
   // a respawn game whose server holds a joining player's first cycle until this client said its
@@ -328,7 +346,11 @@ export interface Aa {
   // desktop client answers with a Promise (the native game reads the file)
   replayInfo?(bytes: ArrayBuffer | Uint8Array): RoundInfo | null | Promise<RoundInfo | null>;
   replayView?(spec: ReplayViewSpec): boolean;
+  // a round's view file (API.md "replayViews"); absent on older bundles
+  replayViews?(bytes: ArrayBuffer | Uint8Array): boolean;
   replayFly?(input: ReplayFlyInput): void;
+  // a glance key of the viewer down or up (API.md "replayGlance"); false: nothing to glance from; absent on older bundles
+  replayGlance?(which: GlanceWay, down: boolean): boolean;
   getState(): AaState;
   // the cycle the camera follows, as the HUD reads it (API.md "getCycle"); absent on older bundles
   getCycle?(): AaCycle | null;
@@ -363,6 +385,10 @@ export interface Aa {
   importConfig(text: string): boolean;
   console(line: string): boolean;
   setConfig(name: string, value: string): boolean;
+  // a value set for a while (a replay's HUD and look): saves, exportConfig and a quit keep the value it has now until
+  // releaseConfig, or until a game starts; setConfig changes the value meanwhile. Absent: an older bundle
+  holdConfig?(name: string): boolean;
+  releaseConfig?(name: string): void;
   // every configuration value whose name starts with prefix (commands like SAY left out)
   listConfig(prefix: string): AaConfigItem[];
   saveConfig(): void;
@@ -451,7 +477,8 @@ export interface ServerLobby {
   webSocket?: boolean; // the room takes game packets over its signalling WebSocket: the only way in from Discord
   pingUrl?: string; // a host near the server that answers CORS HEAD requests: the page times it for the ping
   version?: string; // the release without its build tail (0.2.9-sty+ct+ap+io)
-  release?: string; // the release as the server writes it (0.2.9-sty+ct+ap+io unix dedicated)
+  release?: string; // the release as the server writes it (0.2.9-sty+ct+ap+io_alpha_z3956 unix dedicated)
+  rubber?: number; // CYCLE_RUBBER, from a server that sends it (ours); stock servers send only its ratios to the speed
   friends?: number;
   // handle: the account handle of a player logged in with this platform (null: a guest, another login, none)
   roster?: Array<{ name?: string; handle?: string | null; color?: string | null; score?: number | null; bot?: boolean; friend?: boolean }>;

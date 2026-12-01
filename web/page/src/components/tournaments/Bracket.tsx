@@ -4,7 +4,7 @@
 // edge, the loser's dimmed, the series score at the right). A tie for the final shows on the
 // standings' rows, and its playoff as a box before the final.
 import type { Match, MatchRoom, Stage, Team, TeamRef, TournamentDetail } from "../../platform/tournamentTypes";
-import { closedUnplayed, finalMatchOf, isPlayoff, playoffOf, placeMarks, playoffTeams, tieNotes, type PlaceMark, type TieNote } from "../../platform/tournamentRules";
+import { closedUnplayed, finalMatchOf, isGamesMatch, isPlayoff, playoffOf, placeMarks, playoffTeams, tieNotes, type PlaceMark, type TieNote } from "../../platform/tournamentRules";
 import type { PlainKey } from "../../i18n";
 import { closedWord, localClock, scoreText } from "../../platform/tournaments";
 import { Icon } from "../Icons";
@@ -156,14 +156,14 @@ export function StandingsTable({ stage, teams, matches, past, mine = null }: { s
         <tr>
           <th scope="col" className="tn-num-col">#</th>
           <th scope="col" className="tn-team-col">{t("tour.rr.team")}</th>
-          <th scope="col" className="tn-num-col"><abbr title={t("tour.rr.playedLong")}>{t("tour.rr.played")}</abbr></th>
-          <th scope="col" className="tn-num-col"><abbr title={t("tour.rr.wonLong")}>{t("tour.rr.won")}</abbr></th>
-          <th scope="col" className="tn-num-col"><abbr title={t("tour.rr.lostLong")}>{t("tour.rr.lost")}</abbr></th>
+          <th scope="col" className="tn-num-col"><abbr data-tip={t("tour.rr.playedLong")}>{t("tour.rr.played")}</abbr></th>
+          <th scope="col" className="tn-num-col"><abbr data-tip={t("tour.rr.wonLong")}>{t("tour.rr.won")}</abbr></th>
+          <th scope="col" className="tn-num-col"><abbr data-tip={t("tour.rr.lostLong")}>{t("tour.rr.lost")}</abbr></th>
           {points && (
             <>
-              <th scope="col" className="tn-num-col tn-wide tn-group"><abbr title={t("tour.rr.forLong")}>{t("tour.rr.for")}</abbr></th>
-              <th scope="col" className="tn-num-col tn-wide"><abbr title={t("tour.rr.againstLong")}>{t("tour.rr.against")}</abbr></th>
-              <th scope="col" className="tn-num-col"><abbr title={t("tour.rr.diffLong")}>+/-</abbr></th>
+              <th scope="col" className="tn-num-col tn-wide tn-group"><abbr data-tip={t("tour.rr.forLong")}>{t("tour.rr.for")}</abbr></th>
+              <th scope="col" className="tn-num-col tn-wide"><abbr data-tip={t("tour.rr.againstLong")}>{t("tour.rr.against")}</abbr></th>
+              <th scope="col" className="tn-num-col"><abbr data-tip={t("tour.rr.diffLong")}>+/-</abbr></th>
             </>
           )}
         </tr>
@@ -188,7 +188,7 @@ export function StandingsTable({ stage, teams, matches, past, mine = null }: { s
                     <span className="tn-q">{t("tour.rr.qualifies")}</span>
                   ) : (
                     mark === "now" && (
-                      <span className="tn-q is-now" title={t("tour.rr.topNowLong")}>
+                      <span className="tn-q is-now" data-tip={t("tour.rr.topNowLong")}>
                         {t("tour.rr.topNow", { n: places })}
                       </span>
                     )
@@ -345,12 +345,12 @@ export function MatchCard({ m, onOpen, replay, e }: { m: Match; onOpen?(m: Match
         )}
       </span>
       {side("a")}
-      <span className="tn-card-score" title={gameScores || undefined}>
+      <span className="tn-card-score" data-tip={gameScores || undefined}>
         {closed ? "" : scoreA !== undefined && (done || live) ? scoreText(scoreA, scoreB ?? 0) : t("tour.match.vs")}
         {gameScores && <span className="vh">{" (" + gameScores + ")"}</span>}
       </span>
       {side("b")}
-      <span className="tn-card-foot">{closed ? "" : m.bestOf > 1 ? (m.bestOf % 2 === 0 ? t("f4a.match.games", { n: m.bestOf, limit: m.scoreLimit }) : t("tour.match.bestOf", { n: m.bestOf, limit: m.scoreLimit })) : isPlayoff(m) ? t("tour.match.playoffTo", { limit: m.scoreLimit }) : m.label.toLowerCase() === "swiss" ? t("hist.match.swissTo", { limit: m.scoreLimit }) : t("tour.match.to", { limit: m.scoreLimit })}</span>
+      <span className="tn-card-foot">{closed ? "" : m.bestOf > 1 ? (isGamesMatch(m) ? t("f4a.match.games", { n: m.bestOf, limit: m.scoreLimit }) : t("tour.match.bestOf", { n: m.bestOf, limit: m.scoreLimit })) : isPlayoff(m) ? t("tour.match.playoffTo", { limit: m.scoreLimit }) : m.label.toLowerCase() === "swiss" ? t("hist.match.swissTo", { limit: m.scoreLimit }) : t("tour.match.to", { limit: m.scoreLimit })}</span>
       {etaWait && <p className="tn-card-wait">{t("tour.eta.cardAfter", { a: String(etaWait.vars.a), b: String(etaWait.vars.b) })}</p>}
       {cut && <p className="tn-card-cut">{t("tour.match.interrupted", { a: cut.scoreA, b: cut.scoreB })}</p>}
       <CardRooms m={m} />
@@ -400,7 +400,7 @@ export function FinalStage({ stage, e, onMatch }: { stage: Stage; e: TournamentD
         <div className="tn-final-col">
           <span className="tn-col-head">
             {stage.name.toUpperCase() === "FINAL" ? t("tour.stage.final") : stage.name}
-            <span className="tn-col-sub">{t("tour.match.bestOf", { n: m.bestOf, limit: m.scoreLimit })}</span>
+            <span className="tn-col-sub">{isGamesMatch(m) ? t("f4a.match.games", { n: m.bestOf, limit: m.scoreLimit }) : t("tour.match.bestOf", { n: m.bestOf, limit: m.scoreLimit })}</span>
           </span>
           {onMatch ? <KoBox m={m} replay={replaySet(e).has(m.id)} onOpen={onMatch} /> : <Box m={m} />}
           {m.startsAt && m.state !== "done" && <p className="tn-say">{localClock(m.startsAt)}</p>}

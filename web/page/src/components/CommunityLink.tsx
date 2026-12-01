@@ -62,7 +62,7 @@ export function CommunityLink() {
       target="_blank"
       rel="noopener"
       aria-label={t("home.community.aria")}
-      title={members !== null ? t("home.community.members", { members: grouped(members) }) : undefined}
+      data-tip={members !== null ? t("home.community.members", { members: grouped(members) }) : undefined}
     >
       <svg className="community-mark" viewBox="0 0 24 24" aria-hidden="true">
         <path d={MARK} />

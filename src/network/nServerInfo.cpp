@@ -42,6 +42,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nNetObject.h"
 
 #include <fstream>
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+#include <algorithm>
+#include <mutex>
+#include <thread>
+#include <vector>
+#endif
 
 static nServerInfo*          sn_masterList  = NULL;
 static nServerInfo*          sn_FirstServer = NULL;
@@ -1672,6 +1678,329 @@ void nServerInfo::GetFromMasterEnd()
     tAdvanceFrame();
 }
 
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+// *******************************************************************************************
+// the desktop client's master list: GetFromMasterBegin's connect (the lookup, the login and its
+// two syncs, the next master after one that does not answer) without a wait in the frame. Before,
+// all of it waited in one frame: up to 5 s a master for the login, four masters, the OS's lookup
+// on top, and up to 40 s for each sync after a login that a slow master accepted
+// *******************************************************************************************
+
+nServerInfo::LookUpFunction nServerInfo::masterLookUp = NULL;
+
+namespace
+{
+// one lookup on a worker thread; the thread keeps it after the fetch is cut short
+struct sn_MasterLookUp
+{
+    std::mutex mutex;
+    bool done = false;
+    std::string ip;
+};
+
+struct sn_MasterFetch
+{
+    nMasterFetchPlan plan;
+    // the masters as they are asked: their names and ports, copied (GetMasters reloads its list once a minute)
+    std::vector< std::pair< tString, unsigned int > > masters;
+    std::shared_ptr< sn_MasterLookUp > lookUp;
+    nAddress address;
+    unsigned int latest = 0;
+    bool known = false;     // a list was saved: the master sends only what is newer
+    int syncs = 0;
+    bool active = false;
+    nMasterFetchPlan::Step begun = nMasterFetchPlan::Step_Done; // the step whose work has begun
+};
+sn_MasterFetch sn_masterFetch;
+
+// the work at the start of a step; may end it at once
+void sn_MasterBeginStep( sn_MasterFetch & st, double now )
+{
+    nMasterFetchPlan & plan = st.plan;
+    switch ( plan.GetStep() )
+    {
+    case nMasterFetchPlan::Step_Resolve:
+    {
+        tString const & name = st.masters[ plan.Master() ].first;
+        unsigned int const port = st.masters[ plan.Master() ].second;
+        con << tOutput( "$network_master_connecting", name );
+        st.address = nAddress();
+        st.lookUp.reset();
+        if ( name.Len() > 1 && name[0] >= '0' && name[0] <= '9' )
+        {
+            // an IP address: nothing to look up
+            st.address.SetHostname( name );
+            st.address.SetPort( port );
+            plan.Resolved( st.address.IsSet(), now );
+        }
+        else if ( !nServerInfo::masterLookUp )
+        {
+            st.address.SetHostname( name );
+            st.address.SetPort( port );
+            plan.Resolved( st.address.IsSet(), now );
+        }
+        else
+        {
+            std::shared_ptr< sn_MasterLookUp > lookUp = std::make_shared< sn_MasterLookUp >();
+            st.lookUp = lookUp;
+            std::string const host( static_cast< char const * >( name ) );
+            nServerInfo::LookUpFunction const function = nServerInfo::masterLookUp;
+            std::thread( [lookUp, host, function]()
+            {
+                std::string const ip = function( host );
+                std::lock_guard< std::mutex > lock( lookUp->mutex );
+                lookUp->ip = ip;
+                lookUp->done = true;
+            } ).detach();
+        }
+        break;
+    }
+    case nMasterFetchPlan::Step_Login:
+        sn_ConnectBegin( st.address, Login_Post0252, NULL, plan.loginWait );
+        break;
+    case nMasterFetchPlan::Step_Sync:
+        con << tOutput( "$network_login_sync" );
+        st.syncs = 1;
+        sn_SyncBegin( 40 );
+        break;
+    case nMasterFetchPlan::Step_List:
+    {
+        nPingAverager::SetWeight( 1 );
+        con << tOutput( "$network_master_reqlist" );
+        nMessage * m = tNEW( nMessage )( RequestSmallServerInfoDescriptor );
+        if ( st.known )
+            *m << st.latest;
+        m->BroadCast();
+        sn_ServerCount = 0;
+        sn_masterLastReported = 10;
+        sn_masterTimeout = now + plan.listWait;
+        break;
+    }
+    case nMasterFetchPlan::Step_Done:
+        break;
+    }
+}
+
+// the step's work in this frame
+void sn_MasterWorkStep( sn_MasterFetch & st, double now )
+{
+    nMasterFetchPlan & plan = st.plan;
+    switch ( plan.GetStep() )
+    {
+    case nMasterFetchPlan::Step_Resolve:
+    {
+        if ( !st.lookUp )
+            break;
+        std::string ip;
+        {
+            std::lock_guard< std::mutex > lock( st.lookUp->mutex );
+            if ( !st.lookUp->done )
+                break;
+            ip = st.lookUp->ip;
+        }
+        st.lookUp.reset();
+        if ( !ip.empty() )
+        {
+            st.address.SetHostname( ip.c_str() );
+            st.address.SetPort( st.masters[ plan.Master() ].second );
+        }
+        plan.Resolved( !ip.empty() && st.address.IsSet(), now );
+        break;
+    }
+    case nMasterFetchPlan::Step_Login:
+    {
+        nConnectError error = nOK;
+        if ( !sn_ConnectPoll( error ) )
+            break;
+        plan.LoggedIn( error == nOK && sn_GetNetState() == nCLIENT ? nMasterFetchPlan::Login_Accepted : error == nDENIED ? nMasterFetchPlan::Login_Refused : nMasterFetchPlan::Login_NoAnswer, now );
+        break;
+    }
+    case nMasterFetchPlan::Step_Sync:
+        if ( sn_GetNetState() != nCLIENT )
+        {
+            // the master went away: the list step ends at once
+            plan.Synced( now );
+            break;
+        }
+        if ( !sn_SyncPoll() )
+            break;
+        if ( st.syncs == 1 )
+        {
+            con << tOutput( "$network_login_sync2" );
+            st.syncs = 2;
+            sn_SyncBegin( 40, true );
+        }
+        else
+            plan.Synced( now );
+        break;
+    case nMasterFetchPlan::Step_List:
+        if ( !nServerInfo::GetFromMasterStep() )
+            plan.Listed();
+        break;
+    case nMasterFetchPlan::Step_Done:
+        break;
+    }
+}
+}
+
+bool nServerInfo::GetFromMasterStart( char const * fileSuffix )
+{
+    sn_MasterFetch & st = sn_masterFetch;
+    GetFromMasterStop();
+    if ( !fileSuffix )
+        fileSuffix = "";
+
+    // the masters, from a random one on (as GetRandomMaster), each once
+    st.masters.clear();
+    for ( nServerInfo * run = GetMasters(); run; run = run->Next() )
+        st.masters.push_back( std::make_pair( run->GetConnectionName(), run->GetPort() ) );
+    if ( st.masters.empty() )
+        return false;
+    static tReproducibleRandomizer randomizer;
+    std::size_t const first = static_cast< std::size_t >( randomizer.Get() * st.masters.size() ) % st.masters.size();
+    std::rotate( st.masters.begin(), st.masters.begin() + first, st.masters.end() );
+
+    sn_AcceptingFromMaster = true;
+    DeleteAll();
+    Load( tDirectories::Var(), MasterFile( fileSuffix ) );
+    sn_masterFileSuffix = fileSuffix;
+
+    // the latest server this client knows of
+    st.known = false;
+    st.latest = 0;
+    for ( nServerInfo * run = GetFirstServer(); run; run = run->Next() )
+    {
+        if ( !st.known || TransIsNewer( run->TransactionNr(), st.latest ) )
+            st.latest = run->TransactionNr();
+        st.known = true;
+    }
+
+    st.active = true;
+    st.begun = nMasterFetchPlan::Step_Done;
+    st.plan.Start( static_cast< int >( st.masters.size() ), tSysTimeFloat() );
+    return true;
+}
+
+nMasterFetchPlan::Result nServerInfo::GetFromMasterPoll()
+{
+    sn_MasterFetch & st = sn_masterFetch;
+    if ( !st.active )
+        return nMasterFetchPlan::Result_NoAnswer;
+    nMasterFetchPlan & plan = st.plan;
+    double const now = tSysTimeFloat();
+    // a step that ends at once lets the next one begin in the same frame; the lookup, the login and the list wait
+    for ( int pass = 0; pass < 8 && !plan.Done(); ++pass )
+    {
+        nMasterFetchPlan::Step const step = plan.GetStep();
+        int const master = plan.Master();
+        if ( st.begun != step )
+        {
+            st.begun = step;
+            sn_MasterBeginStep( st, now );
+        }
+        else
+        {
+            sn_MasterWorkStep( st, now );
+            if ( plan.GetStep() == step && plan.Master() == master && plan.Late( now ) )
+            {
+                if ( step == nMasterFetchPlan::Step_Login )
+                {
+                    // the login's own wait is the same; this only makes sure it ends
+                    sn_SetNetState( nSTANDALONE );
+                    nConnectError error;
+                    sn_ConnectPoll( error );
+                }
+                else if ( step == nMasterFetchPlan::Step_Resolve )
+                    con << "Master server " << st.masters[ master ].first << ": no address in time.\n";
+                plan.GiveUp( now );
+            }
+            if ( plan.GetStep() == step && plan.Master() == master )
+                break;
+        }
+        // the same step at the next master begins again
+        if ( plan.Master() != master )
+        {
+            if ( step == nMasterFetchPlan::Step_Login || step == nMasterFetchPlan::Step_Sync )
+                sn_SetNetState( nSTANDALONE );
+            st.begun = nMasterFetchPlan::Step_Done;
+            if ( !plan.Done() )
+                con << tOutput( "$network_master_timeout_retry" );
+        }
+    }
+    // what is left to do is the caller's: GetFromMasterEnd or GetFromMasterStop
+    if ( plan.Done() )
+        st.active = false;
+    return plan.Done() ? plan.GetResult() : nMasterFetchPlan::Result_Busy;
+}
+
+void nServerInfo::GetFromMasterStop()
+{
+    sn_MasterFetch & st = sn_masterFetch;
+    st.lookUp.reset();
+    if ( !st.active && !sn_AcceptingFromMaster )
+        return;
+    st.active = false;
+    sn_SetNetState( nSTANDALONE );
+    nPingAverager::SetWeight( 1 );
+    sn_AcceptingFromMaster = false;
+}
+
+void nServerInfo::SetFromList( std::vector< ListedServer > const & list, char const * fileSuffix )
+{
+    for ( nServerInfo * run = GetFirstServer(); run; run = run->Next() )
+        run->stillOnMasterServer = false;
+
+    for ( ListedServer const & listed : list )
+    {
+        if ( listed.connectionName.Len() <= 1 || listed.port == 0 || listed.port > 65535 )
+            continue;
+        nServerInfo * n = NULL;
+        for ( nServerInfo * run = GetFirstServer(); run && !n; run = run->Next() )
+            if ( run->GetConnectionName() == listed.connectionName && run->GetPort() == listed.port )
+                n = run;
+        if ( !n )
+        {
+            // as a new server from the master (GetSmallServerInfo)
+            n = CreateServerInfo();
+            n->timesNotAnswered = 0;
+            n->SetConnectionName( listed.connectionName );
+            n->SetPort( listed.port );
+        }
+        else if ( n->stillOnMasterServer )
+            continue; // listed twice
+        n->stillOnMasterServer = true;
+        // what this client's own poll heard stands over the list's
+        if ( !n->Reachable() )
+        {
+            n->name = listed.name.Len() > 1 ? listed.name : ToString( *n );
+            n->users = listed.users;
+            if ( listed.maxUsers > 0 )
+                n->maxUsers_ = listed.maxUsers;
+            if ( listed.release.Len() > 1 )
+                n->release_ = listed.release;
+        }
+        n->queried = 0;
+    }
+
+    // servers no longer listed go, as after a master's list (GetFromMasterEnd)
+    nServerInfo * run = GetFirstServer();
+    while ( run )
+    {
+        nServerInfo * next = run->Next();
+        if ( !run->stillOnMasterServer )
+        {
+            if ( run->scoreBias_ > 0 )
+                run->scoreBias_ -= 10;
+            else
+                delete run;
+        }
+        run = next;
+    }
+
+    Save( tDirectories::Var(), MasterFile( fileSuffix ? fileSuffix : "" ) );
+}
+#endif
+
 void nServerInfo::GetFromLAN(unsigned int pollBeginPort, unsigned int pollEndPort)
 {
     sn_AcceptingFromBroadcast = true;
@@ -2460,8 +2789,12 @@ nServerInfo::SettingsDigest::SettingsDigest()
   ,  acceleration_(0)
   ,  rubberWallHump_(0)
   ,  rubberHitWallRatio_(0)
+  ,  wallsLength_(-1)
+  ,  rubber_(-1)
 {
 }
+
+unsigned short const nServerInfo::SettingsDigest::ExtensionMarker;
 
 void nServerInfo::SettingsDigest::SetFlag( Flags flag, bool set )
 {
@@ -2915,6 +3248,14 @@ void nServerInfo::NetWriteThis( nMessage & m ) const
     m << settings_.rubberWallHump_;
     m << settings_.rubberHitWallRatio_;
     m << settings_.wallsLength_;
+
+    // the extension: a marker, then CYCLE_RUBBER (a server browser shows it). Stock 0.2.8, 0.2.9 and 0.4 readers stop
+    // after the walls length, so they ignore it
+    if( settings_.rubber_ >= 0 )
+    {
+        m.Write( SettingsDigest::ExtensionMarker );
+        m << settings_.rubber_;
+    }
 }
 
 // *******************************************************************************************
@@ -2996,10 +3337,28 @@ void nServerInfo::NetReadThis( nMessage & m )
         {
             settings_.wallsLength_ = -1;
         }
+
+        // our servers' extension (NetWriteThis); anything else after the walls length is not ours and is left unread
+        settings_.rubber_ = -1;
+        if( !m.End() )
+        {
+            unsigned short marker = 0;
+            m.Read( marker );
+            if( marker == SettingsDigest::ExtensionMarker && !m.End() )
+            {
+                REAL rubber = -1;
+                m >> rubber;
+                if( rubber >= 0 && rubber < 1e9 )
+                {
+                    settings_.rubber_ = rubber;
+                }
+            }
+        }
     }
     else
     {
         settings_.flags_ = 0;
+        settings_.rubber_ = -1;
     }
 
     userNamesOneLine_.Clear();

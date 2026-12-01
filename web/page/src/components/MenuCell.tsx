@@ -12,7 +12,7 @@ export function MenuCell({ onOpen }: { onOpen(): void }) {
       className="menu-cell"
       id="menu-cell"
       aria-label={t("game.touch.menu")}
-      title={t("game.touch.menu")}
+      data-tip={t("game.touch.menu")}
       onMouseDown={(e) => e.preventDefault()}
       onClick={(e) => {
         e.currentTarget.blur();

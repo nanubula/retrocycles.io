@@ -84,7 +84,7 @@ export function KeyCells({ id, action, player, bindings, capture, disabled, onCa
           type="button"
           disabled={disabled}
           data-nav={i === 0 ? "" : undefined}
-          title={t("settings.keys.remove.title", { key: keyLabel(b) })}
+          data-tip={t("settings.keys.remove.title", { key: keyLabel(b) })}
           aria-label={t("settings.keys.remove.aria", { key: keyLabel(b) })}
           onKeyDown={(e) => key(e, () => remove(b.keysym, i), true)}
           onClick={() => remove(b.keysym, i)}
@@ -113,7 +113,7 @@ export function KeyCells({ id, action, player, bindings, capture, disabled, onCa
             type="button"
             disabled={disabled}
             data-nav={mine.length === 0 ? "" : undefined}
-            title={t("settings.keys.add.title", { action: actionWords(action) })}
+            data-tip={t("settings.keys.add.title", { action: actionWords(action) })}
             aria-label={t("settings.keys.add.aria", { action: actionWords(action) })}
             onKeyDown={(e) => key(e, () => onCapture({ action, player, replace: null }), false)}
             onClick={() => onCapture({ action, player, replace: null })}

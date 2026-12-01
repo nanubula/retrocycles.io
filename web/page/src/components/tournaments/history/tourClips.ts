@@ -23,7 +23,10 @@ export function useTourClips(active: boolean, signIn: () => void): ClipHost | nu
             signedIn,
             signIn,
             origin: async (fileUrl) => tournamentOrigin(fileUrl),
-            save: async (o, w, camera, title) => ({ link: clipLink((await LIVE_CLIPS.save(o, w, camera, title)).token) })
+            save: async (o, w, camera, title) => {
+              const made = await LIVE_CLIPS.save(o, w, camera, title);
+              return { link: clipLink(made.token, made.id) };
+            }
           }
         : null,
     [on, signedIn, signIn]

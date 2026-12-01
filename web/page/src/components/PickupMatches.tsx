@@ -47,6 +47,7 @@ import { Icon } from "./Icons";
 import { stripColors } from "./Colored";
 import { copyText, dayHead, timeWords, whenWords } from "./RecentGames";
 import { num, t, type PlainKey } from "../i18n";
+import { linkCopied } from "../platform/shareEvents";
 
 // a screen without a pointer that hovers (a phone): a press on a round watches it
 const TOUCH = typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
@@ -489,7 +490,7 @@ function CopyLink({ id }: { id: string }) {
   const done = state === "copied";
   return (
     <>
-      <button type="button" className={"sb-bookmark rg-copy" + (done ? " is-on" : "")} aria-live="polite" onClick={() => void copyText(url, null).then((ok) => setState(ok ? "copied" : "refused"))}>
+      <button type="button" className={"sb-bookmark rg-copy" + (done ? " is-on" : "")} aria-live="polite" onClick={() => void copyText(url, null).then((ok) => (setState(ok ? "copied" : "refused"), ok && linkCopied("pickup")))}>
         <Icon name={done ? "check" : "link"} className="sb-bookmark-icon" />
         {done ? t("recent.sh.copied") : t("pickup.d.link")}
       </button>
@@ -533,10 +534,10 @@ function PlaceTable({ order, query }: { order: PickupTeam[]; query: string }) {
           </th>
           {full && (
             <>
-              <th scope="col" title={t("pickup.d.killsLong")}>
+              <th scope="col" data-tip={t("pickup.d.killsLong")}>
                 {t("pickup.d.kills")}
               </th>
-              <th scope="col" title={t("pickup.d.deathsLong")}>
+              <th scope="col" data-tip={t("pickup.d.deathsLong")}>
                 {t("pickup.d.deaths")}
               </th>
             </>
@@ -586,13 +587,13 @@ function TeamBlock({ x, lead, top, query }: { x: PickupTeam; lead: boolean; top:
               <th scope="col">
                 <span className="pk-sr">{t("pickup.d.player")}</span>
               </th>
-              <th scope="col" title={t("pickup.d.killsLong")}>
+              <th scope="col" data-tip={t("pickup.d.killsLong")}>
                 {t("pickup.d.kills")}
               </th>
-              <th scope="col" title={t("pickup.d.deathsLong")}>
+              <th scope="col" data-tip={t("pickup.d.deathsLong")}>
                 {t("pickup.d.deaths")}
               </th>
-              <th scope="col" title={t("pickup.d.pointsLong")}>
+              <th scope="col" data-tip={t("pickup.d.pointsLong")}>
                 {t("pickup.d.points")}
               </th>
             </tr>

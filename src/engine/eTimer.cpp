@@ -339,7 +339,20 @@ void eTimer::ProcessSync()
 {
     sync_ = false;
 
-    bool checkDrift = true;
+    // the first sync after a break in the client's clock (see SyncTime) starts the estimate again: the old offsets
+    // describe a clock that is gone, and their weight would hold the new one off for a minute
+    bool const resync = resync_;
+    resync_ = false;
+    if ( resync )
+    {
+        startTimeOffset_.Reset();
+        qualityTester_.Reset();
+        static const REAL qual = sqrt(1/EPS);
+        qualityTester_.Add(qual,EPS);
+        qualityTester_.Add(-qual,EPS);
+    }
+
+    bool checkDrift = !resync;
 
     // determine the best estimate of the start time offset that reproduces the sent remote
     // time and its expected quality.
@@ -366,6 +379,11 @@ void eTimer::ProcessSync()
 
         speed = remoteSpeed;
 
+        // the clock rate comes from the syncs as sent, without the ping: a change of the ping estimate (the late acks
+        // of a stall) moves the offset, but it is no rate of the clock
+        REAL const rawRemoteTime = remote_currentTime;
+        REAL const rawStartTimeOffset = smoothedSystemTime_ - startTime_ - rawRemoteTime;
+
         // add half our ping (see Einsteins SRT on clock syncronisation)
         REAL real_remoteTime=remote_currentTime+ping*speed*.5;
 
@@ -387,8 +405,8 @@ void eTimer::ProcessSync()
         // calculate drift
         if( checkDrift )
         {
-            REAL timeDifference = remote_currentTime - lastRemoteTime_;
-            REAL drift = lastStartTime_ - remoteStartTimeOffset;
+            REAL timeDifference = rawRemoteTime - lastRawRemoteTime_;
+            REAL drift = lastRawStartTime_ - rawStartTimeOffset;
 
             if ( timeDifference > 0 )
             {
@@ -404,6 +422,9 @@ void eTimer::ProcessSync()
 
         lastStartTime_ = remoteStartTimeOffset;
         lastRemoteTime_ = remote_currentTime;
+        lastRawStartTime_ = rawStartTimeOffset;
+        lastRawRemoteTime_ = rawRemoteTime;
+        ++syncCount_;
 
         // let the averagers decay faster at the beginning
         if ( remote_currentTime < 0 )
@@ -455,7 +476,15 @@ void eTimer::ProcessSync()
 
     // add the offset to the statistics, weighted by the quality
     startTimeOffset_.Add( remoteStartTimeOffset, 1/remoteTimeNonQuality );
+
+    // and after a break, the game clock goes straight to it
+    if ( resync )
+        startTimeSmoothedOffset_ = startTimeOffset_.GetAverage();
 }
+
+// a frame longer than this on a client (a stall, or the OS clock jumping on) is a break in its clock (seconds)
+static REAL se_resyncFrame = .25;
+static tSettingItem< REAL > se_resyncFrameConf( "TIMER_RESYNC_FRAME", se_resyncFrame );
 
 static nNOInitialisator<eTimer> eTimer_init(210,"eTimer");
 
@@ -533,6 +562,26 @@ void eTimer::SyncTime(){
     // store and average frame times
     spf_ = timeStep;
 
+    // a break in the client's clock: a long frame (a stall, or the OS clock jumping on), or a jump the frame clock
+    // caught and held back (tSysTime.cpp). The server's clock went on meanwhile, the syncs that waited in the socket
+    // are old (the last one up to a sync interval), and a clock that held back is now behind by the whole break:
+    // the next sync starts the estimate again (ProcessSync), and this frame's is dropped.
+    if ( sn_GetNetState() == nCLIENT || testClient_ )
+    {
+        int jumps = 0;
+        double lastJump = 0;
+        tSysTimeJumps( jumps, lastJump );
+        // a frame is a break when it is long and also long for this client: a client that runs under 4 fps all the
+        // time still takes its syncs
+        REAL const breakFrame = std::max( se_resyncFrame, REAL( 4 * averageSpf_.GetAverage() ) );
+        if ( timeStep > breakFrame || jumps != clockJumps_ )
+        {
+            resync_ = true;
+            sync_ = false;
+        }
+        clockJumps_ = jumps;
+    }
+
     // process sync now before an unusually large timestep messes up averageSpf_.
     if( sync_ )
     {
@@ -603,6 +652,9 @@ void eTimer::Reset(REAL t){
     startTimeOffset_.Add(-100,EPS);
 
     sync_ = false;
+    resync_ = false;
+    double lastJump = 0;
+    tSysTimeJumps( clockJumps_, lastJump );
 
     qualityTester_.Reset();
     static const REAL qual = sqrt(1/EPS);
@@ -612,6 +664,19 @@ void eTimer::Reset(REAL t){
     // reset times of actions
     lastTime_ = nextSync_ = smoothedSystemTime_;
     startTimeSmoothedOffset_ = startTimeOffset_.GetAverage();
+}
+
+eTimer::Diag eTimer::GetDiag() const
+{
+    Diag d;
+    d.offset = startTimeOffset_.GetAverage();
+    d.offsetVariance = startTimeOffset_.GetAverageVariance();
+    d.smoothedOffset = startTimeSmoothedOffset_;
+    d.drift = startTimeDrift_.GetAverage();
+    d.lastRemoteTime = lastRemoteTime_;
+    d.lastSyncOffset = lastStartTime_;
+    d.syncs = syncCount_;
+    return d;
 }
 
 int eTimer::FPS() const noexcept

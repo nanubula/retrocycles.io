@@ -279,12 +279,18 @@ static tTime st_HeldNow()
     return time;
 }
 
+// what tSysTimeJumps reports: the hiccups the clocks below caught, and the test builds' clock offset
+static int st_jumpCount = 0;
+static double st_jumpLast = 0;
+static tTime st_testSkew;
+
 void tAdvanceFrameSys( tTime & start, tTime & relative )
 {
     struct tTime time;
 
     // get time from OS
     GetTime( time );
+    time = time + st_testSkew;
     if ( st_held )
         time = st_HeldNow();
 
@@ -309,6 +315,8 @@ void tAdvanceFrameSys( tTime & start, tTime & relative )
             warn = false;
             con << tOutput( "$timer_hickup", float( timeStep.seconds + timeStep.microseconds * 1E-6  ) );
         }
+        ++st_jumpCount;
+        st_jumpLast = timeStep.seconds + timeStep.microseconds * 1E-6;
 
         start = start + timeStep;
     }
@@ -525,4 +533,27 @@ double tRealSysTimeFloat ()
     // get real time from real OS
     tAdvanceFrameSys(timeRealStart, timeRealRelative);
     return ( timeRealRelative.seconds + timeRealRelative.microseconds*1E-6 ) * st_timeFactor;
+}
+
+void tSysTimeJumps( int & count, double & last )
+{
+    count = st_jumpCount;
+    last = st_jumpLast;
+}
+
+double tRawSysTimeFloat()
+{
+    tTime time;
+    GetTime( time );
+    time = time + st_testSkew;
+    return time.seconds + time.microseconds * 1E-6;
+}
+
+void tSysTimeTestSkew( double seconds )
+{
+    tTime skew;
+    skew.seconds = int( floor( seconds ) );
+    skew.microseconds = int( ( seconds - floor( seconds ) ) * 1E6 );
+    skew.Normalize();
+    st_testSkew = skew;
 }

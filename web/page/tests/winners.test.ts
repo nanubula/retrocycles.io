@@ -7,8 +7,8 @@ import type { Match, Team, TeamRef, TournamentDetail, TournamentList, Tournament
 
 const H = 3600;
 const START = 1_800_000_000;
-const RED: TeamRef = { id: "red", name: "Redemption", tag: "RDM", colour: "#e8453c" };
-const PDM: TeamRef = { id: "pdm", name: "Paradigm", tag: "PDM", colour: "#3d7bff" };
+const RED: TeamRef = { id: "red", name: "Driftglass", tag: "DFG", colour: "#e8453c" };
+const TDM: TeamRef = { id: "tdm", name: "Tidemark", tag: "TDM", colour: "#3d7bff" };
 
 function summary(extra: Partial<TournamentSummary> = {}): TournamentSummary {
   return {
@@ -35,7 +35,7 @@ function summary(extra: Partial<TournamentSummary> = {}): TournamentSummary {
   };
 }
 
-// Redemption on side b of the final: 62-104, 100-86, 100-56 for Redemption
+// Driftglass on side b of the final: 62-104, 100-86, 100-56 for Driftglass
 function final(): Match {
   return {
     id: "f",
@@ -46,7 +46,7 @@ function final(): Match {
     scoreLimit: 100,
     startsAt: START + 3 * H,
     state: "done",
-    a: PDM,
+    a: TDM,
     b: RED,
     placeholderA: null,
     placeholderB: null,
@@ -115,7 +115,7 @@ test("the champion's scores first, the roster with subs last, the first recordin
   const w = winnersOf(detail(), START + 4 * H)!;
   assert.deepEqual(w.series, [2, 1]);
   assert.deepEqual(w.games, [[62, 104], [100, 86], [100, 56]]);
-  assert.equal(w.opponent?.id, "pdm");
+  assert.equal(w.opponent?.id, "tdm");
   assert.deepEqual(w.roster.map((r) => r.name), ["Vex", "Kestrel", "Ashby"]);
   assert.equal(w.recordId, "rec-2");
   assert.equal(w.finalTab, "ladle-183-final");

@@ -12,8 +12,8 @@
 # AA_SITE_ADDRESS: the site address. A DNS name (play.example.com) gets a
 # Let's Encrypt certificate automatically; ":80" serves plain http for a local
 # test (docker-compose.yml, README.md).
-# AA_RESOURCE_UPSTREAMS: the hosts the proxy may fetch from, a regex
-# alternation ("resource.armagetronad.net|maps.example.org:8080"); a host
+# AA_RESOURCE_UPSTREAMS: the hosts the proxy may fetch from, exact names
+# separated by "|" ("resource.armagetronad.net|maps.example.org:8080"); a host
 # without a port is dialled with https, host:port with plain http.
 # AA_RESOURCE_CORS_ORIGIN: the page origin allowed to use the proxy ("*").
 # AA_CSP_CONNECT: what the page may connect to besides itself (Content-Security-Policy
@@ -49,6 +49,11 @@ import /etc/caddy/resource_proxy.caddy
 		# are local, /resource/ is this host)
 		header Cross-Origin-Opener-Policy "same-origin"
 		header Cross-Origin-Embedder-Policy "require-corp"
+		# no type sniffing; a referrer without the path to other origins; the browser features the page
+		# does not use are off (the gamepad, fullscreen, pointer lock, clipboard and share stay allowed)
+		header X-Content-Type-Options "nosniff"
+		header Referrer-Policy "strict-origin-when-cross-origin"
+		header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), midi=(), display-capture=(), magnetometer=(), gyroscope=(), accelerometer=(), xr-spatial-tracking=(), browsing-topics=()"
 		# Content-Security-Policy: no script but the page's own files (no inline script, no eval; wasm
 		# by 'wasm-unsafe-eval', the client's one worker from a blob), no style but its files, nothing
 		# framed or framing it: an injected script cannot run, so it cannot read a password typed into

@@ -33,6 +33,7 @@ GNU General Public License for more details.
 #include "tDirectories.h"
 #include "tSysTime.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -109,9 +110,35 @@ namespace
 // the player's choice; the page sets it. Never saved (a tSettingItem), never set by a server (not a network setting)
 bool s_setting = false;
 tSettingItem< bool > s_settingConf( "RECORD_LOCAL", s_setting );
-// test runs: each finished round also as a file in this folder (`<unix time>-<serial>.rcgr`); never saved
+// test runs: each finished round also as a file in this folder (`<unix time>-<serial>.rcgr`); never saved. Not in a
+// desktop release: nothing there names a folder for the game to write
 tString s_dir;
+#if !defined(AA_SDL3) || defined(AA_DESKTOP_TEST_BUILD)
 tSettingItem< tString > s_dirConf( "RECORD_LOCAL_DIR", s_dir );
+#endif
+// the local players' own views in a view file of each round; off until the privacy line is approved. Never saved
+bool s_viewSetting = false;
+tSettingItem< bool > s_viewConf( "RECORD_LOCAL_VIEW", s_viewSetting );
+
+// The players' public auths (gRecord::Ev_Auths), from the host: entries "<network id>=<auth>" split by ";". The page takes
+// them from the server's info (the server browser's query, through the platform), which lists only the logins the
+// server shows to everyone, and leaves out a name two players have. Never saved, never set by a server.
+class RecordAuthsConf: public tConfItemLine
+{
+public:
+    RecordAuthsConf( char const * title, tString & s ): tConfItemBase( title ), tConfItemLine( title, s ) {}
+    bool Save() override { return false; }
+};
+tString s_hostAuths;
+RecordAuthsConf s_hostAuthsConf( "RECORD_AUTHS", s_hostAuths );
+std::string s_hostAuthsRead;                          // the value the map below was read from
+//! the host's list by id: the name of the player who had the id at the first poll after the list came, and the auth.
+//! The list is by id only: an entry whose player left or took another name goes until the host sends a new list
+std::map< uint16_t, std::pair< std::string, std::string > > s_authsOfHost;
+std::set< std::string > s_authsShown;                 // every auth in the host's list
+//! the server's login lines ("<name> has been logged in as <auth>."): the player's id, its name then and the auth. Written
+//! only while the host's list holds that auth (a hidden login's line can come to the player and to administrators)
+std::map< uint16_t, std::pair< std::string, std::string > > s_authsOfLines;
 
 std::unique_ptr< RoundBuilder > s_round;
 uint32_t s_serial = 0;
@@ -136,7 +163,8 @@ std::set< uint16_t > s_saidWinners;                   // the teams the server's 
 std::map< uint16_t, int > s_teamStart;                // the teams' scores when the round came into play
 std::map< uint16_t, std::pair< int, uint16_t > > s_playerStart;   // the players' scores and teams then
 bool s_joined = false;                                // the recording began in the round's middle
-bool s_dropped = false;                               // something was odd in this round: no second try in it
+bool s_dropped = false;                               // something was odd in this round: no recording until a new try
+bool s_retried = false;                               // the round's one new try was made: a second drop is final
 Finished s_last;                                      // the local player and the time at the last poll (a round that is left)
 constexpr float kMinLeft = 2;                         // seconds: less of a round joined or left is not kept
 char const * const s_languageFiles[] = { "english_base.txt", "deutsch.txt", "french.txt", "spanish.txt", "polish.txt",
@@ -241,9 +269,15 @@ void Open()
     s_nextPoll = -1e9;
 }
 
-//! drops the round: something was odd
-void Drop()
+//! drops the round: something was odd. The reason goes to stderr, so a player's report can be read from the log
+void Drop( char const * why )
 {
+    if ( s_round )
+    {
+        std::fprintf( stderr, "RECORD_LOCAL: round %u dropped at %.1f s: %s%s\n", s_serial, se_GameTime(), why,
+                      s_retried ? "" : " (recorded again from the next frame in play)" );
+        std::fflush( stderr );
+    }
     Close();
     s_dropped = true;
 }
@@ -284,6 +318,99 @@ gRecord::Player PlayerOf( ePlayerNetID const & p )
     return out;
 }
 
+//! an auth as the record keeps it: one word, not too long
+bool AuthOk( std::string const & auth )
+{
+    if ( auth.empty() || auth.size() > gRecord::Limits::kMaxAuth )
+        return false;
+    for ( char c : auth )
+        if ( std::isspace( static_cast< unsigned char >( c ) ) || c == ';' || c == '=' )
+            return false;
+    return true;
+}
+
+void ReadHostAuths()
+{
+    std::string const config( static_cast< char const * >( s_hostAuths ) );
+    if ( config == s_hostAuthsRead )
+        return;
+    s_hostAuthsRead = config;
+    s_authsOfHost.clear();
+    s_authsShown.clear();
+    size_t from = 0;
+    while ( from < config.size() && s_authsOfHost.size() < 1000 )
+    {
+        size_t end = config.find( ';', from );
+        if ( end == std::string::npos )
+            end = config.size();
+        std::string const entry = config.substr( from, end - from );
+        from = end + 1;
+        size_t const eq = entry.find( '=' );
+        if ( eq == std::string::npos )
+            continue;
+        int const id = atoi( entry.substr( 0, eq ).c_str() );
+        std::string const auth = entry.substr( eq + 1 );
+        if ( id > 0 && id < 65536 && AuthOk( auth ) )
+        {
+            s_authsOfHost[ uint16_t( id ) ] = std::make_pair( std::string(), auth );
+            s_authsShown.insert( auth );
+        }
+    }
+}
+
+//! the auths of the players there now: the host's, else a login line's whose auth the host's list holds
+void PollAuths( float t, std::set< uint16_t > const & present )
+{
+    ReadHostAuths();
+    std::set< std::string > const & shown = s_authsShown;
+    std::map< uint16_t, std::string > now;
+    for ( auto it = s_authsOfLines.begin(); it != s_authsOfLines.end(); )
+    {
+        // a line's player: the one with its id and its name then (an id can come to a new player)
+        ePlayerNetID const * p = 0;
+        for ( int i = 0; i < se_PlayerNetIDs.Len() && !p; ++i )
+            if ( se_PlayerNetIDs( i ) && se_PlayerNetIDs( i )->ID() == it->first )
+                p = se_PlayerNetIDs( i );
+        if ( !p || StripColors( Text( p->GetName() ) ) != it->second.first )
+        {
+            it = s_authsOfLines.erase( it );
+            continue;
+        }
+        if ( shown.count( it->second.second ) )
+            now[ it->first ] = it->second.second;
+        ++it;
+    }
+    for ( auto it = s_authsOfHost.begin(); it != s_authsOfHost.end(); )
+    {
+        ePlayerNetID const * p = 0;
+        for ( int i = 0; i < se_PlayerNetIDs.Len() && !p; ++i )
+            if ( se_PlayerNetIDs( i ) && se_PlayerNetIDs( i )->ID() == it->first )
+                p = se_PlayerNetIDs( i );
+        if ( !p )
+        {
+            // the player left: the id can come to a new player before the host's list changes
+            if ( it->second.first.empty() )
+                ++it;
+            else
+                it = s_authsOfHost.erase( it );
+            continue;
+        }
+        std::string const name = StripColors( Text( p->GetName() ) );
+        if ( it->second.first.empty() )
+            it->second.first = name;
+        if ( it->second.first != name )
+        {
+            it = s_authsOfHost.erase( it );
+            continue;
+        }
+        if ( present.count( it->first ) )
+            now[ it->first ] = it->second.second;
+        ++it;
+    }
+    if ( !now.empty() )
+        s_round->Auths( t, now );
+}
+
 //! the teams and players as they are now; who left
 void Poll( float t )
 {
@@ -305,6 +432,7 @@ void Poll( float t )
     for ( uint16_t id : s_present )
         if ( !present.count( id ) )
             s_round->PlayerGone( t, id );
+    PollAuths( t, present );
     s_present.swap( present );
 
     s_last.end = t;
@@ -340,6 +468,11 @@ void WriteFile( Finished const & round )
     std::snprintf( name, sizeof( name ), "/%lld-%u.rcgr", static_cast< long long >( round.unixTime ), round.serial );
     std::ofstream f( ( Text( s_dir ) + name ).c_str(), std::ios::binary );
     f.write( reinterpret_cast< char const * >( round.bytes.data() ), std::streamsize( round.bytes.size() ) );
+    if ( !round.view.empty() )
+    {
+        std::ofstream v( ( Text( s_dir ) + name + ".view" ).c_str(), std::ios::binary );
+        v.write( reinterpret_cast< char const * >( round.view.data() ), std::streamsize( round.view.size() ) );
+    }
 }
 
 enum FinishKind
@@ -424,6 +557,12 @@ void Finish( FinishKind kind )
     BuildStats stats;
     double const began = tRealSysTimeFloat();
     bool const ok = s_round->Finish( now, winner, round.bytes, why, &TurnDir, 0, &stats );
+    // the views: a round without them is still a round
+    if ( ok && !s_round->FinishView( round.view ) )
+    {
+        round.view.clear();
+        std::fprintf( stderr, "RECORD_LOCAL: round %u: no view file\n", s_serial );
+    }
     // for the test runs: stdout, never the players' console
     std::printf( "RECORD_LOCAL: round %u%s%s ", s_serial, s_joined ? " joined" : "", kind == Finish_Left ? " left" : kind == Finish_Running ? " running" : "" );
     if ( !ok )
@@ -435,7 +574,11 @@ void Finish( FinishKind kind )
                      int( ( tRealSysTimeFloat() - began ) * 1e6 ), int( s_hookSeconds * 1e6 ), s_hookCalls );
     std::fflush( stdout );
     if ( !ok )
+    {
+        std::fprintf( stderr, "RECORD_LOCAL: round %u dropped at its end: %s\n", s_serial, why.c_str() );
+        std::fflush( stderr );
         return;
+    }
     if ( s_sink )
         s_sink( round );
     WriteFile( round );
@@ -458,14 +601,17 @@ uint16_t PlayerNamed( std::string const & name )
     return id;
 }
 
-//! the server's console and centre lines (nNetwork.h): who killed whom, who won
+//! the server's console and centre lines (nNetwork.h): who killed whom, who won, who logged in as what
 void ServerText( tString const & text, bool center )
 {
-    if ( !gRecordLocal::On() || !s_round || !s_round->IsSetUp() || !s_matcher )
+    // a login line counts between rounds too
+    if ( !gRecordLocal::On() )
         return;
+    bool const inRound = s_round && s_round->IsSetUp();
     HookTimer timer;
     try
     {
+        LoadMatcher();
         std::vector< std::string > players, teams;
         for ( int i = 0; i < se_PlayerNetIDs.Len(); ++i )
             if ( se_PlayerNetIDs( i ) )
@@ -484,7 +630,13 @@ void ServerText( tString const & text, bool center )
             TextFacts facts;
             if ( s_matcher->Match( all.substr( at, end - at ), players, teams, facts ) )
             {
-                if ( facts.kind == TextFacts::Kind_Winner )
+                if ( facts.kind == TextFacts::Kind_Login )
+                {
+                    uint16_t const player = PlayerNamed( facts.victim );
+                    if ( player && AuthOk( facts.auth ) )
+                        s_authsOfLines[ player ] = std::make_pair( facts.victim, facts.auth );
+                }
+                else if ( inRound && facts.kind == TextFacts::Kind_Winner )
                 {
                     // a team's name, else a one-player team's player
                     uint16_t team = 0;
@@ -506,7 +658,7 @@ void ServerText( tString const & text, bool center )
                     if ( team )
                         s_saidWinners.insert( team );
                 }
-                else
+                else if ( inRound )
                 {
                     uint16_t const victim = PlayerNamed( facts.victim );
                     uint16_t const killer = facts.killer.empty() ? 0 : PlayerNamed( facts.killer );
@@ -523,7 +675,8 @@ void ServerText( tString const & text, bool center )
     }
     catch ( ... )
     {
-        Drop();
+        if ( inRound )
+            Drop( "an error in the server text" );
     }
 }
 
@@ -576,11 +729,11 @@ void gRecordLocal::CycleSynced( gCycle & cycle, bool alive )
         }
         s_round->LifeSync( life, gRecordLocalAccess::LastSync( cycle, alive ) );
         if ( !s_round->Ok() )
-            Drop();
+            Drop( "past the limits" );
     }
     catch ( ... )
     {
-        Drop();
+        Drop( "an error in a cycle sync" );
     }
 }
 
@@ -611,7 +764,7 @@ void gRecordLocal::WallCreated( gNetPlayerWall & wall )
     }
     catch ( ... )
     {
-        Drop();
+        Drop( "an error in a wall" );
     }
 }
 
@@ -650,7 +803,7 @@ void gRecordLocal::ZoneSynced( gZone & zone )
     }
     catch ( ... )
     {
-        Drop();
+        Drop( "an error in a zone sync" );
     }
 }
 
@@ -668,12 +821,15 @@ void gRecordLocal::ZoneRemoved( gZone & zone )
     }
     catch ( ... )
     {
-        Drop();
+        Drop( "an error in a zone removal" );
     }
     s_zones.erase( it );
 }
 
-void gRecordLocal::PlayEntered()
+namespace
+{
+//! the round's setup is complete (PlayEntered); inPlay: the recording begins now, in a round that is in play
+void Enter( bool inPlay )
 {
     if ( !s_round )
         OpenJoined();
@@ -682,12 +838,15 @@ void gRecordLocal::PlayEntered()
     // a second start without an end: the round is not one we can trust
     if ( s_round->IsSetUp() )
     {
-        Drop();
+        Drop( "a second start without an end" );
         return;
     }
     try
     {
         s_start = se_GameTime();
+        // a join's first things came in before the round's countdown ended: the recording has the round from its start
+        if ( s_joined && !inPlay && s_start < 0 )
+            s_joined = false;
         s_map = MapName();
         if ( s_joined )
         {
@@ -706,8 +865,14 @@ void gRecordLocal::PlayEntered()
     }
     catch ( ... )
     {
-        Drop();
+        Drop( "an error at the start" );
     }
+}
+}
+
+void gRecordLocal::PlayEntered()
+{
+    Enter( false );
 }
 
 namespace
@@ -745,6 +910,7 @@ void ZonesNow()
 void gRecordLocal::PlayLeft( bool leaving )
 {
     s_dropped = false;
+    s_retried = false;
     if ( !s_active )
     {
         Close();
@@ -785,13 +951,25 @@ void gRecordLocal::Frame( bool inPlay )
         LeftOrCut();
         return;
     }
-    // the setting turned on while a round runs
-    if ( inPlay && !s_round && !s_dropped )
+    // the setting turned on while a round runs; or the round was dropped: once in a round, a new recording from here, as
+    // a join's (the clip key then has the seconds after the drop, not nothing until the next round)
+    if ( inPlay && !s_round && ( !s_dropped || !s_retried ) )
     {
+        bool const retry = s_dropped;
+        if ( retry )
+        {
+            s_dropped = false;
+            s_retried = true;
+        }
         OpenJoined();
         if ( s_round )
             ZonesNow();
-        PlayEntered();
+        Enter( true );
+        if ( retry && s_round && s_round->IsSetUp() )
+        {
+            std::fprintf( stderr, "RECORD_LOCAL: round %u recorded from %.1f s, after a drop\n", s_serial, s_start );
+            std::fflush( stderr );
+        }
     }
     if ( !s_round || !s_round->IsSetUp() )
         return;
@@ -804,18 +982,20 @@ void gRecordLocal::Frame( bool inPlay )
     {
         Poll( t );
         if ( !s_round->Ok() )
-            Drop();
+            Drop( "past the limits" );
     }
     catch ( ... )
     {
-        Drop();
+        Drop( "an error in a poll" );
     }
 }
 
 void gRecordLocal::Reset()
 {
     LeftOrCut();
+    s_authsOfLines.clear();
     s_dropped = false;
+    s_retried = false;
 }
 
 void gRecordLocal::Flush()
@@ -831,6 +1011,17 @@ void gRecordLocal::Flush()
     }
 }
 
+bool gRecordLocal::ViewWanted()
+{
+    return s_active && s_viewSetting && s_round && s_round->IsSetUp();
+}
+
+void gRecordLocal::View( gRecord::View const & view )
+{
+    if ( ViewWanted() )
+        s_round->View( view );
+}
+
 int gRecordLocal::RecordingRound()
 {
     return s_round && s_round->IsSetUp() ? int( s_serial ) : -1;
@@ -844,6 +1035,15 @@ int64_t gRecordLocal::RecordingUnix()
 float gRecordLocal::RecordingSince()
 {
     return s_start;
+}
+
+char const * gRecordLocal::NotRecordingWhy()
+{
+    if ( !s_active )
+        return "off";
+    if ( s_round && s_round->IsSetUp() )
+        return 0;
+    return s_dropped ? "dropped" : "between";
 }
 
 void gRecordLocal::SetSink( Sink sink )
@@ -864,10 +1064,13 @@ void gRecordLocal::PlayEntered() {}
 void gRecordLocal::PlayLeft( bool ) {}
 void gRecordLocal::Frame( bool ) {}
 void gRecordLocal::Reset() {}
+bool gRecordLocal::ViewWanted() { return false; }
+void gRecordLocal::View( gRecord::View const & ) {}
 void gRecordLocal::Flush() {}
 int gRecordLocal::RecordingRound() { return -1; }
 float gRecordLocal::RecordingSince() { return 0; }
 int64_t gRecordLocal::RecordingUnix() { return 0; }
+char const * gRecordLocal::NotRecordingWhy() { return "off"; }
 void gRecordLocal::SetSink( Sink ) {}
 
 #endif // DEDICATED

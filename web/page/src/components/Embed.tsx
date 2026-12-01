@@ -179,7 +179,7 @@ export function FullscreenCell() {
       id="fullscreen-cell"
       type="button"
       aria-label={full ? t("home.embed.leaveFullscreen") : t("home.embed.fullscreen")}
-      title={full ? t("home.embed.leaveFullscreen") : t("home.embed.fullscreen")}
+      data-tip={full ? t("home.embed.leaveFullscreen") : t("home.embed.fullscreen")}
       onClick={(e) => {
         // the keys stay the game's: a focused button would take Space and Enter
         e.currentTarget.blur();

@@ -13,6 +13,8 @@
 // also asks for the minimum age (src/legal/config.ts) and refuses without it.
 import { useState, type FormEvent } from "react";
 import { LEGAL } from "../../legal/config";
+import { newsDefault } from "../../platform/newsDefault";
+import { platformState } from "../../platform/session";
 import type { ProviderInfo } from "../../platform/types";
 import { DocLink } from "../Docs";
 import { Act, AgeConfirm, Cell, Field, Lanes, NewsConfirm, Or, Providers, RowAct, Solid, ViewHead, focusFirstInvalid } from "./bits";
@@ -155,7 +157,7 @@ export function SignUpForm(props: SignUpProps) {
   const [password, setPassword] = useState("");
   // the age confirmation, when the age policy asks for one (LEGAL.requireAgeConfirmation)
   const [oldEnough, setOldEnough] = useState(false);
-  const [newsEmails, setNewsEmails] = useState(false);
+  const [newsEmails, setNewsEmails] = useState(() => newsDefault(platformState()));
   const ageProblem = LEGAL.requireAgeConfirmation && !oldEnough ? t("profile.age.problem", { age: LEGAL.minimumAge }) : null;
   // the handle rule is checked while typing; the rest once a field is left
   const live = handleProblem(handle);

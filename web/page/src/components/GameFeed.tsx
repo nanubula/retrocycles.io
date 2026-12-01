@@ -6,7 +6,8 @@
 // Names in the colours of their sides (hudSides.ts: the team's colour, or the rider's own alone on
 // a team); a line where a teammate went down has red words, so a lost teammate is seen without
 // reading the names (no square of the rider's colour before it). The player's own death is a plain line:
-// they know it. Settings > HUD turns the feed off (hudStyle.ts useKillFeed). Takes no pointer, no focus.
+// they know it. Settings > HUD turns the feed off (hudStyle.ts useKillFeed); with CLASSIC it shows
+// while its own switch is on (useClassicKillFeed, off by default). Takes no pointer, no focus.
 //
 // It shares the main thread with the game: it renders when a line comes, when one goes, and with the players; the fade is
 // the style sheet's animation (hud.css feed-out), and the teams are asked for only with those renders.
@@ -17,6 +18,7 @@ import { useHeard, type ChatStore } from "../chat/store";
 import { Points, readable, Runs } from "./ChatOverlay";
 import { colourOf, downSide, hex15, sidesOf, type Sides } from "./hudSides";
 import { isDesktop } from "../aa/host/interface";
+import { shownRuns, shownText, useShownNames } from "../platform/nicknames";
 
 export const FEED_MS = 8000;
 const FEED_MAX = 5;
@@ -27,6 +29,8 @@ function FeedLine({ e, sides, teams }: { e: ChatEntry; sides: Sides; teams: AaTe
   const both = e.victimPoints !== undefined;
   const first = parts.findIndex((p) => p.name);
   const last = parts.length - 1 - [...parts].reverse().findIndex((p) => p.name);
+  // the names as they show (platform/nicknames.ts); the colours by the names the room uses
+  const names = useShownNames();
   const colour = (text: string): string | null => {
     const p = sides.byName.get(text);
     if (p) return readable(colourOf(sides, p));
@@ -41,7 +45,7 @@ function FeedLine({ e, sides, teams }: { e: ChatEntry; sides: Sides; teams: AaTe
           <span key={i}>
             {p.name ? (
               <b className="feed-who" style={c ? { color: c } : undefined}>
-                {c ? p.text : <Runs runs={p.name} />}
+                {c ? shownText(p.text, names) : <Runs runs={shownRuns(p.name, names)} />}
               </b>
             ) : (
               <span className="feed-verb">{p.text}</span>

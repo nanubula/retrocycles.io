@@ -15,6 +15,8 @@
 // fetches a one-time password (App.tsx, communityLogin.ts). A request for it the player started never shows here.
 // The desktop client's OS password store: "Remember on this computer" (`request.canRemember`) keeps the
 // scrambled password there (the page never sees it again); a login it keeps (`kept`) is asked about like the account.
+// Not for the account's own login (`own`, App.tsx ownAuthorityRequest): the game logs it in with a one-time password, and the
+// store would keep it under the name only, over a name@forums password. `own` also says that the account password does not work there.
 // Keys: data-aa-keys="page", Enter acts, Escape cancels; closing gives the keys back.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AaAuthRequestEvent } from "../aa/types";
@@ -30,12 +32,14 @@ interface AuthPromptProps {
   // "remember on this computer" starts ticked: the request is for the linked old ID chosen for game servers (Profile >
   // Linked IDs), so its password is typed once and LOG IN answers by itself after that
   rememberFirst?: boolean;
+  canRemember?: boolean; // "remember on this computer" shows (absent: request.canRemember)
+  own?: boolean; // a request for the account's own login that the page cannot answer (signed out, no one-time password)
   onAccount?(): void;
   onAnswer(username: string, password: string, remember: boolean): void;
   onCancel(): void;
 }
 
-export function AuthPrompt({ request, asked, serverName, account, kept, rememberFirst, onAccount, onAnswer, onCancel }: AuthPromptProps) {
+export function AuthPrompt({ request, asked, serverName, account, kept, rememberFirst, canRemember = request.canRemember, own, onAccount, onAnswer, onCancel }: AuthPromptProps) {
   const [user, setUser] = useState(request.username);
   const [remember, setRemember] = useState(!!rememberFirst);
   // an ID it can log in with (the account, a kept password) starts on that question, also after a /login of the player's
@@ -114,7 +118,7 @@ export function AuthPrompt({ request, asked, serverName, account, kept, remember
               {said ? tx("game.auth.asksSays", { server, said }) : t("game.auth.asks", { server })}
             </p>
             <p className="gm-say">
-              {t("game.auth.notYours", { user: request.username })}
+              {own ? t("game.auth.ownNoPassword") : t("game.auth.notYours", { user: request.username })}
             </p>
             <button className="lane" type="button" id="auth-go" ref={firstRef} onClick={() => setConfirmed(true)}>
               {t("game.auth.enter")}
@@ -166,11 +170,11 @@ export function AuthPrompt({ request, asked, serverName, account, kept, remember
                   aria-describedby="auth-hint"
                 />
                 <p className="field-hint" id="auth-hint">
-                  {t("game.auth.hint")}
+                  {own ? t("game.auth.ownNoPassword") : t("game.auth.hint")}
                 </p>
               </div>
             </div>
-            {request.canRemember && (
+            {canRemember && (
               <label className={"dc-check" + (remember ? " is-checked" : "")} htmlFor="auth-remember">
                 <input className="dc-check-input" id="auth-remember" type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
                 <span className="dc-check-box" aria-hidden="true">

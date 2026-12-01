@@ -7,8 +7,8 @@ import type { Announcement, Me, TournamentDetail } from "../src/platform/tournam
 
 const T = 1_800_000_000;
 const NOBODY: Me = { teamId: null, role: null, rosterEntryId: null, freeAgentId: null, freeAgentCheckedIn: false, invites: [] };
-const PLAYER: Me = { ...NOBODY, teamId: "wtf", role: "player", rosterEntryId: "wtf-2" };
-const CAPTAIN: Me = { ...NOBODY, teamId: "soup", role: "captain", rosterEntryId: "soup-0" };
+const PLAYER: Me = { ...NOBODY, teamId: "hmm", role: "player", rosterEntryId: "hmm-2" };
+const CAPTAIN: Me = { ...NOBODY, teamId: "ragu", role: "captain", rosterEntryId: "ragu-0" };
 const AGENT: Me = { ...NOBODY, freeAgentId: "fa-1" };
 
 // only the fields announce.ts reads

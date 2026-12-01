@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -495,8 +496,146 @@ static void Joined()
     CHECK( n.Finish( 8, 0, file, why, 0, 0, &stats ) && stats.lives == 1 );
 }
 
+// the players' auths: one table in the setup, then only what changed; and the server's login lines
+static void AuthTable()
+{
+    RoundBuilder r( 5, 1763500000 );
+    Player a;
+    a.id = 11;
+    a.name = "alpha";
+    r.Player( -2, a );
+    Player b = a;
+    b.id = 12;
+    b.name = "bravo";
+    r.Player( -2, b );
+    std::map< uint16_t, std::string > auths;
+    auths[ 11 ] = "alpha@forums";
+    r.Auths( -2, auths );
+    auths[ 12 ] = "bravo@forums";
+    auths[ 13 ] = "";                                       // left out
+    auths[ 14 ] = std::string( Limits::kMaxAuth + 1, 'x' ); // left out
+    r.Auths( -1.5f, auths );
+    int const la = r.NewLife( 11 );
+    r.LifeSync( la, MakeSync( -1, 0, 0, 1, 0, 0, 0, Vec() ) );
+    r.SetupDone( -1 );
+    r.Auths( 0, auths );                                    // unchanged: nothing
+    r.LifeSync( la, MakeSync( 1, 10, 0, 1, 0, 10, 0, Vec() ) );
+    auths.clear();
+    auths[ 12 ] = "bravo2@forums";
+    r.Auths( 1, auths );                                    // a new login: one entry
+    r.PlayerGone( 1.2f, 12 );
+    b.name = "charlie";
+    r.Player( 1.3f, b );                                    // a new player with id 12
+    r.Auths( 1.3f, auths );                                 // written again: the player gone lost it
+    std::vector< uint8_t > file;
+    std::string why;
+    CHECK( r.Finish( 2, 0, file, why ) );
+    std::vector< std::vector< Auth > > tables;
+    int setupDone = -1, table = -1;
+    std::vector< Event > const & ev = r.Events();
+    for ( size_t i = 0; i < ev.size(); ++i )
+    {
+        if ( ev[i].type == Ev_SetupDone )
+            setupDone = int( i );
+        if ( ev[i].type == Ev_Auths )
+        {
+            if ( table < 0 )
+                table = int( i );
+            tables.push_back( ev[i].auths );
+        }
+    }
+    CHECK( tables.size() == 3 && table < setupDone );
+    if ( tables.size() == 3 )
+    {
+        CHECK( tables[0].size() == 2 && tables[0][0].player == 11 && tables[0][0].auth == "alpha@forums" && tables[0][1].player == 12 &&
+               tables[0][1].auth == "bravo@forums" );
+        CHECK( tables[1].size() == 1 && tables[1][0].player == 12 && tables[1][0].auth == "bravo2@forums" );
+        CHECK( tables[2].size() == 1 && tables[2][0].player == 12 );
+    }
+    std::vector< Event > back;
+    CHECK( !ReadFile( file.data(), file.size(), back ).bad );
+    int read = 0;
+    for ( Event const & e : back )
+        read += e.type == Ev_Auths;
+    CHECK( read == 3 );
+
+    // the login lines, in English and German; the order of an administrator and a line with no one word give nothing
+    TextMatcher m;
+    m.AddLanguage( "login_message               \\3\\1 has been logged in as \\2.\\n\n"
+                   "login_message_special       \\4\\1 has been logged in as \\2 at access level \"\\3\".\\n\n"
+                   "logout_message              \\1 has been logged out as \\2.\\n\n" );
+    m.AddLanguage( "login_message                 \\3\\1 wurde als \\2 Authentifiziert.\\n\n" );
+    CHECK( m.Templates() == 3 );
+    std::vector< std::string > const players = { "Red Cat", "Bob" };
+    std::vector< std::string > const teams;
+    TextFacts f;
+    CHECK( m.Match( "0xff0000Red Cat0xffffff has been logged in as redcat@forums.", players, teams, f ) );
+    CHECK( f.kind == TextFacts::Kind_Login && f.victim == "Red Cat" && f.auth == "redcat@forums" );
+    CHECK( m.Match( "Bob has been logged in as bob@forums at access level \"Moderator\".", players, teams, f ) );
+    CHECK( f.kind == TextFacts::Kind_Login && f.victim == "Bob" && f.auth == "bob@forums" );
+    CHECK( m.Match( "Bob wurde als bob@forums Authentifiziert.", players, teams, f ) && f.auth == "bob@forums" );
+    CHECK( !m.Match( "Order of Bob: Red Cat has been logged in as redcat@forums.", players, teams, f ) );
+    CHECK( !m.Match( "Bob has been logged in as bob at home.", players, teams, f ) );
+    CHECK( !m.Match( "Somebody has been logged in as x@forums.", players, teams, f ) );
+    CHECK( !m.Match( "Bob has been logged out as bob@forums.", players, teams, f ) );
+}
+
+// the local players' own views: in the round's view file only, by time, never in its record
+static void Views()
+{
+    BuildStats stats;
+    std::vector< uint8_t > file;
+    bool ok = false;
+    std::string why;
+    RoundBuilder r = MakeRound( stats, file, ok, why );
+    std::vector< uint8_t > none;
+    CHECK( r.FinishView( none ) && none.empty() );
+
+    gRecord::View pose;
+    pose.player = 11;
+    pose.t = 1.5f;
+    pose.kind = ViewKind_Pose;
+    pose.x = 5;
+    pose.y = -2;
+    pose.z = 3;
+    pose.fov = 75;
+    r.View( pose );
+    gRecord::View key;
+    key.player = 11;
+    key.kind = ViewKind_Key;
+    key.key = ViewKey_GlanceRight;
+    key.t = 1.25f;
+    key.down = 1;
+    key.eventClock = 1;
+    r.View( key );
+    key.t = 1.75f;
+    key.down = 0;
+    r.View( key );
+
+    std::vector< uint8_t > record;
+    CHECK( r.Finish( 3, 0, record, why ) );
+    for ( Event const & e : r.Events() )
+        CHECK( e.type != Ev_View );
+
+    std::vector< uint8_t > view;
+    CHECK( r.FinishView( view ) && !view.empty() );
+    std::vector< Event > ev;
+    FileResult const res = ReadFile( view.data(), view.size(), ev );
+    CHECK( res.headerOk && !res.bad && !res.truncated );
+    CHECK( ev.size() == 4 );
+    if ( ev.size() == 4 )
+    {
+        CHECK( ev[0].type == Ev_RoundBegin && ev[0].round.serial == 7 && ev[0].round.unixTime == 1763500000 );
+        CHECK( ev[1].type == Ev_View && ev[1].view.kind == ViewKind_Key && ev[1].view.down == 1 && ev[1].view.t == 1.25f );
+        CHECK( ev[2].view.kind == ViewKind_Pose && ev[2].view.fov == 75 && ev[2].view.x == 5 );
+        CHECK( ev[3].view.down == 0 && Near( ev[3].view.t - ev[1].view.t, .5f ) );
+    }
+}
+
 int main()
 {
+    Views();
+    AuthTable();
     Joined();
     Settings();
     ServerLines();

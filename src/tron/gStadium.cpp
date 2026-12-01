@@ -124,6 +124,9 @@ public:
     gStadiumTexture( ImageGenerator * generator, bool repeat )
     : rISurfaceTexture( rTextureGroups::TEX_OBJ, repeat, repeat, true ), generator_( generator ), repeat_( repeat )
     {
+        // the stadium has no untextured look: with Models off (TEXTURE_MODE_2 -1, an old install's value) the glows
+        // and light pools drew as plain shapes
+        LoadAlways();
     }
 
 protected:
@@ -1104,12 +1107,11 @@ struct ListKey
     eRectangle bounds, rim;
     REAL size, intensity, reflect;
     std::string text;
-    bool textures;
     bool valid;
     bool model;
     int coneWalls;
 };
-ListKey sg_listKey = { eRectangle(), eRectangle(), 0, 0, 0, std::string(), false, false, false, 0 };
+ListKey sg_listKey = { eRectangle(), eRectangle(), 0, 0, 0, std::string(), false, false, 0 };
 GLuint sg_lists = 0; // four: the reflections, the bowl, what glows, the light cones and pools
 
 bool SameBounds( eRectangle const & a, eRectangle const & b )
@@ -1146,7 +1148,7 @@ void StaticReflections( Layout const & layout, REAL reflect )
     RenderEnd();
 }
 
-void StaticBowl( Layout const & layout, bool textures )
+void StaticBowl( Layout const & layout )
 {
     Untextured();
     glDepthMask( GL_FALSE );
@@ -1155,13 +1157,8 @@ void StaticBowl( Layout const & layout, bool textures )
     Untextured();
     DrawProfile( layout, FACE, false );
     DrawProfile( layout, WALK, false );
-    if ( textures )
-    {
-        sg_crowdTexture.Select();
-        DrawProfile( layout, CROWD, true );
-    }
-    else
-        DrawProfile( layout, CROWD, false );
+    sg_crowdTexture.Select();
+    DrawProfile( layout, CROWD, true );
     Untextured();
     DrawStructure( layout );
 }
@@ -1300,6 +1297,7 @@ rITexture * PartTexture( std::string const & name )
         if ( sg_fileTextures[i].first == name )
             return sg_fileTextures[i].second;
     rFileTexture * texture = new rFileTexture( rTextureGroups::TEX_OBJ, name.c_str(), true, true, true );
+    texture->LoadAlways();
     sg_fileTextures.push_back( std::make_pair( name, texture ) );
     return texture;
 }
@@ -1818,7 +1816,6 @@ void Render( eGrid *, eCamera const * camera )
     if ( (int)text.size() > BOARD_MAX_CHARS )
         text.resize( BOARD_MAX_CHARS );
 
-    bool const textures = rTextureGroups::TextureMode[ rTextureGroups::TEX_OBJ ] != 0;
     REAL const intensity = sg_stadiumIntensity > 0 ? sg_stadiumIntensity : 0;
     // the lights in the floor are part of the floor mirror: FLOOR_MIRROR off, no reflection of any kind
     REAL const reflect = sr_floorMirror > 0 && sg_stadiumReflect > 0 ? sg_stadiumReflect : 0;
@@ -1828,7 +1825,7 @@ void Render( eGrid *, eCamera const * camera )
     bool const model = ModelReady();
     ListKey & key = sg_listKey;
     bool const rebuild = !key.valid || !SameBounds( bounds, key.bounds ) || !SameBounds( rim, key.rim ) || key.size != sg_stadiumSize
-        || key.intensity != intensity || key.reflect != reflect || key.text != text || key.textures != textures
+        || key.intensity != intensity || key.reflect != reflect || key.text != text
         || key.model != model || key.coneWalls != sg_stadiumConeWalls;
     if ( rebuild )
     {
@@ -1860,7 +1857,6 @@ void Render( eGrid *, eCamera const * camera )
         key.intensity = intensity;
         key.reflect = reflect;
         key.text = text;
-        key.textures = textures;
         key.valid = true;
         if ( sg_lists )
             glDeleteLists( sg_lists, 4 );
@@ -1881,24 +1877,21 @@ void Render( eGrid *, eCamera const * camera )
     if ( !sg_lists )
     {
         // textures are uploaded outside a list (an upload is not compiled)
-        if ( textures )
-        {
-            sg_crowdTexture.Select();
-            sg_crowdLightsTexture.Select();
-            sg_dashTexture.Select();
-            sg_glowTexture.Select();
-            sg_panelTexture.Select();
-            sg_boardTexture.Select();
-            if ( model )
-                for ( size_t p = 0; p < sg_standMesh.parts.size(); ++p )
-                    if ( rITexture * texture = PartTexture( sg_standMesh.parts[p].texture ) )
-                        texture->Select();
-        }
+        sg_crowdTexture.Select();
+        sg_crowdLightsTexture.Select();
+        sg_dashTexture.Select();
+        sg_glowTexture.Select();
+        sg_panelTexture.Select();
+        sg_boardTexture.Select();
+        if ( model )
+            for ( size_t p = 0; p < sg_standMesh.parts.size(); ++p )
+                if ( rITexture * texture = PartTexture( sg_standMesh.parts[p].texture ) )
+                    texture->Select();
         sg_lists = NewLists();
         if ( sg_lists )
         {
             glNewList( sg_lists, GL_COMPILE );
-            if ( textures && reflect > 0 )
+            if ( reflect > 0 )
             {
                 if ( model )
                     ModelReflections( layout, reflect );
@@ -1911,30 +1904,27 @@ void Render( eGrid *, eCamera const * camera )
             if ( model )
                 ModelBowl( layout );
             else
-                StaticBowl( layout, textures );
+                StaticBowl( layout );
             RenderEnd();
             glEndList();
             glNewList( sg_lists + 2, GL_COMPILE );
-            if ( textures )
-            {
-                if ( model )
-                    ModelGlow( layout, intensity );
-                else
-                    StaticGlow( sg_layout, intensity );
-            }
+            if ( model )
+                ModelGlow( layout, intensity );
+            else
+                StaticGlow( sg_layout, intensity );
             RenderEnd();
             glEndList();
             // the light cones and their pools: a list of their own, so a game without them
             // (STADIUM_GAME_LIGHTS 0) and the menu with them share the other three
             glNewList( sg_lists + 3, GL_COMPILE );
-            if ( textures && model )
+            if ( model )
                 DrawLightCones( layout, intensity );
             RenderEnd();
             glEndList();
         }
     }
     bool const lists = sg_lists != 0;
-    bool const reflections = reflect > 0 && camera->RenderingMain() && textures;
+    bool const reflections = reflect > 0 && camera->RenderingMain();
 
     // the sky band (no depth writes) and the bowl
     if ( lists )
@@ -1942,7 +1932,7 @@ void Render( eGrid *, eCamera const * camera )
     else if ( model )
         ModelBowl( layout );
     else
-        StaticBowl( layout, textures );
+        StaticBowl( layout );
 
     // the lights' reflections on the floor. They lie below the floor, so the
     // bowl's depth already hides those that are behind it.
@@ -1976,38 +1966,35 @@ void Render( eGrid *, eCamera const * camera )
     }
 
     // what glows
-    if ( textures )
+    if ( lists )
+        glCallList( sg_lists + 2 );
+    else if ( model )
+        ModelGlow( layout, intensity );
+    else
+        StaticGlow( sg_layout, intensity );
+    if ( !lights )
+        ;
+    else if ( lists )
+        glCallList( sg_lists + 3 );
+    else if ( model )
+        DrawLightCones( layout, intensity );
+
+    Additive();
+    Untextured();
+    if ( !model )
+        DrawSparks( sg_layout, intensity, time );
+
+    sg_glowTexture.Select();
+    REAL const halo = model ? 8 : 13;
+    for ( size_t i = 0; lights && i < layout.panels.size(); ++i )
     {
-        if ( lists )
-            glCallList( sg_lists + 2 );
-        else if ( model )
-            ModelGlow( layout, intensity );
-        else
-            StaticGlow( sg_layout, intensity );
-        if ( !lights )
-            ;
-        else if ( lists )
-            glCallList( sg_lists + 3 );
-        else if ( model )
-            DrawLightCones( layout, intensity );
-
-        Additive();
-        Untextured();
-        if ( !model )
-            DrawSparks( sg_layout, intensity, time );
-
-        sg_glowTexture.Select();
-        REAL const halo = model ? 8 : 13;
-        for ( size_t i = 0; lights && i < layout.panels.size(); ++i )
-        {
-            Sprite( layout.panels[i].p, eye, halo * layout.unit, .55f, .62f, .75f, .50f * intensity );
-            // the light the rigs throw into the night air
-            if ( !model || i % 3 == 0 )
-                Sprite( layout.panels[i].p + Vec( 0, 0, 14 * layout.unit ), eye, 70 * layout.unit,
-                        .30f, .36f, .50f, ( model ? .05f : .07f ) * intensity );
-        }
-        RenderEnd();
+        Sprite( layout.panels[i].p, eye, halo * layout.unit, .55f, .62f, .75f, .50f * intensity );
+        // the light the rigs throw into the night air
+        if ( !model || i % 3 == 0 )
+            Sprite( layout.panels[i].p + Vec( 0, 0, 14 * layout.unit ), eye, 70 * layout.unit,
+                    .30f, .36f, .50f, ( model ? .05f : .07f ) * intensity );
     }
+    RenderEnd();
 
     DrawArenaNames( bounds, layout );
 

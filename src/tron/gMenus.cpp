@@ -852,14 +852,14 @@ public:
         sg_testConsoleCursor = -1;
 #endif
 #ifdef AA_PAGE_HOST
-        drawn_ = se_typedLineHook && (*se_typedLineHook)( content, &cursorPos, true );
+        drawn_ = se_typedLineHook && (*se_typedLineHook)( content, &cursorPos, &selectFrom_, true );
 #endif
     }
 
     virtual ~gMemuItemConsole(){
 #ifdef AA_PAGE_HOST
         if ( drawn_ && se_typedLineHook )
-            (*se_typedLineHook)( NULL, NULL, true );
+            (*se_typedLineHook)( NULL, NULL, NULL, true );
 #endif
     }
 
@@ -898,7 +898,10 @@ public:
             else if ( e.key.keysym.sym == SDLK_DOWN && plain )
                 key = gSuggest::Down;
             if ( key >= 0 && gHudChatSuggestKey( key, m_HistoryPos > 0, *content, cursorPos, maxLength_ ) )
+            {
+                ClearSelection();
                 return true;
+            }
         }
 #endif
         if (e.type==SDL_KEYDOWN &&
@@ -927,7 +930,7 @@ public:
 void do_con(){
     su_ClearKeys();
         
-    se_ChatState( ePlayerNetID::ChatFlags_Console, true );
+    eTypedLine line( ePlayerNetID::ChatFlags_Console );
     sr_con.SetHeight(20,false);
     se_SetShowScoresAuto(false);
     tString c;
@@ -939,7 +942,7 @@ void do_con(){
     con_menu.SetTop(-.7);
     con_menu.Enter();
 
-    se_ChatState( ePlayerNetID::ChatFlags_Console, false );
+    line.Close();
 
     se_SetShowScoresAuto(true);
     sr_con.SetHeight(7,false);

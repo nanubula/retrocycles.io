@@ -25,7 +25,7 @@ export function replaySet(e: TournamentDetail): Set<string> {
 export function EventDay({ e, year = true }: { e: TournamentDetail; year?: boolean }) {
   const h = e.history;
   return (
-    <span className={h?.dateDoubtful ? "hs-doubt" : undefined} title={h?.dateDoubtful ? h.dateNote ?? t("hist.date.doubt") : undefined}>
+    <span className={h?.dateDoubtful ? "hs-doubt" : undefined} data-tip={h?.dateDoubtful ? h.dateNote ?? t("hist.date.doubt") : undefined}>
       {dayText(e.startsAt, !!h?.dateOnly, year)}
       {h?.dateDoubtful && <span className="vh">{" " + t("hist.date.doubt")}</span>}
     </span>

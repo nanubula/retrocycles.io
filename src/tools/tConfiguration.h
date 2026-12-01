@@ -271,6 +271,16 @@ public:
     static int EatWhitespace(std::istream &s); // eat whitespace from stream; return: first non-whitespace char
 
     static void SaveAll(std::ostream &s);
+
+    // a value changed for a while (a replay's look, the attract scene's backdrop): SaveAll writes the item's text from
+    // when the hold began, so a save or a quit during it keeps the player's own value. Per holder; a second hold of
+    // the same item keeps the first text. RestoreHeld puts the held texts back and ends the holds
+    enum Holder { Hold_Page = 1, Hold_Scene = 2, Hold_Replay = 4 };
+    static bool Hold( tString const & name, Holder holder );
+    static void Release( tString const & name, Holder holder );
+    static void ReleaseAll( Holder holder );
+    static void RestoreHeld( Holder holder );
+    static bool HeldText( tString const & name, std::string & text ); //!< false: not held
     static void LoadAll(std::istream &s, bool record = false );  //! loads configuration from stream
     static void LoadAll(std::ifstream &s, bool record = false );  //! loads configuration from file
     static void LoadLine(std::istream &s); //! loads one configuration line

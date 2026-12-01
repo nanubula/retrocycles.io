@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { END_LINE_MS, SCENE, STORE_KEY, chooseBackground, currentAt, endLineMs, nextPlayable, parseHome, readStored, reelPaused, windowOf, writeStored } from "../src/platform/homeModel.ts";
 import { avoidValue, focusPlayer, freeSpan, headingAt, lensShift, momentsOf, reelShot } from "../src/components/homeReel/camera.ts";
-import { BEAT_FOV, beatPoints, fitPose, groupBeats, posOn, type BeatRound } from "../src/components/homeReel/beats.ts";
+import { BEAT_FOV, approachPoints, beatPoints, fitPose, groupBeats, posOn, type BeatRound } from "../src/components/homeReel/beats.ts";
 import { planTrack, trackSpec } from "../src/components/homeReel/track.ts";
 import type { Shot } from "../src/components/tournaments/history/replay/director.ts";
 
@@ -244,6 +244,8 @@ test("beats: kind, view and beats read strictly; an unknown kind is a multi kill
     { beats: [{ ...beat, x: "1" }] },
     { beats: [{ ...beat, who: 3 }] },
     { beats: [{ ...beat, t: 70 }, { ...beat, t: 60 }] },
+    { beats: [{ ...beat, t: 1e12 }] },
+    { beats: [{ ...beat, t: 40 }] },
     { kind: 7 }
   ])
     assert.deepEqual(parseHome(answer({}, bad)), SCENE, JSON.stringify(bad));
@@ -369,4 +371,10 @@ test("the end line shows over the last round as it plays on, shorter when the ro
   assert.equal(endLineMs(24, 450), END_LINE_MS);
   assert.equal(endLineMs(2, 450), 1550);
   assert.equal(endLineMs(0, 450), 0);
+});
+
+test("approach points: a beat far past its window stops after two minutes of points", () => {
+  const far = { t: 1e9, what: "kill" as const, who: "a", target: null, x: 0, y: 0 };
+  const r: BeatRound = { id: (n) => (n === "a" ? 1 : null), paths: new Map([[1, [0, 0, 0, 1, 0, 20]]]), deaths: new Map(), zones: [], middle: null };
+  assert.ok(approachPoints(far, r, 0, 1e12).length <= 241);
 });

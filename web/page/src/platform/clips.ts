@@ -13,6 +13,8 @@ import { platformSession, platformState } from "./session";
 import { readPack, type ReplayPack } from "./replayPack";
 import { pageRoot } from "../links";
 import { pageLinkBase } from "./desktopLinks";
+import { clipUrlOf } from "./desktopLinksModel";
+import { clipSaved } from "./shareEvents";
 import { clipBody, readClip, readClipInfo, readClips, readTronstats, type ClipCamera, type ClipInfo, type ClipOrigin, type ClipWindow, type MyClip, type TronstatsClips } from "./clipsModel";
 
 export interface SavedClip {
@@ -31,14 +33,17 @@ export interface ClipsApi {
   info(token: string): Promise<ClipInfo>;
   pack(token: string, version: string | null): Promise<ReplayPack>;
   round(token: string): Promise<ReplayPack>; // the clip's whole round
+  // the clip's player's own view, where info().views names it; null: none for this viewer. Absent: no views
+  views?(token: string): Promise<ArrayBuffer | null>;
   keep(what: { sessionId: number } | { roundId: number }): Promise<void>;
   unkeep(roundId: number): Promise<void>;
   record(what: { session: number } | { round: number }): Promise<ArrayBuffer>; // a session's or a round's .rcgp
 }
 
-// a clip's link on this page (the site's on the desktop client and in the Discord Activity, desktopLinks.ts)
-export function clipLink(token: string): string {
-  return pageLinkBase(location.origin, pageRoot()) + "clip/" + token;
+// a clip's link on this page (the site's on the desktop client and in the Discord Activity, desktopLinks.ts), with its
+// campaign and number when the clip's id is known (desktopLinksModel.ts clipUrlOf)
+export function clipLink(token: string, id: string | null | undefined): string {
+  return clipUrlOf(pageLinkBase(location.origin, pageRoot()), token, id);
 }
 
 // the token of a clip link's path (/clip/<token>, also under /2/), else null
@@ -76,10 +81,16 @@ export const LIVE_CLIPS: ClipsApi = {
   tronstats: async () => readTronstats(await api.getTronstatsClips(await apiUrl())),
   save: async (origin, w, camera, title) => {
     const body = clipBody(origin, w, camera, title);
-    if (origin.kind !== "device") return savedOf(await api.postClip(await apiUrl(), body));
-    const bytes = await origin.bytes();
-    if (!bytes) throw new PlatformError("the round is gone", 410);
-    return savedOf(await api.postDeviceClip(await apiUrl(), body, bytes));
+    let saved: SavedClip;
+    if (origin.kind !== "device") saved = savedOf(await api.postClip(await apiUrl(), body));
+    else {
+      const bytes = await origin.bytes();
+      if (!bytes) throw new PlatformError("the round is gone", 410);
+      const view = (await origin.view?.().catch(() => null)) ?? null;
+      saved = savedOf(await api.postDeviceClip(await apiUrl(), body, bytes, view));
+    }
+    clipSaved(w.to - w.from);
+    return saved;
   },
   rename: async (id, title) => {
     await api.patchClip(await apiUrl(), id, { title });
@@ -98,6 +109,7 @@ export const LIVE_CLIPS: ClipsApi = {
   },
   pack: async (token, version) => readPack(await api.getClipPack(await apiUrl(), token, version)),
   round: async (token) => readPack(await api.getClipRound(await apiUrl(), token)),
+  views: async (token) => api.getClipViews(await apiUrl(), token).catch(() => null),
   keep: async (what) => {
     await api.postKept(await apiUrl(), what);
   },

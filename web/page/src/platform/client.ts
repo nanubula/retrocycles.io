@@ -15,6 +15,7 @@ import type {
   AskAnswer,
   FriendInfo,
   FriendsList,
+  FriendState,
   ConversationsList,
   ListedPerson,
   MessageInfo,
@@ -27,7 +28,7 @@ import type {
   LinkedIdInfo,
   LiveAnswer,
   MoveOffer,
-  NewGamePassword,
+
   PendingLink,
   PlatformConfig,
   PlatformUser,
@@ -44,6 +45,8 @@ import type { ClaimInfo, FreeAgentBody, HistoryPage, Invite, MatchJoin, MatchWat
 import type { PasswordCheck } from "./linking";
 import type { ReplayShare, ServerSession, ServerSessionDetail } from "./recentModel";
 import type { ServerEntry } from "../aa/types";
+import { noteServerDate } from "./serverClock";
+import { confirmBody, confirmResultOf, pendingLinkOf, type LinkRemoved } from "./confirmLink";
 
 export class PlatformError extends Error {
   constructor(
@@ -110,6 +113,11 @@ export function hasBearer(): boolean {
   return bearer !== null;
 }
 
+// the Authorization header of the bearer session, for requests made outside call() (analytics.ts)
+export function bearerHeaders(): Record<string, string> {
+  return bearer ? { Authorization: "Bearer " + bearer } : {};
+}
+
 // one request; `null` for 202/204 and any answer with no body
 async function call<T>(apiUrl: string, method: Method, path: string, options: CallOptions = {}): Promise<T> {
   const abort = new AbortController();
@@ -122,6 +130,7 @@ async function call<T>(apiUrl: string, method: Method, path: string, options: Ca
   if (bearer) headers["Authorization"] = "Bearer " + bearer;
   Object.assign(headers, options.headers);
   let response: Response;
+  const sentAt = Date.now();
   try {
     response = await fetch(apiUrl + path, {
       method,
@@ -138,6 +147,7 @@ async function call<T>(apiUrl: string, method: Method, path: string, options: Ca
     window.clearTimeout(timer);
     options.signal?.removeEventListener("abort", stop);
   }
+  noteServerDate(response.headers.get("Date"), sentAt, Date.now());
   if (!response.ok) {
     const problem = await problemOf(response);
     throw new PlatformError(
@@ -352,6 +362,23 @@ export function markNewsSeen(apiUrl: string): Promise<null> {
   return call<null>(apiUrl, "POST", "/v1/me/news/seen", { csrf: true, timeoutMs: 6000 });
 }
 
+// staff warnings that no room showed (features.moderation): the page shows each one until the player confirms it
+export interface StaffNotice {
+  id: string;
+  kind: string; // "warning"
+  reason: string; // as the staff member wrote it
+  createdAt: number; // Unix seconds
+}
+
+export function getMyNotices(apiUrl: string): Promise<{ notices: StaffNotice[] }> {
+  return call<{ notices: StaffNotice[] }>(apiUrl, "GET", "/v1/me/notices", { timeoutMs: 6000 });
+}
+
+// "I understand": the platform records when
+export function markNoticeSeen(apiUrl: string, id: string): Promise<null> {
+  return call<null>(apiUrl, "POST", `/v1/me/notices/${encodeURIComponent(id)}/seen`, { csrf: true, timeoutMs: 6000 });
+}
+
 // how many play in the official rooms now, and from how many the page says so
 export function getLive(apiUrl: string): Promise<LiveAnswer> {
   return call<LiveAnswer>(apiUrl, "GET", "/v1/live", { timeoutMs: 3000 });
@@ -368,6 +395,12 @@ export function getDiscordCommunity(apiUrl: string): Promise<{ invite: string; m
 // platform keeps no list
 export function getServers(apiUrl: string): Promise<{ servers: ServerEntry[] }> {
   return call<{ servers: ServerEntry[] }>(apiUrl, "GET", "/v1/servers", { timeoutMs: 4000 });
+}
+
+// the platform's copy of the Armagetron master servers' list, with what each server answered last (counts only); 404
+// where it is off. The desktop client's classic list reads it first (communityList.ts)
+export function getCommunityServers(apiUrl: string, signal?: AbortSignal): Promise<unknown> {
+  return call<unknown>(apiUrl, "GET", "/v1/servers/community", { timeoutMs: 3000, signal });
 }
 
 // ---- Direct Connect ----
@@ -514,18 +547,10 @@ export function unlinkId(apiUrl: string, gid: string): Promise<null> {
   return call<null>(apiUrl, "DELETE", "/v1/me/linked-ids/" + encodeURIComponent(gid), { csrf: true });
 }
 
-// game passwords (features.gamePasswords): for the desktop game, through the platform's authority
+// game passwords (features.gamePasswords), retired: the old ones are listed and revoked, none is made or shown again
+// (the game logs in with a one-time password, communityLogin.ts)
 export function getGamePasswords(apiUrl: string): Promise<GamePasswordInfo[]> {
   return call<GamePasswordInfo[]>(apiUrl, "GET", "/v1/me/game-passwords");
-}
-
-export function createGamePassword(apiUrl: string, label: string): Promise<NewGamePassword> {
-  return call<NewGamePassword>(apiUrl, "POST", "/v1/me/game-passwords", { body: { label }, csrf: true });
-}
-
-// the words again, to type them into the game
-export function revealGamePassword(apiUrl: string, id: string): Promise<NewGamePassword> {
-  return call<NewGamePassword>(apiUrl, "POST", "/v1/me/game-passwords/" + encodeURIComponent(id) + "/reveal", { csrf: true });
 }
 
 export function revokeGamePassword(apiUrl: string, id: string): Promise<null> {
@@ -540,15 +565,17 @@ export function getCommunityOtp(apiUrl: string): Promise<CommunityOtp> {
 // the external sign-in waiting for "Link <provider> to <handle>?", or null (404)
 export async function getPendingLink(apiUrl: string): Promise<PendingLink | null> {
   try {
-    return await call<PendingLink>(apiUrl, "GET", "/v1/auth/external/pending");
+    return pendingLinkOf(await call<unknown>(apiUrl, "GET", "/v1/auth/external/pending"));
   } catch (e) {
     if (e instanceof PlatformError && e.status === 404) return null;
     throw e;
   }
 }
 
-export function confirmLink(apiUrl: string): Promise<PlatformUser> {
-  return call<PlatformUser>(apiUrl, "POST", "/v1/auth/external/confirm-link", { csrf: true });
+// with the account's password (401 invalid_credentials: wrong, the link still waits), or without it: then the
+// platform removes the password, the other sign-in methods and the sessions, and says so (confirmLink.ts)
+export async function confirmLink(apiUrl: string, password: string | null): Promise<{ user: PlatformUser; removed: LinkRemoved | null }> {
+  return confirmResultOf(await call<PlatformUser & Record<string, unknown>>(apiUrl, "POST", "/v1/auth/external/confirm-link", { body: confirmBody(password), csrf: true }));
 }
 
 // where the sign-in popup starts (a navigation, not a fetch)
@@ -565,6 +592,18 @@ export function getFriends(apiUrl: string): Promise<FriendsList> {
 // by handle (or global id), or a room's player by network id (the account its server verified)
 export function askFriend(apiUrl: string, who: { handle: string } | { serverId: string; netId: number }): Promise<AskAnswer> {
   return call<AskAnswer>(apiUrl, "POST", "/v1/me/friend-requests", { body: who, csrf: true });
+}
+
+// the player behind a linked old ID a community server lists (vet@forums): how this account relates to them, never who they
+// are; null when no account takes requests by that ID (no link, or a private one: the platform gives one answer for both)
+export async function getFriendLogin(apiUrl: string, login: string): Promise<FriendState | null> {
+  try {
+    const answer = await call<{ state: FriendState }>(apiUrl, "GET", "/v1/me/friend-logins?login=" + encodeURIComponent(login));
+    return answer?.state ?? null;
+  } catch (e) {
+    if (e instanceof PlatformError && e.status === 404) return null;
+    throw e;
+  }
 }
 
 export function acceptFriend(apiUrl: string, requestId: number): Promise<FriendInfo> {
@@ -623,6 +662,26 @@ export function getMyPlaces(apiUrl: string, board?: string, sort?: BoardSort): P
 export async function getRoomPlayers(apiUrl: string, serverId: string, netIds: number[]): Promise<RoomPlayerInfo[]> {
   const answer = await call<{ players: RoomPlayerInfo[] }>(apiUrl, "GET", `/v1/rooms/${encodeURIComponent(serverId)}/players?netIds=${netIds.join(",")}`);
   return Array.isArray(answer?.players) ? answer.players : [];
+}
+
+// the logins and tronstats nicknames of a server's players, by the names the server lists (public; players without a login,
+// and a name two players have, are not listed; nickname null: none): a board server by its signalling URL, a Direct Connect
+// server by its address and game port
+export async function getServerNicknames(apiUrl: string, where: { signal: string } | { host: string; port: number }): Promise<{ name: string; nickname: string | null; auth: string | null }[]> {
+  const query = "signal" in where ? "signal=" + encodeURIComponent(where.signal) : "host=" + encodeURIComponent(where.host) + "&port=" + where.port;
+  const answer = await call<{ players: { name: string; nickname: string | null; auth?: string }[] }>(apiUrl, "GET", "/v1/servers/nicknames?" + query);
+  return Array.isArray(answer?.players)
+    ? answer.players
+        .filter((p) => typeof p?.name === "string")
+        .map((p) => ({ name: p.name, nickname: typeof p.nickname === "string" ? p.nickname : null, auth: typeof p.auth === "string" ? p.auth : null }))
+    : [];
+}
+
+// the tronstats nicknames of these logins (public; at most 64; logins without one are not listed): a replay's players
+export async function getAuthNicknames(apiUrl: string, auths: string[]): Promise<{ auth: string; nickname: string }[]> {
+  const query = auths.slice(0, 64).map((a) => "auth=" + encodeURIComponent(a)).join("&");
+  const answer = await call<{ players: { auth: string; nickname: string }[] }>(apiUrl, "GET", "/v1/nicknames?" + query);
+  return Array.isArray(answer?.players) ? answer.players.filter((p) => typeof p?.auth === "string" && typeof p?.nickname === "string") : [];
 }
 
 // presence: what this page is doing, and the account's two switches
@@ -952,6 +1011,24 @@ export function getRoundPack(apiUrl: string, roundId: number): Promise<ArrayBuff
   return callBytes(apiUrl, "/v1/replays/rounds/" + roundId + "/pack");
 }
 
+// a round's view file: the players' own views this viewer may see (404 no_views: none)
+export function getRoundViews(apiUrl: string, roundId: number): Promise<ArrayBuffer> {
+  return callBytes(apiUrl, "/v1/replays/rounds/" + roundId + "/views");
+}
+
+export function getSharedRoundViews(apiUrl: string, token: string, roundId: number): Promise<ArrayBuffer> {
+  return callBytes(apiUrl, "/v1/replays/shared/" + encodeURIComponent(token) + "/rounds/" + roundId + "/views");
+}
+
+export function getClipViews(apiUrl: string, token: string): Promise<ArrayBuffer> {
+  return callBytes(apiUrl, "/v1/clips/by-token/" + encodeURIComponent(token) + "/views");
+}
+
+// "Show my view in replays": other viewers may load the player's own view of their rounds and clips
+export function setReplayView(apiUrl: string, on: boolean): Promise<null> {
+  return call<null>(apiUrl, "PUT", "/v1/me/replay-view", { body: { showViewInReplays: on }, csrf: true });
+}
+
 export function shareReplay(apiUrl: string, what: { sessionId: number } | { roundId: number }): Promise<{ token: string; url: string }> {
   return call(apiUrl, "POST", "/v1/replays/share", { body: what, csrf: true, timeoutMs: 8000 });
 }
@@ -992,10 +1069,12 @@ export function postClip(apiUrl: string, body: Record<string, unknown>): Promise
 }
 
 // a device round's clip: the clip's JSON and the round file (.rcgr) in one multipart request
-export function postDeviceClip(apiUrl: string, clip: Record<string, unknown>, round: ArrayBuffer): Promise<unknown> {
+export function postDeviceClip(apiUrl: string, clip: Record<string, unknown>, round: ArrayBuffer, view?: ArrayBuffer | null): Promise<unknown> {
   const form = new FormData();
   form.append("clip", new Blob([JSON.stringify(clip)], { type: "application/json" }), "clip.json");
   form.append("round", new Blob([round], { type: "application/octet-stream" }), "round.rcgr");
+  // the player's own view of the round: the platform keeps it only while their setting is on
+  if (view && view.byteLength) form.append("view", new Blob([view], { type: "application/octet-stream" }), "round.view");
   return call(apiUrl, "POST", "/v1/clips", { form, csrf: true, timeoutMs: 30000 });
 }
 
@@ -1090,9 +1169,11 @@ export interface SavedRoundAnswer {
 
 // the round's facts (meta, the page's recordRound event without its bytes, and sentAt: this device's clock now) and the
 // round file. 404: saved games are off on this platform
-export function postSavedRound(apiUrl: string, meta: Record<string, unknown>, round: Uint8Array<ArrayBuffer>): Promise<SavedRoundAnswer> {
+export function postSavedRound(apiUrl: string, meta: Record<string, unknown>, round: Uint8Array<ArrayBuffer>, view?: Uint8Array<ArrayBuffer> | null): Promise<SavedRoundAnswer> {
   const form = new FormData();
   form.append("meta", new Blob([JSON.stringify(meta)], { type: "application/json" }), "meta.json");
   form.append("round", new Blob([round], { type: "application/octet-stream" }), "round.rcgr");
+  // the player's own view: the platform keeps it only while their setting is on
+  if (view && view.length) form.append("view", new Blob([view], { type: "application/octet-stream" }), "round.view");
   return call<SavedRoundAnswer>(apiUrl, "POST", "/v1/me/saved-rounds", { form, csrf: true, timeoutMs: 30000 });
 }

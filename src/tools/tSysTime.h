@@ -41,4 +41,11 @@ void tSysTimeHold( bool hold );
 void tSysTimeHoldStep( double seconds );
 bool tSysTimeHeld();
 
+//! the clock jumps the frame clocks caught (a step back, or more than 10 s on): how many, and the last one in seconds
+void tSysTimeJumps( int & count, double & last );
+//! the OS clock as read, without the frame clocks' jump guard
+double tRawSysTimeFloat();
+//! test builds: moves the OS clock as every clock here reads it by this many seconds (a jump, for the clock tests)
+void tSysTimeTestSkew( double seconds );
+
 #endif

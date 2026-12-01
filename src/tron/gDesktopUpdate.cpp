@@ -51,6 +51,17 @@ namespace fs = std::filesystem;
 
 // the channels' files, on a permanent pre-release of the public repo (desktop/release/README.md)
 static char const * const sg_channelsUrl = "https://github.com/nanubula/retrocycles.io/releases/download/desktop-channels";
+
+// a test build can name other channel files (RETROCYCLES_UPDATE_URL); a release always uses its own
+static std::string sg_ChannelsUrl()
+{
+#ifdef AA_DESKTOP_TEST_BUILD
+    char const * const url = getenv( "RETROCYCLES_UPDATE_URL" );
+    if ( url && *url )
+        return url;
+#endif
+    return sg_channelsUrl;
+}
 static double const sg_checkEvery = 6 * 3600;
 
 // The game always updates: there is no setting that stops it. A DESKTOP_UPDATE line in a configuration file of an early test build is
@@ -416,8 +427,7 @@ void gDesktopUpdateStart()
         return;
     }
     shared->keys = gDesktopUpdate::BuiltInKeys();
-    char const * const url = getenv( "RETROCYCLES_UPDATE_URL" );
-    shared->baseUrl = url && *url ? url : sg_channelsUrl;
+    shared->baseUrl = sg_ChannelsUrl();
     shared->channel = sg_updateChannel;
     sg_lastChannel = sg_updateChannel;
     shared->phase = "idle";
@@ -1133,8 +1143,7 @@ int gDesktopUpdateCheckAtStart()
     install.installed = shared->installed;
     install.channel = channelName;
     install.keys = keys;
-    char const * const url = getenv( "RETROCYCLES_UPDATE_URL" );
-    install.baseUrl = url && *url ? url : sg_channelsUrl;
+    install.baseUrl = sg_ChannelsUrl();
     install.now = time( nullptr );
     install.abort = &check->abort;
     install.onDownload = [check, root]( int release, uint64_t size )

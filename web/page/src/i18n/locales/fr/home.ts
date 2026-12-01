@@ -39,7 +39,6 @@ export const home = {
 
   "home.social.friendsOff": "pas d'amis sur cette plateforme",
   "home.social.needAccount": "crée un compte pour ajouter des amis (Profil, en haut à droite)",
-  "home.social.noAccount": "{name} n'a pas de compte et ne peut pas être ajouté",
   "home.social.friendsNow": "{name} et toi êtes maintenant amis",
   "home.social.requestSent": "demande d'ami envoyée à {name}",
   "home.social.mutedEverywhere": "{name} est en sourdine dans tous les salons",
@@ -57,7 +56,7 @@ export const home = {
   "home.embed.play": "Jouer",
   "home.embed.loading": "Chargement",
   "home.embed.say": "Des motos de lumière dans ton navigateur. Rien à télécharger.",
-  "home.embed.together": "Tu es ici {together}. Tous ceux qui appuient sur JOUER roulent dans le même salon.",
+  "home.embed.together": "Tu es ici {together}. Tous les joueurs qui appuient sur JOUER rejoignent le même salon.",
   "home.discord.together": "Tu es ici {together}. PARTIE RAPIDE vous met tous dans le même salon.",
   "home.embed.withOne": "avec {a}",
   "home.embed.withTwo": "avec {a} et {b}",
@@ -91,6 +90,7 @@ export const home = {
 
   "home.cookies.aria": "Cookies",
   "home.cookies.ask": "Pouvons-nous collecter des statistiques d'utilisation et utiliser les cookies de Google Analytics, pour voir comment les gens trouvent le jeu et y jouent ?",
+  "home.cookies.askDesktop": "Pouvons-nous collecter des statistiques d'utilisation, pour voir comment les gens trouvent le jeu et y jouent ?",
   "home.cookies.privacy": "Confidentialité",
   "home.cookies.decline": "Refuser",
   "home.cookies.accept": "Accepter",
@@ -103,5 +103,10 @@ export const home = {
   "home.news.empty": "Pas encore d'actualités.",
   "home.news.asking": "Chargement des actualités.",
   "home.news.failed": "Les actualités n'ont pas chargé. Nouvel essai à la prochaine ouverture de la cloche.",
-  "home.news.opens": "S'ouvre dans un nouvel onglet."
+  "home.news.opens": "S'ouvre dans un nouvel onglet.",
+  "home.quit.ask": "Quitter Retrocycles ?",
+  "home.quit.yes": "Quitter",
+  "home.quit.no": "Annuler",
+  "home.staff.title": "Avertissement de l'équipe Retrocycles",
+  "home.staff.ok": "J'ai compris"
 } satisfies Translation<typeof En>;

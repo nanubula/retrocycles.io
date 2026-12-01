@@ -17,8 +17,9 @@ export function CookieBanner() {
     <section className="ck-banner" id="cookie-banner" aria-label={t("home.cookies.aria")}>
       <p>
         {/* the desktop client has no documents beside the page: the site's, in the player's browser (Docs.tsx) */}
-        {t("home.cookies.ask")}{" "}
-        <a href={docHref("privacy") + "#google-analytics"} target={isDesktop() ? "_blank" : undefined} rel={isDesktop() ? "noopener" : undefined}>
+        {/* the desktop client has no Google Analytics (googleTag.ts): its question is about the usage statistics alone */}
+        {t(isDesktop() ? "home.cookies.askDesktop" : "home.cookies.ask")}{" "}
+        <a href={docHref("privacy") + (isDesktop() ? "#usage-statistics" : "#google-analytics")} target={isDesktop() ? "_blank" : undefined} rel={isDesktop() ? "noopener" : undefined}>
           {t("home.cookies.privacy")}
         </a>
       </p>

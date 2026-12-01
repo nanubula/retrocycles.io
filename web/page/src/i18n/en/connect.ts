@@ -16,7 +16,7 @@ export const connect = {
   "connect.step.connecting.say": "signaling socket, then the data channel, then the login",
   "connect.step.connecting.say.desktop": "the server, then the login",
   "connect.step.syncing": "syncing",
-  "connect.step.syncing.say": "logged in, waiting for the game object",
+  "connect.step.syncing.say": "logged in, waiting for the game data",
   // downloading the round's map (the map's file name replaces the sentence when known)
   "connect.step.fetching": "fetching",
   "connect.step.fetching.say": "the round's map",
@@ -54,17 +54,17 @@ export const connect = {
   "connect.finding.duelFull": "every private room is taken",
   // the key cell "esc" then this word, at the foot of the connecting screen
   "connect.cancel": "cancel",
-  "connect.duel.rule": "First to 12. Stay in the zone!",
+  "connect.duel.rule": "First to 12 points. Stay in the zone.",
   "connect.duel.waitingFor": "Waiting for your opponent…",
   "connect.duel.sendLeft": "Send this link to a friend. It expires in {time}.",
   "connect.duel.playWhile": "Play while you wait",
   "connect.step.arrived": "ready",
-  "connect.duel.arrived": "Your opponent has arrived!",
-  "connect.duel.joining": "Letting {name} know you're here…",
+  "connect.duel.arrived": "Your opponent is here.",
+  "connect.duel.joining": "Telling {name} that you are here…",
   "connect.duel.joiningLeft": "They have {time} to answer.",
-  "connect.duel.titleReady": "OPPONENT READY!",
-  "connect.fail.duelNotNow": "{name} can't play right now. Their invite stays open: try the link again in a bit.",
-  "connect.fail.duelNoAnswer": "{name} didn't answer. Their invite stays open: try the link again in a bit.",
+  "connect.duel.titleReady": "OPPONENT READY",
+  "connect.fail.duelNotNow": "{name} cannot play now. Their invite is still open. Try the link again later.",
+  "connect.fail.duelNoAnswer": "{name} did not answer. Their invite is still open. Try the link again later.",
   "connect.fail.duelExpiredFor": "{name}'s invite has expired.",
   "connect.fail.duelTaken": "Someone else is joining that duel right now.",
   "connect.duel.copy": "Copy invite link",
@@ -76,8 +76,8 @@ export const connect = {
   "connect.duel.subWith": "1v1 with {name} in {room}",
 
   // ---- why finding a room failed (shown after "finding: ") ----
-  "connect.fail.platformGone": "the platform is gone",
-  "connect.fail.malformed": "a malformed answer",
+  "connect.fail.platformGone": "no connection to the platform",
+  "connect.fail.malformed": "the platform sent an answer that is not correct",
   "connect.fail.friendClosed": "{name} cannot be joined now",
   // a whole sentence, shown without the "finding: " lead
   "connect.fail.inviteClosed": "The game you were invited to has ended. Press Quick Play to find a new game.",
@@ -125,13 +125,16 @@ export const connect = {
   "connect.browser.community": "Community servers",
   "connect.browser.communityAsking": "asking the master server",
   "connect.browser.communityAnswered": "{answered} of {total} answered",
+  // the master servers did not answer, or one refused this client: the list is the one this client saved
+  "connect.browser.communityNoAnswer": "The master servers do not answer. This list can be old.",
+  "connect.browser.communityRefused": "The master server does not accept this client. This list can be old.",
   "connect.browser.filters": "Filters",
   "connect.browser.scopes": "Servers to show",
   "connect.browser.scope.all": "All",
   "connect.browser.scope.official": "Official",
   "connect.browser.scope.community": "Community",
   "connect.browser.failCell": "The server list can't be reached.",
-  "connect.browser.failSay": "These are the servers the page knows without it.",
+  "connect.browser.failSay": "The list shows only the servers that the page knows.",
   "connect.browser.list": "Servers",
   // column heads (each sorts the list)
   "connect.browser.col.server": "Server",
@@ -164,6 +167,8 @@ export const connect = {
   "connect.browser.full": "Full",
   "connect.browser.bots": { one: "{n} bot", other: "{n} bots" },
   "connect.browser.friends": { one: "{n} friend", other: "{n} friends" },
+  // a row's CYCLE_RUBBER, from a server that sends it: "Rubber 5" (the game's word for it)
+  "connect.browser.rubber": "Rubber {n}",
   "connect.badge.official": "Official",
   "connect.badge.moderated": "Moderated",
   // the details pane
@@ -178,11 +183,11 @@ export const connect = {
   // after the player count: " · 2 bots"
   "connect.detail.bots": { one: "{n} bot", other: "{n} bots" },
   "connect.detail.noRoster": "This server doesn't publish its players yet.",
-  "connect.detail.nobody": "Nobody is on. Join and others will find it.",
+  "connect.detail.nobody": "No players are on this server.",
   // a roster row's marks
   "connect.detail.friend": "Friend",
   "connect.detail.bot": "Bot",
-  "connect.detail.fullWhy": "The server is full. You can watch until a seat frees up.",
+  "connect.detail.fullWhy": "The server is full. You can spectate until a place is free.",
   "connect.detail.join": "Join",
   "connect.detail.full": "Full",
   "connect.detail.spectate": "Spectate",
@@ -238,5 +243,15 @@ export const connect = {
   // a join that failed, under the menu (the client's own reason otherwise)
   "connect.fail.directBlocked": "This server only takes direct connections, and your network blocks them.",
   "connect.fail.directClosed": "This server's browser port is closed, so browsers can't join it. Its owner has to open it.",
-  "connect.fail.moveBlocked": "Retrocycles blocks the server this one tried to send you to: you stayed here."
+  "connect.fail.moveBlocked": "Retrocycles blocks the server this one tried to send you to: you stayed here.",
+  // an invite link (?join=, ?connect=) opened in a desktop computer's browser: the app or the browser (AppChoice.tsx)
+  "connect.app.label": "Open this invite in the app or in the browser",
+  "connect.app.title": "invite",
+  "connect.app.say": "Do you have the Retrocycles app on this computer? Open this invite in the app, or play in the browser.",
+  // after OPEN IN THE APP: the browser asks first; the page cannot see if the app opened
+  "connect.app.opening": "If your browser asks, let it open Retrocycles. If the app does not open, play in the browser.",
+  "connect.app.open": "open in the app",
+  "connect.app.browser": "play in the browser",
+  "connect.app.always": "always play in the browser",
+  "connect.app.get": "get the app"
 } as const;

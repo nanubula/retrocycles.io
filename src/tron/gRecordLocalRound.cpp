@@ -115,6 +115,37 @@ void RoundBuilder::Add( float t, Event && e )
     items_.push_back( std::move( item ) );
 }
 
+void RoundBuilder::View( gRecord::View const & view )
+{
+    if ( !Count() )
+        return;
+    views_.push_back( view );
+}
+
+bool RoundBuilder::FinishView( std::vector< uint8_t > & out ) const
+{
+    out.clear();
+    if ( views_.empty() )
+        return true;
+    std::vector< gRecord::View > views( views_ );
+    std::stable_sort( views.begin(), views.end(), []( gRecord::View const & a, gRecord::View const & b ) { return a.t < b.t; } );
+    std::vector< Event > events;
+    Event begin;
+    begin.type = Ev_RoundBegin;
+    begin.round.serial = serial_;
+    begin.round.unixTime = unixTime_;
+    begin.round.map = map_;
+    events.push_back( begin );
+    for ( gRecord::View const & v : views )
+    {
+        Event e;
+        e.type = Ev_View;
+        e.view = v;
+        events.push_back( e );
+    }
+    return WriteCompactFile( out, events );
+}
+
 void RoundBuilder::Team( float t, gRecord::Team const & team )
 {
     for ( gRecord::Team & known : teams_ )
@@ -169,6 +200,7 @@ void RoundBuilder::PlayerGone( float t, uint16_t id )
         if ( players_[i].id == id )
         {
             players_.erase( players_.begin() + i );
+            auths_.erase( id );
             Event e;
             e.type = Ev_PlayerGone;
             e.id = id;
@@ -176,6 +208,27 @@ void RoundBuilder::PlayerGone( float t, uint16_t id )
             Add( t, std::move( e ) );
             return;
         }
+}
+
+void RoundBuilder::Auths( float t, std::map< uint16_t, std::string > const & auths )
+{
+    Event e;
+    e.type = Ev_Auths;
+    for ( auto const & a : auths )
+    {
+        if ( !a.first || a.second.empty() || a.second.size() > Limits::kMaxAuth )
+            continue;
+        auto const known = auths_.find( a.first );
+        if ( known != auths_.end() && known->second == a.second )
+            continue;
+        auths_[ a.first ] = a.second;
+        Auth entry;
+        entry.player = a.first;
+        entry.auth = a.second;
+        e.auths.push_back( entry );
+    }
+    if ( !e.auths.empty() )
+        Add( t, std::move( e ) );
 }
 
 void RoundBuilder::Zone( gRecord::Zone const & zone )
@@ -646,13 +699,34 @@ bool RoundBuilder::Finish( float endT, uint16_t winnerTeam, std::vector< uint8_t
         e.round.map = map_;
         events_.push_back( e );
     }
-    // teams before the players that name them, then zones, then the cycles
+    // teams before the players that name them, then zones, the auths in one table, then the cycles
+    std::map< uint16_t, std::string > setupAuths;
     for ( Event & e : setup )
         if ( e.type == Ev_Team )
             events_.push_back( e );
     for ( Event & e : setup )
-        if ( e.type != Ev_Team )
+    {
+        if ( e.type == Ev_Auths )
+            for ( Auth const & a : e.auths )
+                setupAuths[ a.player ] = a.auth;
+        else if ( e.type == Ev_PlayerGone )
+            setupAuths.erase( e.id );
+        if ( e.type != Ev_Team && e.type != Ev_Auths )
             events_.push_back( e );
+    }
+    if ( !setupAuths.empty() )
+    {
+        Event e;
+        e.type = Ev_Auths;
+        for ( auto const & a : setupAuths )
+        {
+            Auth entry;
+            entry.player = a.first;
+            entry.auth = a.second;
+            e.auths.push_back( entry );
+        }
+        events_.push_back( e );
+    }
     for ( Event & e : setupSpawns )
         events_.push_back( e );
     {

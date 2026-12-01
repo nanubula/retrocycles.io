@@ -156,19 +156,20 @@ TEST_SUITE("tSettingsImport")
         CHECK( ConfigKind( "SINCLUDE" ) == Kind_Command );
         CHECK( ConfigKind( "SAY" ) == Kind_Command );
         CHECK( ConfigKind( "RINCLUDE" ) == Kind_Command );
-        CHECK( ConfigKind( "CAMERA_GLANCE_ANGULAR_VELOCITY" ) == Kind_Unsaved );
+        CHECK( ConfigKind( "CAMERA_CUSTOM_BACK" ) == Kind_Unsaved );
+        CHECK( ConfigKind( "CAMERA_GLANCE_ANGULAR_VELOCITY" ) == Kind_Saved );
         CHECK( ConfigKind( "CAMERA_GLANCE_RETURN" ) == Kind_Saved );
         CHECK( ConfigKind( "FILTER_COLOR_STRINGS" ) == Kind_Saved );
         CHECK( ConfigKind( "NO_SUCH_THING" ) == Kind_Unknown );
 
         std::istringstream in( "INCLUDE cam.cfg\nRINCLUDE http://example.invalid/x.cfg\nSINCLUDE a.cfg\nSAY hello\n"
-                               "CAMERA_GLANCE_ANGULAR_VELOCITY 3\nFILTER_COLOR_STRINGS 1\n" );
+                               "CAMERA_CUSTOM_BACK 3\nFILTER_COLOR_STRINGS 1\n" );
         Result result;
         ReadLines( in, false, ConfigKind, result );
         CHECK( result.saved.size() == 1 );
         CHECK( Has( result.saved, "FILTER_COLOR_STRINGS 1" ) );
         CHECK( result.unsaved.size() == 1 );
-        CHECK( Has( result.unsaved, "CAMERA_GLANCE_ANGULAR_VELOCITY 3" ) );
+        CHECK( Has( result.unsaved, "CAMERA_CUSTOM_BACK 3" ) );
         CHECK( Has( result.commands, "INCLUDE" ) );
         CHECK( Has( result.commands, "RINCLUDE" ) );
         CHECK( Has( result.commands, "SINCLUDE" ) );
@@ -425,6 +426,39 @@ TEST_SUITE("tSettingsImport")
         CHECK( utf8 == "f\xC3\xB6nt \xC3\xA9t\xC3\xA9 \xC3\xBF.ttf" );
         CHECK( Latin1FromUtf8( utf8 ) == latin1 );
         CHECK( Utf8FromLatin1( "plain.ttf" ) == "plain.ttf" );
+    }
+
+    TEST_CASE("UTF-8: overlong forms and broken sequences become '?', the next character stays")
+    {
+        // C0 8A and C1 8D would be a new line and a carriage return again
+        CHECK( Latin1FromUtf8( "a\xC0\x8A" "b" ) == "a?b" );
+        CHECK( Latin1FromUtf8( "a\xC1\x8D" "b" ) == "a?b" );
+        // a lead byte without its continuation takes nothing after it
+        CHECK( Latin1FromUtf8( "\xC3" "A" ) == "?A" );
+        CHECK( Latin1FromUtf8( "\xE2\x82" "x" ) == "?x" );
+        CHECK( Latin1FromUtf8( "\x80" "x" ) == "?x" );
+        CHECK( Latin1FromUtf8( "\xE2\x82\xAC" "x" ) == "?x" );
+        CHECK( Latin1FromUtf8( "\xC2\xA0" ) == "\xA0" );
+    }
+
+    TEST_CASE("lines end at CR as in the game; control characters make no setting")
+    {
+        Result const cr = Run( "SHOW_FPS 1\rINCLUDE x.cfg\r\nPLAYER_1 me\r" );
+        CHECK( Has( cr.saved, "SHOW_FPS 1" ) );
+        CHECK( Has( cr.saved, "PLAYER_1 me" ) );
+        CHECK( Has( cr.commands, "INCLUDE" ) );
+        CHECK( cr.saved.size() == 2 );
+
+        Result const control = Run( std::string( "SHOW_FPS 1\x1b" "x\nCAMERA_GLANCE_RETURN 1\x0b\nPLAYER_1 a\0b\nWHITE_SPARKS\t1\n", 65 ) );
+        CHECK( control.saved == std::vector< std::string >{ "WHITE_SPARKS 1" } );
+        CHECK( control.unsaved.empty() );
+        CHECK( control.otherLines == 3 );
+
+        // the UTF-8 form of a CR or a new line is no way around it
+        Result const overlong = Run( "SHOW_FPS 1\xC0\x8DINCLUDE x.cfg\n", true, AllSaved_ );
+        CHECK( overlong.saved == std::vector< std::string >{ "SHOW_FPS 1?INCLUDE x.cfg" } );
+        CHECK( HasControlBytes( "a\rb" ) );
+        CHECK_FALSE( HasControlBytes( "a\tb \xA0" ) );
     }
 
     TEST_CASE("the 0.4 defaults are settings of this game that user.cfg keeps")
@@ -827,9 +861,17 @@ TEST_SUITE("tSettingsImport")
         CHECK( CutName( "FifteenLettersA0x123456B" ) == "FifteenLettersA" );
         CHECK( CutName( "Name0x123456" ) == "Name" );
         CHECK( CutName( "0xRESETTName" ) == "0xRESETTName" );
-        // the piece of a code an earlier cut left at the end
-        CHECK( CutName( "0xff0000Very0x00" ) == "0xff0000Very" );
-        CHECK( CutName( "0x" ) == "" );
+        // a cut name loses what looks like a piece of a code at its end
+        CHECK( CutName( "FifteenLetter0x0zzz" ) == "FifteenLetter" );
+        CHECK( CutName( "ThirteenLett0x1Rest" ) == "ThirteenLett" );
+        // a whole name keeps what looks like a piece: the player typed it
+        CHECK( CutName( "10x" ) == "10x" );
+        CHECK( CutName( "0xff0000Very0x00" ) == "0xff0000Very0x00" );
+        CHECK( CutName( "0x" ) == "0x" );
+        CHECK( CutName( "Name0x12" ) == "Name0x12" );
+        // 15 that show and only codes after them: nothing was cut, the codes go
+        CHECK( CutName( "ABCDEFGHIJKLM0x0x123456" ) == "ABCDEFGHIJKLM0x" );
+        CHECK( CutName( "10x0x123456" ) == "10x" );
         // what is not a code shows, and counts
         CHECK( CutName( "0xzzzzzzABCDEFGHIJ" ) == "0xzzzzzzABCDEFG" );
 
@@ -863,4 +905,72 @@ TEST_SUITE("tSettingsImport")
         binds = { { 276, "CYCLE_TURN_LEFT", 2 }, { 275, "CYCLE_TURN_RIGHT", 2 } };
         CHECK( !HasTurnKeys( binds ) );
     }
+
+    TEST_CASE("the names an INCLUDE gives, in lines, instant chats and files")
+    {
+        CHECK( IncludedNames( "INSTANT_CHAT_STRING_1_10 /console\\ include\\ Sanity.cfg" ) == std::vector< std::string >{ "Sanity.cfg" } );
+        CHECK( IncludedNames( "INSTANT_CHAT_STRING_1_1 /console include nanuCam.cfg" ) == std::vector< std::string >{ "nanuCam.cfg" } );
+        CHECK( IncludedNames( "INCLUDE a.cfg\nsinclude cams/b.cfg\nINCLUDE a.cfg\n" ) == std::vector< std::string >{ "a.cfg", "cams/b.cfg" } );
+        // no path out of the folder, no other kind of file, no other word before the name
+        CHECK( IncludedNames( "INCLUDE ../x.cfg INCLUDE /etc/x.cfg INCLUDE .x.cfg INCLUDE x.txt RINCLUDE r.cfg" ).empty() );
+        CHECK( IsConfigName( "Sanity2.cfg" ) );
+        CHECK( IsConfigName( "cams/far.cfg" ) );
+        CHECK_FALSE( IsConfigName( "a/../b.cfg" ) );
+        CHECK_FALSE( IsConfigName( ".cfg" ) );
+        CHECK( IsStockConfigName( "Default.cfg" ) );
+        CHECK( IsStockConfigName( "keys_x.cfg" ) );
+        CHECK( IsStockConfigName( "page_settings.cfg" ) );
+        CHECK_FALSE( IsStockConfigName( "keys_mine.cfg" ) );
+    }
+
+#ifndef WIN32
+    TEST_CASE("the player's .cfg files where INCLUDE finds them: var/, config/, and those an INCLUDE names in the folder itself")
+    {
+        char dir[] = "/tmp/rc-import-testXXXXXX";
+        REQUIRE( mkdtemp( dir ) != nullptr );
+        std::string const root( dir );
+        REQUIRE( mkdir( ( root + "/var" ).c_str(), 0700 ) == 0 );
+        REQUIRE( mkdir( ( root + "/config" ).c_str(), 0700 ) == 0 );
+        std::vector< std::string > const files = { root + "/var/user.cfg", root + "/var/cam.cfg", root + "/config/Sanity.cfg",
+                                                   root + "/config/settings.cfg", root + "/config/CAM.cfg", root + "/play.cfg",
+                                                   root + "/Sanity2.cfg", root + "/deep.cfg", root + "/stray.cfg" };
+        std::ofstream( files[0].c_str() ) << "PLAYER_1 Sanity\nINSTANT_CHAT_STRING_1_10 /console\\ include\\ Sanity.cfg\n"
+                                          << "INSTANT_CHAT_STRING_1_25 /console\\ include\\ play.cfg\n"
+                                          << "INSTANT_CHAT_STRING_1_11 /console\\ include\\ gone.cfg\n";
+        std::ofstream( files[1].c_str() ) << "CAMERA_CUSTOM_BACK 9\n";
+        // Sanity.cfg includes the next one, which lies in the folder itself, and that one another
+        std::ofstream( files[2].c_str() ) << "CAMERA_CUSTOM_RISE 5\nINCLUDE Sanity2.cfg\n";
+        std::ofstream( files[3].c_str() ) << "# the old program's own\n";
+        std::ofstream( files[4].c_str() ) << "# the same name as var/cam.cfg in another case\n";
+        std::ofstream( files[5].c_str() ) << "CAMERA_CUSTOM_PITCH -1\n";
+        std::ofstream( files[6].c_str() ) << "INCLUDE deep.cfg\n";
+        std::ofstream( files[7].c_str() ) << "SHOW_FPS 1\n";
+        std::ofstream( files[8].c_str() ) << "# named by nothing\n";
+
+        Install install;
+        REQUIRE( Inspect( root, install ) );
+        std::vector< std::string > names;
+        for ( ConfigFile const & file : install.extraConfigs )
+            names.push_back( file.name );
+        // var/ before config/; the program's own settings.cfg and a second cam.cfg stay out
+        CHECK( names == std::vector< std::string >{ "cam.cfg", "Sanity.cfg" } );
+        CHECK( install.extraConfigs[1].from == root + "/config/Sanity.cfg" );
+
+        Result const result = Read( install, []( std::string const & name ) { return name.compare( 0, 8, "INSTANT_" ) == 0 || name == "PLAYER_1" ? Kind_Saved : Kind_Unknown; } );
+        std::vector< ConfigFile > found;
+        std::vector< std::string > missing;
+        IncludedConfigs( install, result, found, missing );
+        names.clear();
+        for ( ConfigFile const & file : found )
+            names.push_back( file.name );
+        CHECK( names == std::vector< std::string >{ "play.cfg", "Sanity2.cfg", "deep.cfg" } );
+        CHECK( missing == std::vector< std::string >{ "gone.cfg" } );
+
+        for ( std::string const & file : files )
+            std::remove( file.c_str() );
+        rmdir( ( root + "/var" ).c_str() );
+        rmdir( ( root + "/config" ).c_str() );
+        rmdir( root.c_str() );
+    }
+#endif
 }

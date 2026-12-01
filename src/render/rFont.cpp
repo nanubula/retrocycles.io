@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tColor.h"
 #include <ctype.h>
 #include <math.h>
+#include <cmath>
 #include <string>
 
 #ifndef DEDICATED
@@ -229,7 +230,7 @@ static tConfItem< int > sr_fontTypeConf( "FONT_TYPE", sr_fontType );
 
 static bool sr_RestrictLineHeight( REAL const & newValue )
 {
-    return newValue > 0;
+    return newValue > 0 && newValue <= sr_lineHeightMax;
 }
 REAL sr_lineHeight = 1;
 static tConfItem< REAL > sr_lineHeightConf( "LINE_HEIGHT", sr_lineHeight, &sr_RestrictLineHeight );
@@ -249,14 +250,16 @@ bool sr_FontTypeIsTrueType( int type )
 rTrueTypeCell sr_TrueTypeCell( rTrueTypeFace const & face, REAL cellWidth, REAL cellHeight, REAL lineHeight )
 {
     rTrueTypeCell cell;
+    if ( !std::isfinite( cellWidth ) || !std::isfinite( cellHeight ) )
+        return cell;
     if ( face.unitsPerEm <= 0 || face.height <= 0 || cellHeight <= 0 )
         return cell;
-    if ( lineHeight <= 0 )
+    if ( !( lineHeight > 0 ) || !std::isfinite( lineHeight ) )
         lineHeight = 1;
 
     // up: the font's line height is the cell's height over LINE_HEIGHT
     REAL const ppemY = cellHeight / lineHeight * face.unitsPerEm / face.height;
-    cell.ppemY = ppemY < 1 ? 1 : int( ppemY + .5f );
+    cell.ppemY = ppemY < 1 ? 1 : ppemY >= sr_trueTypePpemMax ? sr_trueTypePpemMax : int( ppemY + .5f );
 
     // across: the same size, smaller if the widest character would not fit the cell
     REAL ppemX = cell.ppemY;
@@ -266,7 +269,7 @@ rTrueTypeCell sr_TrueTypeCell( rTrueTypeFace const & face, REAL cellWidth, REAL 
         if ( fit < ppemX )
             ppemX = fit;
     }
-    cell.ppemX = ppemX < 1 ? 1 : int( ppemX );
+    cell.ppemX = ppemX < 1 ? 1 : ppemX >= sr_trueTypePpemMax ? sr_trueTypePpemMax : int( ppemX );
 
     cell.baseline = sr_TrueTypeBaseline( face, cell.ppemY, cellHeight );
     return cell;
@@ -325,7 +328,7 @@ rTextField::rTextField(REAL Left,REAL Top,
                        rFont *f)
         :parIndent(0),
         left(Left),top(Top),cwidth(Cwidth),cheight(Cheight),
-        F(f),x(0),y(0),realx(0),penx(0),fixedCells(false),cursor(0),cursorPos(0){
+        F(f),x(0),y(0),realx(0),penx(0),fixedCells(false),cursor(0),cursorPos(0),selecting(false),selectFrom(0),selectTo(0){
     if ( !sr_fontSharp && ( cwidth*sr_screenWidth < sr_bigFontThresholdWidth*2 || cheight*sr_screenHeight < sr_bigFontThresholdHeight*2 ) )
         F=&rFont::s_defaultFontSmall;
     if (cwidth*sr_screenWidth <= sr_smallFontThresholdWidth*2 + 1E-4)
@@ -438,10 +441,35 @@ REAL rTextField::Pixelize(REAL xy, int WidthHeight)
 }
 
 
+void rTextField::ShiftPositions( int by )
+{
+    cursorPos += by;
+    selectFrom += by;
+    selectTo += by;
+}
+
 rTextField::~rTextField(){
 #ifndef DEDICATED
     FlushLine();
     RenderEnd();
+
+    // the selection over its characters, in the page's selection colour (page.css ::selection, --trail) seen through
+    if ( !selectBoxes.empty() && sr_glOut )
+    {
+        glDisable(GL_TEXTURE_2D);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(47/255.0f, 211/255.0f, 1, .4f);
+        BeginQuads();
+        for ( size_t i = 0; i + 3 < selectBoxes.size(); i += 4 )
+        {
+            glVertex2f(selectBoxes[i],selectBoxes[i+1]);
+            glVertex2f(selectBoxes[i+2],selectBoxes[i+1]);
+            glVertex2f(selectBoxes[i+2],selectBoxes[i+3]);
+            glVertex2f(selectBoxes[i],selectBoxes[i+3]);
+        }
+        RenderEnd();
+    }
 
     if (cursor && sr_glOut){
         if (cursor==2)
@@ -557,6 +585,10 @@ void rTextField::FlushLine(int len,bool newline){
                 cursor_x=l;
                 cursor_y=t;
             }
+            // counted down as cursorPos: this character is selected from selectFrom on, up to before selectTo
+            bool const selected = selecting && selectFrom <= 0 && selectTo > 0;
+            selectFrom--;
+            selectTo--;
             if (i<len){
                 REAL advance = cwidth;
 #ifdef AA_FREETYPE
@@ -572,6 +604,11 @@ void rTextField::FlushLine(int len,bool newline){
                 F->Render(buffer[realx],l,t,l+cwidth,t-cheight);
                 penx += advance;
                 realx++;
+                if ( selected )
+                {
+                    REAL const boxes[] = { l, t, l + ( proportional ? advance : cwidth ), t-cheight };
+                    selectBoxes.insert( selectBoxes.end(), boxes, boxes + 4 );
+                }
             }
         }
         if ( smooth )
@@ -689,7 +726,7 @@ rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
                 for ( int i = parIndent-1; i >= 0; --i )
                 {
                     WriteChar(' ');
-                    cursorPos++;
+                    ShiftPositions( 1 );
                 }
                 continue;
             }
@@ -699,7 +736,7 @@ rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
         if ( x >= width )
         {
             WriteChar('\n');
-            cursorPos += 1;
+            ShiftPositions( 1 );
         }
 
         // detect presence of color code
@@ -717,7 +754,7 @@ rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
             else
             {
                 // found! extract colors
-                cursorPos-=8;
+                ShiftPositions( -8 );
 		color = tColor( c );
                 use = true;
             }
@@ -730,7 +767,7 @@ rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
             else
             {
                 // write color code out
-                cursorPos+=8;
+                ShiftPositions( 8 );
                 for(int i=7; i>=0;--i)
                     WriteChar(*(c++));
             }
@@ -739,7 +776,7 @@ rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
             if ( use )
             {
                 FlushLine(false);
-                cursorPos++;
+                ShiftPositions( 1 );
                 color_ = color;
             }
         }
@@ -754,7 +791,7 @@ rTextField & rTextField::StringOutput(const char * c, ColorMode colorMode )
     return *this;
 }
 
-void DisplayText(REAL x,REAL y,REAL w,REAL h,const char *text,int center,int cursor,int cursorPos, rTextField::ColorMode colorMode ){
+void DisplayText(REAL x,REAL y,REAL w,REAL h,const char *text,int center,int cursor,int cursorPos, rTextField::ColorMode colorMode, int selectFrom, int selectTo ){
     int colorlen = strlen(text);
 
     if ( colorMode == rTextField::COLOR_USE )
@@ -797,7 +834,10 @@ void DisplayText(REAL x,REAL y,REAL w,REAL h,const char *text,int center,int cur
 
     c.SetIndent(5);
     if (cursor)
+    {
         c.SetCursor(cursor,cursorPos);
+        c.SetSelection(selectFrom,selectTo);
+    }
     c.StringOutput(text, colorMode );
 }
 

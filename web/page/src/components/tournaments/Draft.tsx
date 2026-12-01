@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Draft, DraftPick, Signup, Team, TournamentDetail } from "../../platform/tournamentTypes";
 import { boardColumns, clockLeft, clockText, myPickNow, nextPick, picksMade, picksUntilMine, roundGoesBack, rounds, upcomingPicks } from "../../platform/draft";
+import { serverNow } from "../../platform/serverClock";
 import { Icon } from "../Icons";
 import { TeamMark } from "./parts";
 import { RatingTag } from "./Signups";
@@ -84,12 +85,13 @@ function DraftBefore({ e }: { e: TournamentDetail }) {
 
 // ---- the bar -----------------------------------------------------------------------------------
 
-// the seconds the captain is on the clock, live (one tick a second, only while the draft is live)
+// the seconds the captain is on the clock, live (one tick a second, only while the draft is live), on the
+// platform's clock: its deadline counts down the same on a device whose own clock is wrong
 function useSecond(on: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNow());
   useEffect(() => {
     if (!on) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    const id = window.setInterval(() => setNow(serverNow()), 1000);
     return () => window.clearInterval(id);
   }, [on]);
   return now;
@@ -216,7 +218,7 @@ interface BoardProps {
 }
 
 // a pick made in the last few seconds: its cell fills in once (the one motion of the board)
-const fresh = (p: DraftPick) => p.at !== null && Date.now() / 1000 - p.at < 4;
+const fresh = (p: DraftPick) => p.at !== null && serverNow() / 1000 - p.at < 4;
 
 function Board({ e, d, teams, byId, mine }: BoardProps) {
   const cols = boardColumns(d);

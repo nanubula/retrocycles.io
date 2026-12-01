@@ -9,7 +9,7 @@
 // the browser keeps it: the pointer's alone (the Server Browser's hidden way home round the
 // wordmark), or one of a group with a single stop (the windows' tabs; the arrows move along those).
 const NOT_OUT = ':not([tabindex="-1"])';
-const FOCUSABLE = ["a[href]", "button:not([disabled])", "input:not([disabled])", "textarea:not([disabled])", "[tabindex]"].map((s) => s + NOT_OUT).join(", ");
+export const FOCUSABLE = ["a[href]", "button:not([disabled])", "input:not([disabled])", "textarea:not([disabled])", "[tabindex]"].map((s) => s + NOT_OUT).join(", ");
 
 function visible(el: HTMLElement): boolean {
   if (el.hidden || el.closest("[hidden]")) return false;
@@ -90,16 +90,42 @@ export function keepCopy(canvas: HTMLElement | null) {
 // Find: the wasm client takes Ctrl+F, Ctrl+G and F3 as game keys (bindable), so the browser's find in
 // page never opened, not even on the page's own screens (Tournaments, a team page, Leaderboards).
 // Outside a game (no body.is-game) they are the browser's: this listener goes on the window before
-// the client's (main.tsx) and keeps them from it. In a game the client keeps them, as before.
+// the client's (main.tsx) and keeps them from it. In a game the client keeps them, as before. Inside the page's own
+// keys (data-aa-keys="page": Settings has its own FIND) and while a key capture waits (Controls, ADD KEY takes F3) the
+// key goes on to the page's handlers.
+export function findKeyKept(e: { code: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean }, s: { inGame: boolean; pageKeys: boolean; capturing: boolean }): boolean {
+  if (s.inGame || s.pageKeys || s.capturing) return false;
+  const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+  return (mod && (e.code === "KeyF" || e.code === "KeyG")) || (e.code === "F3" && !e.altKey);
+}
+
 export function keepFind() {
   window.addEventListener(
     "keydown",
     (e) => {
-      if (document.body.classList.contains("is-game") || isTextField(e.target)) return;
-      const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
-      const find = (mod && (e.code === "KeyF" || e.code === "KeyG")) || (e.code === "F3" && !e.altKey);
-      if (find) e.stopImmediatePropagation();
+      if (isTextField(e.target)) return;
+      const kept = findKeyKept(e, {
+        inGame: document.body.classList.contains("is-game"),
+        pageKeys: e.target instanceof Element && !!e.target.closest('[data-aa-keys="page"]'),
+        capturing: !!document.querySelector(".st-keyadd.is-capturing")
+      });
+      if (kept) e.stopImmediatePropagation();
     },
     { capture: true }
   );
+}
+
+// A view's list that comes after the view (the Server Browser's board, still loading when it opens) takes the focus when
+// it comes, so the arrows, Enter and Esc work with no click first. Only while no element has the focus: nothing, the body,
+// or an element that left the page (a row the list drew again). A field or a button the player chose keeps it.
+export function focusFree(active: { tagName?: string; isConnected?: boolean } | null | undefined): boolean {
+  return !active || active.tagName === "BODY" || active.tagName === "HTML" || active.isConnected === false;
+}
+
+// The desktop client: a key that the game window got while the page has the keys (the webview did not have the system's
+// focus: after the window came back to the front, for example). Out of a game the page has every key: it goes at once to
+// the element with the focus (the body: the view's own key handler). In a game only a page element that takes keys gets
+// it; until one has the focus the key waits (desktop.ts holdKeys).
+export function hostKeyNow(s: { pageKeys: boolean; inGame: boolean; holding: boolean }): boolean {
+  return !s.holding && (s.pageKeys || !s.inGame);
 }

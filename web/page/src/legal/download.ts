@@ -95,9 +95,11 @@ export function pickRelease(list: unknown, channel: Channel): GhRelease | null {
   return best;
 }
 
+// stable with no full release yet: the newest pre-release, so the page (and the links to it) never says "not out yet"
+// while one can be downloaded
 export function releasesFrom(list: unknown, channel: Channel): Releases {
   if (!Array.isArray(list)) return { state: "unknown" };
-  const release = pickRelease(list, channel);
+  const release = pickRelease(list, channel) ?? (channel === "stable" ? pickRelease(list, "test") : null);
   return release ? { state: "release", release } : { state: "none" };
 }
 
@@ -127,6 +129,13 @@ export function detectSystem(userAgent: string, platform = ""): System | "phone"
   if (p.startsWith("mac") || /Macintosh|Mac OS X/.test(ua)) return "macos";
   if (p.startsWith("linux") || /Linux|X11/.test(ua)) return /CrOS/.test(ua) ? null : "linux";
   return null;
+}
+
+// a tablet or phone that asks for the desktop site says Macintosh (iPad) or X11 Linux (Android): a screen with touch
+// points and no pointer that hovers (no mouse, no trackpad) is no computer to install on
+export function systemOnDevice(found: System | "phone" | null, touchPoints: number, touchOnly: boolean): System | "phone" | null {
+  if ((found === "macos" || found === "linux") && touchPoints > 1 && touchOnly) return "phone";
+  return found;
 }
 
 export function sizeText(bytes: number): string {

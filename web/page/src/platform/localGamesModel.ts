@@ -18,6 +18,7 @@ export interface RecordRoundEvent {
   winner: string | null; // the winning team's name, if the client could tell
   players: number;
   bytes: string;
+  view?: string; // with RECORD_LOCAL_VIEW 1: the round's view file (the player's own view), base64
   // absent on older bundles, which only send whole rounds
   joined?: boolean; // the recording began in the round's middle
   ended?: boolean; // the round's end was seen; false: the player left, the connection went, or it still runs
@@ -60,6 +61,8 @@ export interface LocalRound {
   spectating: boolean;
   players: number;
   size: number; // the file's bytes
+  selfId?: number | null; // the player's own record id in the round (a device clip's view names it)
+  hasView?: boolean; // the device keeps the round's view file too
   cut?: boolean; // its end was not seen
   match?: number; // the visit's match it was in, from 1; none: recorded before the matches were known
 }
@@ -136,7 +139,9 @@ export function roundOf(e: RecordRoundEvent): LocalRound {
     team: e.self?.team ?? null,
     spectating: !!e.self?.spectating,
     players: e.players || 0,
-    size: base64Size(e.bytes || ""),
+    size: base64Size(e.bytes || "") + base64Size(e.view || ""),
+    selfId: e.self?.id ?? null,
+    ...(e.view ? { hasView: true } : {}),
     ...(e.ended === false ? { cut: true } : {})
   };
 }
@@ -292,24 +297,32 @@ export function oneRoundEach(matches: Pick<SessionMatch, "rounds">[]): boolean {
   return matches.length > 1 && matches.every((m) => m.rounds === 1);
 }
 
-type Scored = { score?: number | null; teamScore?: number | null };
-const anyScore = (players: Scored[]) => players.some((p) => !!p.score || !!p.teamScore);
+type Scored = { id?: number; score?: number | null; teamScore?: number | null };
+const hasScore = (p: Scored) => !!p.score || !!p.teamScore;
+const anyScore = (players: Scored[]) => players.some(hasScore);
 
 // Does a round begin a match? The client is not told of one (web/wasm/API.md, players): the scores are all back at 0 in
 // the round's first seconds, and some were not before. The server's reset comes a moment after the round came into play,
-// and nobody scores in the countdown. After a round in which nobody scored the match goes on
+// and nobody scores in the countdown. After a round in which nobody scored the match goes on, and so it does when the
+// players who had points left (the ones still here had none: nothing was reset)
 export const MATCH_LOOK_MS = 5000;
 
 export class MatchWatch {
   private scored = false; // since the match began
+  private scorers = new Set<number>(); // the players with points, by id, as the scores last had them
   private since = -Infinity; // when the round came into play
   starts = false; // the round that runs began a match
   // the scores now
   scores(players: Scored[], now: number) {
-    if (anyScore(players)) this.scored = true;
-    else if (this.scored && players.length && now - this.since <= MATCH_LOOK_MS) {
-      this.starts = true;
+    if (anyScore(players)) {
+      this.scored = true;
+      this.scorers = new Set(players.filter((p) => hasScore(p) && typeof p.id === "number").map((p) => p.id as number));
+    } else if (this.scored && players.length && now - this.since <= MATCH_LOOK_MS) {
+      // a player with no id (an older client): the scores went back to 0, as before
+      const reset = !this.scorers.size || players.some((p) => typeof p.id !== "number" || this.scorers.has(p.id));
+      if (reset) this.starts = true;
       this.scored = false;
+      this.scorers.clear();
     }
   }
   // a round comes into play
@@ -321,6 +334,7 @@ export class MatchWatch {
   // a new visit: nothing is known of the room
   reset() {
     this.scored = false;
+    this.scorers.clear();
     this.since = -Infinity;
     this.starts = false;
   }

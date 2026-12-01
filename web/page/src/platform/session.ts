@@ -201,6 +201,7 @@ async function start(): Promise<PlatformState> {
       linking: false,
       linkByPassword: false,
       gamePasswords: false,
+      gamePasswordLogins: false,
       friends: false,
       mutes: false
     };
@@ -217,7 +218,7 @@ async function start(): Promise<PlatformState> {
         const session = await discordActivitySignIn(apiUrl, grant.code, grant.verifier, pageLoad?.page);
         setBearer(session.sessionToken);
         void discordAuthenticate(session.accessToken).then(watchDiscord);
-        config.features = { ...config.features, guests: false, linkByPassword: false, gamePasswords: false };
+        config.features = { ...config.features, guests: false, linkByPassword: false, gamePasswords: false, gamePasswordLogins: false };
         return { mode: "platform", apiUrl, config, user: session.me };
       }
     } catch (e) {

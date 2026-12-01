@@ -96,4 +96,42 @@ inline char const* su_KeyCodeFromSym(int keysym)
     return "";
 }
 
+/* A key with its modifiers as the page writes it (web/page/src/platform/clipKey.ts): the modifiers Ctrl, Alt, Shift,
+   then the key's code, joined by "+" ("F8", "Alt+F10", "Ctrl+Shift+KeyV"). */
+struct uKeyCombo
+{
+    int sym = 0;
+    bool ctrl = false, alt = false, shift = false;
+};
+
+//! the combination read; false (and combo empty) for text that is none, or a key the game has no number for
+inline bool su_KeyComboFromText(char const* text, uKeyCombo& combo)
+{
+    combo = uKeyCombo();
+    uKeyCombo read;
+    char part[32];
+    for (char const* at = text ? text : ""; ; )
+    {
+        char const* end = strchr(at, '+');
+        size_t const len = end ? size_t(end - at) : strlen(at);
+        if (len == 0 || len >= sizeof(part))
+            return false;
+        memcpy(part, at, len);
+        part[len] = 0;
+        if (!end)
+        {
+            read.sym = su_KeySymFromCode(part);
+            if (read.sym == 0)
+                return false;
+            combo = read;
+            return true;
+        }
+        bool* mod = strcmp(part, "Ctrl") == 0 ? &read.ctrl : strcmp(part, "Alt") == 0 ? &read.alt : strcmp(part, "Shift") == 0 ? &read.shift : nullptr;
+        if (!mod || *mod)
+            return false;
+        *mod = true;
+        at = end + 1;
+    }
+}
+
 #endif

@@ -30,6 +30,7 @@ import { isEvent, isMe, stripCodes, toRuns, type ChatEntry, type Run } from "../
 import { cjkLang, linkCjkFaces } from "../chat/text";
 import { logText, useLog, type LogLine } from "../chat/log";
 import { useHeard, type ChatStore } from "../chat/store";
+import { shownRuns, shownText, useShownNames } from "../platform/nicknames";
 import { chatRestHidden, isPlayerChat } from "../chat/onlyWhenTyping";
 import { t, type PlainKey } from "../i18n";
 
@@ -187,10 +188,12 @@ export function Points({ n }: { n: number }) {
 }
 
 function Line({ e }: { e: ChatEntry }) {
+  // the names as they show (platform/nicknames.ts: the tronstats nicknames when the player chose them)
+  const names = useShownNames();
   if (e.kind === "event" || e.kind === "presence") {
     const parts = e.parts ?? [{ text: e.text }];
     // a kill with the victim's loss folded in: each number right after its player ("Gdb +3 core
-    // dumped Nanu −2"); any other line: its points at the end
+    // dumped Wren −2"); any other line: its points at the end
     const both = e.victimPoints !== undefined;
     const first = parts.findIndex((p) => p.name);
     const last = parts.length - 1 - [...parts].reverse().findIndex((p) => p.name);
@@ -200,7 +203,7 @@ function Line({ e }: { e: ChatEntry }) {
           <span key={i}>
             {p.name ? (
               <b className="chat-who">
-                <Runs runs={p.name} />
+                <Runs runs={shownRuns(p.name, names)} />
               </b>
             ) : (
               p.text
@@ -214,7 +217,7 @@ function Line({ e }: { e: ChatEntry }) {
     );
   }
   if (e.kind === "note") return <>{e.text}</>;
-  if (e.kind === "server") return <Runs runs={e.runs ?? [{ text: e.text, color: null }]} />;
+  if (e.kind === "server" || e.me) return <Runs runs={e.runs ?? [{ text: e.text, color: null }]} />;
   const tag = label(e);
   const message = <Runs runs={e.runs ?? [{ text: e.text, color: null }]} />;
   if (e.kind === "whisper") {
@@ -227,7 +230,7 @@ function Line({ e }: { e: ChatEntry }) {
       <>
         <span className="chat-tag">
           [{words[0]}
-          <Runs runs={who} />
+          <Runs runs={shownRuns(who, names)} />
           {words[1] ?? ""}
           {e.dm?.where ? " @ " + e.dm.where : ""}]
         </span>{" "}
@@ -241,7 +244,7 @@ function Line({ e }: { e: ChatEntry }) {
       {tag && (e.kind === "team" ? <><span className="chat-tag is-block">{tag}</span> </> : <span className="chat-tag">[{tag}] </span>)}
       <b className="chat-name">
         {/* the name keeps its codes in every channel; the label and the words have the channel's colour */}
-        <Runs runs={e.from?.runs ?? []} />
+        <Runs runs={shownRuns(e.from?.runs ?? [], names)} />
       </b>
       : {message}
     </>
@@ -273,6 +276,7 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
 ) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<PanelView>(tab);
+  const names = useShownNames();
   const [draft, setDraft] = useState("");
   const [now, setNow] = useState(() => performance.now());
   // the filter (Ctrl+F): null while it is not up
@@ -400,7 +404,7 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   const chatLines = view === "events" || (!open && tab === "events") ? entries.filter(isEvent) : entries;
   const logShown = isConsole && open ? (needle ? log.filter((l) => l.text.toLowerCase().includes(needle)) : log) : [];
   const restLines = compact ? REST_LINES_COMPACT : REST_LINES;
-  const restAll = open ? [] : (tab === "events" ? entries.filter(isEvent) : entries).filter((e) => !(compact && e.kind === "server") && (restEvents || !isEvent(e)));
+  const restAll = open ? [] : (tab === "events" ? entries.filter(isEvent) : entries).filter((e) => !(compact && e.kind === "server" && !e.staff) && (restEvents || !isEvent(e)));
   // paged back: where the held page ends (the last line at or before the one held)
   let backEnd = 0;
   if (backTo !== null) while (backEnd < restAll.length && restAll[backEnd].id <= backTo) backEnd++;
@@ -724,7 +728,7 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
               </li>
             ))
           : chatShown.map((e) => (
-              <li key={e.id} className={"chat-line is-" + e.kind}>
+              <li key={e.id} className={"chat-line is-" + e.kind + (e.staff ? " is-staff" : "")}>
                 <span className="chat-strip" lang={cjkLang(e.text)}>
                   <Line e={e} />
                 </span>
@@ -788,7 +792,7 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
         {open && isConsole
           ? answer.map((l) => stripCodes(l.text)).join(". ")
           : lastWhisper
-            ? t("social.chat.whispers", { name: lastWhisper.from?.name ?? "", text: lastWhisper.text })
+            ? t("social.chat.whispers", { name: shownText(lastWhisper.from?.name ?? "", names), text: lastWhisper.text })
             : ""}
       </p>
     </section>

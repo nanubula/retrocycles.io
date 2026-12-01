@@ -16,6 +16,27 @@
 // other event as varint (cycle states before it) and its frame; then the columns: varint slot, u8 flags (kind |
 // (turn + 1) << 2 | braking << 4), and zigzag varints of time, turns, dx, dy, distance, x, y, speed, rubber, malus,
 // reservoir. The reader gives the round's start back as one clock after the setup.
+//
+// Ev_Auths (18) pairs players with their public logins (auths, "name@forums"): u16 count, then per entry u16 player id
+// and the auth as a string (u16 length, bytes; empty: the player has none known any more). A writer puts one table in
+// the setup and then one event for each change. A reader keeps the last auth of each player; a player gone (Ev_PlayerGone)
+// loses its auth. Only auths the server shows to everyone are written: never a hidden login, never a real name. A reader
+// that does not know the type skips it as any other.
+//
+// Ev_View (19) is what a player's own client says of its camera: u16 player id, f32 game time (the client's,
+// the time base of its turns), u8 kind (ViewKind), then by kind: a key: u8 key (ViewKey), u8 flags (1: down, 2: the time
+// is the key event's own, else the frame's); a mode: u8 view mode (eCamMode); a setting: u8 setting (ViewSetting), f32
+// value; a pose: f32 x, y, z of the eye, f32 yaw and pitch of the view (radians), f32 field of view (degrees). A kind a
+// reader does not know keeps its kind only. A client sends all its camera settings (ViewSetting) with its first views,
+// then each change: with the keys and modes, a replay rebuilds the player's view with the game's own camera. Poses
+// come only when the room asks for them (CAMERA_REPORT_POSES), to check that rebuild. The client says it, so it is evidence only. It never goes into a public
+// file: the room puts it into the round's own view file (the compact form with the round's start and these events).
+//
+// Ev_PingCharity (20) is a ping charity as the room has it: u8 of (0: a player's PING_CHARITY, as the
+// player's client sends it; 1: the room's PING_CHARITY_SERVER), u16 player id (0 for the room's), f32 game time, i32
+// the value (ms). A room writes a player's when it is first known and at each change, and the room's at each change.
+// Like the pings, it is for the full record only: never in a public file nor a view file (the compact writer leaves it
+// out).
 
 #ifndef ArmageTron_gRecordFormat_H
 #define ArmageTron_gRecordFormat_H
@@ -42,6 +63,7 @@ struct Limits
         kMaxCompact = 64 << 20,     //!< a compact stream, all its blocks together
         kMaxRaw = 256 << 20,        //!< a version 1 file's blocks together, inflated
         kMaxEvents = 4000000,       //!< the events of a file
+        kMaxAuth = 255,             //!< an auth (Ev_Auths)
     };
 };
 
@@ -62,6 +84,9 @@ enum EventType
     Ev_RoundEnd = 13,   //!< the round ended
     // 14 to 16 are taken: a reader skips them as any type it does not know
     Ev_Text = 17,       //!< a public line for viewers (chat, console, centre). Live streams only, never in a file.
+    Ev_Auths = 18,      //!< players' public auths, by player id (see above)
+    Ev_View = 19,       //!< a player's own view: a camera key, mode, setting or pose (see above). Never public.
+    Ev_PingCharity = 20,    //!< a player's PING_CHARITY or the room's PING_CHARITY_SERVER changed (see above). Never public.
 };
 
 enum CycleKind
@@ -180,6 +205,108 @@ struct Text
     std::string text;
 };
 
+//! a player's public auth (Ev_Auths)
+struct Auth
+{
+    uint16_t player = 0;
+    std::string auth;       //!< "name@authority"; empty: none known any more
+};
+
+enum ViewKind
+{
+    ViewKind_Key = 0,
+    ViewKind_Mode = 1,
+    ViewKind_Setting = 2,
+    ViewKind_Pose = 3,
+};
+
+//! the keys of the camera; the four glances in the order of eCamera's glance keys
+enum ViewKey
+{
+    ViewKey_GlanceForward = 0,
+    ViewKey_GlanceBack = 1,
+    ViewKey_GlanceRight = 2,
+    ViewKey_GlanceLeft = 3,
+    ViewKey_SwitchView = 4,
+    ViewKey_ZoomIn = 5,
+    ViewKey_ZoomOut = 6,
+    ViewKey_LookLeft = 7,
+    ViewKey_LookRight = 8,
+    ViewKey_LookUp = 9,
+    ViewKey_LookDown = 10,
+    ViewKey_MoveLeft = 11,
+    ViewKey_MoveRight = 12,
+    ViewKey_MoveForward = 13,
+    ViewKey_MoveBack = 14,
+    ViewKey_MoveUp = 15,
+    ViewKey_MoveDown = 16,
+    ViewKey_Count = 17,
+};
+
+//! the camera settings a view event can name
+enum ViewSetting
+{
+    ViewSetting_Fov = 0,            //!< the player's field of view setting
+    ViewSetting_CustomBack = 1,     //!< CAMERA_CUSTOM_BACK
+    ViewSetting_CustomRise = 2,     //!< CAMERA_CUSTOM_RISE
+    ViewSetting_CustomPitch = 3,    //!< CAMERA_CUSTOM_PITCH
+    ViewSetting_GlanceMode = 4,     //!< CAMERA_GLANCE_MODE (-1: this game's glance, 0 and up: the glance of 0.4)
+    ViewSetting_CustomBackSpeed = 5,        //!< CAMERA_CUSTOM_BACK_FROMSPEED
+    ViewSetting_CustomRiseSpeed = 6,        //!< CAMERA_CUSTOM_RISE_FROMSPEED
+    ViewSetting_CustomZoom = 7,             //!< CAMERA_CUSTOM_ZOOM
+    ViewSetting_CustomTurnSpeed = 8,        //!< CAMERA_CUSTOM_TURN_SPEED
+    ViewSetting_CustomTurnSpeed180 = 9,     //!< CAMERA_CUSTOM_TURN_SPEED_180
+    ViewSetting_GlanceBack = 10,            //!< CAMERA_GLANCE_BACK
+    ViewSetting_GlanceRise = 11,            //!< CAMERA_GLANCE_RISE
+    ViewSetting_GlanceBackSpeed = 12,       //!< CAMERA_GLANCE_BACK_FROMSPEED
+    ViewSetting_GlanceRiseSpeed = 13,       //!< CAMERA_GLANCE_RISE_FROMSPEED
+    ViewSetting_GlancePitch = 14,           //!< CAMERA_GLANCE_PITCH
+    ViewSetting_InTurnSpeed = 15,           //!< CAMERA_IN_TURN_SPEED
+    ViewSetting_GlanceSpeed = 16,           //!< CAMERA_GLANCE_ANGULAR_VELOCITY
+    ViewSetting_GlanceSpeedBonus = 17,      //!< CAMERA_GLANCE_ANGULAR_VELOCITY_BONUS
+    ViewSetting_GlanceReturn = 18,          //!< CAMERA_GLANCE_RETURN (0 or 1)
+    ViewSetting_GlanceReturnStop = 19,      //!< CAMERA_GLANCE_RETURN_STOP
+    ViewSetting_GlanceReturnStopSmart = 20, //!< CAMERA_GLANCE_RETURN_STOP_SMART
+    ViewSetting_GlanceStacking = 21,        //!< CAMERA_GLANCE_STACKING (0 or 1)
+    ViewSetting_GlanceTakeover = 22,        //!< CAMERA_GLANCE_TAKEOVER (0 or 1)
+    ViewSetting_GlanceSnap = 23,            //!< CAMERA_GLANCE_SNAP (0 or 1)
+    ViewSetting_GlanceForwardSnap = 24,     //!< CAMERA_GLANCE_FORWARD_SNAP (0 or 1)
+    ViewSetting_GlanceHold = 25,            //!< CAMERA_GLANCE_HOLD (0 or 1)
+    ViewSetting_FollowModelTurn = 26,       //!< CAMERA_FOLLOW_MODEL_TURN (0 or 1)
+    ViewSetting_StartCamera = 27,           //!< the player's start camera (eCamMode)
+    ViewSetting_SmartGlanceBack = 28,       //!< CAMERA_SMART_GLANCING_BACK
+    ViewSetting_SmartGlanceHeight = 29,     //!< CAMERA_SMART_GLANCING_HEIGHT
+    ViewSetting_PredictObjects = 30,       //!< PREDICT_OBJECTS: how the client drew the other cycles (0 or 1)
+    ViewSetting_LagOMeter = 31,            //!< LAG_O_METER (0 or 1)
+    ViewSetting_Count = 32,
+};
+
+//! a ping charity of a player or of the room (Ev_PingCharity)
+struct PingCharity
+{
+    uint8_t of = 0;         //!< 0: a player's PING_CHARITY, 1: the room's PING_CHARITY_SERVER
+    uint16_t player = 0;    //!< of 0: the player; else 0
+    float t = 0;
+    int32_t value = 0;      //!< ms
+};
+
+//! one thing a player's own camera did (Ev_View). Only the part named by kind is used.
+struct View
+{
+    uint16_t player = 0;
+    float t = 0;            //!< the client's game time
+    uint8_t kind = 0;       //!< ViewKind
+    uint8_t key = 0;        //!< ViewKind_Key: ViewKey
+    uint8_t down = 0;       //!< ViewKind_Key: 1 down, 0 up
+    uint8_t eventClock = 0; //!< ViewKind_Key: 1 if t is the key event's own time, 0 if the frame's
+    uint8_t mode = 0;       //!< ViewKind_Mode: the view mode now (eCamMode)
+    uint8_t setting = 0;    //!< ViewKind_Setting: ViewSetting
+    float value = 0;        //!< ViewKind_Setting: the setting's value now
+    float x = 0, y = 0, z = 0;  //!< ViewKind_Pose: the eye
+    float yaw = 0, pitch = 0;   //!< ViewKind_Pose: where it looks, radians (yaw from the x axis, pitch up from the floor)
+    float fov = 0;              //!< ViewKind_Pose: degrees
+};
+
 //! One decoded event. Only the part named by type is filled.
 struct Event
 {
@@ -195,6 +322,9 @@ struct Event
     Clock clock;
     RoundEnd roundEnd;
     Text text;
+    View view;              //!< Ev_View
+    PingCharity pingCharity;    //!< Ev_PingCharity
+    std::vector< Auth > auths;  //!< Ev_Auths
     float t = 0;            //!< Ev_ZoneGone, Ev_PlayerGone, Ev_SetupDone: when
 };
 
@@ -212,6 +342,9 @@ bool Write( std::vector< uint8_t > & out, Zone const & z );
 bool Write( std::vector< uint8_t > & out, Clock const & c );
 bool Write( std::vector< uint8_t > & out, RoundEnd const & e );
 bool Write( std::vector< uint8_t > & out, Text const & t );
+bool Write( std::vector< uint8_t > & out, View const & v );
+bool Write( std::vector< uint8_t > & out, PingCharity const & p );
+bool WriteAuths( std::vector< uint8_t > & out, std::vector< Auth > const & auths );
 
 // *** decoding
 

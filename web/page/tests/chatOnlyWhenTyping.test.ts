@@ -5,6 +5,7 @@ import { CHAT_ONLY_WHEN_TYPING, chatOnlyWhenTyping, chatRestHidden, isPlayerChat
 import { ALL_ROWS } from "../src/settings/schema.ts";
 import { buildBlob } from "../src/settings/sync.ts";
 import type { Aa } from "../src/aa/types.ts";
+import { sortConsole } from "../src/chat/sort.ts";
 
 const aaWith = (value: string | null) => ({ getConfig: (name: string) => (name === CHAT_ONLY_WHEN_TYPING && value !== null ? { value } : null) }) as unknown as Aa;
 
@@ -90,4 +91,24 @@ test("HUD & CHAT has the row in its chat group, for the browser too, at always b
 test("the setting follows the account with the other HUD & CHAT rows", () => {
   const blob = buildBlob("CHAT_ONLY_WHEN_TYPING 1\nSHOW_HUD 1\n", {});
   assert.match(blob, /^CHAT_ONLY_WHEN_TYPING 1$/m);
+});
+
+test("a direct message an official room prints to a desktop player is a whisper, so the setting hides it too", () => {
+  const from = sortConsole("0xff8cff[from Wren @ Fortress US] are you there?\n", 1);
+  assert.equal(from?.kind, "whisper");
+  assert.equal(from?.from?.name, "Wren");
+  assert.equal(from?.toYou, true);
+  assert.equal(from?.text, "are you there?");
+  assert.equal(from?.dm?.where, "Fortress US");
+  assert.equal(isPlayerChat(from!), true);
+  // the player's own message on its way
+  const to = sortConsole("0xff8cff[to Wren] yes", 2);
+  assert.equal(to?.kind, "whisper");
+  assert.equal(to?.from?.local, true);
+  assert.equal(to?.to, "Wren");
+  assert.equal(to?.dm?.where, null);
+  // the same words without the whisper's colour: a server's line, as before
+  assert.equal(sortConsole("[from Wren] are you there?", 3)?.kind, "server");
+  // the unread note stays a server line: it says that messages wait
+  assert.equal(sortConsole("You have 2 unread messages; /r answers the last (Wren).", 4)?.kind, "server");
 });

@@ -53,6 +53,15 @@ export function onExternalResult(platformOrigin: string, handler: (result: Exter
   };
 }
 
+// A result is taken only by the tab that opened a popup, within this long: the relay page posts on a channel every tab
+// of the origin hears, and any page can open the relay with a made-up result. The platform's start takes no value of
+// the page's own that comes back with the result, so the tab cannot tell its own flow from another one
+export const POPUP_RESULT_MS = 15 * 60 * 1000;
+
+export function resultExpected(startedAt: number | null, now: number): boolean {
+  return startedAt !== null && now - startedAt >= 0 && now - startedAt <= POPUP_RESULT_MS;
+}
+
 // open the popup; must run inside the user's click / key press (popup blockers). The
 // return value is not useful on an isolated page (the proxy reads as closed once the
 // popup leaves this origin), so the page never polls it.

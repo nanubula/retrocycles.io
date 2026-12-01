@@ -210,6 +210,7 @@ struct gPlatformHeartbeat
     int protocolMin{};    // the network protocol versions a new client may speak
     int protocolMax{};    // (sn_CurrentVersion(): it overlaps the client's or the login is refused)
     bool platformLogin{}; // PLATFORM_LOGIN: login tokens are accepted
+    double rubber{-1};    // CYCLE_RUBBER now, for server browsers; below 0: left out
     struct Moderation     // the moderation in force (contract section 5)
     {
         bool chatFilter{}; // PLATFORM_CHAT_FILTER: chat is checked with the platform
@@ -287,6 +288,7 @@ struct gPlatformHttpConfig
     std::function<ePlatformPlayerCounts()> countPlayers{};
     std::function<std::vector<ePlatformRosterPlayer>()> rosterPlayers{}; // default: ePlatform::RosterPlayers()
     std::function<std::pair<int, int>()> protocolVersions{}; // default: sn_CurrentVersion() min, max
+    std::function<double()> rubber{}; // default: CYCLE_RUBBER (the server info's settings digest)
     std::function<std::string(int userID)> roomTicketOf{}; // default: sn_PeerTicket(), the signalling URL's ?ticket=
     gPlatformRoomEffects room{};
     gPlatformModerationEffects moderation{}; // empty members: the running server (report: the event stream)

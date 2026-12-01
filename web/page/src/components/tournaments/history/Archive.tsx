@@ -75,7 +75,7 @@ export function RecordRow({ r, onOpen, compact }: { r: HistoryEventRow; onOpen()
     <li>
       <button type="button" className={"hs-row" + (compact ? " is-compact" : "")} onClick={onOpen} aria-label={rowLabel(r)}>
         <span className="hs-no">{e.number != null ? num(e.number) : e.name}</span>
-        <span className={"hs-date" + (r.dateDoubtful ? " is-doubt" : "")} title={r.dateDoubtful ? t("hist.date.doubt") : undefined}>
+        <span className={"hs-date" + (r.dateDoubtful ? " is-doubt" : "")} data-tip={r.dateDoubtful ? t("hist.date.doubt") : undefined}>
           {dayText(e.startsAt, r.historical, false)}
           {r.dateDoubtful && <span className="vh">{" " + t("hist.date.doubt")}</span>}
         </span>
@@ -108,7 +108,7 @@ export function RecordRow({ r, onOpen, compact }: { r: HistoryEventRow; onOpen()
           {replays > 0 && (
             <>
               <Icon name="play" className="hs-rep-icon" />
-              <span title={t("hist.row.replays", { n: replays })}>{t("hist.row.replaysShort", { n: replays })}</span>
+              <span data-tip={t("hist.row.replays", { n: replays })}>{t("hist.row.replaysShort", { n: replays })}</span>
             </>
           )}
         </span>

@@ -114,7 +114,7 @@ export interface TextRow extends RowBase {
 
 // rows that are more than one setting, or none of the game's
 export interface SpecialRow extends RowBase {
-  kind: "update-status" | "fps-now" | "name" | "colour" | "rig-custom" | "rig-glance" | "glance-copy" | "glance-held" | "layout" | "touch-layout" | "camera-preset" | "hud-style" | "classic-hud" | "rubber-glow" | "kill-feed" | "alive-count" | "graphics-preset" | "fullscreen" | "fullscreen-display" | "refresh-rate" | "shared" | "community-login" | "kept-logins" | "link-account" | "link-privacy" | "duels" | "duel-blocks" | "audio" | "every-setting" | "config-file" | "instant-chats" | "language" | "menu-background" | "record-games" | "record-cap" | "record-open" | "clip-key" | "clip-before" | "clip-res" | "clip-limit";
+  kind: "update-status" | "fps-now" | "name" | "colour" | "rig-custom" | "rig-glance" | "glance-copy" | "glance-held" | "layout" | "touch-layout" | "camera-preset" | "hud-style" | "classic-hud" | "rubber-glow" | "kill-feed" | "kill-feed-classic" | "alive-count" | "tronstats-names" | "graphics-preset" | "fullscreen" | "fullscreen-display" | "refresh-rate" | "shared" | "community-login" | "kept-logins" | "link-account" | "link-privacy" | "duels" | "duel-blocks" | "audio" | "every-setting" | "config-file" | "instant-chats" | "language" | "menu-background" | "app-choice" | "usage-stats" | "record-games" | "record-cap" | "record-open" | "clip-key" | "clip-before" | "clip-res" | "clip-limit" | "replay-show-view";
 }
 
 export interface KeyRow extends RowBase {
@@ -182,6 +182,17 @@ const metres = (v: number) => trim(v) + " m";
 // 6 m / 4 m camera sits 21 m back and 16 m up. The rig and these rows say where it is at this speed
 export const REFERENCE_SPEED = 30;
 const atSpeed = (v: number) => (v > 0 ? t("settings.speed.at", { v: trim(v * REFERENCE_SPEED) }) : t("settings.speed.none"));
+
+// the custom and glance cameras' ranges, for the sliders and the rig's drag (Rig). The game takes any number for
+// these (eCamera.cpp: plain tSettingItem<REAL>, no clamp), so the ranges are what makes sense to drive with: a
+// camera behind the cycle and over the floor, up to 100 m; a tilt short of straight up or down (the pitch is a
+// slope: at 90 degrees it has no value); at speed up to 3 m a m/s (90 m more at the stock speed)
+export const CAMERA_LIMITS = {
+  back: { min: 0, max: 100 },
+  rise: { min: 0, max: 100 },
+  fromSpeed: { min: 0, max: 3 },
+  tilt: { min: -89, max: 89 }
+} as const;
 
 // ---- the tabs ------------------------------------------------------------------------------
 
@@ -287,6 +298,10 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         rows: [
           { kind: "language", id: "language", label: "settings.row.language", hint: "settings.row.language.hint", keywords: ["language", "lang", "sprache", "langue", "idioma", "język", "translation"] },
           { kind: "shared", id: "shared", label: "settings.row.shared", hint: "settings.row.shared.hint", keywords: ["public computer", "library"] },
+          // the usage statistics (platform/analytics.ts usageOn): the same choice as the cookie banner's answer
+          { kind: "usage-stats", id: "usage-stats", label: "settings.row.usage", hint: "settings.row.usage.hint", keywords: ["analytics", "statistics", "privacy", "tracking", "cookies", "consent"] },
+          // what an invite link does in this browser (settings/appChoice.ts): the undo of the invite panel's ALWAYS
+          { kind: "app-choice", id: "app-choice", label: "settings.row.appChoice", hint: "settings.row.appChoice.hint", keywords: ["invite", "link", "app", "browser", "always", "open in the app", "join link"] },
           { kind: "community-login", id: "community-login", label: "settings.row.communityLogin", hint: "settings.row.communityLogin.hint", keywords: ["login", "authority", "community server", "access level", "/login"] },
           { kind: "kept-logins", id: "kept-logins", label: "settings.row.keptLogins", hint: "settings.row.keptLogins.hint", keywords: ["password", "delete passwords", "credential manager", "keychain", "forums", "remember"] },
           { kind: "link-account", id: "account", label: "settings.row.account", keywords: ["sign in", "password", "sessions", "linked ids"] },
@@ -306,7 +321,7 @@ export const TAB_ROWS: Record<TabId, Tab> = {
   },
 
   // REPLAYS AND CLIPS: the player's own games recorded on this device (page settings, platform/localGames.ts;
-  // off by default), then the clip settings (platform/clipPrefs.ts)
+  // off by default), then the clip settings (platform/clipPrefs.ts), then the account's "Show my view in replays"
   replays: {
     id: "replays",
     groups: [
@@ -327,6 +342,14 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           { kind: "clip-before", id: "clip-before", label: "settings.row.clip-before", keywords: ["clip", "seconds", "length", "before"] },
           { kind: "clip-res", id: "clip-res", label: "settings.row.clip-res", keywords: ["clip", "video", "resolution", "720p", "1080p", "1440p", "mp4", "download"] },
           { kind: "clip-limit", id: "clip-limit", label: "settings.row.clip-limit", keywords: ["clip", "video", "size", "mb", "bitrate", "download"] }
+        ]
+      },
+      {
+        id: "replay-camera",
+        head: "settings.group.replay-camera",
+        rows: [
+          // "Show my view in replays": an account setting, signed in only
+          { kind: "replay-show-view", id: "replay-show-view", label: "settings.row.replay-show-view", hint: "settings.row.replay-show-view.hint", keywords: ["replay", "clip", "view", "player's view", "glance", "camera", "privacy", "share"] }
         ]
       }
     ]
@@ -428,26 +451,25 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         head: "settings.group.custom",
         rows: [
           { kind: "rig-custom", id: "rig-custom", label: "settings.row.rig-custom", keywords: ["drag", "rig", "camera position"] },
-          { kind: "slider", id: "back", label: "settings.row.back", name: "CAMERA_CUSTOM_BACK", def: 6, min: 0, max: 40, step: 0.25, unit: "m", words: metres, keywords: ["back", "camera_custom_back"] },
-          { kind: "slider", id: "rise", label: "settings.row.rise", name: "CAMERA_CUSTOM_RISE", def: 4, min: 0, max: 30, step: 0.25, unit: "m", words: metres, keywords: ["rise", "camera_custom_rise"] },
-          { kind: "slider", id: "back-speed", label: "settings.row.back-speed", name: "CAMERA_CUSTOM_BACK_FROMSPEED", def: 0.5, min: 0, max: 1.5, step: 0.05, words: atSpeed, keywords: ["fromspeed", "back_fromspeed", "speed"] },
-          { kind: "slider", id: "rise-speed", label: "settings.row.rise-speed", name: "CAMERA_CUSTOM_RISE_FROMSPEED", def: 0.4, min: 0, max: 1.5, step: 0.05, words: atSpeed, keywords: ["fromspeed", "rise_fromspeed", "speed"] },
+          { kind: "slider", id: "back", label: "settings.row.back", name: "CAMERA_CUSTOM_BACK", def: 6, ...CAMERA_LIMITS.back, step: 0.25, unit: "m", words: metres, keywords: ["back", "camera_custom_back"] },
+          { kind: "slider", id: "rise", label: "settings.row.rise", name: "CAMERA_CUSTOM_RISE", def: 4, ...CAMERA_LIMITS.rise, step: 0.25, unit: "m", words: metres, keywords: ["rise", "camera_custom_rise"] },
+          { kind: "slider", id: "back-speed", label: "settings.row.back-speed", name: "CAMERA_CUSTOM_BACK_FROMSPEED", def: 0.5, ...CAMERA_LIMITS.fromSpeed, step: 0.05, words: atSpeed, keywords: ["fromspeed", "back_fromspeed", "speed"] },
+          { kind: "slider", id: "rise-speed", label: "settings.row.rise-speed", name: "CAMERA_CUSTOM_RISE_FROMSPEED", def: 0.4, ...CAMERA_LIMITS.fromSpeed, step: 0.05, words: atSpeed, keywords: ["fromspeed", "rise_fromspeed", "speed"] },
           {
             kind: "slider",
             id: "pitch",
             label: "settings.row.pitch",
             name: "CAMERA_CUSTOM_PITCH",
             def: 30,
-            min: -10,
-            max: 80,
+            ...CAMERA_LIMITS.tilt,
             step: 1,
             words: tiltWords,
             fromGame: tiltFromPitch,
             toGame: pitchFromTilt,
             keywords: ["pitch", "angle", "camera_custom_pitch"]
           },
-          { kind: "slider", id: "turn", label: "settings.row.turn", name: "CAMERA_CUSTOM_TURN_SPEED", def: 4, min: 0, max: 50, step: 0.5, say: followSay, keywords: ["turn speed", "turn_speed", "rotation"] },
-          { kind: "slider", id: "turn-180", label: "settings.row.turn-180", name: "CAMERA_CUSTOM_TURN_SPEED_180", def: 4, min: 0, max: 10, step: 0.5, words: (v) => "× " + trim(v), keywords: ["turn_speed_180", "180"] },
+          { kind: "slider", id: "turn", label: "settings.row.turn", name: "CAMERA_CUSTOM_TURN_SPEED", def: 4, min: 0, max: 100, step: 0.5, say: followSay, keywords: ["turn speed", "turn_speed", "rotation"] },
+          { kind: "slider", id: "turn-180", label: "settings.row.turn-180", name: "CAMERA_CUSTOM_TURN_SPEED_180", def: 4, min: 0, max: 20, step: 0.5, words: (v) => "× " + trim(v), keywords: ["turn_speed_180", "180"] },
           // the turn's target: the driving direction (0.2.8) or the cycle model's easing heading (0.2.9.2 and later, 0.4)
           yes("eased-turn", "CAMERA_FOLLOW_MODEL_TURN", "0", { hint: "settings.row.eased-turn.hint", desktopOnly: true, keywords: ["floaty", "crisp", "eased", "camera_follow_model_turn", "0.2.8", "0.4"] })
         ]
@@ -457,13 +479,13 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         head: "settings.group.glance",
         rows: [
           { kind: "rig-glance", id: "rig-glance", label: "settings.row.rig-glance", keywords: ["drag", "rig", "glance position", "look left", "look back"] },
-          { kind: "slider", id: "g-back", label: "settings.row.g-back", name: "CAMERA_GLANCE_BACK", def: 6, min: 0, max: 40, step: 0.25, unit: "m", words: metres, keywords: ["glance back", "camera_glance_back"] },
-          { kind: "slider", id: "g-rise", label: "settings.row.g-rise", name: "CAMERA_GLANCE_RISE", def: 4, min: 0, max: 30, step: 0.25, unit: "m", words: metres, keywords: ["glance rise", "camera_glance_rise"] },
-          { kind: "slider", id: "g-pitch", label: "settings.row.g-pitch", name: "CAMERA_GLANCE_PITCH", def: 30, min: -10, max: 80, step: 1, words: tiltWords, fromGame: tiltFromPitch, toGame: pitchFromTilt, keywords: ["glance pitch", "camera_glance_pitch"] },
+          { kind: "slider", id: "g-back", label: "settings.row.g-back", name: "CAMERA_GLANCE_BACK", def: 6, ...CAMERA_LIMITS.back, step: 0.25, unit: "m", words: metres, keywords: ["glance back", "camera_glance_back"] },
+          { kind: "slider", id: "g-rise", label: "settings.row.g-rise", name: "CAMERA_GLANCE_RISE", def: 4, ...CAMERA_LIMITS.rise, step: 0.25, unit: "m", words: metres, keywords: ["glance rise", "camera_glance_rise"] },
+          { kind: "slider", id: "g-pitch", label: "settings.row.g-pitch", name: "CAMERA_GLANCE_PITCH", def: 30, ...CAMERA_LIMITS.tilt, step: 1, words: tiltWords, fromGame: tiltFromPitch, toGame: pitchFromTilt, keywords: ["glance pitch", "camera_glance_pitch"] },
           { kind: "glance-copy", id: "glance-copy", label: "settings.row.glance-copy" },
           // how the camera turns to a glance: this game's glance, or one of the 0.4 client's modes with their own two rows
           { kind: "choice", id: "glance-mode", label: "settings.row.glance-mode", hint: "settings.row.glance-mode.hint", name: "CAMERA_GLANCE_MODE", def: "-1", options: GLANCE_MODE_OPTIONS, keywords: ["0.4", "camera_glance_mode", "glance mode"] },
-          yes("glance-return", "CAMERA_GLANCE_RETURN", "1", { hint: "settings.row.glance-return.hint", showWhen: glance04, keywords: ["camera_glance_return", "0.4"] }),
+          yes("glance-return", "CAMERA_GLANCE_RETURN", "1", { showWhen: glance04, keywords: ["camera_glance_return", "0.4"] }),
           yes("glance-stacking", "CAMERA_GLANCE_STACKING", "0", { hint: "settings.row.glance-stacking.hint", showWhen: glance04, keywords: ["camera_glance_stacking", "0.4"] }),
           // this game's glance (eCamera.cpp): one switch for the three rows under it
           { kind: "glance-held", id: "glance-held", label: "settings.row.glance-held", hint: "settings.row.glance-held.hint", needs: glanceOurs, keywords: ["0.4", "experimental", "glance hold", "glance snap", "fast glance", "held"] },
@@ -477,12 +499,12 @@ export const TAB_ROWS: Record<TabId, Tab> = {
         head: "settings.group.more",
         more: true,
         rows: [
-          { kind: "slider", id: "g-back-speed", label: "settings.row.g-back-speed", name: "CAMERA_GLANCE_BACK_FROMSPEED", def: 0.5, min: 0, max: 1.5, step: 0.05, words: atSpeed, keywords: ["fromspeed", "glance"] },
-          { kind: "slider", id: "g-rise-speed", label: "settings.row.g-rise-speed", name: "CAMERA_GLANCE_RISE_FROMSPEED", def: 0.4, min: 0, max: 1.5, step: 0.05, words: atSpeed, keywords: ["fromspeed", "glance"] },
-          { kind: "slider", id: "zoom", label: "settings.row.zoom", name: "CAMERA_CUSTOM_ZOOM", def: 0, min: 0, max: 2, step: 0.05, words: trim, keywords: ["camera_custom_zoom"] },
+          { kind: "slider", id: "g-back-speed", label: "settings.row.g-back-speed", name: "CAMERA_GLANCE_BACK_FROMSPEED", def: 0.5, ...CAMERA_LIMITS.fromSpeed, step: 0.05, words: atSpeed, keywords: ["fromspeed", "glance"] },
+          { kind: "slider", id: "g-rise-speed", label: "settings.row.g-rise-speed", name: "CAMERA_GLANCE_RISE_FROMSPEED", def: 0.4, ...CAMERA_LIMITS.fromSpeed, step: 0.05, words: atSpeed, keywords: ["fromspeed", "glance"] },
+          { kind: "slider", id: "zoom", label: "settings.row.zoom", name: "CAMERA_CUSTOM_ZOOM", def: 0, min: 0, max: 5, step: 0.05, words: trim, keywords: ["camera_custom_zoom"] },
           yes("incam-centre", "CAMCENTER_1", "1", { keywords: ["camcenter"] }),
           yes("incam-wobble", "CAMWOBBLE_1", "0", { keywords: ["wobble", "camwobble"] }),
-          { kind: "slider", id: "incam-turn", label: "settings.row.incam-turn", name: "CAMERA_IN_TURN_SPEED", def: 40, min: 0, max: 100, step: 1, say: followSay },
+          { kind: "slider", id: "incam-turn", label: "settings.row.incam-turn", name: "CAMERA_IN_TURN_SPEED", def: 40, min: 0, max: 200, step: 1, say: followSay },
           yes("auto-incam", "AUTO_INCAM_1", "0", { keywords: ["auto_incam"] })
         ]
       },
@@ -741,6 +763,8 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           { kind: "rubber-glow", id: "rubber-glow", label: "settings.row.rubber-glow", hint: "settings.row.rubber-glow.hint", modernHud: true, keywords: ["glow", "border", "edge", "vignette", "rubber", "warning", "danger"] },
           { kind: "kill-feed", id: "kill-feed", label: "settings.row.kill-feed", hint: "settings.row.kill-feed.hint", modernHud: true, keywords: ["feed", "kills", "deaths", "events", "killfeed", "chat"] },
           { kind: "alive-count", id: "alive-count", label: "settings.row.alive-count", hint: "settings.row.alive-count.hint", modernHud: true, keywords: ["alive", "enemies", "friends", "teammates", "players left"] },
+          // CLASSIC's kill feed: the same feed over the game's own HUD, off by default (settings/hudStyle.ts)
+          { kind: "kill-feed-classic", id: "kill-feed-classic", label: "settings.row.kill-feed", hint: "settings.row.kill-feed.hint", classicHud: true, keywords: ["feed", "kills", "deaths", "events", "killfeed", "chat"] },
           yes("show-speed", "SHOW_SPEED", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_speed", "meter"] }),
           yes("show-rubber", "SHOW_RUBBER", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_rubber", "meter"] }),
           yes("show-brake", "SHOW_BRAKE", "1", { needs: hudNeeds, classicHud: true, keywords: ["show_brake", "meter"] }),
@@ -781,7 +805,11 @@ export const TAB_ROWS: Record<TabId, Tab> = {
       {
         id: "chat",
         head: "settings.group.chat",
-        rows: [{ kind: "segment", id: "chat-shown", label: "settings.row.chat-shown", hint: "settings.row.chat-shown.hint", name: "CHAT_ONLY_WHEN_TYPING", def: "0", options: CHAT_SHOWN_OPTIONS, keywords: ["chat_only_when_typing", "hide chat", "chat", "messages", "typing"] }]
+        rows: [
+          { kind: "segment", id: "chat-shown", label: "settings.row.chat-shown", hint: "settings.row.chat-shown.hint", name: "CHAT_ONLY_WHEN_TYPING", def: "0", options: CHAT_SHOWN_OPTIONS, keywords: ["chat_only_when_typing", "hide chat", "chat", "messages", "typing"] },
+          // the tronstats nicknames of logged-in players in place of their names (platform/nicknames.ts): a page choice, off by default
+          { kind: "tronstats-names", id: "tronstats-names", label: "settings.row.tronstats-names", hint: "settings.row.tronstats-names.hint", keywords: ["tronstats", "nickname", "names", "auth", "login", "global id"] }
+        ]
       },
       { id: "instant", head: "settings.group.instant", rows: [{ kind: "instant-chats", id: "instant", label: "settings.row.instant", keywords: ["instant_chat_string", "macro", "binds"] }] }
     ]
@@ -945,6 +973,6 @@ export const TOUCH_ROWS: ReadonlySet<string> = new Set([
   "touch-layout",
   "camera-preset", "start-cam", "fov", "rig-custom", "back", "rise", "pitch", "turn", "turn-180",
   "fps-now", "quality", "menu-background", "render-scale", "glass",
-  "hud-style", "rubber-glow", "kill-feed", "alive-count",
+  "hud-style", "rubber-glow", "kill-feed", "alive-count", "tronstats-names",
   "audio", "sound-quality"
 ]);

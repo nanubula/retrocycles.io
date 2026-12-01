@@ -415,3 +415,64 @@ test("an import made while the page runs is cleared by the next save", async () 
   assert.equal(r.calls.put.length, 2);
   assert.equal(keep, false);
 });
+
+test("an import made while the page runs that changes nothing is cleared without a save", async () => {
+  const r = rig();
+  let keep = false;
+  r.deps.keepLocal = () => keep;
+  r.deps.keptLocal = () => {
+    keep = false;
+  };
+  const s = createConfigSync(r.deps);
+  await s.start();
+  keep = true; // Settings > IMPORT of the same settings
+  s.changed();
+  r.fire();
+  await tick();
+  assert.equal(r.calls.put.length, 1); // only the first upload
+  assert.equal(keep, false);
+});
+
+test("an import belongs to the account that first saw it: another account on this computer takes its own settings", async () => {
+  let bound: string | null = "u2";
+  const r = rig({ gets: [{ status: "ok", text: remoteText, version: 4 }] });
+  const keep = keeping(r);
+  r.deps.importUser = () => bound;
+  r.deps.setImportUser = (id) => {
+    bound = id;
+  };
+  await createConfigSync(r.deps).start();
+  assert.equal(r.calls.imported.length, 1); // the account's settings, not the import
+  assert.equal(r.calls.put.length, 0);
+  assert.equal(keep(), true); // still waiting for u2
+  assert.equal(bound, "u2");
+});
+
+test("an import with no account yet is bound to the first one, and the binding goes once it is saved", async () => {
+  let bound: string | null = null;
+  const seen: Array<string | null> = [];
+  const r = rig({ gets: [{ status: "ok", text: remoteText, version: 4 }] });
+  const keep = keeping(r);
+  r.deps.importUser = () => bound;
+  r.deps.setImportUser = (id) => {
+    seen.push(id);
+    bound = id;
+  };
+  await createConfigSync(r.deps).start();
+  assert.equal(r.calls.put.length, 1);
+  assert.equal(keep(), false);
+  assert.deepEqual(seen, ["u1", null]);
+});
+
+test("the account's page values are told at the first read, also when nothing is applied", async () => {
+  const text = buildBlob(DEVICE_EXPORT, { "rc.hudStyle": "classic" });
+  const first = rig({ gets: [{ status: "ok", text, version: 3 }] });
+  await createConfigSync(first.deps).start();
+  const pages: Array<Record<string, string | null>> = [];
+  const same = rig({ gets: [{ status: "ok", text, version: 3 }], state: first.state() });
+  same.deps.accountPage = (p) => pages.push(p);
+  await createConfigSync(same.deps).start();
+  assert.equal(same.calls.imported.length, 0);
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0]["rc.hudStyle"], "classic");
+});

@@ -4559,6 +4559,8 @@ static void sg_FillCyclePhysics()
         }
     }
     digest.rubberHitWallRatio_ = rubber/(speed*sg_rubberCycleTime);
+    // the setting itself, the number players compare servers by
+    digest.rubber_ = rubber;
 }
 
 static nCallbackFillServerInfo sg_fillCyclePhysics(sg_FillCyclePhysics);

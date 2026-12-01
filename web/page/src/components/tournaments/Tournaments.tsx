@@ -1571,7 +1571,7 @@ function Teams({ e, act }: { e: TournamentDetail; act: Acts }) {
                     {r.isCaptain && <span className="tn-roster-mark">{t("tour.roster.captain")}</span>}
                     {r.role === "sub" && <span className="tn-roster-mark">{t("tour.roster.sub")}</span>}
                     {r.claimed ? (
-                      <span className="tn-roster-claimed" title={t("tour.roster.claimedSay")}>
+                      <span className="tn-roster-claimed" data-tip={t("tour.roster.claimedSay")}>
                         <Icon name="check" className="tn-flag-icon" />
                         {t("tour.roster.claimed")}
                       </span>
@@ -1579,7 +1579,7 @@ function Teams({ e, act }: { e: TournamentDetail; act: Acts }) {
                       <span className="tn-roster-claimed is-not">{t("tour.roster.unclaimed")}</span>
                     )}
                     {canRelease && x.id === captainOf && r.claimed && !r.isCaptain && (
-                      <button type="button" className="tn-text-btn is-small tn-roster-release" title={t("tour.roster.releaseSay", { name: r.name })} disabled={act.busy === "release-" + r.id} onClick={() => act.release(x.id, r.id)}>
+                      <button type="button" className="tn-text-btn is-small tn-roster-release" data-tip={t("tour.roster.releaseSay", { name: r.name })} disabled={act.busy === "release-" + r.id} onClick={() => act.release(x.id, r.id)}>
                         {t("tour.roster.release")}
                       </button>
                     )}
@@ -1763,7 +1763,7 @@ function ClaimView({ token, source, now, guest, onSave, onSignIn, onEvent }: { t
                   type="button"
                   className={"tn-claim-name" + (pick === r.id ? " is-on" : "")}
                   disabled={r.claimed || r.isCaptain}
-                  title={r.isCaptain && !r.claimed ? t("tour.claim.captainOnly") : undefined}
+                  data-tip={r.isCaptain && !r.claimed ? t("tour.claim.captainOnly") : undefined}
                   aria-pressed={pick === r.id}
                   onClick={() => setPick(r.id)}
                 >

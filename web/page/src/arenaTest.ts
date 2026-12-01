@@ -49,10 +49,11 @@ function write(key: string, value: string) {
 let current: { aa: Aa; stadium(): boolean; apply(): void; restore(): void; inSession(): boolean } | null = null;
 
 export function installArenaTest(aa: Aa): () => void {
-  // the player's values, read the first time a session starts (the scene has stopped by then,
-  // so getConfig answers with them, not with the scene's)
+  // the player's values, each read the first time the look sets it: at the start of a session (the scene has stopped
+  // by then, so getConfig answers with them, not with the scene's), HIGH_RIM before a game or a replay starts (rimNow)
   let own: Record<string, string> | null = null;
-  let applied = false;
+  let applied = false; // any of the look is set: restore() puts the player's values back
+  let whole = false; // all of it
 
   const lights = read(KEY_LIGHTS) !== "off";
   aa.setConfig("STADIUM", read(KEY_ARENA) === "classic" ? "0" : "1");
@@ -73,43 +74,77 @@ export function installArenaTest(aa: Aa): () => void {
     return aa.getConfig(from)?.value ?? null;
   };
 
+  // the player's value of a setting, read the first time the look sets it
+  const take = (name: string): boolean => {
+    own ??= {};
+    if (!(name in own)) {
+      const item = aa.getConfig(name);
+      if (item) own[name] = item.value;
+    }
+    return name in own;
+  };
+
   const apply = () => {
     if (!stadium()) return;
-    if (!own) {
-      own = {};
-      for (const [name] of LOOK) {
-        const item = aa.getConfig(name);
-        if (item) own[name] = item.value;
-      }
-    }
     for (const [name, from] of LOOK) {
       const v = value(from);
-      if (v !== null && name in own) aa.setConfig(name, v);
+      if (take(name) && v !== null) aa.setConfig(name, v);
     }
+    applied = true;
+    whole = true;
+  };
+
+  // a game or a replay about to start: the low rim before its first round is built. A rim wall takes HIGH_RIM when the
+  // round's arena is built (eWallRim), and the desktop client's `local` and `replay` states come to the page after
+  // that: the first round of Training and of a replay had the high rim over the stands, their later rounds the low one. The
+  // rest comes with the state, once the home background has stopped (it holds the skies)
+  const rimNow = () => {
+    if (!stadium() || !take("HIGH_RIM")) return;
+    aa.setConfig("HIGH_RIM", "0");
     applied = true;
   };
 
   const restore = () => {
     if (!applied || !own) return;
     applied = false;
+    whole = false;
     for (const [name, v] of Object.entries(own)) aa.setConfig(name, v);
     aa.saveConfig();
   };
 
   const off = aa.on("state", (s: AaState) => {
     if (IN_SESSION.has(s.state)) {
-      if (!applied) apply();
+      if (!whole) apply();
     } else restore();
   });
   // the rounds of a session: again, in case anything set them back meanwhile
   const offRound = aa.on("round", (e: { state: string }) => {
     if (e.state === "started" && applied) apply();
   });
+  // every way into a session calls one of these (Training, a room from Quick Play, the server browser or Direct
+  // Connect, a replay): the rim goes first, so the client has it before it builds the first arena (the desktop host
+  // keeps the calls in order). A refused call puts the player's values back
+  const into = ["connect", "startLocal", "replayLoad"] as const;
+  const calls = aa as unknown as Record<string, ((...args: unknown[]) => boolean) | undefined>;
+  const plain = new Map<string, (...args: unknown[]) => boolean>();
+  for (const name of into) {
+    const call = calls[name];
+    if (typeof call !== "function") continue;
+    plain.set(name, call);
+    calls[name] = (...args: unknown[]) => {
+      const starts = !inSession();
+      if (starts) rimNow();
+      const taken = call.apply(aa, args);
+      if (starts && !taken && !inSession()) restore();
+      return taken;
+    };
+  }
   // a closed tab: the player's values first (the leave's disconnect ends the session after this)
   window.addEventListener("pagehide", restore);
   current = { aa, stadium, apply, restore, inSession };
   console.info("arena: games use the home screen's arena (STADIUM)");
   return () => {
+    for (const [name, call] of plain) calls[name] = call;
     off();
     offRound();
     window.removeEventListener("pagehide", restore);

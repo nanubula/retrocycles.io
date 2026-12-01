@@ -1014,7 +1014,12 @@ TEST_SUITE("gPlatformHttp room serialization")
         CHECK(json["mode"].is_null());
         CHECK(json.find("hostId") == json.end());
         CHECK(json.find("region") == json.end());
+        CHECK(json.find("rubber") == json.end());
         CHECK("draining" == json["state"].get<std::string>());
+
+        // CYCLE_RUBBER, for server browsers, when known
+        heartbeat.rubber = 5;
+        CHECK(5.0 == nlohmann::json::parse(gPlatformHttp::HeartbeatJson(heartbeat))["rubber"].get<double>());
         CHECK(std::string("closing") == gPlatformRoom::StateName(gPlatformRoomState::Closing));
     }
 

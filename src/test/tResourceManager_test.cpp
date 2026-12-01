@@ -1,9 +1,22 @@
+#include "config.h"
 #include "doctest.h"
+#include "tConfiguration.h"
 #include "tResourceManager.h"
 
 #include "MockConsole.h"
 
+#include <initializer_list>
 #include <sstream>
+#include <string>
+
+#if defined(LIBCURL_PROTOCOL_HTTP) && !defined(DEDICATED) && !defined(WIN32)
+#include <arpa/inet.h>
+#include <atomic>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
+#endif
 
 // Tests for tResourceManager system
 // Purpose: Document the status quo behavior and detect regressions
@@ -56,8 +69,8 @@ TEST_SUITE("tResourceManager")
             WHEN("FetchURI is called with NULL URI")
             {
                 std::ostringstream oss;
-                tResourceManager::Result result = tResourceManager::FetchURI(nullptr, oss);
-
+                tResourceManager::Result result = tResourceManager::FetchURI(nullptr, oss, tResourceManager::FetchOptions(tResourceManager::MaxResourceBytes));
+                
                 THEN("returns an error code")
                 {
                     // Should return an error for NULL URI
@@ -68,8 +81,8 @@ TEST_SUITE("tResourceManager")
             WHEN("FetchURI is called with empty URI")
             {
                 std::ostringstream oss;
-                tResourceManager::Result result = tResourceManager::FetchURI("", oss);
-
+                tResourceManager::Result result = tResourceManager::FetchURI("", oss, tResourceManager::FetchOptions(tResourceManager::MaxResourceBytes));
+                
                 THEN("returns an error code")
                 {
                     // Should return an error for empty URI
@@ -99,3 +112,161 @@ TEST_SUITE("tResourceManager")
 // require significant refactoring to make the resource manager more testable.
 
 // Z-Man says: File system access to known files from the repo is fine.
+static bool st_Public4( unsigned char a, unsigned char b, unsigned char c, unsigned char d )
+{
+    unsigned char const address[4] = { a, b, c, d };
+    return tResourceManager::ClassifyIPv4( address ) == tResourceManager::Address_Public;
+}
+
+static bool st_Public6( std::initializer_list< unsigned char > head, std::initializer_list< unsigned char > tail = {} )
+{
+    unsigned char address[16] = { 0 };
+    size_t i = 0;
+    for ( unsigned char byte: head )
+        address[i++] = byte;
+    i = 16 - tail.size();
+    for ( unsigned char byte: tail )
+        address[i++] = byte;
+    return tResourceManager::ClassifyIPv6( address ) == tResourceManager::Address_Public;
+}
+
+TEST_CASE( "server-named resources come only from public addresses" )
+{
+    CHECK( st_Public4( 8, 8, 8, 8 ) );
+    CHECK( st_Public4( 172, 15, 0, 1 ) );
+    CHECK( st_Public4( 172, 32, 0, 1 ) );
+    CHECK( st_Public4( 100, 63, 0, 1 ) );
+    CHECK( st_Public4( 192, 169, 0, 1 ) );
+    CHECK( !st_Public4( 0, 0, 0, 0 ) );
+    CHECK( !st_Public4( 127, 0, 0, 1 ) );
+    CHECK( !st_Public4( 10, 1, 2, 3 ) );
+    CHECK( !st_Public4( 172, 16, 0, 1 ) );
+    CHECK( !st_Public4( 172, 31, 255, 255 ) );
+    CHECK( !st_Public4( 192, 168, 1, 1 ) );
+    CHECK( !st_Public4( 169, 254, 169, 254 ) );
+    CHECK( !st_Public4( 100, 64, 0, 1 ) );
+    CHECK( !st_Public4( 198, 18, 0, 1 ) );
+    CHECK( !st_Public4( 224, 0, 0, 1 ) );
+    CHECK( !st_Public4( 255, 255, 255, 255 ) );
+
+    CHECK( st_Public6( { 0x26, 0x06, 0x47, 0x00 }, { 0x11 } ) );
+    CHECK( !st_Public6( {} ) );                                             // ::
+    CHECK( !st_Public6( {}, { 1 } ) );                                      // ::1
+    CHECK( !st_Public6( { 0xfe, 0x80 }, { 1 } ) );
+    CHECK( !st_Public6( { 0xfe, 0xc0 }, { 1 } ) );
+    CHECK( !st_Public6( { 0xfd, 0x12 }, { 1 } ) );
+    CHECK( !st_Public6( { 0xfc, 0x00 }, { 1 } ) );
+    CHECK( !st_Public6( { 0xff, 0x02 }, { 1 } ) );
+    CHECK( !st_Public6( {}, { 0xff, 0xff, 127, 0, 0, 1 } ) );               // ::ffff:127.0.0.1
+    CHECK( !st_Public6( {}, { 0xff, 0xff, 192, 168, 0, 1 } ) );
+    CHECK( st_Public6( {}, { 0xff, 0xff, 8, 8, 8, 8 } ) );
+    CHECK( !st_Public6( { 0x00, 0x64, 0xff, 0x9b }, { 10, 0, 0, 1 } ) );    // NAT64 of a private address
+    CHECK( st_Public6( { 0x00, 0x64, 0xff, 0x9b }, { 8, 8, 8, 8 } ) );
+
+    // loopback and private networks are a LAN's; link-local and unspecified never
+    using R = tResourceManager;
+    unsigned char const loopback[4] = { 127, 0, 0, 1 }, lan[4] = { 192, 168, 1, 2 }, metadata[4] = { 169, 254, 169, 254 };
+    CHECK( R::ClassifyIPv4( loopback ) == R::Address_Private );
+    CHECK( R::ClassifyIPv4( lan ) == R::Address_Private );
+    CHECK( R::ClassifyIPv4( metadata ) == R::Address_Refused );
+    R::FetchOptions lanOk( R::MaxResourceBytes );
+    lanOk.publicAddressesOnly = true;
+    lanOk.allowPrivateAddresses = true;
+    CHECK( R::AddressAllowed( R::Address_Private, lanOk ) );
+    CHECK_FALSE( R::AddressAllowed( R::Address_Refused, lanOk ) );
+    lanOk.allowPrivateAddresses = false;
+    CHECK_FALSE( R::AddressAllowed( R::Address_Private, lanOk ) );
+    CHECK( R::AddressAllowed( R::Address_Public, lanOk ) );
+
+    CHECK( R::AllowedScheme( "http://a/b" ) );
+    CHECK( R::AllowedScheme( "HTTPS://a/b" ) );
+    CHECK_FALSE( R::AllowedScheme( "file:///etc/passwd" ) );
+    CHECK_FALSE( R::AllowedScheme( "ftp://a/b" ) );
+    CHECK_FALSE( R::AllowedScheme( "http:/a" ) );
+    CHECK_FALSE( R::AllowedScheme( nullptr ) );
+}
+
+#if defined(LIBCURL_PROTOCOL_HTTP) && !defined(DEDICATED) && !defined(WIN32)
+// a one-answer HTTP server on the loopback: counts the connections it takes
+struct st_LoopbackServer
+{
+    int listener = -1;
+    int port = 0;
+    std::atomic< int > taken{ 0 };
+    std::thread thread;
+
+    st_LoopbackServer()
+    {
+        listener = socket( AF_INET, SOCK_STREAM, 0 );
+        sockaddr_in address = {};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl( INADDR_LOOPBACK );
+        bind( listener, reinterpret_cast< sockaddr * >( &address ), sizeof( address ) );
+        socklen_t length = sizeof( address );
+        getsockname( listener, reinterpret_cast< sockaddr * >( &address ), &length );
+        port = ntohs( address.sin_port );
+        listen( listener, 4 );
+        thread = std::thread( [this]
+        {
+            for ( ;; )
+            {
+                int const client = accept( listener, nullptr, nullptr );
+                if ( client < 0 )
+                    return;
+                ++taken;
+                char buffer[1024];
+                ssize_t const got = recv( client, buffer, sizeof( buffer ), 0 );
+                (void)got;
+                char const answer[] = "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nhi";
+                ssize_t const sent = send( client, answer, sizeof( answer ) - 1, 0 );
+                (void)sent;
+                close( client );
+            }
+        } );
+    }
+    ~st_LoopbackServer()
+    {
+        shutdown( listener, SHUT_RDWR );
+        close( listener );
+        thread.join();
+    }
+};
+
+TEST_CASE( "a fetch for public addresses only takes no connection to this computer" )
+{
+    MockConsole con;
+    st_LoopbackServer server;
+    REQUIRE( server.port > 0 );
+    std::string const byAddress = "http://127.0.0.1:" + std::to_string( server.port ) + "/x.aamap.xml";
+    std::string const byName = "http://localhost:" + std::to_string( server.port ) + "/x.aamap.xml";
+
+    // what the client uses for the URLs a server names (RESOURCE_PRIVATE_NETWORKS 0)
+    tResourceManager::FetchOptions options( tResourceManager::MaxResourceBytes );
+    options.publicAddressesOnly = true;
+    {
+        std::ostringstream body;
+        tString error;
+        CHECK( tResourceManager::FetchURI( byAddress.c_str(), body, options, &error ) == tResourceManager::ERROR_Refused );
+        CHECK( error == "the address is not allowed" );
+        CHECK( tResourceManager::FetchURI( byName.c_str(), body, options ) == tResourceManager::ERROR_Refused );
+        CHECK( body.str().empty() );
+        CHECK( server.taken == 0 );
+    }
+
+    // RESOURCE_PRIVATE_NETWORKS 1
+    options.allowPrivateAddresses = true;
+    {
+        std::ostringstream body;
+        CHECK( tResourceManager::FetchURI( byAddress.c_str(), body, options ) == tResourceManager::RESULT_Ok );
+        CHECK( body.str() == "hi" );
+        CHECK( server.taken == 1 );
+    }
+
+    // the byte limit
+    tResourceManager::FetchOptions small( 1 );
+    {
+        std::ostringstream body;
+        CHECK( tResourceManager::FetchURI( byAddress.c_str(), body, small ) == tResourceManager::ERROR_TooLarge );
+    }
+}
+#endif

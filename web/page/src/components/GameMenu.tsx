@@ -1,22 +1,42 @@
-// The in-game menu (the game's INGAME_MENU key, Escape by default, raises `menuOpen`): one view
-// at a time over the game, which dims behind it and goes on.
-//   home     the actions (RESUME, INVITE, SETTINGS, DISCONNECT) and the players in the room;
-//            a challenge to a 1v1 heads the actions (ACCEPT, DECLINE)
-//   card     one player: team, score, ping, and where the platform offers them ADD FRIEND,
-//            CHALLENGE TO 1V1, MUTE and REPORT
-//   report   the reasons, an optional note, SEND REPORT
-//   friends  the account's friends online, with JOIN and SPECTATE
-// The menu is marked data-aa-keys="page", so while the focus is inside it the client leaves
-// every key to the page (web/wasm/API.md "Setup"); Escape steps back (report -> card -> home ->
-// closed), and closing gives the keys back to the game.
+// The in-game menu (the game's INGAME_MENU key, Escape by default, raises `menuOpen`):
+// one view at a time over the game, which dims behind it and goes on. Square panels with the
+// cell line, the actions as lanes; the focused lane fills near-black with a short ink bar at
+// its left edge (first-minute.css; the cyan trail is the home menu's alone).
+//   home    two panels side by side: the actions (RESUME, INVITE in a room with a server
+//           id: copies the link that brings a friend into this room, SETTINGS, DISCONNECT;
+//           the Console is its key's alone, ` by default), and the
+//           room panel (MenuRoom.tsx): the players in the room (the API's `players`) by team, in as many
+//           columns as fit, a team choice's JOIN on the teams' heads; in the embed (links.ts: a social post's small frame) the
+//           actions alone, centred (embed.css), so no player card
+//           a challenge to a duel heads the actions: who, the seconds left, ACCEPT, DECLINE,
+//           NO MORE FROM <NAME>, TURN CHALLENGES OFF; the first focus stays on RESUME
+//   teams   the TEAMS lane's view: the room panel alone with JOIN, SPECTATE and BACK
+//   card    one player: what the game knows (team, score, ping; the level for yourself
+//           when the platform has it), and in an official room what the platform knows of
+//           the player its server verified (their account's handle when it is not the
+//           game's name, their level); ADD FRIEND (or ACCEPT FRIEND, REQUEST SENT, FRIENDS;
+//           features.friends; on another server by the account's own login the server
+//           lists, or by the old ID it linked when its link is public; a player the room does
+//           not know yet is asked about when the card opens, and a guest or a player with no
+//           account gets the reason in its place: platform/cardFriend.ts),
+//           MUTE / UNMUTE (in every room with features.mutes,
+//           else for this room), REPORT (official rooms with features.moderation; never
+//           for yourself or a bot); CHALLENGE TO 1V1 (CANCEL CHALLENGE once sent) for another
+//           browser player where the platform has duels, after ADD FRIEND, before MUTE
+//   report  the reason presets, an optional short note, SEND REPORT; the room's answer
+//           comes back as the confirmation line or the reversed cell (rate limit too)
+//   friends the account's friends online (FRIENDS on home with features.friends): swatch, name, where; choosing one whose room may be joined
+//           says that this leaves the room and offers JOIN and SPECTATE (the one confirmation)
 // The desktop client draws the home view itself in a game (src/tron/gHudMenu.h) and opens a card, the friends or the
 // teams here directly (reset with that view): Esc on that view goes back to the game's menu (onBackOut).
 import { MenuTeams, type TeamChoice } from "./TeamBar";
+import { MenuRoom } from "./MenuRoom";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import type { AaPlayer } from "../aa/types";
+import type { AaPlayer, AaTeam } from "../aa/types";
 import type { FriendInfo, FriendsList, RoomPlayerInfo } from "../platform/types";
+import type { FriendReach } from "../platform/cardFriend";
 import { online, whereText } from "./Friends";
-import { isTextField, moveFocus } from "../keyboard";
+import { FOCUSABLE, isTextField, moveFocus } from "../keyboard";
 import { NOTE_MAX, REASONS, type ReasonId, type ReportResult, type ReportTarget } from "../platform/reports";
 import { EMBED } from "../links";
 import { SheetClose } from "./SheetClose";
@@ -53,8 +73,9 @@ export interface MenuFriends {
 
 // what the platform knows of the room's players, and the card's two social acts (App.tsx)
 export interface CardSocial {
-  friends: boolean; // features.friends in an official room: the card offers ADD FRIEND
+  friends: boolean; // features.friends in an official room, or a server that lists its players' logins: ADD FRIEND
   who(id: number): RoomPlayerInfo | undefined; // the verified player behind a network id
+  reach(p: AaPlayer): Promise<FriendReach>; // asked when a card opens on a player `who` does not know (platform/cardFriend.ts)
   muted(p: AaPlayer): boolean;
   onFriend(p: AaPlayer): Promise<string>; // the line to show
   onMute(p: AaPlayer, on: boolean): Promise<string>;
@@ -88,6 +109,10 @@ export interface MenuDuel {
 export interface MenuMoveAsk {
   name: string; // the server the game runs on
   address: string; // where it sends the player
+  // an invite the desktop app was given (App.tsx linkAsk): its own sentence, foot (null: none) and act
+  say?: string;
+  foot?: string | null;
+  go?: string;
   onMove(): void;
   onStay(): void;
 }
@@ -127,6 +152,7 @@ interface GameMenuProps {
   moveAsk?: MenuMoveAsk | null; // a server's move elsewhere, waiting for the player's answer
   teams?: TeamChoice | null; // a server that is not ours, the player on no team (TeamBar.tsx)
   teamSwitch?: TeamChoice | null; // a team game, the player on a team: the TEAMS lane and its view (TeamBar.tsx)
+  roomTeams?: AaTeam[]; // the room's teams (the game's list), for the room panel's groups
 }
 
 function teamText(p: AaPlayer): string {
@@ -141,7 +167,7 @@ export function swatch(p: AaPlayer): string {
 }
 
 export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameMenu(
-  { open, local, serverName, players, canReport, level, invite, onInvite, onLeave, onEventPage, fullGame, onFullGame, onClose, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch },
+  { open, local, serverName, players, canReport, level, invite, onInvite, onLeave, onEventPage, fullGame, onFullGame, onClose, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch, roomTeams = [] },
   ref
 ) {
   const [view, setView] = useState<View>({ kind: "home" });
@@ -269,16 +295,46 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
     go({ kind: "report", id });
   };
 
-  // a stable order for the arrows (the game's own order changes between rounds): the
-  // people by name, then the bots
-  const sorted = players.slice().sort((a, b) => Number(!!a.bot) - Number(!!b.bot) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   const current = view.kind === "home" || view.kind === "friends" || view.kind === "teams" ? null : players.find((p) => p.id === view.id) ?? lastSeen[view.id] ?? null;
   const present = current ? players.some((p) => p.id === current.id) : false;
   const reportable = !!current && canReport && !current.local && !current.bot;
   // another person in the room: the card's social acts
   const person = !!current && present && !current.local && !current.bot;
   const known = current ? social.who(current.id) : undefined;
-  const friendable = person && social.friends && (!known || !known.user.isGuest);
+  // a player the room list does not know (yet): asked when the card opens, and again after a request (asks)
+  const [asked, setAsked] = useState<{ id: number; reach: FriendReach } | null>(null);
+  const [asks, setAsks] = useState(0);
+  const reachNow = useRef(social.reach);
+  reachNow.current = social.reach;
+  const askId = open && person && social.friends && !known ? current!.id : null;
+  const askedPlayer = useRef<AaPlayer | null>(null);
+  askedPlayer.current = current;
+  useEffect(() => {
+    if (askId === null || !askedPlayer.current) return;
+    let live = true;
+    setAsked((a) => (a && a.id === askId && a.reach.kind !== "asking" ? a : { id: askId, reach: { kind: "asking" } }));
+    void reachNow.current(askedPlayer.current).then((reach) => {
+      if (live) setAsked({ id: askId, reach });
+    });
+    return () => {
+      live = false;
+    };
+  }, [askId, asks]);
+  const reach: FriendReach | null = !person || !social.friends ? null : known ? (known.user.isGuest ? { kind: "guest" } : { kind: "room", info: known }) : asked && asked.id === current!.id ? asked.reach : { kind: "asking" };
+  const friendable = !!reach && (reach.kind === "room" || reach.kind === "handle" || reach.kind === "linked" || reach.kind === "asking");
+  const friendState = reach?.kind === "room" ? reach.info.friend : reach?.kind === "handle" || reach?.kind === "linked" ? reach.friend : reach?.kind === "asking" ? "unknown" : undefined;
+  // why there is no ADD FRIEND: a guest, or no account the platform knows (a stock client, an old ID)
+  const friendWhy = reach?.kind === "guest" ? t("game.card.guestNoFriend", { name: current!.name }) : reach?.kind === "none" ? t("game.card.noAccountFriend", { name: current!.name }) : null;
+  // on another server the account comes from the login that server lists for the name (the platform cannot vouch for
+  // it): the card says which account gets the request before it is sent
+  const friendTo =
+    friendState === "friends" || friendState === "outgoing"
+      ? null
+      : reach?.kind === "handle"
+        ? t("game.card.friendTo", { handle: reach.handle, name: current!.name })
+        : reach?.kind === "linked"
+          ? t("game.card.friendToLinked", { login: reach.login, name: current!.name })
+          : null;
   const duelable = person && !!social.duel && social.duel.can(current);
   const duelBlocked = duelable && !!social.duel && social.duel.blocked(current);
   const duelSent = duelable && !duelBlocked && !!social.duel && social.duel.sent(current);
@@ -329,6 +385,9 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       moveFocus(e.key === "ArrowUp", root);
+    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !field) {
+      e.preventDefault();
+      moveAcross(e.key === "ArrowLeft", root);
     } else if (e.key === "Tab") {
       e.preventDefault();
       moveFocus(e.shiftKey, root);
@@ -372,6 +431,7 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
       {/* the way out where the eye lands, as the sheets have it;
           a press off the menu resumes too (App.tsx). After the panels in a row, above them in
           a column (first-minute.css) */}
+      <div className="gm-row">
       <SheetClose label={t("game.menu.name")} onClose={onClose} />
       {view.kind === "home" && (
         <>
@@ -409,18 +469,18 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
               // a server that is not ours wants to send the player to another host
               <div className="gm-duel" id="menu-move-ask">
                 <p className="gm-duel-say">
-                  <span>{t("game.moveAsk.say", { name: moveAsk.name, address: moveAsk.address })}</span>
+                  <span>{moveAsk.say ?? t("game.moveAsk.say", { name: moveAsk.name, address: moveAsk.address })}</span>
                 </p>
-                <p className="gm-say">{t("game.moveAsk.foot")}</p>
+                {moveAsk.foot !== null && <p className="gm-say">{moveAsk.foot ?? t("game.moveAsk.foot")}</p>}
                 <button className="lane" type="button" id="menu-move-ask-move" onClick={moveAsk.onMove}>
-                  {t("game.moveAsk.move")}
+                  {moveAsk.go ?? t("game.moveAsk.move")}
                 </button>
                 <button className="lane lane-small" type="button" id="menu-move-ask-stay" onClick={moveAsk.onStay}>
                   {t("game.moveAsk.stay")}
                 </button>
               </div>
             )}
-            {!duel && !moveAsk && teams && <MenuTeams choice={teams} />}
+            {!duel && !moveAsk && teams && teams.step !== "teams" && <MenuTeams choice={teams} />}
             {!duel && notice && (
               <p className="gm-notice gm-duel-notice" id="menu-duel-notice" role="status">
                 {notice}
@@ -481,49 +541,42 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
           </section>
 
           {players.length > 0 && !EMBED && (
-            <section className="gm-panel gm-players" aria-labelledby="players-key">
-              <header className="gm-head">
-                <h2 className="gm-head-title" id="players-key">
-                  {t("game.players.title")} <span className="gm-count">({players.length})</span>
-                </h2>
-                <p className="gm-head-room">{local ? t("game.players.training") : serverName}</p>
-              </header>
-              <ul className="players">
-                {sorted.map((p) => (
-                  <li key={p.id}>
-                    <button
-                      className="lane prow"
-                      type="button"
-                      id={"player-" + p.id}
-                      data-bot={p.bot ? "1" : undefined}
-                      data-local={p.local ? "1" : undefined}
-                      onClick={() => go({ kind: "card", id: p.id })}
-                    >
-                      <i className="prow-swatch" style={{ background: swatch(p) }} />
-                      <span className="prow-who">
-                        <span className="prow-name">{p.name}</span>
-                        <span className="prow-mark">{p.local ? t("game.players.you") : p.bot ? t("game.players.bot") : ""}</span>
-                      </span>
-                      <span className="prow-score">{p.score}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
+            <MenuRoom
+              id="menu-room"
+              labelId="players-key"
+              players={players}
+              teams={teamSwitch?.teams ?? teams?.teams ?? roomTeams}
+              title={t("game.players.title")}
+              room={local ? t("game.players.training") : serverName}
+              choice={!duel && !moveAsk && teams && teams.step === "teams" ? teams : null}
+              onPlayer={(id) => go({ kind: "card", id })}
+            />
           )}
         </>
       )}
 
       {view.kind === "teams" && teamSwitch && (
-        <section className="gm-panel gm-card gm-team-view" aria-labelledby="mt-title">
-          <h2 className="gm-name" id="mt-title">
-            {t("game.teams.label")}
-          </h2>
-          <MenuTeams choice={teamSwitch} view />
-          <button className="lane lane-small" type="button" id="mt-back" onClick={back}>
-            {t("common.back")}
-          </button>
-        </section>
+        <MenuRoom
+          id="menu-teams"
+          labelId="mt-title"
+          alone
+          players={players}
+          teams={teamSwitch.teams}
+          title={t("game.teams.label")}
+          room={teamSwitch.server}
+          choice={teamSwitch}
+          count={teamSwitch.teams.length}
+          foot={
+            <div className="rm-foot">
+              <button className="lane lane-small" type="button" id="menu-teams-spectate" onClick={teamSwitch.onSpectate}>
+                {t("game.teams.spectate")}
+              </button>
+              <button className="lane lane-small" type="button" id="mt-back" data-first={teamSwitch.teams.some((x) => x.joinable && x.id !== teamSwitch.current) ? undefined : ""} onClick={back}>
+                {t("common.back")}
+              </button>
+            </div>
+          }
+        />
       )}
 
       {view.kind === "friends" && friends && (
@@ -643,12 +696,29 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
               type="button"
               id="card-friend"
               data-first=""
-              data-friend={known?.friend ?? "unknown"}
-              disabled={socialBusy || known?.friend === "outgoing" || known?.friend === "friends"}
-              onClick={() => void runSocial(() => social.onFriend(current))}
+              data-friend={friendState}
+              disabled={socialBusy || friendState === "outgoing" || friendState === "friends"}
+              onClick={() =>
+                void runSocial(async () => {
+                  const line = await social.onFriend(current);
+                  // a login on another server: its state from the friends list, which is read again after the request
+                  window.setTimeout(() => setAsks((n) => n + 1), 1500);
+                  return line;
+                })
+              }
             >
-              {known?.friend === "friends" ? t("game.card.friends") : known?.friend === "outgoing" ? t("game.card.requestSent") : known?.friend === "incoming" ? t("game.card.acceptFriend") : t("game.card.addFriend")}
+              {friendState === "friends" ? t("game.card.friends") : friendState === "outgoing" ? t("game.card.requestSent") : friendState === "incoming" ? t("game.card.acceptFriend") : t("game.card.addFriend")}
             </button>
+          )}
+          {friendable && friendTo && (
+            <p className="gm-say" id="card-friend-to">
+              {friendTo}
+            </p>
+          )}
+          {friendWhy && (
+            <p className="gm-say" id="card-friend-why">
+              {friendWhy}
+            </p>
           )}
           {duelable && !duelBlocked && social.duel && (
             <button
@@ -761,7 +831,35 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
           )}
         </section>
       )}
-
+      </div>
     </div>
   );
 });
+
+// Left and Right (a game pad's stick through its keys too): the nearest act in the next column or panel that way, at
+// the height of the one focused
+function moveAcross(left: boolean, root: HTMLElement | null) {
+  if (!root) return;
+  const at = document.activeElement as HTMLElement | null;
+  if (!at || !root.contains(at)) return;
+  const from = at.getBoundingClientRect();
+  const mid = from.top + from.height / 2;
+  let best: HTMLElement | null = null;
+  let score = Infinity;
+  for (const el of Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE))) {
+    if (el === at || (el as HTMLButtonElement).disabled) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    // wholly to that side
+    if (left ? r.right > from.left + 1 : r.left < from.right - 1) continue;
+    const dx = left ? from.left - r.right : r.left - from.right;
+    const dy = Math.max(0, r.top - mid, mid - r.bottom);
+    const s = dy * 4 + dx;
+    if (s < score) {
+      score = s;
+      best = el;
+    }
+  }
+  best?.focus({ preventScroll: true });
+  best?.scrollIntoView?.({ block: "nearest" });
+}

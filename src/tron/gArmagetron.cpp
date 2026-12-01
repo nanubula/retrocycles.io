@@ -900,6 +900,10 @@ int filter(const SDL_Event *tEvent){
             switch ( tEvent->window.event )
             {
             case SDL_WINDOWEVENT_FOCUS_GAINED:
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+                // the window came to the front with the system's focus on itself: the page takes it back if the keys are its
+                gDesktopWindowFocused();
+#endif
                 sg_active = true;
                 st_ToDo(sg_DelayedActivation);
                 break;

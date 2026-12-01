@@ -657,6 +657,8 @@ std::string gPlatformHttp::HeartbeatJson(gPlatformHeartbeat const& heartbeat)
     json["protocolMin"] = heartbeat.protocolMin;
     json["protocolMax"] = heartbeat.protocolMax;
     json["platformLogin"] = heartbeat.platformLogin;
+    if (heartbeat.rubber >= 0)
+        json["rubber"] = heartbeat.rubber;
     nlohmann::ordered_json moderation;
     moderation["chatFilter"] = heartbeat.moderation.chatFilter;
     moderation["sanctions"] = heartbeat.moderation.sanctions;
@@ -1130,6 +1132,13 @@ gPlatformHttpConfig sg_WithDefaults(gPlatformHttpConfig config)
         config.rosterPlayers = [] { return ePlatform::RosterPlayers(); };
     if (!config.protocolVersions)
         config.protocolVersions = [] { return std::make_pair(sn_CurrentVersion().Min(), sn_CurrentVersion().Max()); };
+    if (!config.rubber)
+        config.rubber = [] {
+            // the number the server info sends (gCycleMovement.cpp fills it)
+            nServerInfo::SettingsDigest digest;
+            nCallbackFillServerInfo::Fill(&digest);
+            return static_cast<double>(digest.rubber_);
+        };
     if (!config.roomTicketOf)
         config.roomTicketOf = [](int userID) { return sn_PeerTicket(userID); };
     if (!config.room.masterAnnounce && !config.room.setMasterAnnounce && !config.room.console && !config.room.center && !config.room.refuse)
@@ -1866,6 +1875,7 @@ void gPlatformHttp::UpdateHeartbeat(std::chrono::steady_clock::time_point now)
     heartbeat.protocolMin = protocol.first;
     heartbeat.protocolMax = protocol.second;
     heartbeat.platformLogin = config_.loginEnabled;
+    heartbeat.rubber = config_.rubber ? config_.rubber() : -1;
     // what is in force: sanctions and reports are fixed at start; the chat filter can be
     // turned off while the server runs (PLATFORM_CHAT_FILTER, followed in Update())
     heartbeat.moderation.chatFilter = config_.chatFilter && (this != sg_platformHttp || sg_platformChatFilter);

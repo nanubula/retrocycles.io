@@ -18,10 +18,12 @@ GNU General Public License for more details.
 #define ArmageTron_HUD_MENU_SORT_H
 
 // The Esc menu's lanes and layout, for the menu the game draws (gHudMenu.cpp): the page's in-game menu on its home view
-// (web/page/src/components/GameMenu.tsx, styles/first-minute.css .gm, .gm-panel, .lane, .prow, profile.css .sheet-x) in
-// C++. The menu's state in, the lanes in the page's order (the arrows' order), then every rectangle, stroke and run of
-// text in the window's pixels, placed as the browser places the page's menu. No game code and no GL, so it is tested
-// alone (src/test/gHudMenuSort_test.cpp).
+// (web/page/src/components/GameMenu.tsx and MenuRoom.tsx, src/menuRoom.ts, styles/first-minute.css .gm, .gm-panel, .lane,
+// .gm-room, .rm-*, profile.css .sheet-x) in C++. The menu's state in, the lanes in the page's order (the arrows' order),
+// then every rectangle, stroke and run of text in the window's pixels, placed as the browser places the page's menu: the
+// room's players by team, in the fewest columns (3 at most) that fit the window's height, so a room of 8 teams and 32
+// players fits at 1280 x 720 and the lanes never leave the screen. No game code and no GL, so it is tested alone
+// (src/test/gHudMenuSort_test.cpp).
 
 #include <functional>
 #include <string>
@@ -42,8 +44,14 @@ struct gMenuPlayer
     int r, g, b;      // the game's 0..15 colour
     int score;
     bool local, bot;
+    //! the player's team: its place in the game's list of teams (-1: on no team), name (plain, Latin-1), 0..15 colour
+    //! and score
+    int team;
+    std::string teamName;
+    int tr, tg, tb;
+    int teamScore;
 
-    gMenuPlayer(): id( 0 ), r( 15 ), g( 15 ), b( 15 ), score( 0 ), local( false ), bot( false ) {}
+    gMenuPlayer(): id( 0 ), r( 15 ), g( 15 ), b( 15 ), score( 0 ), local( false ), bot( false ), team( -1 ), tr( 15 ), tg( 15 ), tb( 15 ), teamScore( 0 ) {}
 
     bool operator==( gMenuPlayer const & o ) const;
 };
@@ -87,7 +95,22 @@ struct gMenuLane
     bool operator==( gMenuLane const & o ) const { return act == o.act && player == o.player; }
 };
 
-//! the players in the page's order: the people by name, then the bots by name
+//! a group of the room panel (menuRoom.ts roomGroups): a team with a head, or (not a team game) all players with none
+struct gMenuGroup
+{
+    bool head;                   // false: not a team game, no head
+    int team;                    // the team's place in the game's list, -1 on no team
+    std::string name;
+    int r, g, b;
+    bool own;                    // the local player's team
+    std::vector< size_t > players; // into the state's players, people by name, then bots
+};
+
+//! the room's groups: a team game (a team with two players or more) by team, the player's own team first, then the
+//! game's order, the players on no team last; else one group with no head
+std::vector< gMenuGroup > gMenuGroups( std::vector< gMenuPlayer > const & players );
+
+//! the players in the page's order (the arrows'): the groups' players one after the other
 std::vector< size_t > gMenuPlayerOrder( std::vector< gMenuPlayer > const & players );
 
 //! every lane in the page's focus order: RESUME, TEAMS, EVENT PAGE, INVITE, FRIENDS, SETTINGS, LEAVE THE GAME, then the
@@ -100,9 +123,9 @@ int gMenuMove( int selected, int count, bool up );
 //! the page's words (the page sends them in its language, host_menu; else the language files' English)
 struct gMenuWords
 {
-    std::string resume, teams, eventPage, invite, friends, settings, leave, players, training, you, bot, esc;
+    std::string resume, teams, eventPage, invite, friends, settings, leave, players, training, you, bot, esc, yours, noTeam;
 
-    gMenuWords(): resume( "resume" ), teams( "teams" ), eventPage( "event page" ), invite( "invite" ), friends( "friends" ), settings( "settings" ), leave( "leave the game" ), players( "players" ), training( "training" ), you( "you" ), bot( "bot" ), esc( "esc" ) {}
+    gMenuWords(): resume( "resume" ), teams( "teams" ), eventPage( "event page" ), invite( "invite" ), friends( "friends" ), settings( "settings" ), leave( "leave the game" ), players( "players" ), training( "training" ), you( "you" ), bot( "bot" ), esc( "esc" ), yours( "your team" ), noTeam( "no team" ) {}
 
     bool operator==( gMenuWords const & o ) const;
 };
@@ -170,8 +193,10 @@ struct gMenuLayout
     //! box it shows in (the mouse wheel scrolls it there)
     float scroll, scrollMost;
     float listX, listY, listW, listH;
+    //! the room's columns
+    int columns;
 
-    gMenuLayout(): scroll( 0 ), scrollMost( 0 ), listX( 0 ), listY( 0 ), listW( 0 ), listH( 0 ) {}
+    gMenuLayout(): scroll( 0 ), scrollMost( 0 ), listX( 0 ), listY( 0 ), listW( 0 ), listH( 0 ), columns( 0 ) {}
 };
 
 //! what is under the mouse at (x, y): a lane's index, gMenuHit_Close, gMenuHit_Panel, or gMenuHit_None (off the menu:
@@ -180,6 +205,10 @@ int gMenuHitAt( gMenuLayout const & layout, float x, float y );
 
 //! the scroll after the wheel: `notches` up (negative) or down, 100 pixels each as the browser scrolls a box
 float gMenuWheel( gMenuLayout const & layout, float scroll, int notches );
+
+//! Left and Right (GameMenu.tsx moveAcross): the lane nearest to `selected` in the next column or panel that way, at its
+//! height; `selected` where there is none
+int gMenuAcross( gMenuLayout const & layout, int selected, bool left );
 
 //! the faces' ascent and descent as the browser takes them, in ems: Akshar's and Overpass'
 struct gMenuFontMetrics

@@ -23,9 +23,11 @@ GNU General Public License for more details.
 //! home view (web/page/src/components/GameMenu.tsx, styles/first-minute.css) in the same place, sizes, lanes, order,
 //! words and colours, with no page over the game. A page over a borderless full screen game makes the driver change
 //! how it shows the frames, and the player sees that change as a black flash; this menu never shows the page.
+//! The room's players by team in as many columns as fit (gHudMenuSort.h), so the lanes stay on the screen.
 //! RESUME, INVITE (the link to the clipboard) and LEAVE THE GAME act here. TEAMS, FRIENDS, SETTINGS and a player's
 //! card open that part of the page directly (the `menuAct` event); Esc there comes back to this menu
-//! (host_menu_back). The keys are the classic menu's: Up, Down, Tab, Enter, Space, Esc; the mouse is the page's: the
+//! (host_menu_back). The keys are the classic menu's: Up, Down, Tab, Enter, Space, Esc, and Left and Right between the
+//! columns and panels; the mouse is the page's: the
 //! pointer shows, hovering a lane focuses it, a click acts, a click on ESC or off the menu resumes, the wheel scrolls the
 //! players. The game goes on behind it.
 

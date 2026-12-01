@@ -8,7 +8,8 @@
 //   u16 name length, name (UTF-8), u32 offset, u32 length; then the members' bytes. Other kinds are skipped.
 // A player replay's pack has the same members; its info is
 // {"kind": "player-replay", "rounds": [{file, id, serial, match, round, mode, map, startedAt, endedAt, server,
-// source, players: [{recordId, name, team, score}], you}]}, oldest first (`played` below).
+// source, players: [{recordId, name, team, score, nick}], you}]}, oldest first (`played` below); `nick` is the player's
+// tronstats nickname, tied to their login (null: none), which the viewer shows when it does not use the recorded names.
 // A pickup match's pack has the same info with "kind": "pickup", and "names" when the platform links them.
 import type { ChatLine } from "./tournamentTypes";
 import type { PackEvent } from "../components/tournaments/history/replay/model";
@@ -22,6 +23,8 @@ export interface ReplayPack {
   names: Record<string, string> | null; // an in-game name (no colour codes) -> the merged player's name
   events: Record<string, PackEvent[]> | null; // tronstats' events by the round file's name
   played?: PackRound[] | null; // a player replay's rounds, oldest first (none in a tournament's pack)
+  nicks?: Record<string, string> | null; // a recorded name (no colour codes) -> the player's tronstats nickname (a name with the same one in every round it is in)
+  roundNicks?: Record<string, Record<string, string>> | null; // the same by the round file's name: each round's own players
 }
 
 export interface PackRound {
@@ -33,7 +36,8 @@ export interface PackRound {
   source: string;
   startedAt: number; // unix seconds
   endedAt: number;
-  players: { recordId: number; name: string; team: string | null; score: number | null }[];
+  players: { recordId: number; name: string; team: string | null; score: number | null; nick?: string | null }[];
+  views?: number[]; // the record ids whose own view this viewer may load
 }
 
 export interface PackSide {
@@ -61,6 +65,8 @@ export async function readPack(buf: ArrayBuffer): Promise<ReplayPack> {
   let names: Record<string, string> | null = null;
   let events: Record<string, PackEvent[]> | null = null;
   let played: PackRound[] | null = null;
+  let nicks: Record<string, string> | null = null;
+  let roundNicks: Record<string, Record<string, string>> | null = null;
   let pos = 8;
   for (let i = 0; i < n; i++) {
     if (pos + 3 > buf.byteLength) throw new Error("short pack directory");
@@ -81,9 +87,39 @@ export async function readPack(buf: ArrayBuffer): Promise<ReplayPack> {
       sides = packSides(text);
       names = packNames(text);
       played = packPlayed(text);
+      ({ nicks, roundNicks } = packNicks(played));
     } else if (kind === EVENTS) events = packEvents(await inflate(new Uint8Array(buf, off, size)));
   }
-  return { rounds, chat, sides, names, events, played };
+  return { rounds, chat, sides, names, events, played, nicks, roundNicks };
+}
+
+// the players' tronstats nicknames by their recorded names (colour codes left out), each round's for its own players; for
+// the whole pack only a name that has the same nickname in every round it is in (the rounds of a pack can come from other
+// servers, where another player may use the name); null when the pack names none
+function packNicks(played: PackRound[] | null): { nicks: Record<string, string> | null; roundNicks: Record<string, Record<string, string>> | null } {
+  const byRound: Record<string, Record<string, string>> = {};
+  const seen = new Map<string, Set<string | null>>();
+  const plain = (name: string) => name.replace(/0x(?:[0-9a-fA-F]{6}|RESETT)/g, "").trim();
+  for (const r of played ?? []) {
+    const count = new Map<string, number>();
+    for (const p of r.players) count.set(plain(p.name), (count.get(plain(p.name)) ?? 0) + 1);
+    const own: Record<string, string> = {};
+    for (const p of r.players) {
+      const name = plain(p.name);
+      // a name two players of the round have: nobody's nickname
+      const nick = (count.get(name) ?? 0) > 1 ? null : p.nick;
+      if (!seen.has(name)) seen.set(name, new Set());
+      seen.get(name)!.add(nick ?? null);
+      if (nick) own[name] = nick;
+    }
+    if (Object.keys(own).length) byRound[r.file] = own;
+  }
+  const all: Record<string, string> = {};
+  for (const [name, set] of seen) {
+    const [only] = [...set];
+    if (set.size === 1 && only) all[name] = only;
+  }
+  return { nicks: Object.keys(all).length ? all : null, roundNicks: Object.keys(byRound).length ? byRound : null };
 }
 
 // a player replay's rounds from the info member; null for any other pack
@@ -108,8 +144,10 @@ function packPlayed(text: string): PackRound[] | null {
           recordId: n(p?.recordId) ?? 0,
           name: str(p?.name) ?? "",
           team: str(p?.team),
-          score: n(p?.score)
-        }))
+          score: n(p?.score),
+          nick: str(p?.nick)?.trim() || null
+        })),
+        views: Array.isArray(r.views) ? r.views.filter((v): v is number => Number.isInteger(v) && v >= 0) : []
       }));
   } catch {
     return null;

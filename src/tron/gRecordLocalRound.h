@@ -9,6 +9,9 @@
 // client got it, else from a sync whose turn count went up (its last turn's place; the time from the distance between
 // two syncs). Each cycle's states go by distance, which only grows, so a late message cannot step a cycle back.
 //
+// The players' public auths (Ev_Auths) come from the host and the server's login lines (gRecordLocal.cpp): one table in
+// the setup, then an event where one changed.
+//
 // Never written: pings (the compact form's defaults stay).
 
 #ifndef ArmageTron_gRecordLocalRound_H
@@ -85,6 +88,9 @@ public:
     void Player( float t, gRecord::Player const & player );
     bool HasPlayer( uint16_t id ) const;
     void PlayerGone( float t, uint16_t id );
+    //! the players' public auths now, by player id: one that differs from what was written is written at game time t (all
+    //! of the setup's in one table); a player not in the map keeps what was written, a player gone loses it
+    void Auths( float t, std::map< uint16_t, std::string > const & auths );
     void Zone( gRecord::Zone const & zone );
     void ZoneGone( float t, uint16_t id );
 
@@ -105,6 +111,12 @@ public:
     //! kCreditWindow seconds before or after it; a death no line names keeps killer 0 and cause Death_Other.
     void Credit( float t, uint16_t victim, uint16_t killer, uint8_t cause );
     static constexpr float kCreditWindow = 2;
+
+    //! a local player's own view (gRecord::Ev_View); in the round's view file only, never in its record
+    void View( gRecord::View const & view );
+    //! The round's view file (the compact form: the round's start and its views by time) to out; nothing if there are no
+    //! views. False if it cannot be written.
+    bool FinishView( std::vector< uint8_t > & out ) const;
 
     //! false once the round went past its limits (it is then dropped)
     bool Ok() const { return ok_; }
@@ -145,6 +157,7 @@ private:
     std::vector< gRecord::Team > teams_;
     std::vector< gRecord::Player > players_;
     std::vector< gRecord::Zone > zones_;
+    std::map< uint16_t, std::string > auths_;
     struct DeathCredit
     {
         float t = 0;
@@ -158,6 +171,7 @@ private:
     float setupT_ = 0;
     bool setupDone_ = false, joined_ = false, ok_ = true;
     std::vector< gRecord::Event > events_;
+    std::vector< gRecord::View > views_;
 };
 
 //! The round's lives by the game's cycles (gRecordLocal.cpp). A cycle's address names it only while the cycle lives: a

@@ -5,9 +5,10 @@
 import { num, t } from "../i18n";
 import { comboLabel } from "../platform/clipKey";
 import type { ClipSay } from "../platform/clipsModel";
+import { noteWords } from "../platform/clipNote";
 
 // how long it stays: read at a glance while riding; longer where the key can be pressed again
-export const CLIP_NOTE_MS: Record<ClipSay["kind"], number> = { kept: 4000, wait: 4000, on: 5000, off: 7000 };
+export const CLIP_NOTE_MS: Record<ClipSay["kind"], number> = { kept: 4000, wait: 4000, on: 5000, off: 7000, local: 4000 };
 
 // a sentence with the key in a key cell
 function WithKey({ text, label }: { text: string; label: string }) {
@@ -23,28 +24,15 @@ function WithKey({ text, label }: { text: string; label: string }) {
 
 export function ClipNote({ say, clipKey, seconds }: { say: ClipSay; clipKey: string; seconds: number }) {
   const label = comboLabel(clipKey);
-  const head = say.kind === "kept" ? t("game.clip.saved") : say.kind === "on" ? t("game.clip.on") : t("game.clip.notSaved");
+  const words = noteWords(say, seconds);
+  const head = words.head;
   return (
     <div className="clip-note" id="clip-note" role="status">
       <p className="clip-note-h">
         <span>{head}</span>
         {say.kind === "kept" && <span className="clip-note-n">{t("clip.seconds", { n: num(say.seconds) })}</span>}
       </p>
-      <p className="clip-note-say">
-        {say.kind === "kept" ? (
-          <>
-            {say.last && t("game.clip.lastRound") + " "}
-            {say.short && t(say.short === "round" ? "game.clip.shortRound" : "game.clip.shortRecording", { n: num(say.seconds) }) + " "}
-            {t("game.clip.find")}
-          </>
-        ) : say.kind === "wait" ? (
-          t("game.clip.wait")
-        ) : say.kind === "on" ? (
-          <WithKey text={t("game.clip.onSay", { key: "\u0001", n: num(seconds) })} label={label} />
-        ) : (
-          <WithKey text={t("game.clip.off", { key: "\u0001" })} label={label} />
-        )}
-      </p>
+      <p className="clip-note-say">{words.say.includes("\u0001") ? <WithKey text={words.say} label={label} /> : words.say}</p>
     </div>
   );
 }

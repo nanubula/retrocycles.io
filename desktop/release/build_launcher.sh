@@ -25,7 +25,7 @@ linux)
   gcc $flags -s -o "$out" "$src" $state
   ;;
 macos)
-  clang $flags -arch arm64 -mmacosx-version-min=11.0 -framework CoreFoundation -o "$out" "$src" $state
+  clang $flags -arch arm64 -mmacosx-version-min=11.0 -framework CoreFoundation -framework Security -o "$out" "$src" $state
   strip -x "$out"
   ;;
 *)

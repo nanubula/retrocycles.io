@@ -3,7 +3,8 @@
 // replay holds the client now (its state machine leaves `replay` and the `disconnected` that
 // replayClose() ends with to the viewer, and starts the attract scene again after it).
 import { isDesktop } from "../aa/host/interface";
-import type { Aa, ReplayFlyInput, ReplayState, ReplayViewSpec, RoundInfo } from "../aa/types";
+import type { Aa, AaBinding, GlanceWay, ReplayFlyInput, ReplayState, ReplayViewSpec, RoundInfo } from "../aa/types";
+import { viewOfSettings, viewSetting, type ClipView } from "./clipsModel";
 
 // the game's own graphics settings as the replay viewer's Graphics section uses them (App's settings store: saved
 // with the player's settings, the same as the Settings sheet's); null for a value the client does not have
@@ -46,13 +47,25 @@ export interface ReplayEngine {
   info(bytes: ArrayBuffer): RoundInfo | null | Promise<RoundInfo | null>;
   // the scripted cameras (orbit, chase, fly, pose); false: an older client, the game's cameras only
   view(spec: ReplayViewSpec): boolean;
+  // a round's view file: the players' own views the viewer may see, then
+  // view({ mode: "player", player }). Absent: an older bundle (no player's view)
+  views?(bytes: ArrayBuffer): boolean;
   canView: boolean;
   fly(input: ReplayFlyInput): void;
+  // the viewer's glance key down or up: the game camera on a cycle glances as in a game; absent: an older bundle
+  glance?(which: GlanceWay, down: boolean): void;
+  // the player's key bindings (the glance keys are theirs, as in a game)
+  bindings?(): AaBinding[];
   // the game's own HUD over the replay (SHOW_HUD), put back when the replay closes
   hud(on: boolean): void;
   // a clip's video being drawn: the High quality at full resolution, frames on the animation frame (no Auto
   // that steps down while the device is busy); false puts the player's settings back
   render?(on: boolean): void;
+  // the camera on a cycle (REPLAY_CAMERA_VIEW, eCamera.cpp): a view (a clip's saved one, or the viewer's own settings),
+  // null for the replay's stock camera; put back at close(). Absent: an older bundle
+  cameraView?(view: ClipView | null): void;
+  // the viewer's own camera settings (the Camera settings tab), as a clip keeps them
+  ownView?(): ClipView;
 }
 
 export interface ArenaTeam {
@@ -98,12 +111,33 @@ export function aaReplayEngine(aa: Aa, hooks: { began(): void; idle?(): void }):
   // backdrop then, its TEXT_OUT reads its own 0 and a value set during it is lost at its end
   let textOut: string | null = null;
   let hudWas: string | null = null;
+  // every value changed here is the replay's for a while: the game saves the value from before it (holdConfig) until
+  // it is put back: without that, a save or a quit during a replay or the home background (the window's close button,
+  // QUIT GAME, Shift+Esc, an update's restart) writes the replay's SHOW_HUD 0 into user.cfg, and no game after has a HUD
+  const hold = (name: string) => {
+    try {
+      aa.holdConfig?.(name);
+    } catch {
+      // an older bundle: the value is saved as set, as before
+    }
+  };
+  const putBack = (name: string, value: string) => {
+    aa.setConfig(name, value);
+    try {
+      aa.releaseConfig?.(name);
+    } catch {
+      // as hold()
+    }
+  };
   // the settings look() changed and their values before
   const lookWas = new Map<string, string>();
   const setLook = (name: string, value: string) => {
     const item = aa.getConfig(name);
     if (!item) return;
-    if (!lookWas.has(name)) lookWas.set(name, item.value);
+    if (!lookWas.has(name)) {
+      lookWas.set(name, item.value);
+      hold(name);
+    }
     if (item.value !== value) aa.setConfig(name, value);
   };
   // the settings render() pins and their values before
@@ -113,18 +147,24 @@ export function aaReplayEngine(aa: Aa, hooks: { began(): void; idle?(): void }):
     ["BROWSER_RENDER_SCALE", "1"],
     ["UNCAPPED_FPS", "0"]
   ];
+  // a round was taken since the last close: close() ends it even before the replay's state came (the desktop
+  // client's state comes a little after the call, and a replay that starts after a skipped close keeps the client)
+  let loaded = false;
   // leaving the page: the player's own values back before anything saves them (look() and render() too)
   if (typeof window !== "undefined")
     window.addEventListener("pagehide", () => {
-      for (const [name, value] of [...lookWas, ...renderWas]) aa.setConfig(name, value);
+      for (const [name, value] of [...lookWas, ...renderWas]) putBack(name, value);
     });
   return {
     load(bytes, at = 0) {
       const first = aa.replayState!() === null;
-      if (first) hooks.began();
       const taken = aa.replayLoad!(bytes);
-      if (taken && first && at > 0 && !isDesktop()) aa.replaySeek?.(at);
-      return taken;
+      if (!taken) return false;
+      loaded = true;
+      // the replay holds the client only once a round was taken: a refused file leaves it as it was
+      if (first) hooks.began();
+      if (first && at > 0 && !isDesktop()) aa.replaySeek?.(at);
+      return true;
     },
     play: () => aa.replayPlay?.(),
     pause: () => aa.replayPause?.(),
@@ -154,17 +194,22 @@ export function aaReplayEngine(aa: Aa, hooks: { began(): void; idle?(): void }):
     shades(on) {
       setLook("REPLAY_SHADES", on ? "1" : "0");
     },
+    cameraView(view) {
+      setLook("REPLAY_CAMERA_VIEW", viewSetting(view));
+    },
+    ownView: () => viewOfSettings((name) => aa.getConfig(name)?.value ?? null),
     close() {
-      if (aa.replayState!() !== null) aa.replayClose!();
+      if (aa.replayState!() !== null || loaded) aa.replayClose!();
       else hooks.idle?.(); // nothing to close: no `disconnected` will come
-      if (textOut !== null) aa.setConfig("TEXT_OUT", textOut);
+      loaded = false;
+      if (textOut !== null) putBack("TEXT_OUT", textOut);
       if (aa.getConfig("REPLAY_TEAMS")) aa.setConfig("REPLAY_TEAMS", "");
       if (aa.getConfig("REPLAY_NAMES")) aa.setConfig("REPLAY_NAMES", "");
-      for (const [name, value] of lookWas) aa.setConfig(name, value);
+      for (const [name, value] of lookWas) putBack(name, value);
       lookWas.clear();
-      for (const [name, value] of renderWas) aa.setConfig(name, value);
+      for (const [name, value] of renderWas) putBack(name, value);
       renderWas.clear();
-      if (hudWas !== null) aa.setConfig("SHOW_HUD", hudWas);
+      if (hudWas !== null) putBack("SHOW_HUD", hudWas);
       textOut = null;
       hudWas = null;
     },
@@ -178,29 +223,41 @@ export function aaReplayEngine(aa: Aa, hooks: { began(): void; idle?(): void }):
       }
     },
     view: (spec) => aa.replayView?.(spec) ?? false,
+    views: aa.replayViews ? (bytes) => aa.replayViews?.(bytes) ?? false : undefined,
     canView: typeof aa.replayView === "function",
     fly: (input) => aa.replayFly?.(input),
+    glance: aa.replayGlance ? (which, down) => void aa.replayGlance?.(which, down) : undefined,
+    bindings: () => aa.getBindings(),
     render(on) {
       if (on) {
         for (const [name, value] of RENDER) {
           const item = aa.getConfig(name);
           if (!item) continue;
-          if (!renderWas.has(name)) renderWas.set(name, item.value);
+          if (!renderWas.has(name)) {
+            renderWas.set(name, item.value);
+            hold(name);
+          }
           if (item.value !== value) aa.setConfig(name, value);
         }
       } else {
-        for (const [name, value] of renderWas) aa.setConfig(name, value);
+        for (const [name, value] of renderWas) putBack(name, value);
         renderWas.clear();
       }
     },
     hud(on) {
       if (aa.replayState!() === null) return;
       const text = aa.getConfig("TEXT_OUT");
-      if (text && textOut === null) textOut = text.value;
+      if (text && textOut === null) {
+        textOut = text.value;
+        hold("TEXT_OUT");
+      }
       if (text && text.value !== "0") aa.setConfig("TEXT_OUT", "0");
       const item = aa.getConfig("SHOW_HUD");
       if (!item) return;
-      if (hudWas === null) hudWas = item.value;
+      if (hudWas === null) {
+        hudWas = item.value;
+        hold("SHOW_HUD");
+      }
       aa.setConfig("SHOW_HUD", on ? hudWas : "0");
     },
     onError(fn) {

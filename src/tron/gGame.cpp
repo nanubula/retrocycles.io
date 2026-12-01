@@ -42,6 +42,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gHudMenu.h"
 #ifndef __EMSCRIPTEN__
 bool gDesktopTakeKey( SDL_Event const & event ); // gBrowserDesktop.cpp
+bool gDesktopClipKey( SDL_Event const & event ); // gBrowserDesktop.cpp
 #ifdef __linux__
 #include "gPageHostLinux.h"
 #endif
@@ -83,6 +84,7 @@ bool gDesktopTakeKey( SDL_Event const & event ); // gBrowserDesktop.cpp
 #include "gWinZone.h"
 #include "gReplay.h"
 #include "gRecordLocal.h"
+#include "gViewCapture.h"
 #include "eVoter.h"
 #include "tRecorder.h"
 #include "rScreen.h"
@@ -3269,6 +3271,9 @@ void gGame::SetState(unsigned short act,unsigned short next){
     if ( !sg_RequestedDisconnection && ( act == GS_PLAY ) != ( state == GS_PLAY ) )
         sg_browserRoundEvents.push_back( act == GS_PLAY );
 #endif
+    // the camera reports (gViewCapture.h): what is held goes to the room when the round leaves play
+    if ( sn_GetNetState() == nCLIENT && act != GS_PLAY && state == GS_PLAY )
+        gViewCapture::RoundEnd();
     // the client's own recording (gRecordLocal.h): a round's setup is complete when it comes into play, and it ends
     // when it leaves play
     if ( gRecordLocal::On() && sn_GetNetState() == nCLIENT && ( act == GS_PLAY ) != ( state == GS_PLAY ) )
@@ -4623,6 +4628,8 @@ bool gGame::GameLoop(bool input){
     //tConfItemBase::LoadAll(std::cin);
     // the client's own recording (gRecordLocal.h): on or off, and the players and teams as they are
     gRecordLocal::Frame( state == GS_PLAY );
+    // the camera reports to the room, once it asked (gViewCapture.h)
+    gViewCapture::Frame();
 
     // network syncing
     REAL gtime=0;
@@ -4671,6 +4678,9 @@ bool gGame::GameLoop(bool input){
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
             // the keys are the page's, the focus is still on its way
             if ( gDesktopTakeKey( tEvent ) )
+                continue;
+            // the page's clip key, before the bindings
+            if ( gDesktopClipKey( tEvent ) )
                 continue;
 #endif
 

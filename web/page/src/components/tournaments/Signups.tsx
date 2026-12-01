@@ -20,7 +20,7 @@ export function RatingTag({ r, compact = false }: { r: Rating | null | undefined
   if (!w) return <span className="f4-rating is-none">{t("f4a.rating.none")}</span>;
   const tier = tierOf(r);
   return (
-    <span className={"f4-rating is-" + tier + (compact ? " is-compact" : "")} title={r?.byOrganizer ? t("f4a.rating.byOrganizer") : undefined}>
+    <span className={"f4-rating is-" + tier + (compact ? " is-compact" : "")} data-tip={r?.byOrganizer ? t("f4a.rating.byOrganizer") : undefined}>
       <span className="f4-tier" aria-hidden="true" />
       <span className="f4-rank">
         {w.rank}
@@ -74,7 +74,7 @@ export function SignupList({ e, claim = null }: { e: TournamentDetail; claim?: R
         </span>
         <span className="f4-row-flags">
           {s.captain && (
-            <span className="f4-cap" title={cut?.locked ? undefined : t("f4a.captain.projectedHint")}>
+            <span className="f4-cap" data-tip={cut?.locked ? undefined : t("f4a.captain.projectedHint")}>
               {t("f4a.captain")}
             </span>
           )}

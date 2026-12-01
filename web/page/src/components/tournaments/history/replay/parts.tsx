@@ -17,9 +17,13 @@ import { NAME_SIZES, SCALES, type Cam, type Layer, type Prefs } from "./prefs";
 
 // ---- the drawn marks (the icon set's grammar: 24 grid, 1.75 stroke, square caps, mitred joins) ----
 
-export type GlyphName = "pause" | "back" | "on" | "prev" | "next" | "kill" | "base" | "win" | "hide" | "chat" | "keys" | "full" | "unfull" | "view" | "back-arrow" | "camera" | "cut" | "hole" | "center" | "share" | "gear" | "chevron" | "chevron-back" | "check" | "clip" | "close" | "download" | "app";
+export type GlyphName = "glance-left" | "glance-right" | "glance-back" | "pause" | "back" | "on" | "prev" | "next" | "kill" | "base" | "win" | "hide" | "chat" | "keys" | "full" | "unfull" | "view" | "back-arrow" | "camera" | "cut" | "hole" | "center" | "share" | "gear" | "chevron" | "chevron-back" | "check" | "clip" | "close" | "download" | "app";
 
 const PATHS: Record<GlyphName, ReactNode> = {
+  // the player's view cue (OwnViewCue): where the held glance turns the camera
+  "glance-left": <path d="M14 6l-6 6 6 6" />,
+  "glance-right": <path d="M10 6l6 6-6 6" />,
+  "glance-back": <path d="M6 10l6 6 6-6" />,
   pause: <path d="M7 4h3.5v16H7zM13.5 4H17v16h-3.5z" fill="currentColor" stroke="none" />,
   back: <path d="M11 6L5 12l6 6M19 6l-6 6 6 6" />,
   on: <path d="M5 6l6 6-6 6M13 6l6 6-6 6" />,
@@ -92,7 +96,7 @@ export function ScoreBug({ sides, score, series, label }: { sides: Record<Side, 
         <span className="rp-bug-edge" aria-hidden="true" />
         {/* a team with no mark of its own (a pickup match's, a player's own games): no empty square */}
         {look.team?.tag && <TeamMark team={look.team} size="m" />}
-        <span className="rp-bug-name" title={look.name}>
+        <span className="rp-bug-name" data-tip={look.name}>
           <span className="rp-bug-full">{look.name}</span>
           <span className="rp-bug-tag" aria-hidden="true">{look.tag || look.name}</span>
         </span>
@@ -136,7 +140,7 @@ export function TeamsBug({ teams, label, nameOf }: { teams: TeamLook[]; label: s
         {teams.map((x) => (
           <div key={x.id} className="rp-tb" style={{ "--side": x.colour } as CSSProperties}>
             <span className="rp-bug-edge" aria-hidden="true" />
-            <span className="rp-tb-name" title={x.name}>
+            <span className="rp-tb-name" data-tip={x.name}>
               <span className="rp-tb-full">{shown(x) ?? x.name}</span>
               <span className="rp-tb-short" aria-hidden="true">
                 {shown(x) ?? x.short}
@@ -361,7 +365,8 @@ export function ChatBox({
   onOpen
 }: {
   lines: ChatLine[];
-  speaker(l: ChatLine, name: string): { name: string; colour: string | null };
+  // the name to show and its side's (or shade's) colour; cycle: the speaker's cycle colour, for a name without codes
+  speaker(l: ChatLine, name: string): { name: string; colour: string | null; cycle?: string | null };
   state: "loading" | "ready" | "failed" | "none";
   open: boolean;
   serial: number;
@@ -404,6 +409,9 @@ export function ChatBox({
           const head = open && i > 0 && shown[i - 1].round !== l.round ? <li key={key + ":h"} className="rp-ln-round">{roundLabel(l.round)}</li> : null;
           const age = gameTime - l.t;
           const who = name !== null ? speaker(l, stripCodes(name)) : null;
+          // no side's colour: the name in its own colour codes, as the game's chat shows it (a device's line keeps them)
+          const coded = who && !who.colour && name !== null && name !== stripCodes(name) && who.name === stripCodes(name) ? toRuns(name) : null;
+          const nameColour = who ? who.colour ?? who.cycle ?? null : null;
           return [
             head,
             <li
@@ -414,8 +422,14 @@ export function ChatBox({
               {open && <span className="rp-ln-t">{clockText(Math.max(0, l.t))}</span>}
               <span className="rp-ln-text">
                 {who && (
-                  <span className="rp-ln-name" style={who.colour ? { color: who.colour } : undefined}>
-                    {who.name}
+                  <span className="rp-ln-name" style={!coded && nameColour ? { color: nameColour } : undefined}>
+                    {coded
+                      ? coded.map((r, k) => (
+                          <span key={k} style={readable(r.color) ? { color: readable(r.color) } : undefined}>
+                            {r.text}
+                          </span>
+                        ))
+                      : who.name}
                   </span>
                 )}
                 {team && <span className="rp-ln-team">{t("hist.rv.team")}</span>}
@@ -544,7 +558,7 @@ export function Timeline({
             const cls = base ? " is-base" : play ? " is-play is-" + e.kind + (e.ok === false ? " is-miss" : "") : e.kind === "kill" ? " is-kill" : " is-death";
             return (
               <li key={e.key} className={"rp-mark" + cls + (bands ? " is-bands" : "") + (e.t <= time ? " is-past" : "")} style={{ left: pct(e.t), ...(bands ? { "--bands": bands } : {}), "--side": side ? sideColour(side) : base ? e.teams?.[0]?.colour ?? "var(--ink-rest)" : play || e.kind === "kill" ? whoColour(e.actor) : whoColour(e.target) } as CSSProperties}>
-                <button type="button" tabIndex={-1} aria-label={t("hist.rp.markAt", { time: clockText(e.t), what })} title={clockText(e.t) + "  " + what} onClick={() => onSeek(Math.max(0, e.t - (base || e.kind === "cut" ? 5 : 4)))}>
+                <button type="button" tabIndex={-1} aria-label={t("hist.rp.markAt", { time: clockText(e.t), what })} data-tip={clockText(e.t) + "  " + what} onClick={() => onSeek(Math.max(0, e.t - (base || e.kind === "cut" ? 5 : 4)))}>
                   {base && <Glyph name="base" />}
                   {play && <Glyph name={play.glyph} />}
                 </button>
@@ -621,7 +635,7 @@ function Choice<T extends string | number>({ label, value, options, onPick, grid
   return (
     <div className={"rp-seg" + (grid ? " is-grid" : "")} role="radiogroup" aria-label={label}>
       {options.map((o) => (
-        <button key={String(o.v)} type="button" role="radio" aria-checked={value === o.v} className={"rp-seg-btn" + (value === o.v ? " is-on" : "")} title={o.say} onClick={() => onPick(o.v)}>
+        <button key={String(o.v)} type="button" role="radio" aria-checked={value === o.v} className={"rp-seg-btn" + (value === o.v ? " is-on" : "")} data-tip={o.say} onClick={() => onPick(o.v)}>
           {o.word}
         </button>
       ))}
@@ -672,7 +686,7 @@ function MenuPick<T extends string | number>({ label, value, options, onPick }: 
   return (
     <div role="radiogroup" aria-label={label} className="rp-mgroup">
       {options.map((o) => (
-        <button key={String(o.v)} type="button" role="radio" aria-checked={value === o.v} className={"rp-mopt" + (value === o.v ? " is-on" : "")} title={o.say} onClick={() => onPick(o.v)}>
+        <button key={String(o.v)} type="button" role="radio" aria-checked={value === o.v} className={"rp-mopt" + (value === o.v ? " is-on" : "")} data-tip={o.say} onClick={() => onPick(o.v)}>
           <span className="rp-mopt-mark" aria-hidden="true">
             {value === o.v && <Glyph name="check" />}
           </span>
@@ -761,6 +775,8 @@ export function Settings({
   speeds,
   onSpeed,
   keys,
+  ownCam,
+  onOwnCam,
   start = "main"
 }: {
   prefs: Prefs;
@@ -773,6 +789,10 @@ export function Settings({
   speeds: readonly number[];
   onSpeed(x: number): void;
   keys: [string, PlainKey][];
+  // "Use my own camera" (Settings, REPLAYS): the camera on a cycle with the viewer's own camera settings; absent where
+  // the client cannot (an older bundle)
+  ownCam?: boolean;
+  onOwnCam?(on: boolean): void;
   start?: SettingsPage;
 }) {
   const [page, setPage] = useState<SettingsPage>(start);
@@ -799,9 +819,15 @@ export function Settings({
         <>
           <MenuHead title={t("hist.rp.set.camNow")} onBack={home} />
           <MenuPick label={t("hist.rp.set.camNow")} value={cam} options={cams} onPick={onCam} />
+          {ownCam !== undefined && onOwnCam && (
+            <>
+              <MenuSwitch label={t("hist.rp.set.ownCam")} on={ownCam} onFlip={onOwnCam} />
+              <p className="rp-msay">{t("hist.rp.set.ownCamSay")}</p>
+            </>
+          )}
           <p className="rp-msub">{t("hist.rp.set.cam")}</p>
           <div className="rp-mbody">
-            <Choice label={t("hist.rp.set.cam")} value={prefs.cam} options={cams} onPick={(c) => set({ cam: c })} grid />
+            <Choice label={t("hist.rp.set.cam")} value={prefs.cam} options={cams.filter((c) => c.v !== "view")} onPick={(c) => set({ cam: c, camSet: true })} grid />
           </div>
         </>
       )}
@@ -823,8 +849,9 @@ export function Settings({
         <>
           <MenuHead title={t("hist.rp.set.names")} onBack={home} />
           <MenuSwitch label={t("hist.rp.set.recorded")} on={prefs.names === "recording"} onFlip={(on) => set({ names: on ? "recording" : "merged" })} />
-          <MenuSwitch label={t("hist.rp.set.gameNames")} on={prefs.gameNames} onFlip={(on) => set({ gameNames: on })} />
-          {!prefs.gameNames && (
+          <MenuSwitch label={t("hist.rp.layer.tags")} on={prefs.layers.tags} onFlip={(on) => set({ layers: { ...prefs.layers, tags: on } })} />
+          {prefs.layers.tags && <MenuSwitch label={t("hist.rp.set.gameNames")} on={prefs.gameNames} onFlip={(on) => set({ gameNames: on })} />}
+          {prefs.layers.tags && !prefs.gameNames && (
             <>
               <p className="rp-msub">{t("hist.rp.set.tagSize")}</p>
               <div className="rp-mbody">

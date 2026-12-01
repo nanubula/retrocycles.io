@@ -26,6 +26,7 @@ GNU General Public License for more details.
 
 #include "gHudFeedSort.h"
 #include "gHudChat.h"
+#include "gHudChatSort.h"
 #include "gHudDraw.h"
 #include "gHudModern.h"
 #include "rConsole.h"
@@ -62,6 +63,20 @@ int const LINE = 0xdde3eb, LINE_ALLY = 0xff8a8e, INK = 0xf2f4f7, INK_REST = 0xb3
 
 bool sg_killFeed = true;
 tConfItem< bool > sg_killFeedConf( "HUD_KILL_FEED", sg_killFeed );
+// with the classic HUD (the 0.2.9 HUD or a 0.4 HUD): off by default, so the classic HUD stays as it was
+bool sg_killFeedClassic = false;
+tConfItem< bool > sg_killFeedClassicConf( "HUD_KILL_FEED_CLASSIC", sg_killFeedClassic );
+
+//! the feed is drawn: with the MODERN HUD while HUD_KILL_FEED is on, with the classic HUD while HUD_KILL_FEED_CLASSIC is
+//! on. The desktop client only: the browser's page draws its own feed
+bool FeedActive()
+{
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+    return gHudModernActive() ? sg_killFeed : sg_killFeedClassic;
+#else
+    return false;
+#endif
+}
 
 std::vector< gFeedEvent > sg_feed;
 // the plain text of the chat lines just heard: their console copies are no events (useChat.ts "pending")
@@ -90,7 +105,7 @@ bool FeedUp()
 //! the game's chat lines every line (they show what the page's would)
 bool ConsoleLine( tString const & line )
 {
-    bool const feed = sg_killFeed && gHudModernActive(), chat = gHudChatActive();
+    bool const feed = FeedActive(), chat = gHudChatActive();
     if ( !feed && !chat )
         return false;
     std::string const raw( static_cast< char const * >( line ) );
@@ -103,8 +118,10 @@ bool ConsoleLine( tString const & line )
         sg_chat.erase( copy );
         return chat;
     }
+    // a direct message the room prints is a whisper, never an event (its words could read like one)
+    gChatLine direct;
     gFeedEvent event;
-    bool const isEvent = gFeedSort( raw, tRealSysTimeFloat(), event );
+    bool const isEvent = !gChatSortDirect( raw, 0, direct ) && gFeedSort( raw, tRealSysTimeFloat(), event );
     if ( isEvent && feed )
         gFeedAppend( sg_feed, event, FEED_KEEP );
     if ( chat )
@@ -115,9 +132,20 @@ bool ConsoleLine( tString const & line )
     return isEvent && feed && FeedUp();
 }
 
+//! the classic console's chat lines (CHAT_ONLY_WHEN_TYPING): also a direct message the room prints
+bool DirectLine( tString const & line )
+{
+    gChatLine direct;
+    return gChatSortDirect( std::string( static_cast< char const * >( line ) ), 0, direct );
+}
+
 struct Hook
 {
-    Hook() { rConsole::s_quietLine = &ConsoleLine; }
+    Hook()
+    {
+        rConsole::s_quietLine = &ConsoleLine;
+        rConsole::s_chatLine = &DirectLine;
+    }
 };
 Hook const sg_hook;
 
@@ -377,23 +405,37 @@ bool gHudFeedOn()
     return sg_killFeed;
 }
 
+bool gHudFeedActive()
+{
+    return FeedActive();
+}
+
 bool gHudFeedUp()
 {
-    return sg_killFeed && gHudModernActive() && FeedUp();
+    return FeedActive() && FeedUp();
 }
 
 void gHudFeedChat( tString const & line )
 {
-    if ( !gHudModernActive() && !gHudChatActive() )
+    if ( !FeedActive() && !gHudChatActive() )
         return;
     sg_chat.push_back( Trimmed( gFeedStripCodes( std::string( static_cast< char const * >( line ) ) ) ) );
     if ( sg_chat.size() > 8 )
         sg_chat.pop_front();
 }
 
+void gHudFeedClear()
+{
+    // the lines are drawn while the timer is synced, and the backdrop's is too: left over, they showed behind the
+    // menu after a game, blurred by the backdrop's depth of field, for their 8 seconds
+    sg_feed.clear();
+    sg_chat.clear();
+    sg_drawnAt = -100;
+}
+
 void gHudFeedDraw( int width, int height )
 {
-    if ( width <= 0 || height <= 0 || !sr_glOut || !sg_killFeed || !gHudModernActive() )
+    if ( width <= 0 || height <= 0 || !sr_glOut || !FeedActive() )
         return;
     if ( !( se_mainGameTimer && se_mainGameTimer->IsSynced() ) )
         return;
@@ -406,7 +448,8 @@ void gHudFeedDraw( int width, int height )
     shown.count = 0;
     shown.width = width;
     shown.height = height;
-    shown.fps = sr_FPSOut;
+    // the MODERN HUD's frame rate in the corner; the classic HUD's stands above the feed
+    shown.fps = sr_FPSOut && gHudModernActive();
     for ( size_t i = sg_feed.size(); i > 0 && shown.count < FEED_MAX; --i )
     {
         gFeedEvent const & e = sg_feed[i - 1];
@@ -437,8 +480,10 @@ void gHudFeedDraw( int width, int height )
 #else
 
 bool gHudFeedOn() { return false; }
+bool gHudFeedActive() { return false; }
 bool gHudFeedUp() { return false; }
 void gHudFeedChat( tString const & ) {}
+void gHudFeedClear() {}
 void gHudFeedDraw( int, int ) {}
 
 #endif

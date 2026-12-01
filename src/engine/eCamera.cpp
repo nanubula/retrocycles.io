@@ -47,6 +47,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tMath.h"
 #include "eNetGameObject.h"
 #include "nObserver.h"
+#include <cmath>
+#include <cstdlib>
+#include <string>
 
 // camera visibility settings
 static REAL se_hitCacheSpeed = 1; // the speed the hit cache for external visibility targets recovers from hits
@@ -279,7 +282,7 @@ static tSettingItem<REAL> s_mercamz("CAMERA_MER_Z",mercamz);
 // glancing configuration of 0.4. CAMERA_GLANCE_MODE -1 (the default) keeps this game's own glance (CAMERA_GLANCE_SNAP,
 // CAMERA_GLANCE_FORWARD_SNAP, CAMERA_GLANCE_HOLD, CAMERA_GLANCE_TAKEOVER and the custom glance camera); 0, 1 and 2 are 0.4's
 // ways to turn the camera to a glance, and any higher number turns it at once. The other settings here apply to 0.4's glance
-// only. The mode and the switches are saved in user.cfg (the Settings page sets them).
+// only. They are all saved in user.cfg (the Settings page sets them); no stock .cfg file sets them at the start.
 static int glanceMode = -1;
 static REAL glanceAngularVelocity = 4*M_PI; //!< angular velocity if target direction perpendicular to current one
 static bool se_glanceReturn = true;     // if true, releasing glance keys automatically glances forward
@@ -292,18 +295,18 @@ static REAL smartcamGlancingBack = 20;
 static REAL smartcamGlancingHeight = 10;
 
 static tConfItem<int>  s_glanceMode("CAMERA_GLANCE_MODE",glanceMode);
-static tSettingItem<REAL> s_glanceRotSpeed("CAMERA_GLANCE_ANGULAR_VELOCITY",glanceAngularVelocity);
+static tConfItem<REAL> s_glanceRotSpeed("CAMERA_GLANCE_ANGULAR_VELOCITY",glanceAngularVelocity);
 static tConfItem<bool>  s_glanceReturn("CAMERA_GLANCE_RETURN",se_glanceReturn);
 
 // the custom and in-cycle cameras turn to the cycle model's heading (0.2.9, 0.4) instead of the driving direction
 static bool se_followModelTurn = false;
 static tConfItem<bool> se_followModelTurnConf( "CAMERA_FOLLOW_MODEL_TURN", se_followModelTurn );
-static tSettingItem<REAL>  s_glanceReturnStop("CAMERA_GLANCE_RETURN_STOP",se_glanceReturnStop);
-static tSettingItem<REAL>  s_glanceReturnStopSmart("CAMERA_GLANCE_RETURN_STOP_SMART",se_glanceReturnStopSmart);
+static tConfItem<REAL>  s_glanceReturnStop("CAMERA_GLANCE_RETURN_STOP",se_glanceReturnStop);
+static tConfItem<REAL>  s_glanceReturnStopSmart("CAMERA_GLANCE_RETURN_STOP_SMART",se_glanceReturnStopSmart);
 static tConfItem<bool>  s_glanceStacking("CAMERA_GLANCE_STACKING",se_glanceStacking);
-static tSettingItem<REAL> s_glanceRotSpeedBonus("CAMERA_GLANCE_ANGULAR_VELOCITY_BONUS",glanceAngularVelocityBonus);
-static tSettingItem<REAL> s_smartcamGlanceBack("CAMERA_SMART_GLANCING_BACK",smartcamGlancingBack);
-static tSettingItem<REAL> s_smartcamGlanceHeight("CAMERA_SMART_GLANCING_HEIGHT",smartcamGlancingHeight);
+static tConfItem<REAL> s_glanceRotSpeedBonus("CAMERA_GLANCE_ANGULAR_VELOCITY_BONUS",glanceAngularVelocityBonus);
+static tConfItem<REAL> s_smartcamGlanceBack("CAMERA_SMART_GLANCING_BACK",smartcamGlancingBack);
+static tConfItem<REAL> s_smartcamGlanceHeight("CAMERA_SMART_GLANCING_HEIGHT",smartcamGlancingHeight);
 
 // 3D: the distance between the camera's two eyes (0: one picture) and the colours each eye draws (bits: red 1, green 2, blue 4)
 static float se_cameraEyeDistance = 0; // .1 to .5 appear to be good values
@@ -328,6 +331,101 @@ static REAL s_serverGlanceBack = 30, s_serverGlanceRise = 20, s_serverGlanceBack
 // apply in the player's own games
 static REAL const s_replayBack = 6, s_replayRise = 4, s_replayBackSpeed = .5, s_replayRiseSpeed = .4, s_replayPitch = -.58;
 static REAL const s_replayTurnSpeed = 4, s_replayTurnSpeed180 = 4, s_replayFov = 90;
+
+// a replay's player's view (eCamera::ReplayOwnSettings): the game's cameras take the player's own settings, not the
+// replay's stock ones
+static bool se_replayOwn = false;
+static REAL se_replayOwnFov = 90;
+static int se_replayOwnFovVersion = 0;
+
+//! the replay's stock camera settings apply (not in a game, and not in a player's view)
+static bool ReplayStock()
+{
+    return se_replayMode && !se_replayOwn;
+}
+
+// a replay's camera as one viewer wants it (REPLAY_CAMERA_VIEW, set by the page): the viewer's own camera settings
+// ("Use my own camera") or the copy a clip keeps of its maker's (web/page/src/platform/clipsModel.ts ClipView).
+// Entries "<key>=<number>" split by ";"; a key left out keeps the replay's stock value, "" is the stock camera.
+// The camera's mode is the page's choice (gReplay::Camera); never saved
+namespace
+{
+struct ReplayView
+{
+    REAL back = s_replayBack, rise = s_replayRise, backSpeed = s_replayBackSpeed, riseSpeed = s_replayRiseSpeed;
+    REAL pitch = s_replayPitch, zoom = -1, turn = s_replayTurnSpeed, turn180 = s_replayTurnSpeed180;
+    REAL glanceBack = s_replayBack, glanceRise = s_replayRise, glanceBackSpeed = s_replayBackSpeed;
+    REAL glanceRiseSpeed = s_replayRiseSpeed, glancePitch = s_replayPitch, fov = s_replayFov, inTurn = -1;
+};
+
+class eReplayViewConf: public tConfItemLine
+{
+public:
+    eReplayViewConf( char const * title, tString & s ): tConfItemBase( title ), tConfItemLine( title, s ) {}
+    bool Save() override { return false; }
+};
+tString se_replayViewText;
+eReplayViewConf se_replayViewConf( "REPLAY_CAMERA_VIEW", se_replayViewText );
+
+std::string se_replayViewParsed;
+ReplayView se_replayView;
+int se_replayViewVersion = 0;   // one up at each change: the cameras take the new field of view once
+int se_replayFovVersion = -1;   // the version whose field of view the viewer's camera has
+
+REAL ReplayValue( REAL v, REAL low, REAL high, REAL stock )
+{
+    return std::isfinite( v ) ? ( v < low ? low : v > high ? high : v ) : stock;
+}
+
+//! the view as REPLAY_CAMERA_VIEW says now (read again when it changes)
+ReplayView const & ReplayViewNow()
+{
+    std::string const text( static_cast< char const * >( se_replayViewText ) );
+    if ( text == se_replayViewParsed )
+        return se_replayView;
+    se_replayViewParsed = text;
+    se_replayViewVersion++;
+    ReplayView v;
+    // the ranges are wider than the page's (the Camera tab's sliders): a sane camera, whatever the text says
+    struct Key { char const * name; REAL ReplayView::* value; REAL low, high; };
+    static Key const keys[] = {
+        { "back", &ReplayView::back, 0, 1000 }, { "rise", &ReplayView::rise, -100, 1000 },
+        { "back_speed", &ReplayView::backSpeed, 0, 10 }, { "rise_speed", &ReplayView::riseSpeed, -10, 10 },
+        { "pitch", &ReplayView::pitch, -100, 100 }, { "zoom", &ReplayView::zoom, 0, 10 },
+        { "turn", &ReplayView::turn, 0, 1000 }, { "turn_180", &ReplayView::turn180, 0, 100 },
+        { "glance_back", &ReplayView::glanceBack, 0, 1000 }, { "glance_rise", &ReplayView::glanceRise, -100, 1000 },
+        { "glance_back_speed", &ReplayView::glanceBackSpeed, 0, 10 }, { "glance_rise_speed", &ReplayView::glanceRiseSpeed, -10, 10 },
+        { "glance_pitch", &ReplayView::glancePitch, -100, 100 }, { "fov", &ReplayView::fov, 30, 160 },
+        { "in_turn", &ReplayView::inTurn, 0, 1000 } };
+    size_t at = 0;
+    while ( at < text.size() )
+    {
+        size_t end = text.find( ';', at );
+        if ( end == std::string::npos )
+            end = text.size();
+        std::string const entry = text.substr( at, end - at );
+        at = end + 1;
+        size_t const eq = entry.find( '=' );
+        if ( eq == std::string::npos )
+            continue;
+        std::string const name = entry.substr( 0, eq );
+        char * rest = 0;
+        double const number = std::strtod( entry.c_str() + eq + 1, &rest );
+        if ( rest == entry.c_str() + eq + 1 )
+            continue;
+        for ( Key const & k : keys )
+            if ( name == k.name )
+                v.*k.value = ReplayValue( REAL( number ), k.low, k.high, v.*k.value );
+    }
+    se_replayView = v;
+    return se_replayView;
+}
+}
+
+REAL eCamera::ReplayStockFov()
+{
+    return s_replayFov;
+}
 
 
 static tSettingItem<REAL> s_iBack("CAMERA_CUSTOM_BACK", s_customBack);
@@ -417,7 +515,15 @@ static void se_SetWatchedObject( eCamera * cam, eGameObject * obj )
 void eCamera::MyInit(){
     if (localPlayer){
         mode=localPlayer->startCamera;
-        fov=se_replayMode ? s_replayFov : localPlayer->startFOV;
+        if ( se_replayMode && se_replayOwn )
+            fov = se_replayOwnFov;
+        else if ( se_replayMode )
+        {
+            fov = ReplayViewNow().fov;
+            se_replayFovVersion = se_replayViewVersion;
+        }
+        else
+            fov = localPlayer->startFOV;
     }
 
     // find center: the object our player controls
@@ -467,7 +573,7 @@ void eCamera::PlaceBehindCenter()
     distance=0;
     //  se_ResetVisibles(id);
     smoothTurning=turning=0;
-    centerPosLast=CenterPos();
+    centerPosLast=centerPosRawLast_=CenterPos();
     userCameraControl=0;
     centerIncam=1;
     smartcamSkewSmooth=0;
@@ -545,6 +651,8 @@ eCamera::eCamera(eGrid *g, rViewport *view,ePlayerNetID *p,
         // centerID(0),
         mode(m),pos(0,0),dir(1,0),top(0,0),
 vp(view), glanceReturning_(false){
+    for ( float & said : viewSettingsSaid_ )
+        said = 1e30f;
     /*
       if (p->pID>=0)
       localPlayer=playerConfig[p->pID];
@@ -622,7 +730,8 @@ void eCamera::SwitchView(){
         rise=0;
 
     // custom camera with turn speed 0: align it with the cycle once
-    if( ( mode == CAMERA_CUSTOM && s_customTurnSpeed <= 0 ) || ( mode == CAMERA_SERVER_CUSTOM && s_serverCustomTurnSpeed <= 0 ) )
+    REAL const turnSpeedNow = ReplayStock() ? ReplayViewNow().turn : s_customTurnSpeed;
+    if( ( mode == CAMERA_CUSTOM && turnSpeedNow <= 0 ) || ( mode == CAMERA_SERVER_CUSTOM && s_serverCustomTurnSpeed <= 0 ) )
     {
         dir = CenterDir();
     }
@@ -634,8 +743,60 @@ void eCamera::SwitchView(){
     }
 }
 
+eCameraViewSink * eCamera::viewSink = 0;
+
+bool eCamera::ViewWanted() const
+{
+    return viewSink && !se_replayMode && localPlayer && viewSink->Wanted( localPlayer );
+}
+
+void eCamera::ViewKey( int key, bool down )
+{
+    unsigned const bit = 1u << key;
+    if ( bool( viewKeysHeld_ & bit ) == down )
+        return;
+    viewKeysHeld_ = down ? viewKeysHeld_ | bit : viewKeysHeld_ & ~bit;
+    // the keys are followed also while nothing is wanted, so that the next press is seen
+    if ( ViewWanted() )
+        viewSink->Key( localPlayer, key, down );
+}
+
+void eCamera::ViewFrame( eCoord const & eye, eCoord const & look )
+{
+    if ( int( mode ) != viewModeSaid_ )
+    {
+        viewModeSaid_ = int( mode );
+        viewSink->Mode( localPlayer, viewModeSaid_ );
+    }
+    // the settings in gRecord::ViewSetting's order: all of them first, then each change
+    for ( int i = 0; i < kOwnSettings; ++i )
+    {
+        float const value = OwnSetting( i );
+        if ( value != viewSettingsSaid_[ i ] )
+        {
+            viewSettingsSaid_[ i ] = value;
+            viewSink->Setting( localPlayer, i, value );
+        }
+    }
+    REAL const flat = sqrt( look.NormSquared() );
+    viewSink->Pose( localPlayer, eye.x, eye.y, z, atan2( look.y, look.x ), atan2( rise, flat > 0 ? flat : 1 ), fov );
+}
+
 bool eCamera::Act(uActionCamera *Act,REAL x){
     GlanceModeCheck();
+    // the player's camera keys, as gRecord::ViewKey numbers them
+    if ( viewSink && !se_replayMode && localPlayer )
+    {
+        uActionCamera * const keys[] = { &se_glanceForward, &se_glanceBack, &se_glanceRight, &se_glanceLeft, &se_switchView, &se_zoomIn, &se_zoomOut,
+                                         &se_lookLeft, &se_lookRight, &se_lookUp, &se_lookDown, &se_moveLeft, &se_moveRight, &se_moveForward,
+                                         &se_moveBack, &se_moveUp, &se_moveDown };
+        for ( int i = 0; i < int( sizeof( keys ) / sizeof( keys[0] ) ); ++i )
+            if ( *keys[ i ] == *Act )
+            {
+                ViewKey( i, x > 0 );
+                break;
+            }
+    }
     eCoord objdir=CenterCamDir();
 
     int turn=0;
@@ -704,6 +865,13 @@ bool eCamera::Act(uActionCamera *Act,REAL x){
     else if (se_switchView==*Act && x>0)
         SwitchView();
     else if (se_glanceForward==*Act || se_glanceBack==*Act || se_glanceRight==*Act || se_glanceLeft==*Act){
+        // a replay's free camera is a scripted view (orbit, fly, a fixed spot) placed every frame: no cycle to
+        // glance from, so the glance keys do nothing there (and leave no glance behind)
+        if ( se_replayMode && mode == CAMERA_FREE )
+        {
+            StopGlance();
+            return true;
+        }
         // forward, back, right, left
         int const key = se_glanceForward==*Act ? 0 : se_glanceBack==*Act ? 1 : se_glanceRight==*Act ? 2 : 3;
         bool * const flags[4] = { &glancingForward, &glancingBack, &glancingRight, &glancingLeft };
@@ -1473,6 +1641,7 @@ void eCamera::Render(){
     makefinite(centerDirSmooth);
     makefinite(centerPosSmooth);
     makefinite(centerPosLast);
+    makefinite(centerPosRawLast_);
     makefinite(centerIncam);
     makefinite(userCameraControl);
     makefinite(glanceSmooth,0);
@@ -1511,6 +1680,30 @@ void eCamera::Render(){
     if (rise<-100) rise=-100;
     if (rise>100) rise=100;
 
+    // what the player sees, for the record. A new life of the cycle (or a new round) says all again: each
+    // round's view file stands alone
+    if ( renderingMain_ )
+    {
+        REAL const flat = sqrt( glancedir.NormSquared() );
+        drawn_[ 0 ] = pos_diff.x;
+        drawn_[ 1 ] = pos_diff.y;
+        drawn_[ 2 ] = z;
+        drawn_[ 3 ] = atan2( glancedir.y, glancedir.x );
+        drawn_[ 4 ] = atan2( rise, flat > 0 ? flat : 1 );
+        drawn_[ 5 ] = fov;
+        haveDrawn_ = true;
+        bool const wanted = ViewWanted();
+        if ( wanted && !viewWasWanted_ )
+        {
+            viewModeSaid_ = -1;
+            for ( float & said : viewSettingsSaid_ )
+                said = 1e30f;
+        }
+        viewWasWanted_ = wanted;
+        if ( wanted )
+            ViewFrame( pos_diff, glancedir );
+    }
+
     // camera control logic
     /*
       if (center)
@@ -1541,7 +1734,20 @@ void eCamera::Render(){
 
 
     if(CenterCockpitFixedBefore()){
-        vp->Perspective(fov,zNear > nearFloor ? zNear : nearFloor,1E+20,se_cameraEyeDistance/2.);
+        // a replay's camera high over the floor: the near plane no closer than 8% of its height (as the replay's
+        // scripted views). The replay's follow camera stands far back; behind a cycle along the rim it is at or
+        // over the rim, and the near plane, which comes from the rim's distance, fell to 0.03: trails side by side
+        // flickered through each other at a distance (far plane 1E+20, 24-bit depth) and trails came up as large
+        // flat slabs for a few frames (a Fortress replay). Below 3 the walls nearby set the near plane
+        // (eGrid::Render) and nothing changes
+        REAL nearUsed = zNear > nearFloor ? zNear : nearFloor;
+        if ( se_replayMode && z >= 3 )
+        {
+            REAL const nearHeight = z * .08f > 4 ? 4 : z * .08f;
+            if ( nearUsed < nearHeight )
+                nearUsed = nearHeight;
+        }
+        vp->Perspective(fov,nearUsed,1E+20,se_cameraEyeDistance/2.);
 
         /*
           gluLookAt(pos.x,
@@ -1663,11 +1869,18 @@ static bool se_holdGlancing = false;
 static tConfItem< bool > se_holdGlancingConf( "CAMERA_GLANCE_HOLD", se_holdGlancing );
 
 
+bool eCamera::Drawn( float out[ 6 ] ) const
+{
+    for ( int i = 0; i < 6; ++i )
+        out[ i ] = drawn_[ i ];
+    return haveDrawn_;
+}
+
 void eCamera::GetPose( Pose & p ) const
 {
     p.pos = pos; p.lastPos = lastPos; p.dir = dir; p.top = top;
     p.centerDirSmooth = centerDirSmooth; p.centerDirLast = centerDirLast; p.centerPos = centerPos;
-    p.centerPosSmooth = centerPosSmooth; p.centerPosLast = centerPosLast;
+    p.centerPosSmooth = centerPosSmooth; p.centerPosLast = centerPosLast; p.centerPosRawLast = centerPosRawLast_;
     p.z = z; p.rise = rise; p.fov = fov; p.turning = turning; p.smoothTurning = smoothTurning; p.distance = distance;
     p.zNear = zNear; p.lastSwitch = lastSwitch;
     p.smartcamSkewSmooth = smartcamSkewSmooth; p.smartcamIncamSmooth = smartcamIncamSmooth;
@@ -1679,7 +1892,7 @@ void eCamera::SetPose( Pose const & p )
 {
     pos = p.pos; lastPos = p.lastPos; dir = p.dir; top = p.top;
     centerDirSmooth = p.centerDirSmooth; centerDirLast = p.centerDirLast; centerPos = p.centerPos;
-    centerPosSmooth = p.centerPosSmooth; centerPosLast = p.centerPosLast;
+    centerPosSmooth = p.centerPosSmooth; centerPosLast = p.centerPosLast; centerPosRawLast_ = p.centerPosRawLast;
     z = p.z; rise = p.rise; fov = p.fov; turning = p.turning; smoothTurning = p.smoothTurning; distance = p.distance;
     zNear = p.zNear; lastSwitch = p.lastSwitch;
     smartcamSkewSmooth = p.smartcamSkewSmooth; smartcamIncamSmooth = p.smartcamIncamSmooth;
@@ -1758,6 +1971,21 @@ void eCamera::SwitchCenter(int d){
 void eCamera::Timestep(REAL ts){
     GlanceModeCheck();
 
+    // a replay's view changed (REPLAY_CAMERA_VIEW): the viewer's camera takes its field of view once, the next time it
+    // is a game camera (a scripted view is the free camera; its own field of view stays until it ends)
+    ReplayView const & replayView = ReplayViewNow();
+    if ( ReplayStock() && localPlayer && mode != CAMERA_FREE && se_replayFovVersion != se_replayViewVersion )
+    {
+        fov = replayView.fov;
+        se_replayFovVersion = se_replayViewVersion;
+    }
+    // the player's own view: the player's field of view, once at each change of it
+    if ( se_replayMode && se_replayOwn && localPlayer && mode != CAMERA_FREE && se_replayOwnFovVersion != replayOwnFovSeen_ )
+    {
+        fov = se_replayOwnFov;
+        replayOwnFovSeen_ = se_replayOwnFovVersion;
+    }
+
     // find net player
     if (!netPlayer && localPlayer)
     {
@@ -1813,13 +2041,14 @@ void eCamera::Timestep(REAL ts){
                 customTurnSpeed180 = s_serverCustomTurnSpeed180;
             }
         }
-        else if ( se_replayMode )
+        else if ( ReplayStock() )
         {
-            customBack = s_replayBack + speed * s_replayBackSpeed;
-            customRise = s_replayRise + speed * s_replayRiseSpeed;
-            customPitch = s_replayPitch;
-            customTurnSpeed = s_replayTurnSpeed;
-            customTurnSpeed180 = s_replayTurnSpeed180;
+            // the replay's stock camera, or the view the viewer wants (REPLAY_CAMERA_VIEW)
+            customBack = replayView.back + speed * replayView.backSpeed;
+            customRise = replayView.rise + speed * replayView.riseSpeed;
+            customPitch = replayView.pitch;
+            customTurnSpeed = replayView.turn;
+            customTurnSpeed180 = replayView.turn180;
         }
         else
         {
@@ -1829,11 +2058,12 @@ void eCamera::Timestep(REAL ts){
         }
 
         // select glance settings
-        if ( se_replayMode )
+        if ( ReplayStock() )
         {
-            glanceBack = s_replayBack + speed * s_replayBackSpeed;
-            glanceRise = s_replayRise + speed * s_replayRiseSpeed;
-            glancePitch = s_replayPitch;
+            // the follow, smart and inside cameras take these too (their blend is 1 below)
+            glanceBack = replayView.glanceBack + speed * replayView.glanceBackSpeed;
+            glanceRise = replayView.glanceRise + speed * replayView.glanceRiseSpeed;
+            glancePitch = replayView.glancePitch;
         }
         else if ( ( mode == CAMERA_SERVER_CUSTOM && se_overrideCustomServerCustom ) ||
                 se_overrideCustom )
@@ -1880,6 +2110,10 @@ void eCamera::Timestep(REAL ts){
 
     if (!Center())
         return;
+
+    // 0.4: a turn of the cycle ends the return from a glance (the regular camera takes over)
+    if ( glanceReturning_ && centerDirLast != CenterDir() )
+        glanceReturning_ = false;
 
     // watch for turns of the center game object
     if ( fabs( centerDirLast * Center()->Direction() ) > .01 )
@@ -2022,7 +2256,8 @@ void eCamera::Timestep(REAL ts){
         if (CenterIncamOnTurn() || mode==CAMERA_SMART_IN || mode == CAMERA_CUSTOM || mode == CAMERA_SERVER_CUSTOM )
         {
             // fetch the relevant turning speed
-            REAL turnSpeed = ( mode == CAMERA_IN || mode == CAMERA_SMART_IN ) ? s_inTurnSpeed : customTurnSpeed;
+            REAL const inTurnSpeed = ReplayStock() && replayView.inTurn >= 0 ? replayView.inTurn : s_inTurnSpeed;
+            REAL turnSpeed = ( mode == CAMERA_IN || mode == CAMERA_SMART_IN ) ? inTurnSpeed : customTurnSpeed;
 
             if ( 
                 ( se_glanceSnapForward && glancingForward ) ||
@@ -2203,7 +2438,7 @@ void eCamera::Timestep(REAL ts){
         }
         else if ( mode == CAMERA_CUSTOM || mode == CAMERA_SERVER_CUSTOM )
         {
-            REAL zoom = lastTime > 0 ? 1 : exp( s_customZoom * lastTime );
+            REAL zoom = lastTime > 0 ? 1 : exp( ( ReplayStock() && replayView.zoom >= 0 ? replayView.zoom : s_customZoom ) * lastTime );
 
             newdir=newdir*(1/sqrt(newdir.NormSquared()));
             newpos     = newpos - newdir * customBack * zoom;
@@ -2453,7 +2688,7 @@ void eCamera::Timestep(REAL ts){
         */
     case CAMERA_MER: {
             // perform initial animation if lastTime<0
-            REAL zoom = lastTime > 0 ? 1 : exp( s_customZoom * lastTime );
+            REAL zoom = lastTime > 0 ? 1 : exp( ( ReplayStock() && replayView.zoom >= 0 ? replayView.zoom : s_customZoom ) * lastTime );
             REAL dist = mercamxydist*zoom;
 
             eCoord t = CenterPos()-pos;
@@ -2518,8 +2753,11 @@ void eCamera::Timestep(REAL ts){
             rise = newrise;
         } else {
             REAL c = 5*ts;
+            // the point the camera turns around and the same point last frame: the smart camera's smoothed
+            // point, the cycle itself for the others (as 0.4). The cycle with the smoothed point's last
+            // position moved the focus by their difference every frame: on a turn the view slid off the cycle
             eCoord focusTarget     = (mode==CAMERA_SMART) ? centerpos     : CenterPos();
-            eCoord focusTargetLast = (mode==CAMERA_SMART) ? centerPosLast : centerPosLast;
+            eCoord focusTargetLast = (mode==CAMERA_SMART) ? centerPosLast : centerPosRawLast_;
 
             // reconstruct focal point
             REAL focusZ = (newpos-focusTarget).Norm()*newrise+newz;
@@ -2578,6 +2816,7 @@ void eCamera::Timestep(REAL ts){
     dir=dir*(1/sqrt(dir.NormSquared()));
 
     centerPosLast=centerpos;
+    centerPosRawLast_=CenterPos();
 
     // bound camera if that was not already done earlier
     if (!bound && se_ClampCamera(mode) )
@@ -2611,6 +2850,27 @@ bool eCamera::ActiveGlance( eCoord & dir ) const
         return true;
     }
     return false;
+}
+
+bool eCamera::GlanceKey( int key, bool down )
+{
+    uActionCamera * const actions[4] = { &se_glanceForward, &se_glanceBack, &se_glanceRight, &se_glanceLeft };
+    if ( key < 0 || key > 3 )
+        return false;
+    return Act( actions[key], down ? 1 : 0 );
+}
+
+void eCamera::StopGlance()
+{
+    glanceRequests_.clear();
+    glanceReturning_ = false;
+    glancingForward = glancingBack = glancingLeft = glancingRight = false;
+    glancingLast = false;
+    returnGlanceRequest = false;
+    smartGlanceReturn = false;
+    smartGlanceOffset = eCoord(1,0);
+    glanceSmooth = glanceSmoothAbs = 0;
+    glanceDir_ = eCoord(1,0);
 }
 
 void eCamera::GlanceModeCheck()
@@ -2886,4 +3146,206 @@ void eCamera::CenterCockpitFixedAfter() const{
         return;
 }
 
+// *** a player's own camera settings, in gRecord::ViewSetting's order
 
+namespace
+{
+struct OwnSettingItem
+{
+    char const * name;      //!< the setting's name; 0: the player's own (not a global setting)
+    REAL * real;
+    bool * flag;
+    int * integer;
+};
+
+OwnSettingItem const * OwnSettingItems()
+{
+    static OwnSettingItem const items[ eCamera::kOwnSettings ] = {
+        { 0, 0, 0, 0 },     // the player's field of view (ePlayer::startFOV)
+        { "CAMERA_CUSTOM_BACK", &s_customBack, 0, 0 },
+        { "CAMERA_CUSTOM_RISE", &s_customRise, 0, 0 },
+        { "CAMERA_CUSTOM_PITCH", &s_customPitch, 0, 0 },
+        { "CAMERA_GLANCE_MODE", 0, 0, &glanceMode },
+        { "CAMERA_CUSTOM_BACK_FROMSPEED", &s_customBackSpeed, 0, 0 },
+        { "CAMERA_CUSTOM_RISE_FROMSPEED", &s_customRiseSpeed, 0, 0 },
+        { "CAMERA_CUSTOM_ZOOM", &s_customZoom, 0, 0 },
+        { "CAMERA_CUSTOM_TURN_SPEED", &s_customTurnSpeed, 0, 0 },
+        { "CAMERA_CUSTOM_TURN_SPEED_180", &s_customTurnSpeed180, 0, 0 },
+        { "CAMERA_GLANCE_BACK", &s_glanceBack, 0, 0 },
+        { "CAMERA_GLANCE_RISE", &s_glanceRise, 0, 0 },
+        { "CAMERA_GLANCE_BACK_FROMSPEED", &s_glanceBackSpeed, 0, 0 },
+        { "CAMERA_GLANCE_RISE_FROMSPEED", &s_glanceRiseSpeed, 0, 0 },
+        { "CAMERA_GLANCE_PITCH", &s_glancePitch, 0, 0 },
+        { "CAMERA_IN_TURN_SPEED", &s_inTurnSpeed, 0, 0 },
+        { "CAMERA_GLANCE_ANGULAR_VELOCITY", &glanceAngularVelocity, 0, 0 },
+        { "CAMERA_GLANCE_ANGULAR_VELOCITY_BONUS", &glanceAngularVelocityBonus, 0, 0 },
+        { "CAMERA_GLANCE_RETURN", 0, &se_glanceReturn, 0 },
+        { "CAMERA_GLANCE_RETURN_STOP", &se_glanceReturnStop, 0, 0 },
+        { "CAMERA_GLANCE_RETURN_STOP_SMART", &se_glanceReturnStopSmart, 0, 0 },
+        { "CAMERA_GLANCE_STACKING", 0, &se_glanceStacking, 0 },
+        { "CAMERA_GLANCE_TAKEOVER", 0, &se_takeOverGlancing, 0 },
+        { "CAMERA_GLANCE_SNAP", 0, &se_glanceSnap, 0 },
+        { "CAMERA_GLANCE_FORWARD_SNAP", 0, &se_glanceSnapForward, 0 },
+        { "CAMERA_GLANCE_HOLD", 0, &se_holdGlancing, 0 },
+        { "CAMERA_FOLLOW_MODEL_TURN", 0, &se_followModelTurn, 0 },
+        { 0, 0, 0, 0 },     // the player's start camera (ePlayer::startCamera)
+        { "CAMERA_SMART_GLANCING_BACK", &smartcamGlancingBack, 0, 0 },
+        { "CAMERA_SMART_GLANCING_HEIGHT", &smartcamGlancingHeight, 0, 0 },
+#ifndef DEDICATED
+        { "PREDICT_OBJECTS", 0, &sr_predictObjects, 0 },
+        { "LAG_O_METER", 0, &sr_laggometer, 0 },
+#else
+        { 0, 0, 0, 0 },
+        { 0, 0, 0, 0 },
+#endif
+    };
+    return items;
+}
+
+// the viewer's own values while a player's view holds the settings
+float se_replayOwnSaved[ eCamera::kOwnSettings ];
+
+float ItemValue( OwnSettingItem const & item )
+{
+    return item.real ? float( *item.real ) : item.flag ? ( *item.flag ? 1.f : 0.f ) : item.integer ? float( *item.integer ) : 0.f;
+}
+
+void SetItem( OwnSettingItem const & item, float value )
+{
+    if ( !std::isfinite( value ) )
+        return;
+    if ( item.real )
+        *item.real = REAL( value );
+    else if ( item.flag )
+        *item.flag = value != 0;
+    else if ( item.integer )
+        *item.integer = int( std::floor( value + .5f ) );
+}
+
+// what PREDICT_OBJECTS and LAG_O_METER say is how the player drew the game: a replay never takes them
+bool ReplayTakes( int i )
+{
+    return i < 30;
+}
+}
+
+float eCamera::OwnSetting( int setting ) const
+{
+    if ( setting < 0 || setting >= kOwnSettings )
+        return 0;
+    if ( setting == 0 )
+        return localPlayer ? float( localPlayer->startFOV ) : 0.f;
+    if ( setting == 27 )
+        return localPlayer ? float( localPlayer->startCamera ) : 0.f;
+    return ItemValue( OwnSettingItems()[ setting ] );
+}
+
+void eCamera::ReplayOwnSettings( float const * values, bool const * have )
+{
+    OwnSettingItem const * items = OwnSettingItems();
+    if ( !se_replayOwn )
+    {
+        // a save or a quit meanwhile keeps the viewer's own values in user.cfg
+        for ( int i = 0; i < kOwnSettings; ++i )
+        {
+            se_replayOwnSaved[ i ] = ItemValue( items[ i ] );
+            if ( items[ i ].name && ReplayTakes( i ) )
+                tConfItemBase::Hold( tString( items[ i ].name ), tConfItemBase::Hold_Replay );
+        }
+        se_replayOwn = true;
+    }
+    for ( int i = 0; i < kOwnSettings; ++i )
+        if ( ReplayTakes( i ) && items[ i ].name )
+            SetItem( items[ i ], have[ i ] ? values[ i ] : se_replayOwnSaved[ i ] );
+    REAL const fov = have[ 0 ] && std::isfinite( values[ 0 ] ) ? REAL( values[ 0 ] ) : s_replayFov;
+    REAL const clamped = fov < 30 ? 30 : fov > 160 ? 160 : fov;
+    if ( clamped != se_replayOwnFov )
+    {
+        se_replayOwnFov = clamped;
+        se_replayOwnFovVersion++;
+    }
+}
+
+void eCamera::ReplayOwnOff()
+{
+    if ( !se_replayOwn )
+        return;
+    OwnSettingItem const * items = OwnSettingItems();
+    for ( int i = 0; i < kOwnSettings; ++i )
+        if ( items[ i ].name && ReplayTakes( i ) )
+        {
+            SetItem( items[ i ], se_replayOwnSaved[ i ] );
+            tConfItemBase::Release( tString( items[ i ].name ), tConfItemBase::Hold_Replay );
+        }
+    se_replayOwn = false;
+    // the replay's stock field of view again, at the next step
+    se_replayFovVersion = -1;
+}
+
+bool eCamera::ReplayOwnOn()
+{
+    return se_replayOwn;
+}
+
+// gRecord::ViewKey's order (as eCamera::Act tells them)
+uActionCamera * eCamera::ViewKeyAction( int key )
+{
+    uActionCamera * const keys[] = { &eCamera::se_glanceForward, &eCamera::se_glanceBack, &eCamera::se_glanceRight, &eCamera::se_glanceLeft,
+                                     &eCamera::se_switchView, &eCamera::se_zoomIn, &eCamera::se_zoomOut, &eCamera::se_lookLeft,
+                                     &eCamera::se_lookRight, &eCamera::se_lookUp, &eCamera::se_lookDown, &eCamera::se_moveLeft,
+                                     &eCamera::se_moveRight, &eCamera::se_moveForward, &eCamera::se_moveBack, &eCamera::se_moveUp,
+                                     &eCamera::se_moveDown };
+    return key >= 0 && key < int( sizeof( keys ) / sizeof( keys[0] ) ) ? keys[ key ] : 0;
+}
+
+namespace
+{
+bool AnalogKey( int key )
+{
+    return key >= 5;
+}
+
+// the input system's step for a held analog key: the frame's time times its key sensitivity (uInput.cpp)
+REAL const kKeySensitivity = 40;
+}
+
+bool eCamera::ReplayKey( int key, bool down )
+{
+    uActionCamera * const action = ViewKeyAction( key );
+    if ( !action )
+        return false;
+    unsigned const bit = 1u << key;
+    if ( bool( replayKeysHeld_ & bit ) == down )
+        return true;
+    replayKeysHeld_ = down ? replayKeysHeld_ | bit : replayKeysHeld_ & ~bit;
+    // the view mode comes from the recorded modes
+    if ( key == 4 )
+        return true;
+    // an analog key acts each step while held (ReplayHeldKeys) and once with -1 when it goes up, as uInput does
+    if ( AnalogKey( key ) )
+    {
+        if ( !down )
+            Act( action, -1 );
+        return true;
+    }
+    Act( action, down ? 1 : 0 );
+    return true;
+}
+
+void eCamera::ReplayHeldKeys( REAL ts )
+{
+    if ( !replayKeysHeld_ || ts <= 0 )
+        return;
+    for ( int key = 5; key < 17; ++key )
+        if ( replayKeysHeld_ & ( 1u << key ) )
+            Act( ViewKeyAction( key ), ts * kKeySensitivity );
+}
+
+void eCamera::ReplayKeysUp()
+{
+    for ( int key = 0; key < 17; ++key )
+        if ( replayKeysHeld_ & ( 1u << key ) )
+            ReplayKey( key, false );
+    replayKeysHeld_ = 0;
+    StopGlance();
+}

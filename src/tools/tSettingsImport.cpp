@@ -158,12 +158,16 @@ std::string Latin1FromUtf8( std::string const & text )
             ++i;
             continue;
         }
-        int const length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
-        if ( length == 2 && i + 1 < text.size() && c <= 0xC3 )
+        // a sequence takes only the continuation bytes that follow; C0 and C1 would encode ASCII again (overlong)
+        size_t const length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+        size_t taken = 1;
+        while ( taken < length && i + taken < text.size() && ( static_cast< unsigned char >( text[i + taken] ) & 0xC0 ) == 0x80 )
+            ++taken;
+        if ( length == 2 && taken == 2 && c >= 0xC2 && c <= 0xC3 )
             out += static_cast< char >( ( ( c & 0x03 ) << 6 ) | ( text[i + 1] & 0x3F ) );
         else
             out += '?';
-        i += length;
+        i += taken;
     }
     return out;
 }
@@ -270,18 +274,44 @@ static void ReadKeyLine( std::string const & rest, Result & result, std::string 
     (void)line;
 }
 
+bool NextLine( std::istream & in, std::string & line )
+{
+    line.clear();
+    bool any = false;
+    for ( int c = in.get(); c != EOF; c = in.get() )
+    {
+        any = true;
+        if ( c == '\n' || c == '\r' )
+            return true;
+        line += static_cast< char >( c );
+    }
+    return any;
+}
+
+bool HasControlBytes( std::string const & text )
+{
+    for ( unsigned char const c : text )
+        if ( c < 0x20 && c != '\t' )
+            return true;
+    return false;
+}
+
 void ReadLines( std::istream & in, bool utf8, Lookup const & lookup, Result & result )
 {
     std::string line;
-    while ( std::getline( in, line ) )
+    while ( NextLine( in, line ) )
     {
-        if ( !line.empty() && line[line.size() - 1] == '\r' )
-            line.resize( line.size() - 1 );
         size_t const start = line.find_first_not_of( " \t" );
         if ( start == std::string::npos || line[start] == '#' )
             continue;
         if ( utf8 )
             line = Latin1FromUtf8( line );
+        // a name or value with a control character is no setting the game wrote
+        if ( HasControlBytes( line ) )
+        {
+            ++result.otherLines;
+            continue;
+        }
 
         size_t const end = line.find_first_of( " \t", start );
         std::string name = Upper( line.substr( start, end == std::string::npos ? std::string::npos : end - start ) );
@@ -547,12 +577,10 @@ static std::string FirstValue( Install const & install, char const * wanted )
     std::ifstream in( install.file.c_str(), std::ios::in | std::ios::binary );
     std::string line;
     size_t const wantedLength = std::strlen( wanted );
-    while ( std::getline( in, line ) )
+    while ( NextLine( in, line ) )
     {
-        if ( !line.empty() && line[line.size() - 1] == '\r' )
-            line.resize( line.size() - 1 );
         size_t const start = line.find_first_not_of( " \t" );
-        if ( start == std::string::npos || line.compare( start, wantedLength, wanted ) != 0 )
+        if ( start == std::string::npos || line.compare( start, wantedLength, wanted ) != 0 || HasControlBytes( line ) )
             continue;
         size_t const value = line.find_first_not_of( " \t", start + wantedLength );
         if ( start + wantedLength < line.size() && value != std::string::npos && value > start + wantedLength )
@@ -687,6 +715,168 @@ std::vector< CockpitFile > FindUserCockpits( std::string const & folder )
     return found;
 }
 
+bool IsStockConfigName( std::string const & name )
+{
+    // what the old versions' config folder holds (0.2.8, 0.2.9, 0.4), and what this game's has
+    static char const * const names[] = { "settings.cfg", "settings_dedicated.cfg", "settings_authentication.cfg",
+                                          "settings_visual.cfg", "default.cfg", "aiplayers.cfg", "autoexec.cfg", "user.cfg",
+                                          "user_3_1_utf8.cfg", "classic.cfg", "desktop.cfg", "browser_keys.cfg",
+                                          "browser_user.cfg", "keys_cursor.cfg", "keys_cursor_single.cfg", "keys_twohand.cfg",
+                                          "keys_wasd.cfg", "keys_x.cfg", "keys_zqsd.cfg", "page_settings.cfg", 0 };
+    std::string const lower = Lower( name );
+    for ( char const * const * stock = names; *stock; ++stock )
+        if ( lower == *stock )
+            return true;
+    return false;
+}
+
+bool IsConfigName( std::string const & name )
+{
+    if ( name.size() > 160 || !EndsWith( Lower( name ), ".cfg" ) || name.size() == 4 )
+        return false;
+    size_t start = 0;
+    while ( start <= name.size() )
+    {
+        size_t slash = name.find( '/', start );
+        if ( slash == std::string::npos )
+            slash = name.size();
+        // an empty part, or one that starts with a dot ("..", ".hidden")
+        if ( slash == start || name[start] == '.' )
+            return false;
+        for ( size_t i = start; i < slash; ++i )
+        {
+            unsigned char const c = name[i];
+            if ( !std::isalnum( c ) && c != '-' && c != '_' && c != '+' && c != '.' && c != ' ' )
+                return false;
+        }
+        start = slash + 1;
+    }
+    return true;
+}
+
+std::vector< std::string > IncludedNames( std::string const & text )
+{
+    // user.cfg escapes the spaces of a value ("/console\ include\ Sanity.cfg"); 0.2.8 writes them as they are
+    std::string plain;
+    for ( size_t i = 0; i < text.size(); ++i )
+    {
+        if ( text[i] == '\\' && i + 1 < text.size() )
+            ++i;
+        plain += text[i];
+    }
+    std::vector< std::string > names;
+    std::istringstream in( plain );
+    std::string word, last;
+    while ( in >> word )
+    {
+        std::string const before = Lower( last );
+        last = word;
+        // "INCLUDE x.cfg" as a line; "/console include x.cfg" in an instant chat
+        if ( before != "include" && before != "sinclude" && before != "/include" )
+            continue;
+        if ( IsConfigName( word ) && std::find( names.begin(), names.end(), word ) == names.end() )
+            names.push_back( word );
+    }
+    return names;
+}
+
+std::vector< ConfigFile > FindConfigs( std::vector< std::string > const & folders )
+{
+    std::vector< ConfigFile > found;
+    for ( std::string const & folder : folders )
+    {
+        DIR * dir = opendir( folder.c_str() );
+        if ( !dir )
+            continue;
+        std::vector< std::string > names;
+        while ( dirent * entry = readdir( dir ) )
+            names.push_back( entry->d_name );
+        closedir( dir );
+        std::sort( names.begin(), names.end() );
+        for ( std::string const & name : names )
+        {
+            if ( int( found.size() ) >= configFilesMax )
+                return found;
+            if ( !IsConfigName( name ) || IsStockConfigName( name ) )
+                continue;
+            long const size = FileSize( folder + "/" + name );
+            if ( size < 0 || size > configBytesMax )
+                continue;
+            bool known = false;
+            for ( ConfigFile const & file : found )
+                known = known || Lower( file.name ) == Lower( name );
+            if ( known )
+                continue;
+            ConfigFile file;
+            file.from = folder + "/" + name;
+            file.name = name;
+            found.push_back( file );
+        }
+    }
+    return found;
+}
+
+static std::string FileText( std::string const & path )
+{
+    std::ifstream in( path.c_str(), std::ios::in | std::ios::binary );
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+void IncludedConfigs( Install const & install, Result const & result, std::vector< ConfigFile > & found, std::vector< std::string > & missing )
+{
+    std::vector< std::string > wanted;
+    auto want = [&]( std::string const & text )
+    {
+        for ( std::string const & name : IncludedNames( text ) )
+            if ( std::find( wanted.begin(), wanted.end(), name ) == wanted.end() )
+                wanted.push_back( name );
+    };
+    for ( std::string const & line : result.saved )
+        want( line );
+    for ( std::string const & line : result.unsaved )
+        want( line );
+    for ( ConfigFile const & file : install.extraConfigs )
+        want( FileText( file.from ) );
+
+    auto known = [&]( std::string const & name )
+    {
+        for ( ConfigFile const & file : install.extraConfigs )
+            if ( Lower( file.name ) == Lower( name ) )
+                return true;
+        for ( ConfigFile const & file : found )
+            if ( Lower( file.name ) == Lower( name ) )
+                return true;
+        return false;
+    };
+    // the list grows while it is read: an included file's own INCLUDEs come after it
+    for ( size_t i = 0; i < wanted.size(); ++i )
+    {
+        std::string const & name = wanted[i];
+        if ( IsStockConfigName( FileName( name ) ) || known( name ) )
+            continue;
+        if ( int( install.extraConfigs.size() + found.size() ) >= configFilesMax )
+            break;
+        bool there = false;
+        for ( std::string const & folder : install.includeFolders )
+        {
+            long const size = FileSize( folder + "/" + name );
+            if ( size < 0 || size > configBytesMax )
+                continue;
+            ConfigFile file;
+            file.from = folder + "/" + name;
+            file.name = name;
+            found.push_back( file );
+            want( FileText( file.from ) );
+            there = true;
+            break;
+        }
+        if ( !there && std::find( missing.begin(), missing.end(), name ) == missing.end() )
+            missing.push_back( name );
+    }
+}
+
 bool Inspect( std::string const & root, Install & install )
 {
     install = Install();
@@ -711,25 +901,15 @@ bool Inspect( std::string const & root, Install & install )
         if ( FileTime( form ) > 0 )
             install.autoexecs.push_back( form );
 
-    // the player's own files beside user.cfg: a bind or the console INCLUDEs them by name
-    if ( DIR * dir = opendir( ( root + "/var" ).c_str() ) )
-    {
-        while ( dirent * entry = readdir( dir ) )
-        {
-            std::string const name = entry->d_name;
-            std::string lower = name;
-            std::transform( lower.begin(), lower.end(), lower.begin(), []( unsigned char c ) { return std::tolower( c ); } );
-            if ( lower.size() > 4 && lower.compare( lower.size() - 4, 4, ".cfg" ) == 0 && lower != "user.cfg" && lower != "autoexec.cfg"
-                 && FileTime( root + "/var/" + name ) > 0 )
-                install.extraConfigs.push_back( root + "/var/" + name );
-        }
-        closedir( dir );
-        std::sort( install.extraConfigs.begin(), install.extraConfigs.end() );
-    }
+    // where the old version's INCLUDE finds a file (tConfiguration.cpp Include: var/ first, then config/; the user folder's
+    // before the program folder's): the player's own files there, which a bind or the console INCLUDEs by name
+    std::vector< std::string > userFolders = { root + "/var", root + "/config" };
+    std::vector< std::string > programFolders;
 
 #ifdef WIN32
-    // 0.2.8 and 0.2.9 read their textures from the program folder, and players put their own there. The installer's
-    // folder is "Armagetron Advanced" under Program Files (32 bit builds: Program Files (x86)); the user folder is "Armagetron".
+    // 0.2.8 and 0.2.9 read their textures from the program folder, and players put their own there, their .cfg files in its
+    // config/ too. The installer's folder is "Armagetron Advanced" under Program Files (32 bit builds: Program Files (x86));
+    // the user folder is "Armagetron".
     if ( FileName( root ) == "Armagetron" )
     {
         for ( char const * variable : { "ProgramFiles(x86)", "ProgramFiles" } )
@@ -737,15 +917,27 @@ bool Inspect( std::string const & root, Install & install )
             char const * const programs = std::getenv( variable );
             if ( !programs || !*programs )
                 continue;
-            std::string const folder = std::string( programs ) + "/Armagetron Advanced/textures/";
+            std::string const program = std::string( programs ) + "/Armagetron Advanced";
+            if ( !IsFolder( program ) )
+                continue;
+            std::string const folder = program + "/textures/";
             for ( std::string const & name : TextureNames() )
                 if ( FileTime( folder + name ) > 0 )
                     install.textures.push_back( folder + name );
-            if ( !install.textures.empty() )
-                break;
+            programFolders = { program + "/var", program + "/config" };
+            break;
         }
     }
 #endif
+
+    std::vector< std::string > const folders = { userFolders[0], programFolders.empty() ? std::string() : programFolders[0], userFolders[1],
+                                                 programFolders.empty() ? std::string() : programFolders[1] };
+    for ( std::string const & folder : folders )
+        if ( !folder.empty() )
+            install.includeFolders.push_back( folder );
+    install.extraConfigs = FindConfigs( install.includeFolders );
+    // a file that only an INCLUDE names may also lie in the user folder itself (IncludedConfigs looks there last)
+    install.includeFolders.push_back( root );
 
     // 0.4's own HUD files: in resource/ and the downloaded ones in resource/automatic/
     install.cockpits = FindCockpits( root + "/resource" );
@@ -883,7 +1075,8 @@ std::string CutName( std::string const & name )
 {
     std::string out;
     size_t shown = 0;
-    for ( size_t i = 0; i < name.size() && shown < nameShownMax; )
+    size_t i = 0;
+    for ( ; i < name.size() && shown < nameShownMax; )
     {
         if ( IsColourCode( name, i ) )
         {
@@ -894,7 +1087,17 @@ std::string CutName( std::string const & name )
         out += name[i++];
         ++shown;
     }
-    // no colour code at the end: it colours nothing. A piece of one ("0x00" of an earlier cut) is no code at all
+    // cut: a character that shows was left out (the codes after the last one colour nothing)
+    bool cut = false;
+    while ( i < name.size() && !cut )
+    {
+        if ( IsColourCode( name, i ) )
+            i += 8;
+        else
+            cut = true;
+    }
+    // no colour code at the end: it colours nothing. In a name that was cut, a piece of one ("0x00") is no code at all;
+    // in a whole name it is what the player typed ("10x")
     for ( ;; )
     {
         if ( out.size() >= 8 && IsColourCode( out, out.size() - 8 ) )
@@ -902,7 +1105,7 @@ std::string CutName( std::string const & name )
             out.resize( out.size() - 8 );
             continue;
         }
-        size_t const piece = out.rfind( "0x" );
+        size_t const piece = cut ? out.rfind( "0x" ) : std::string::npos;
         if ( piece != std::string::npos && out.size() - piece < 8 )
         {
             bool hex = true;

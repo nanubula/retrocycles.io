@@ -65,7 +65,7 @@ export function PlateSwatch({ colour, open, onOpen }: Props) {
         aria-haspopup="true"
         aria-expanded={open}
         aria-controls="profile-tints"
-        title={t("profile.colour.title")}
+        data-tip={t("profile.colour.title")}
         onClick={() => onOpen(!open)}
       />
       {open && (
@@ -79,7 +79,7 @@ export function PlateSwatch({ colour, open, onOpen }: Props) {
                 type="button"
                 aria-label={t(p.name)}
                 aria-pressed={i === at}
-                title={t(p.name)}
+                data-tip={t(p.name)}
                 style={{ background: css(p.rgb) }}
                 onClick={() => pick(p.rgb)}
               />

@@ -39,7 +39,6 @@ export const home = {
 
   "home.social.friendsOff": "esta plataforma no tiene amigos",
   "home.social.needAccount": "crea una cuenta para añadir amigos (Perfil, arriba a la derecha)",
-  "home.social.noAccount": "{name} no tiene cuenta y no se puede añadir",
   "home.social.friendsNow": "{name} ya está en tus amigos",
   "home.social.requestSent": "solicitud de amistad enviada a {name}",
   "home.social.mutedEverywhere": "{name} está silenciado en todas las salas",
@@ -57,7 +56,7 @@ export const home = {
   "home.embed.play": "Jugar",
   "home.embed.loading": "Cargando",
   "home.embed.say": "Motos de luz en tu navegador. Sin descargas.",
-  "home.embed.together": "Estás aquí {together}. Todos los que pulsan JUGAR corren en la misma sala.",
+  "home.embed.together": "Estás aquí {together}. Todos los jugadores que pulsan JUGAR entran en la misma sala.",
   "home.discord.together": "Estás aquí {together}. PARTIDA RÁPIDA os pone a todos en la misma sala.",
   "home.embed.withOne": "con {a}",
   "home.embed.withTwo": "con {a} y {b}",
@@ -91,6 +90,7 @@ export const home = {
 
   "home.cookies.aria": "Cookies",
   "home.cookies.ask": "¿Podemos recopilar estadísticas de uso y usar cookies de Google Analytics para ver cómo la gente encuentra el juego y juega?",
+  "home.cookies.askDesktop": "¿Podemos recopilar estadísticas de uso para ver cómo la gente encuentra el juego y juega?",
   "home.cookies.privacy": "Privacidad",
   "home.cookies.decline": "Rechazar",
   "home.cookies.accept": "Aceptar",
@@ -103,5 +103,10 @@ export const home = {
   "home.news.empty": "Aún no hay noticias.",
   "home.news.asking": "Cargando las noticias.",
   "home.news.failed": "Las noticias no cargaron. Se vuelve a intentar la próxima vez que abras la campana.",
-  "home.news.opens": "Se abre en una pestaña nueva."
+  "home.news.opens": "Se abre en una pestaña nueva.",
+  "home.quit.ask": "¿Salir de Retrocycles?",
+  "home.quit.yes": "Salir",
+  "home.quit.no": "Cancelar",
+  "home.staff.title": "Advertencia del equipo de Retrocycles",
+  "home.staff.ok": "Entendido"
 } satisfies Translation<typeof En>;

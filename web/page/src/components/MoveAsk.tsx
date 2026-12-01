@@ -3,38 +3,46 @@
 // line that Retrocycles doesn't check that server, MOVE solid and STAY lined. Like the duel panel
 // it takes no focus and no keys (the game keeps them): its acts take the pointer only, and the
 // Esc menu holds the same two answers as lanes (GameMenu's `moveAsk`). Unanswered, it goes after
-// 30 s and the player stays. A note (the blocklist refused the target) uses the same panel.
+// 30 s and the player stays. A note (the blocklist refused the target) uses the same panel, and so does an invite the
+// desktop app was given during a game (App.tsx linkAsk: its own sentence, foot and act). That one the desktop game shows
+// over the running game with the mouse to the page (data-aa-pointer, as the team bar): the player asked for it.
 import type { MouseEvent } from "react";
 import { useSecondsLeft } from "./Duel";
 import { KeyCap } from "./KeyCaps";
 import { touchPrimary } from "../compact";
 import { t } from "../i18n";
 
-export type MoveAskLine = { kind: "ask"; name: string; address: string; until: number } | { kind: "note"; text: string };
+export type MoveAskLine =
+  | { kind: "ask"; name: string; address: string; until: number }
+  | { kind: "invite"; text: string; foot: string | null; go: string; until: number }
+  | { kind: "note"; text: string };
 
 const keepFocus = (e: MouseEvent<HTMLButtonElement>) => e.preventDefault();
 
 export function MoveAsk({ line, onMove, onStay }: { line: MoveAskLine; onMove(): void; onStay(): void }) {
-  const left = useSecondsLeft(line.kind === "ask" ? line.until : null);
+  const left = useSecondsLeft(line.kind !== "note" ? line.until : null);
   const touch = touchPrimary();
+  const invite = line.kind === "invite";
+  const say = line.kind === "ask" ? t("game.moveAsk.say", { name: line.name, address: line.address }) : line.text;
+  const foot = line.kind === "invite" ? line.foot : t("game.moveAsk.foot");
   return (
-    <section className="duel move-ask" id="move-ask" aria-label={t("game.moveAsk.label")} data-kind={line.kind}>
+    <section className="duel move-ask" id="move-ask" aria-label={invite ? t("game.linkAsk.title") : t("game.moveAsk.label")} data-kind={line.kind} data-aa-pointer={invite ? "page" : undefined}>
       <p className="duel-said" aria-live="polite">
-        {line.kind === "ask" ? t("game.moveAsk.say", { name: line.name, address: line.address }) : line.text}
+        {say}
       </p>
       <div className="duel-top" aria-hidden="true">
-        <h2 className="duel-head">{t("game.moveAsk.title")}</h2>
+        <h2 className="duel-head">{invite ? t("game.linkAsk.title") : t("game.moveAsk.title")}</h2>
         {left !== null && <span className="duel-left">{t("game.duel.secondsLeft", { seconds: left })}</span>}
       </div>
-      {line.kind === "ask" ? (
+      {line.kind !== "note" ? (
         <>
           <p className="duel-say is-who" id="move-ask-say">
-            <span>{t("game.moveAsk.say", { name: line.name, address: line.address })}</span>
+            <span>{say}</span>
           </p>
-          <p className="duel-foot">{t("game.moveAsk.foot")}</p>
+          {foot && <p className="duel-foot">{foot}</p>}
           <div className="duel-acts">
             <button className="duel-act is-solid" type="button" id="move-ask-move" tabIndex={-1} onMouseDown={keepFocus} onClick={onMove}>
-              {t("game.moveAsk.move")}
+              {line.kind === "invite" ? line.go : t("game.moveAsk.move")}
             </button>
             <button className="duel-act" type="button" id="move-ask-stay" tabIndex={-1} onMouseDown={keepFocus} onClick={onStay}>
               {t("game.moveAsk.stay")}

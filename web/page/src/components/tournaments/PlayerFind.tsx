@@ -102,7 +102,7 @@ export function PlayerFind({ id, value, link, label, search, onText, onPick, onU
   if (link) {
     const { auth, more } = linkLabel(link);
     return (
-      <div className={"tn-linked" + (className ? " " + className : "")} role="group" aria-label={label} title={link.auths.join("\n")}>
+      <div className={"tn-linked" + (className ? " " + className : "")} role="group" aria-label={label} data-tip={link.auths.join("\n")}>
         <Icon name="link" className="tn-linked-icon" />
         <span className="tn-linked-key">{t("tour.find.linked")}</span>
         <span className="tn-linked-auth">{auth}</span>
@@ -112,7 +112,7 @@ export function PlayerFind({ id, value, link, label, search, onText, onPick, onU
           type="button"
           className="tn-linked-x"
           aria-label={t("tour.find.unlink", { auth })}
-          title={t("tour.find.unlink", { auth })}
+          data-tip={t("tour.find.unlink", { auth })}
           onClick={() => {
             refocus.current = "input";
             onUnlink();

@@ -272,8 +272,9 @@ Atlas & AtlasFor( REAL cellWidth, REAL cellHeight )
     REAL const heightPixels = cellHeight * s_halfHeight;
     rTrueTypeCell cell = sr_TrueTypeCell( s_measures, widthPixels, heightPixels, s_settings.lineHeight );
     // a few glyph sizes only: the center messages' cells have a size for each length of text
-    cell.ppemX = sr_TrueTypeSizeStep( cell.ppemX );
-    cell.ppemY = sr_TrueTypeSizeStep( cell.ppemY );
+    // a cell of no size (a size that is no number) still draws, at the smallest glyphs
+    cell.ppemX = sr_TrueTypeSizeStep( std::max( cell.ppemX, 1 ) );
+    cell.ppemY = sr_TrueTypeSizeStep( std::max( cell.ppemY, 1 ) );
     std::pair< int, int > const key( cell.ppemX, cell.ppemY );
     auto found = s_atlases.find( key );
     if ( found != s_atlases.end() )

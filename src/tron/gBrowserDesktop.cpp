@@ -63,6 +63,7 @@ GNU General Public License for more details.
 #include "tDirectories.h"
 #include "tSysTime.h"
 #include "tToDo.h"
+#include "tUtf8.h"
 #include "uInput.h"
 #include "uInputQueue.h"
 #include "uKeyCodes.h"
@@ -225,19 +226,27 @@ struct gDesktopState
     double eagerUntil = -1;     // a key asked for a page element: the keys go there ahead of its answer
     bool visible = false;
     bool input = false;
+    bool refocus = false;       // the window got the system's focus while the keys are the page's (gDesktopWindowFocused)
     bool pointer = false;       // the mouse to the page, the keys to the game
     // what the page holds over a running game without the keys (host_show): 0 nothing, 1 a screen (the login at a
     // join), 2 a choice for the mouse (the team bar)
     int pageShows = 0;
     bool exclusiveNow = false;
     int width = 0, height = 0;
-    double nextTick = 0, nextConfig = 0, frameDue = 0;
+    double nextTick = 0, nextConfig = 0, frameDue = 0, nextTeams = 0;
     bool fullscreenTold = false;
     // the classic server list: asked for (MasterAsk), being polled, the master's news due (fetchAt, -1 none); the master
-    // is asked once a run and on REFRESH, the servers themselves each time
+    // is asked once a run and on REFRESH, the servers themselves each time. masterWanted 1: asked, 2: REFRESH, 3: the saved
+    // list only (the page asks the platform's list meanwhile)
     int masterWanted = 0;
+    // the platform's copy of the masters' list from the page (host_master_list), taken at the next frame
+    std::vector< nServerInfo::ListedServer > masterList;
+    bool masterListWanted = false;
+    // P: one server asked again (host_master "ping host:port"); its answer is taken until then (-1: none)
+    double masterPingUntil = -1;
     bool masterQuery = false, masterLoaded = false, masterFetched = false;
-    bool masterFetching = false;    // the master server's answer comes in, a step a frame (nServerInfo::GetFromMasterStep)
+    bool masterFetching = false;    // the master server is asked, a step a frame (nServerInfo::GetFromMasterPoll)
+    std::string masterNote;         // how the last ask failed, for the page: "", "noAnswer", "refused"
     int masterScene = 0;            // the attract scene that ran before, started again after it
     double nextMaster = 0, masterFetchAt = -1, masterQueryFrom = 0;
     std::string lastBindings, lastTeams;
@@ -276,6 +285,12 @@ gDesktopState sg;
 bool gDesktopPageHasInput()
 {
     return sg.run == Run_Page && sg.input;
+}
+
+void gDesktopWindowFocused()
+{
+    if ( sg.run == Run_Page && sg.input )
+        sg.refocus = true;
 }
 
 gDesktopMenu const & gDesktopMenuInfo()
@@ -372,11 +387,21 @@ static void PostNow( char const * type, std::string const & json )
     gPageHostPost( std::string( type ) + "\n" + json );
 }
 
-// the pointer shows for the page's keys or mouse, in a window, and over the game's own Esc menu (gHudMenu.h)
+// the pointer shows only where there is something to click: the page with the keys or the mouse, and the game's own
+// Esc menu (gHudMenu.h). Never over a game with nothing of that open, in a window too. Out of the window it is the system's
 static bool sg_menuCursor = false;
 static void ShowCursor()
 {
-    SDL_ShowCursor( sg.input || sg.pointer || sg_menuCursor || !currentScreensetting.fullscreen ? 1 : 0 );
+    bool const show = ( sg.run == Run_Page && ( sg.input || sg.pointer ) ) || sg_menuCursor;
+    // SDL changes nothing when it is so already; the check keeps SDL_ShowCursor from its other work (MOUSE_GRAB's
+    // warps leave it a relative mode to end)
+#if SDL_VERSION_ATLEAST(3,0,0)
+    bool const shown = SDL_CursorVisible();
+#else
+    bool const shown = SDL_ShowCursor( SDL_QUERY ) == SDL_ENABLE;
+#endif
+    if ( show != shown )
+        SDL_ShowCursor( show ? 1 : 0 );
 }
 
 void gDesktopMenuCursor( bool menu )
@@ -557,6 +582,43 @@ bool gDesktopTakeKey( SDL_Event const & event )
     return true;
 }
 
+// The page's clip key (platform/liveClips.ts, host_clip_key): in a game the keys are the game window's, so the page
+// never sees the key. Its press goes to the page here (_clip) before the bindings, as the browser's page takes it
+// before the game: an instant chat on the same key does not go out. The page says the key while a game it can clip
+// plays, and none after; its answer comes back as a line (host_clip_note).
+static uKeyCombo sg_clipKey;
+static bool sg_clipKeyDown = false;
+
+bool gDesktopClipKey( SDL_Event const & event )
+{
+    if ( event.type == SDL_KEYUP && sg_clipKeyDown && event.key.keysym.sym == sg_clipKey.sym )
+    {
+        sg_clipKeyDown = false;
+        return true;
+    }
+    if ( sg.run != Run_Page || sg.input || !sg_clipKey.sym || event.type != SDL_KEYDOWN || event.key.keysym.sym != sg_clipKey.sym )
+        return false;
+    int const mod = event.key.keysym.mod;
+    if ( ( ( mod & KMOD_CTRL ) != 0 ) != sg_clipKey.ctrl || ( ( mod & KMOD_ALT ) != 0 ) != sg_clipKey.alt
+         || ( ( mod & KMOD_SHIFT ) != 0 ) != sg_clipKey.shift || ( mod & KMOD_META ) )
+        return false;
+    sg_clipKeyDown = true;
+    // the page was closed for an all-classic game (DESKTOP_CLOSE_PAGE_IN_GAME) or stopped: it can neither keep a clip
+    // nor record the game
+    if ( !sg.appReady || sg.pageClosed )
+    {
+        gBrowserLog( "clip key: no page" );
+        con << tOutput( "$desktop_clip_no_page" );
+        return true;
+    }
+    gBrowserLog( "clip key" );
+    // the page's copy of the state first: it gets none while it is hidden in a game (gBrowserHostFrameBegin), and the press
+    // reads the game time and the recording from it
+    Post( "_state", gBrowserApiStateJson() );
+    Post( "_clip", "{}" );
+    return true;
+}
+
 // *******************************************************************************************
 // who sees and hears what
 // *******************************************************************************************
@@ -643,6 +705,9 @@ static void ForgetPage()
     sg.pageShows = 0;
     sg.closeAt = -1;
     sg.masterWanted = 0;
+    sg.masterListWanted = false;
+    sg.masterList.clear();
+    sg.masterPingUntil = -1;
     sg.masterQuery = false;
     sg.masterFetchAt = -1;
     sg.waiting.clear();
@@ -675,7 +740,9 @@ static void PageLost()
 }
 
 static void ReopenPage( bool inGame );
-static void MasterFetchEnd( bool done );
+static void MasterFetchEnd( nMasterFetchPlan::Result result );
+static void TakeMasterList( std::string const & json );
+static void PingMasterServer( std::string const & address );
 static std::string PageFolder();
 
 static void ApplyInterface()
@@ -738,7 +805,20 @@ static void ApplyInterface()
     if ( input != sg.input && currentScreensetting.fullscreen )
         gPageHostSetFullscreen( true );
     SetInput( input );
+    // the window took the system's focus back (it came to the front, a key reached it): the keys are the page's, so its
+    // webview takes the focus again. SetInput moves it only on a change, and the page's keys would go to the window
+    if ( sg.refocus )
+    {
+        sg.refocus = false;
+        if ( sg.input && gPageHostGetState() == gPageHost_Up )
+        {
+            gBrowserLog( "the window had the focus: to the page again" );
+            gPageHostSetInput( true );
+        }
+    }
     SetPointer( pointer );
+    // each frame: a new display (rScreen.cpp shows the pointer in a window) or a page that went away kept another
+    ShowCursor();
     // (a video draws at its own size meanwhile: the window keeps its own)
     if ( ( sr_screenWidth != sg.width || sr_screenHeight != sg.height ) && !gVideoExport::Running() )
     {
@@ -769,7 +849,9 @@ static void ReopenPage( bool inGame )
 
 static void Boot()
 {
-    PostNow( "_caps", std::string( "{\"sharedBuffers\":" ) + ( gPageHostSharedBuffers() ? "true" : "false" ) + "}" );
+    // masterList: the page may hand the classic list over (host_master_list)
+    // masterPing: P asks one server of the list again (host_master "ping host:port")
+    PostNow( "_caps", std::string( "{\"sharedBuffers\":" ) + ( gPageHostSharedBuffers() ? "true" : "false" ) + ",\"masterList\":true,\"masterPing\":true}" );
     Post( "_boot", gBrowserApiBootJson() );
     if ( !sg.context.empty() )
         PostNow( "_context", sg.context );
@@ -948,8 +1030,40 @@ static void ForgetSession()
     gBrowserLog( "device session forgotten" );
 }
 
+// the sign-in opens only the platform's or the site's own pages: the origins of apiUrl and siteUrl in the page's
+// platform.json (the package's copy of desktop/win/platform.production.json)
+static bool SignInUrlAllowed( std::string const & url )
+{
+    std::string const origin = gDesktopSignInOrigin( url );
+    if ( origin.empty() )
+        return false;
+    std::ifstream file( ( PageFolder() + "/platform.json" ).c_str() );
+    if ( !file.good() )
+        return false;
+    nlohmann::json const platform = nlohmann::json::parse( file, nullptr, false );
+    if ( !platform.is_object() )
+        return false;
+    for ( char const * key : { "apiUrl", "siteUrl" } )
+    {
+        auto const found = platform.find( key );
+        if ( found != platform.end() && found->is_string() )
+        {
+            std::string const allowed = gDesktopSignInOrigin( found->get< std::string >() );
+            if ( !allowed.empty() && allowed == origin )
+                return true;
+        }
+    }
+    return false;
+}
+
 static void SignInStart( std::string const & state, std::string url )
 {
+    if ( !SignInUrlAllowed( url ) )
+    {
+        gBrowserLog( "sign-in: the address is not on the platform or the site; nothing opens" );
+        PostNow( "_signin", "{\"phase\":\"failed\"}" );
+        return;
+    }
     if ( !sg.signIn.Start( state, sg_signInSeconds, tRealSysTimeFloat() ) )
     {
         PostNow( "_signin", "{\"phase\":\"failed\"}" );
@@ -959,6 +1073,12 @@ static void SignInStart( std::string const & state, std::string url )
     size_t const at = url.find( "{port}" );
     if ( at != std::string::npos )
         url.replace( at, 6, std::to_string( port ) );
+    if ( !SignInUrlAllowed( url ) )
+    {
+        sg.signIn.Stop();
+        PostNow( "_signin", "{\"phase\":\"failed\"}" );
+        return;
+    }
     gBrowserLog( "sign-in: listening on the loopback port " + std::to_string( port ) );
 #ifdef AA_DESKTOP_TEST_BUILD
     if ( sg_testBrowser.Len() > 1 )
@@ -1016,6 +1136,7 @@ static void PushChanges( std::string const & name )
 // *******************************************************************************************
 
 extern "C" int aa_replay_load( uint8_t const * data, int size );
+extern "C" int aa_replay_views( uint8_t const * data, int size );
 extern "C" char const * aa_replay_info( uint8_t const * data, int size );
 
 // the biggest record file the player reads (gReplayRound.h)
@@ -1053,6 +1174,8 @@ static void ReplayBytes( int id, std::string const & kind, std::string const & b
     uint8_t const * data = reinterpret_cast< uint8_t const * >( bytes.data() );
     if ( kind == "load" )
         aa_replay_load( data, int( bytes.size() ) );
+    else if ( kind == "views" )
+        aa_replay_views( data, int( bytes.size() ) );
     else if ( kind == "info" )
     {
         char const * info = bytes.empty() ? "null" : aa_replay_info( data, int( bytes.size() ) );
@@ -1177,6 +1300,18 @@ static void Receive( std::string const & text )
     }
     else if ( name == "host_show" )
         sg.pageShows = args.empty() ? 0 : atoi( args[0].c_str() );
+    else if ( name == "host_clip_key" )
+    {
+        // the clip key while a game the page can clip plays; none ("") the rest of the time (gDesktopClipKey)
+        uKeyCombo combo;
+        su_KeyComboFromText( args.empty() ? "" : args[0].c_str(), combo );
+        if ( combo.sym != sg_clipKey.sym )
+            sg_clipKeyDown = false;
+        sg_clipKey = combo;
+    }
+    else if ( name == "host_clip_note" && !args.empty() && !args[0].empty() )
+        // what the clip key did, or why there is no clip: one line, as the page's note says it (ClipNote.tsx)
+        con << tUtf8ToLatin1( args[0] ) << "\n";
     else if ( name == "host_log" )
         gBrowserLog( "page: " + ( args.empty() ? std::string() : args[0] ) );
     else if ( name == "host_key" && args.size() >= 2 )
@@ -1192,8 +1327,12 @@ static void Receive( std::string const & text )
             su_HandleEvent( event, false );
         }
     }
+    else if ( name == "host_master" && !args.empty() && args[0].compare( 0, 5, "ping " ) == 0 )
+        PingMasterServer( args[0].substr( 5 ) );
     else if ( name == "host_master" )
-        sg.masterWanted = !args.empty() && args[0] == "refresh" ? 2 : 1;
+        sg.masterWanted = args.empty() ? 1 : args[0] == "refresh" ? 2 : args[0] == "saved" ? 3 : 1;
+    else if ( name == "host_master_list" && !args.empty() )
+        TakeMasterList( args[0] );
     else if ( name == "host_quit" )
         uMenu::quickexit = uMenu::QuickExit_Total;
     // Settings > IMPORT: the old installs found (gSettingsImport.cpp), one imported, or the import undone at the next
@@ -1260,7 +1399,7 @@ static void Receive( std::string const & text )
     {
         // what needs the network or the scene ends the master server's answer first
         if ( sg.masterFetching && ( name == "aa_connect" || name.compare( 0, 8, "aa_start" ) == 0 || name == "aa_scene" ) )
-            MasterFetchEnd( false );
+            MasterFetchEnd( nMasterFetchPlan::Result_Busy );
         gBrowserApiCall( name, args, isNumber );
         if ( name == "aa_set_config" || name == "aa_console" || name == "aa_set_binding" || name == "aa_unbind" || name == "aa_import_config" )
         {
@@ -1295,7 +1434,11 @@ static void JsonText( std::string & out, tString const & text )
 
 static void PostMasterList( bool busy )
 {
-    std::string json = "{\"busy\":" + std::string( busy ? "true" : "false" ) + ",\"servers\":[";
+    std::string json = "{\"busy\":" + std::string( busy ? "true" : "false" );
+    // the last ask of the master servers failed: the list is the one this client saved ("noAnswer", "refused")
+    if ( !sg.masterNote.empty() )
+        json += ",\"master\":\"" + sg.masterNote + "\"";
+    json += ",\"servers\":[";
     bool first = true;
     for ( nServerInfo * run = nServerInfo::GetFirstServer(); run; run = run->Next() )
     {
@@ -1313,6 +1456,9 @@ static void PostMasterList( bool busy )
         json += ",\"reachable\":" + std::string( run->Reachable() ? "true" : "false" );
         json += ",\"release\":";
         JsonText( json, run->Release() );
+        // CYCLE_RUBBER, from a server that sends it (ours: nServerInfo's settings digest extension)
+        if ( run->Settings().rubber_ >= 0 )
+            json += ",\"rubber\":" + nlohmann::json( static_cast< double >( run->Settings().rubber_ ) ).dump();
         // the IP address the poll reached (the master server may name it by host name, the board by IP address): resolved
         // already for a server that answered, so no lookup here
         if ( run->Reachable() )
@@ -1364,17 +1510,32 @@ static void StartMasterQuery()
     sg.nextMaster = sg.masterQueryFrom + .5;
 }
 
-// the master server's answer ends: the list is kept, the scene comes back, the servers are polled. Cut short (a connect,
-// the local game or the scene asked for meanwhile), it is asked again at the next request
-static void MasterFetchEnd( bool done )
+// the master server's answer ends: the list is kept, the scene comes back, the servers are polled. No master that
+// answers, or one that refuses: the saved list stays, and the page hears why (no modal message: the page covers the
+// engine's). Cut short (Result_Busy: a connect, the local game or the scene asked for meanwhile), it is asked again at the
+// next request
+static void MasterFetchEnd( nMasterFetchPlan::Result result )
 {
     if ( !sg.masterFetching )
         return;
     sg.masterFetching = false;
-    nServerInfo::GetFromMasterEnd();
+    if ( result == nMasterFetchPlan::Result_Listed )
+    {
+        nServerInfo::GetFromMasterEnd();
+        sg.masterNote.clear();
+    }
+    else
+    {
+        nServerInfo::GetFromMasterStop();
+        if ( result != nMasterFetchPlan::Result_Busy )
+        {
+            sg.masterNote = result == nMasterFetchPlan::Result_Denied ? "refused" : "noAnswer";
+            gBrowserLog( "master server: " + sg.masterNote + ", the saved list stays" );
+        }
+    }
     sn_pollSyncs = true;
     sn_SetNetState( nSTANDALONE );
-    if ( !done )
+    if ( result == nMasterFetchPlan::Result_Busy )
     {
         sg.masterFetched = false;
         gBrowserLog( "master server: cut short" );
@@ -1385,15 +1546,73 @@ static void MasterFetchEnd( bool done )
     StartMasterQuery();
 }
 
+// the platform's copy of the masters' list, as the page fetched it (communityList.ts): [{host, port, name, players,
+// maxPlayers, release}], UTF-8. Kept for the next frame (MasterFrame); a list that does not parse is dropped, and the page
+// asks the master servers then
+static void TakeMasterList( std::string const & json )
+{
+    nlohmann::json const list = nlohmann::json::parse( json, nullptr, false );
+    sg.masterList.clear();
+    if ( !list.is_array() )
+        return;
+    auto text = []( nlohmann::json const & o, char const * key ) {
+        auto const at = o.find( key );
+        return at != o.end() && at->is_string() ? tString( tUtf8ToLatin1( at->get< std::string >() ).c_str() ) : tString();
+    };
+    auto number = []( nlohmann::json const & o, char const * key ) {
+        auto const at = o.find( key );
+        return at != o.end() && at->is_number_integer() ? at->get< long long >() : 0LL;
+    };
+    for ( nlohmann::json const & s : list )
+    {
+        if ( !s.is_object() || sg.masterList.size() >= 2000 )
+            continue;
+        nServerInfo::ListedServer listed;
+        listed.connectionName = text( s, "host" );
+        long long const port = number( s, "port" );
+        if ( listed.connectionName.Len() <= 1 || port < 1 || port > 65535 )
+            continue;
+        listed.port = static_cast< unsigned int >( port );
+        listed.name = text( s, "name" );
+        listed.release = text( s, "release" );
+        listed.users = static_cast< int >( std::min( std::max( number( s, "players" ), 0LL ), 1000LL ) );
+        listed.maxUsers = static_cast< int >( std::min( std::max( number( s, "maxPlayers" ), 0LL ), 1000LL ) );
+        sg.masterList.push_back( listed );
+    }
+    sg.masterListWanted = !sg.masterList.empty();
+}
+
+// P on a row of the classic list (as gServerBrowser.cpp's P): that server asked again for its whole info (ping, players,
+// name). The row keeps what it showed until the answer, which is taken for 3 s (a poll under way takes it anyway). Not
+// while a master is asked, nor in a session
+static void PingMasterServer( std::string const & address )
+{
+    std::size_t const colon = address.rfind( ':' );
+    if ( colon == std::string::npos || colon == 0 || sg.masterFetching || gBrowserSessionRunning() )
+        return;
+    int const port = atoi( address.c_str() + colon + 1 );
+    tString const host( tUtf8ToLatin1( address.substr( 0, colon ) ).c_str() );
+    for ( nServerInfo * run = nServerInfo::GetFirstServer(); run; run = run->Next() )
+        if ( static_cast< int >( run->GetPort() ) == port && run->GetConnectionName() == host )
+        {
+            sn_SetNetState( nSTANDALONE );
+            run->SetQueryType( nServerInfo::QUERY_ALL );
+            run->QueryServer();
+            sg.masterPingUntil = tRealSysTimeFloat() + 3;
+            return;
+        }
+}
+
 // Out of a session only. The Server Browser asks (host_master): the list this client saved goes to the page at once, and
 // the servers are polled from there. The master server is asked for what is new once a run and on REFRESH, when the
-// Server Browser covers the attract scene, which it stops and starts again. Its answer comes in a step a frame: the page
-// keeps its mouse and keys (it waited about 4 s in one frame before)
+// Server Browser covers the attract scene, which it stops and starts again. The whole ask goes a step a frame (the
+// lookup on a worker thread): the page keeps its mouse and keys. The connect waited in one frame before: the lookup, 5 s
+// for each master that did not answer, and up to 40 s for each of the two syncs after a login
 static void MasterFrame()
 {
     if ( gBrowserSessionRunning() )
     {
-        MasterFetchEnd( false );
+        MasterFetchEnd( nMasterFetchPlan::Result_Busy );
         sg.masterQuery = false;
         sg.masterFetchAt = -1;
         return;
@@ -1401,7 +1620,7 @@ static void MasterFrame()
     double const now = tRealSysTimeFloat();
     if ( sg.masterWanted )
     {
-        bool const refresh = sg.masterWanted == 2;
+        bool const refresh = sg.masterWanted == 2, savedOnly = sg.masterWanted == 3;
         sg.masterWanted = 0;
         if ( !sg.masterLoaded )
         {
@@ -1411,10 +1630,33 @@ static void MasterFrame()
         }
         bool const fetch = refresh || !sg.masterFetched;
         PostMasterList( true );
-        if ( fetch )
+        // the saved list only: the page asks the platform's list meanwhile, then sends it (host_master_list) or asks again
+        // a quiet ask (the page's poll every 10 s) does not start the poll again on one under way, nor during a master's answer
+        bool const polling = sg.masterFetching || ( sg.masterQuery && now - sg.masterQueryFrom < sg_masterBusyFor );
+        if ( !savedOnly && fetch )
             sg.masterFetchAt = now + .3;
-        else
+        else if ( !savedOnly && !polling )
             StartMasterQuery();
+    }
+    // the platform's list: taken as a master's (saved, servers no longer listed go), then the servers are polled for this
+    // player's ping and their counts. A master's answer under way goes on instead: its list is the master's own
+    if ( sg.masterListWanted )
+    {
+        sg.masterListWanted = false;
+        if ( !sg.masterFetching && sg.masterFetchAt < 0 )
+        {
+            sg.masterLoaded = true;
+            nServerInfo::SetFromList( sg.masterList );
+            sg.masterFetched = true;
+            sg.masterNote.clear();
+            gBrowserLog( "server list: " + std::to_string( sg.masterList.size() ) + " servers from the platform" );
+            // the page's poll every 15 s: a poll under way goes on (the new servers come in the next)
+            bool const polling = sg.masterQuery && now - sg.masterQueryFrom < sg_masterBusyFor;
+            PostMasterList( !polling );
+            if ( !polling )
+                StartMasterQuery();
+        }
+        sg.masterList.clear();
     }
     if ( sg.masterFetchAt >= 0 && now >= sg.masterFetchAt && !sg.masterFetching )
     {
@@ -1423,9 +1665,8 @@ static void MasterFrame()
         sg.masterScene = gSceneState();
         gBrowserSceneStop();
         sg.masterQuery = false;
-        sn_pollSyncs = false;
-        // the connect waits for the master's answer (its own loop, which keeps the window's messages going)
-        sg.masterFetching = nServerInfo::GetFromMasterBegin();
+        // sn_pollSyncs stays on: a sync from the master is answered at once, not with a wait in the frame
+        sg.masterFetching = nServerInfo::GetFromMasterStart();
         if ( !sg.masterFetching )
         {
             sn_pollSyncs = true;
@@ -1437,18 +1678,35 @@ static void MasterFrame()
     }
     if ( sg.masterFetching )
     {
-        if ( !nServerInfo::GetFromMasterStep() )
-            MasterFetchEnd( true );
+        nMasterFetchPlan::Result const result = nServerInfo::GetFromMasterPoll();
+        if ( result != nMasterFetchPlan::Result_Busy )
+            MasterFetchEnd( result );
         else if ( now >= sg.nextMaster )
         {
-            // what came so far: the saved list grows while the answer comes in
+            // the saved list at once, then what came so far: it grows while the answer comes in
             sg.nextMaster = now + .5;
             PostMasterList( true );
         }
         return;
     }
     if ( !sg.masterQuery )
+    {
+        // P's answer (PingMasterServer): taken a step a frame, the list to the page every half second
+        if ( sg.masterPingUntil >= 0 )
+        {
+            sn_Receive();
+            sn_SendPlanned();
+            bool const done = now >= sg.masterPingUntil;
+            if ( done || now >= sg.nextMaster )
+            {
+                sg.nextMaster = now + .5;
+                PostMasterList( false );
+            }
+            if ( done )
+                sg.masterPingUntil = -1;
+        }
         return;
+    }
     bool const more = nServerInfo::DoQueryAll( 16 );
     if ( now >= sg.nextMaster || !more )
     {
@@ -1599,6 +1857,10 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
         uInputProcessGuard guard;
         while ( su_GetSDLInput( event, time ) )
         {
+            // a key the window got while the keys are the page's (its webview did not have the focus): to the page, and
+            // the focus to the webview for the next ones. Before, the key was lost, and only a click gave the page its keys
+            if ( gDesktopTakeKey( event ) )
+                sg.refocus = true;
         }
     }
 
@@ -1606,16 +1868,18 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
     if ( sg.appReadyBy > 0 && tRealSysTimeFloat() > sg.appReadyBy )
         AppReady();
     // a retrocycles:// link (gDesktopLink.h): the window forward at once, the page to its path once it listens and no game
-    // runs (a clip would end the game)
+    // runs (a clip would end the game). An invite goes to the page during a game too: the page asks before it leaves it
     if ( gDesktopLinkTakeRaise() && sr_window )
     {
         if ( SDL_GetWindowFlags( sr_window ) & SDL_WINDOW_MINIMIZED )
             SDL_RestoreWindow( sr_window );
         SDL_RaiseWindow( sr_window );
     }
-    if ( !gDesktopLinkPending().empty() && sg.appReady && sg.pageReady && !gBrowserSessionRunning() && !gVideoExport::Running() )
+    std::string const & linked = gDesktopLinkPending();
+    bool const invite = linked.compare( 0, 6, "/join/" ) == 0 || linked.compare( 0, 9, "/connect/" ) == 0;
+    if ( !linked.empty() && sg.appReady && sg.pageReady && ( invite || !gBrowserSessionRunning() ) && !gVideoExport::Running() )
     {
-        Post( "_route", nlohmann::json( { { "path", gDesktopLinkPending() } } ).dump() );
+        Post( "_route", nlohmann::json( { { "path", linked } } ).dump() );
         gDesktopLinkDone();
     }
     sr_WindowFrame();
@@ -1652,20 +1916,34 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
     CockpitsFrame();
     DisplaysFrame();
 
+    double const now = tRealSysTimeFloat();
+    bool const session = gBrowserSessionRunning();
+    // the teams as they change, also while the page is hidden: the game's own Esc menu has TEAMS only when the page's
+    // copy says it is a team game (App.tsx teamSwitch), and a player the server put on a team never shows the page
+    if ( sg.pageReady && session && now >= sg.nextTeams )
+    {
+        sg.nextTeams = now + .5;
+        std::string const teams = gBrowserApiTeamsJson();
+        if ( teams != sg.lastTeams )
+        {
+            sg.lastTeams = teams;
+            Post( "_teams", teams );
+        }
+    }
+
     // hidden: the game's state still goes to a page that may have to offer the teams
     if ( !sg.pageReady || ( !sg.visible && !LocalTeamless() ) )
         return;
 
-    double const now = tRealSysTimeFloat();
-    bool const session = gBrowserSessionRunning();
     // the scene behind the menus too: the page's copy of the state (getState) has its frame rate, which Settings shows
     bool const scene = gBrowserGetState() == gBrowser_Scene;
     if ( ( session || scene ) && now >= sg.nextTick )
     {
         sg.nextTick = now + ( session ? .25 : .5 );
         Post( "_state", gBrowserApiStateJson() );
+        // the scene's teams (none in a session: above, at its own pace)
         std::string const teams = gBrowserApiTeamsJson();
-        if ( teams != sg.lastTeams )
+        if ( !session && teams != sg.lastTeams )
         {
             sg.lastTeams = teams;
             Post( "_teams", teams );
@@ -1764,12 +2042,17 @@ static std::string PageFolder()
 #ifdef AA_DESKTOP_TEST_BUILD
     if ( sg_pageFolderSetting.Len() > 1 )
         return std::string( static_cast< char const * >( sg_pageFolderSetting ) );
-#endif
     tString const index = tDirectories::Data().GetReadPath( "page/index.html" );
     if ( index.Len() <= 1 )
         return std::string();
     std::string folder( static_cast< char const * >( index ) );
     return folder.substr( 0, folder.size() - std::string( "/index.html" ).size() );
+#else
+    // the page has the bridge to the game: only the install's own copy, never one in the user data folder
+    std::string const folder = std::string( static_cast< char const * >( tDirectories::DataDir() ) ) + "/page";
+    std::ifstream index( ( folder + "/index.html" ).c_str() );
+    return index.good() ? folder : std::string();
+#endif
 }
 
 static std::string sg_noPageReason;
@@ -1871,6 +2154,8 @@ bool gDesktopRun()
 
     // the first answer before the page loads: an offline start shows the offline state at once
     gDesktopNet::StartWatch();
+    // the master servers' host names are looked up off the frame (the Server Browser's classic list)
+    nServerInfo::masterLookUp = &gDesktopNet::LookUpIPv4;
     gBrowserLog( std::string( "connection at the start: " ) + gDesktopNet::Name( gDesktopNet::Current() ) );
 
     tString const data = tDirectories::Var().GetWritePath( "webview" );
@@ -1916,6 +2201,8 @@ bool gDesktopRun()
             gBrowserApiApplyParts();
             tConsole::RegisterMessageCallback( &uMenu::Message );
             sr_ScreenFullscreenKind( true );
+            // the classic game's pointer: hidden in fullscreen, shown in a window (rScreen.cpp)
+            SDL_ShowCursor( currentScreensetting.fullscreen ? 0 : 1 );
             NoPageNotice();
             return false;
         }

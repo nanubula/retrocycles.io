@@ -266,3 +266,17 @@ test("a saved game's upload facts: whole-number clocks and ids, no file, no page
   for (const k of ["bytes", "visit", "startsMatch", "winner"]) assert.equal(k in m, false, k);
   for (const k of ["sentAt", "unixTime", "serial", "players"]) assert.ok(Number.isInteger(m[k]), k);
 });
+
+test("the only players with points leave in a round's first seconds: the match goes on", () => {
+  const w = new MatchWatch();
+  w.round([{ id: 1, score: 0 }, { id: 2, score: 0 }, { id: 3, score: 0 }], 0);
+  w.scores([{ id: 1, score: 3 }, { id: 2, score: 0 }, { id: 3, score: 0 }], 60_000);
+  w.round([{ id: 1, score: 3 }, { id: 2, score: 0 }, { id: 3, score: 0 }], 70_000);
+  w.scores([{ id: 2, score: 0 }, { id: 3, score: 0 }], 71_000); // player 1 left
+  assert.equal(w.starts, false);
+  // a real reset: a player who had points is still there with 0
+  w.scores([{ id: 2, score: 2 }, { id: 3, score: 0 }], 90_000);
+  w.round([{ id: 2, score: 2 }, { id: 3, score: 0 }], 100_000);
+  w.scores([{ id: 2, score: 0 }, { id: 3, score: 0 }], 100_700);
+  assert.equal(w.starts, true);
+});

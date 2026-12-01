@@ -25,7 +25,7 @@ import "./styles/replay.css";
 import "./styles/training.css";
 import "./styles/embed.css";
 import "./styles/tips.css";
-import { CLIP_EMBED, DISCORD, EMBED, dropCampaignCodes } from "./links";
+import { CLIP_EMBED, DISCORD, EMBED, dropCampaignCodes, frameAllowed, framed } from "./links";
 import { startScrollHide } from "./fullscreen";
 import { discordSdk } from "./discord";
 import { keepIsolation } from "./isolation";
@@ -35,7 +35,9 @@ import { keepCopy, keepFind } from "./keyboard";
 
 // the rc_out cookie per tab (isolation.ts): a tab served unisolated by another tab's cookie
 // loads once more, and nothing starts meanwhile
-if (!keepIsolation()) start();
+if (!frameAllowed({ framed: framed(), embed: EMBED, discord: DISCORD, host: location.hostname })) {
+  console.warn("page: in a frame of another site: not started");
+} else if (!keepIsolation()) start();
 
 function start() {
   // in a social post's frame: one PLAY over the scene (links.ts, components/Embed.tsx)

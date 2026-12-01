@@ -4,14 +4,14 @@
 import { useEffect, useRef } from "react";
 import type { Aa } from "../aa/types";
 import { isDesktop } from "../aa/host/interface";
-import { withPlayerHudValues } from "../compact";
+import { withHeldHudValues, withPlayerHudValues } from "../compact";
 import { getMyConfig, putMyConfig } from "../platform/client";
 import { LANGS, setLang, useLang } from "../i18n";
 import type { Lang } from "../i18n";
 import { onSettingsChanged } from "./changed";
 import { createConfigSync } from "./configSync";
 import type { ConfigSync } from "./configSync";
-import { applyFrameRate, noteFrameRateSetting, setHudStyle, useHudStyle } from "./hudStyle";
+import { applyFrameRate, noteFrameRateSetting, setAliveCount, setClassicKillFeed, setHudStyle, setKillFeed, setRubberGlow, useHudStyle } from "./hudStyle";
 import type { SettingsStore } from "./store";
 import { SYNC_STATE_KEY } from "./sync";
 
@@ -23,6 +23,25 @@ const HUD_KEY = "rc.hudStyle";
 const ACCOUNT_HUD_KEY = "rc.accountHudStyle";
 // IMPORT_KEEP_ON_SYNC (src/tron/gSettingsImport.cpp): old settings were imported on this device
 const IMPORT_KEEP = "IMPORT_KEEP_ON_SYNC";
+// the account that import belongs to (configSync.ts importUser)
+const IMPORT_USER_KEY = "rc.importKeepUser";
+
+function readLocal(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocal(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // blocked storage: as not kept
+  }
+}
 
 function accountHud(own: string | null): string | null {
   try {
@@ -61,7 +80,7 @@ export function useConfigSync(aa: Aa | null, ready: boolean, apiUrl: string | nu
       get: () => getMyConfig(apiUrl),
       put: (text, version, keepalive) => putMyConfig(apiUrl, text, version, keepalive),
       exportConfig: () => withPlayerHudValues(aa.exportConfig()),
-      importConfig: (text) => aa.importConfig(text),
+      importConfig: (text) => aa.importConfig(withHeldHudValues(text)),
       readPage: (key) => (key === HUD_KEY && isDesktop() ? accountHud(storeRef.current.page(key)) : storeRef.current.page(key)),
       writePage(key, value) {
         // the page's own setters, so what is on screen follows at once
@@ -72,7 +91,15 @@ export function useConfigSync(aa: Aa | null, ready: boolean, apiUrl: string | nu
           applyFrameRate(aa, value === "1");
         } else if (key === "rc.lang" && value) {
           if (LANGS.some((l) => l.id === value)) void setLang(value as Lang);
-        } else storeRef.current.setPage(key, value);
+        } else if (key === "rc.rubberGlow") setRubberGlow(value !== "off");
+        else if (key === "rc.aliveCount") setAliveCount(value === "1");
+        else if (key === "rc.killFeed") setKillFeed(value !== "off");
+        else if (key === "rc.killFeedClassic") setClassicKillFeed(value === "1");
+        else storeRef.current.setPage(key, value);
+      },
+      // the desktop client: the account's HUD style is kept as it came at the first read, also when it is this device's
+      accountPage(page) {
+        if (isDesktop() && HUD_KEY in page) setAccountHud(page[HUD_KEY]);
       },
       applied: () => storeRef.current.touch(),
       keepLocal: () => aa.getConfig(IMPORT_KEEP)?.value === "1",
@@ -80,6 +107,8 @@ export function useConfigSync(aa: Aa | null, ready: boolean, apiUrl: string | nu
         aa.setConfig(IMPORT_KEEP, "0");
         aa.saveConfig();
       },
+      importUser: () => readLocal(IMPORT_USER_KEY),
+      setImportUser: (id) => writeLocal(IMPORT_USER_KEY, id),
       loadState: () => {
         try {
           return localStorage.getItem(SYNC_STATE_KEY);

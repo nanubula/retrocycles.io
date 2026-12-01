@@ -49,6 +49,7 @@ typedef char pchar;
 #define PS "%s"
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
 #include <mach-o/dyld.h>
 #endif
 #endif
@@ -1354,14 +1355,14 @@ static int Run( void )
 static int LinkArgument( char * route, size_t size )
 {
     wchar_t const * rest = ArgumentsOf( GetCommandLineW() );
-    wchar_t link[256];
-    char text[256];
+    wchar_t link[400];
+    char text[400];
     size_t n = 0;
     int const quoted = *rest == L'"';
     if ( _wcsnicmp( rest + quoted, L"retrocycles:", 12 ) != 0 )
         return 0;
     rest += quoted;
-    while ( rest[n] && rest[n] != L'"' && n < 255 )
+    while ( rest[n] && rest[n] != L'"' && n < 399 )
     {
         link[n] = rest[n];
         ++n;
@@ -1401,8 +1402,8 @@ static int HandLink( char const * route )
 int WINAPI wWinMain( HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int show )
 {
     wchar_t * cut;
-    char route[256];
-    static wchar_t open[300];
+    char route[400];
+    static wchar_t open[420];
     int link;
     (void)instance;
     (void)previous;
@@ -1425,19 +1426,88 @@ int WINAPI wWinMain( HINSTANCE instance, HINSTANCE previous, PWSTR arguments, in
     {
         if ( HandLink( route ) )
             return 0;
-        _snwprintf( open, 300, L"--open %hs", route );
-        open[299] = 0;
+        _snwprintf( open, 420, L"--open %hs", route );
+        open[419] = 0;
         sg_arguments = open;
     }
     return Run();
 }
 #else
 #ifdef __APPLE__
+/* the Developer ID team of this program's signature, in team (size bytes); "" when it is ad hoc or has none */
+static void OwnTeam( char * team, size_t size )
+{
+    SecCodeRef self = NULL;
+    SecStaticCodeRef code = NULL;
+    CFDictionaryRef info = NULL;
+    team[0] = 0;
+    if ( SecCodeCopySelf( kSecCSDefaultFlags, &self ) == errSecSuccess &&
+         SecCodeCopyStaticCode( self, kSecCSDefaultFlags, &code ) == errSecSuccess &&
+         SecCodeCopySigningInformation( code, kSecCSSigningInformation, &info ) == errSecSuccess && info )
+    {
+        CFStringRef const id = (CFStringRef)CFDictionaryGetValue( info, kSecCodeInfoTeamIdentifier );
+        if ( id && CFGetTypeID( id ) == CFStringGetTypeID() && !CFStringGetCString( id, team, (CFIndex)size, kCFStringEncodingUTF8 ) )
+            team[0] = 0;
+    }
+    if ( info )
+        CFRelease( info );
+    if ( code )
+        CFRelease( code );
+    if ( self )
+        CFRelease( self );
+}
+
+/* whether path (a program or a bundle, with everything in it) has a valid Developer ID signature of team */
+static int SignedByTeam( char const * path, char const * team )
+{
+    char text[256];
+    CFStringRef wanted = NULL;
+    SecRequirementRef requirement = NULL;
+    CFURLRef url = NULL;
+    SecStaticCodeRef code = NULL;
+    int ok = 0;
+    /* what notarization asks of every program in the bundle: Apple's Developer ID chain and this team */
+    snprintf( text, sizeof( text ),
+              "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and "
+              "certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"%s\"", team );
+    wanted = CFStringCreateWithCString( NULL, text, kCFStringEncodingUTF8 );
+    url = CFURLCreateFromFileSystemRepresentation( NULL, (UInt8 const *)path, (CFIndex)strlen( path ), false );
+    if ( wanted && url && SecRequirementCreateWithString( wanted, kSecCSDefaultFlags, &requirement ) == errSecSuccess &&
+         SecStaticCodeCreateWithPath( url, kSecCSDefaultFlags, &code ) == errSecSuccess )
+        ok = SecStaticCodeCheckValidity( code, kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate,
+                                         requirement ) == errSecSuccess;
+    if ( code )
+        CFRelease( code );
+    if ( requirement )
+        CFRelease( requirement );
+    if ( url )
+        CFRelease( url );
+    if ( wanted )
+        CFRelease( wanted );
+    return ok;
+}
+
+/* the release in the Library folder is this program's team's: its launcher and its game. An ad hoc build (no team)
+   checks nothing */
+static int CopyIsOurs( char const * root, char const * team )
+{
+    pchar file[PATH_CHARS];
+    if ( !team[0] )
+        return 1;
+    Path( file, root, "app/launcher" );
+    if ( !SignedByTeam( file, team ) )
+        return 0;
+    Path( file, root, "app/Retrocycles.app" );
+    return SignedByTeam( file, team );
+}
+
 /* the copy in the downloaded Retrocycles.app: <bundle>/Contents/MacOS/<this>, the release in <bundle>/Contents/Resources/app.
    It puts that release into ~/Library/Application Support/Retrocycles Releases/<package id> unless the copy there is as new
-   or newer (it updated itself), then runs the launcher there. 0: this is not such a copy. */
+   or newer (it updated itself), then runs the launcher there. 0: this is not such a copy. When this program has a
+   Developer ID signature, the copy there runs only with a valid signature of the same team; else it is copied again. */
 static int CopyRunCopy( char ** argv )
 {
+    char team[64];
     pchar seed[PATH_CHARS], file[PATH_CHARS], root[PATH_CHARS], have[PATH_CHARS], text[512], package[64], other[64];
     char const * const home = getenv( "HOME" );
     char * cut;
@@ -1463,6 +1533,12 @@ static int CopyRunCopy( char ** argv )
     Path( have, root, "app/release.txt" );
     ReadSmall( have, text, sizeof( text ) );
     current = gUpdParseReleaseFile( text, other, sizeof( other ) );
+    OwnTeam( team, sizeof( team ) );
+    if ( current > 0 && newer <= current && !CopyIsOurs( root, team ) )
+    {
+        Log( "the release in the Library folder has no valid signature of this program's team: copied again" );
+        current = 0;
+    }
     if ( current <= 0 || newer > current )
     {
         pchar target[PATH_CHARS], folder[PATH_CHARS];
@@ -1503,6 +1579,11 @@ static int CopyRunCopy( char ** argv )
             return 1;
         }
     }
+    if ( !CopyIsOurs( root, team ) )
+    {
+        Notify( "The game files are missing or damaged. Please install Retrocycles again." );
+        return 1;
+    }
     setenv( "RETROCYCLES_ROOT", root, 1 );
     Path( file, root, "app/launcher" );
     argv[0] = file;
@@ -1530,7 +1611,7 @@ int main( int argc, char ** argv )
        second game starts */
     if ( argc == 2 && strncasecmp( argv[1], "retrocycles:", 12 ) == 0 )
     {
-        static char route[256];
+        static char route[400];
         static char * linked[4];
         if ( !gDesktopLinkRoute( argv[1], route, sizeof( route ) ) )
             return 2;

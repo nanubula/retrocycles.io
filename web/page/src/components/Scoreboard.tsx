@@ -18,6 +18,7 @@ import type { BoardInfo, BoardSort, BoardWindow } from "../platform/types";
 import { boardColumns, boardSorts, useBoard, type TallyLine } from "../platform/leaderboards";
 import { BoardTable, ModeSwitch, qualifyWords } from "./BoardTable";
 import { KeyCap } from "./KeyCaps";
+import { shownText, useShownNames } from "../platform/nicknames";
 import { num, t, type PlainKey } from "../i18n";
 
 export type ScoreTab = "match" | BoardWindow;
@@ -101,6 +102,7 @@ function MatchView({ players, teams, tally, roomName, unverified }: ScoreboardPr
   // each team's colour by its key (hudSides.ts teamKey: in a local game every team's id is 0)
   const teamColour = useMemo(() => new Map((teams ?? []).map((tm) => [tm.id + ":" + tm.name, hex15(tm.color)] as const)), [teams]);
   const groups = useMemo(() => scoreGroups(players, teamColour), [players, teamColour]);
+  const names = useShownNames(); // the tronstats nicknames when the player chose them (platform/nicknames.ts)
   const count = groups.reduce((n, g) => n + g.players.length, 0);
   let place = 0;
   return (
@@ -144,7 +146,7 @@ function MatchView({ players, teams, tally, roomName, unverified }: ScoreboardPr
                   <td className="bt-rank">{num(place)}</td>
                   <td className="bt-who">
                     <i className="sc-swatch" style={{ background: swatch(p) }} />
-                    <span className="bt-name" style={side(scoreNameColour(g, p))}>{p.name}</span>
+                    <span className="bt-name" style={side(scoreNameColour(g, p))}>{shownText(p.name, names)}</span>
                     {(p.local || p.bot) && <span className="bt-mark">{p.bot ? t("game.players.bot") : t("game.players.you")}</span>}
                   </td>
                   <td className="bt-num bt-main">{num(p.score)}</td>

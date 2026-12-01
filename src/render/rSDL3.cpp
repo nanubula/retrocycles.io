@@ -119,7 +119,7 @@ static bool sr_FromSDL3( SDL_Event const & in, sr_Event & out )
         key.keysym.scancode = scancode;
         key.keysym.sym = sym;
         key.keysym.mod = in.key.mod;
-        key.origin = sr_KeyOriginOf( in.key.timestamp );
+        key.origin = 3; // sr_PollEvent pairs it (rKeyOrigin.h)
         sr_SetKeysymUnicode( key.keysym, sr_TypedCharacter( scancode, in.key.mod, sym ) );
         return true;
     }
@@ -324,6 +324,15 @@ static bool sr_TextOfKey( SDL_Event & text )
         && SDL_PeepEvents( &text, 1, SDL_GETEVENT, SDL_EVENT_TEXT_INPUT, SDL_EVENT_TEXT_INPUT ) == 1;
 }
 
+static int ( *sr_eventFilter )( void *, sr_Event * ) = NULL;
+static void * sr_eventFilterData = NULL;
+
+// the thread that runs the game (sr_SDL3Init). Raw keyboard events come from SDL's raw input thread: the event filter only
+// marks them (reserved: this; SDL leaves the field unset, so the filter writes it for every key event), and the client's filter
+// sees them here, on the game's thread
+static SDL_ThreadID sr_gameThread = 0;
+static Uint32 const sr_filterLater = 0x52415721;
+
 int sr_PollEvent( sr_Event * event )
 {
     if ( !event )
@@ -339,6 +348,13 @@ int sr_PollEvent( sr_Event * event )
     SDL_Event in;
     while ( SDL_PollEvent( &in ) )
     {
+        // a key event takes its keyboard message (rKeyOrigin.h); SDL's repeats take none
+        Uint8 origin = 3;
+        bool const keyEvent = in.type == SDL_EVENT_KEY_DOWN || in.type == SDL_EVENT_KEY_UP;
+        bool const filterLater = keyEvent && in.key.reserved == sr_filterLater;
+        if ( keyEvent && !in.key.repeat )
+            origin = sr_KeyOriginOf( in.key.raw, in.key.down, in.key.timestamp, filterLater );
+
         if ( sr_textOn && in.type == SDL_EVENT_TEXT_INPUT )
         {
             // text with no key press before it
@@ -357,6 +373,10 @@ int sr_PollEvent( sr_Event * event )
             continue;
         }
         if ( !sr_FromSDL3( in, *event ) )
+            continue;
+        if ( keyEvent )
+            event->key.origin = origin;
+        if ( filterLater && sr_eventFilter && !sr_eventFilter( sr_eventFilterData, event ) )
             continue;
 
         if ( sr_textOn && in.type == SDL_EVENT_KEY_DOWN )
@@ -393,8 +413,6 @@ int sr_PollEvent( sr_Event * event )
 
 // takes an event as SDL queues it, before the game sees it: the page's keys and mouse on Linux (gPageHostLinux.cpp)
 bool ( *sr_SDL3EventTap )( void const * event ) = NULL;
-static int ( *sr_eventFilter )( void *, sr_Event * ) = NULL;
-static void * sr_eventFilterData = NULL;
 
 // runs as SDL queues an event; the client's filter sees the translated copy,
 // sr_PollEvent translates the queued original the same way later
@@ -420,9 +438,14 @@ static bool sr_IsInputEvent( Uint32 type )
 
 static bool SDLCALL sr_SDL3EventFilter( void *, SDL_Event * event )
 {
-    // while the keyboard message that made it is still being dispatched: its origin (rKeyOrigin.h)
+    // a key from SDL's raw input thread (Windows raw keyboard): queued as it is, the client's filter is not for other threads
     if ( event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP )
-        sr_KeyOriginQueued( event->key.timestamp );
+    {
+        bool const elsewhere = sr_gameThread && SDL_GetCurrentThreadID() != sr_gameThread;
+        event->key.reserved = elsewhere ? sr_filterLater : 0;
+        if ( elsewhere )
+            return true;
+    }
     // before anything is dropped here: the page wants key repeats too (Linux helper)
     if ( sr_SDL3EventTap && sr_SDL3EventTap( event ) )
         return false;
@@ -471,7 +494,10 @@ int sr_SDL3Init( SDL_InitFlags flags )
     // letter keys of non-Latin layouts, unbindable before, become a..z.
     // The SDL_KEYCODE_OPTIONS environment variable overrides this.
     SDL_SetHint( SDL_HINT_KEYCODE_OPTIONS, "latin_letters" );
-    // Windows: the game's own message hook, which reads where each key message came from
+    // Windows: the game's own message hook, which reads where each key message came from, and SDL's raw keyboard
+    // (SDL_HINT_WINDOWS_RAW_KEYBOARD) for key events stamped as they come in (rKeyOrigin.h; setting RAW_KEYBOARD, the
+    // SDL_WINDOWS_RAW_KEYBOARD environment variable overrides it). Its key events come from SDL's raw input thread.
+    sr_gameThread = SDL_GetCurrentThreadID();
     sr_KeyOriginStart();
 
 #ifdef __APPLE__

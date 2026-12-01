@@ -718,8 +718,9 @@ static void display_hud_subby_all()
             display_hud_subby( player );
     }
 
-    // with the MODERN HUD, its game feed (gHudFeed.cpp) once at the window's top right, as the page draws it
-    if ( gHudModernActive() )
+    // with the MODERN HUD, its game feed (gHudFeed.cpp) once at the window's top right, as the page draws it; with the
+    // classic HUD too while HUD_KILL_FEED_CLASSIC is on (below the clock and the frame rate there)
+    if ( gHudFeedActive() )
     {
         rViewport::s_viewportFullscreen.Select();
         gHudFeedDraw( sr_screenWidth, sr_screenHeight );

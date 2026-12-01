@@ -1,6 +1,11 @@
 #include "doctest.h"
 #include "rFont.h"
+#include "rFontTTF.h"
+#include "tConfiguration.h"
 #include <cmath>
+#include <limits>
+#include <sstream>
+#include <string>
 
 // The TrueType font in rTextField's cells (rFont.cpp): FONT_TYPE's values, the glyph size for a cell, and where a glyph goes
 
@@ -62,6 +67,42 @@ TEST_SUITE("rFont")
         CHECK( two.baseline - 1183 * two.ppemY / 1024.0f == doctest::Approx( ( 32 - band ) * .5f ) );
         // a value of 0 or less counts as 1
         CHECK( sr_TrueTypeCell( Armagetronad(), 16, 32, 0 ).ppemY == one.ppemY );
+    }
+
+    TEST_CASE("a glyph is never larger than a slot of the texture; a size that is no number gives none")
+    {
+        rTrueTypeCell const huge = sr_TrueTypeCell( Armagetronad(), 3e9f, 3e9f, 1 );
+        CHECK( huge.ppemY == sr_trueTypePpemMax );
+        CHECK( huge.ppemX == sr_trueTypePpemMax );
+        CHECK( sr_TrueTypeCell( Armagetronad(), 16, 1e6f, 0.0001f ).ppemY == sr_trueTypePpemMax );
+        float const inf = std::numeric_limits< float >::infinity();
+        float const nan = std::numeric_limits< float >::quiet_NaN();
+        CHECK( sr_TrueTypeCell( Armagetronad(), inf, 16, 1 ).ppemY == 0 );
+        CHECK( sr_TrueTypeCell( Armagetronad(), 8, inf, 1 ).ppemY == 0 );
+        CHECK( sr_TrueTypeCell( Armagetronad(), nan, 16, 1 ).ppemY == 0 );
+        CHECK( sr_TrueTypeCell( Armagetronad(), 8, nan, 1 ).ppemY == 0 );
+        // a LINE_HEIGHT that is no number counts as 1
+        CHECK( sr_TrueTypeCell( Armagetronad(), 16, 32, nan ).ppemY == 21 );
+        CHECK( sr_TrueTypeSizeStep( sr_trueTypePpemMax ) <= sr_trueTypePpemMax );
+    }
+
+    TEST_CASE("LINE_HEIGHT takes values above 0 up to its largest")
+    {
+        tCurrentAccessLevel level( tAccessLevel_Owner, true );
+        auto set = []( char const * value ) {
+            std::stringstream line( std::string( "LINE_HEIGHT " ) + value + "\n" );
+            tConfItemBase::LoadLine( line );
+        };
+        set( "1.5" );
+        CHECK( sr_lineHeight == doctest::Approx( 1.5 ) );
+        set( "1e30" );
+        CHECK( sr_lineHeight == doctest::Approx( 1.5 ) );
+        set( "0" );
+        CHECK( sr_lineHeight == doctest::Approx( 1.5 ) );
+        set( "10" );
+        CHECK( sr_lineHeight == doctest::Approx( 10 ) );
+        set( "1" );
+        CHECK( sr_lineHeight == 1 );
     }
 
     TEST_CASE("a font without measures gives no size")

@@ -236,9 +236,11 @@ All functions throw if called before the `ready` event.
 | `setPageScores(on)` | – | whether the page draws the score table (`true`): the canvas one (the `SCORE` key's, and the one a round's end shows) is no longer drawn, and every show or hide is a `scores` event instead, whatever key `SCORE` is bound to. `false` (the default): the client draws its own. The play page sets it once the client is ready. |
 | `setChatting(on)` | – | marks the local player as chatting (the desktop client does this while its chat line is open; other players see it). Call with `true` when the page opens its chat input, `false` when it closes. |
 | `console(line)` | `true` if run | runs one or more configuration lines (`\n` separated) exactly like `/console` in the desktop chat line: owner access level, `tConfItemBase::LoadAll`. Anything from `config/settings*.cfg` and the console command list works: `PLAYER_1 name`, `SAY text`, `INCLUDE keys_wasd.cfg`, `CAMERA_...`. Unknown names print `Unknown command` to the console (no `error` event; the console line is the feedback). Server controlled settings (`nSettingItem`, e.g. `CYCLE_SPEED`) are rejected on a client with a console line. Player/color changes take effect at once (`ePlayerNetID::Update`). |
-| `getConfig(name)` | `{name, value, savable, writable, requiredLevel}` or `null` | one configuration item; `value` is its `WriteVal` text (numbers and bools as text, `"1"`/`"0"` for bools); `savable`: goes into `user.cfg`; `writable`: false for server controlled items while connected; `requiredLevel`: access level name. Names are case insensitive. |
+| `getConfig(name)` | `{name, value, savable, writable, requiredLevel}` or `null` | one configuration item; `value` is its `WriteVal` text (numbers and bools as text, `"1"`/`"0"` for bools); `savable`: kept across restarts (it goes into `user.cfg`, or it is one of the `var/autoexec.cfg` settings below); `writable`: false for server controlled items while connected; `requiredLevel`: access level name. Names are case insensitive. |
 | `setConfig(name, value)` | `true` if the item exists | `console(name + " " + value)` with an existence check and an `error` event for unknown names. In a game, a changed value also sends the player to the server (name, color); a call during the login or the sync does not. Values are texts; bools `0`/`1`; multi word strings need no quotes (the rest of the line is the value for `tConfItemLine` items such as `PLAYER_1`). Quiet: no "X changed from a to b" line on the console. |
 | `listConfig(prefix)` | array of `{name, value, savable, writable}` | every configuration item whose name starts with `prefix` (empty: all, about 1,200 items in the browser build). Commands are listed too (`INCLUDE`, `SAY`, `KICK`: `savable` false, `value` ""), and so are the servers' settings (`savable` false); `getConfig` knows both as well. A page listing the player's own settings filters on `savable`. For building settings pages. |
+| `holdConfig(name)` | `true` if the item exists | a value the page sets for a while (a replay's HUD, `TEXT_OUT` and look, a clip video's render settings, the home background's sound): from now on `user.cfg`, `exportConfig()` and a quit write the value the item has now, while `setConfig` changes the live value. A second hold keeps the first value. `releaseConfig(name)` ends it (put the value back with `setConfig` first); a game start (`connect`, `startLocal`) puts every held value back and ends the holds, so a page that went away during a replay cannot leave a game without its HUD. The attract scene holds its own switches the same way (`tConfItemBase::Hold`). |
+| `releaseConfig(name)` | – | ends `holdConfig(name)`: saves write the live value again. |
 | `saveConfig()` | – | writes `user.cfg` (everything `savable`, key bindings included) plus `var/autoexec.cfg` (below) and flushes the persistent mount to IndexedDB. Also done automatically when a session ends. |
 | `getActions()` | array of `{name, kind, description, help, analog}` | every bindable action (58); `kind` is `player` (`CYCLE_TURN_LEFT/RIGHT`, `CYCLE_BRAKE`, `CYCLE_BRAKE_TOGGLE`, `CHAT`, `INSTANT_CHAT_1`..`_28`, `TOGGLE_SPECTATOR`), `camera` (`SWITCH_VIEW`, `GLANCE_LEFT/RIGHT/BACK`, `MOVE_*`, `ZOOM_*`, `LOOK_*`, `BANK_*`), or `global` (`INGAME_MENU` and `CONSOLE_INPUT` raise the `menuOpen`/`consoleOpen` events, `SCORE`, `PAUSE_GAME`, `MESS_UP/DOWN/END` raise the `chatScroll` event (the desktop client with `INTERFACE_CHAT` 0 or 2: they scroll the classic console); `TOGGLE_FULLSCREEN` raises the `fullscreen` event; `SCREENSHOT`, `TOGGLE_MOUSEGRAB`, `RELOAD_TEXTURES` are inert in the browser). `description`/`help` are the localized texts. |
 | `getBindings()` | array of `{keysym, keyName, code, action, player}` | the key map: `keysym` is the SDL 1.2 keysym the client stores (what `user.cfg`'s `KEYBOARD` lines hold), `code` the DOM `KeyboardEvent.code` the client's key table maps to it (`null` for keys without one, e.g. mouse buttons), `keyName` a short label, `player` 1-4 for player actions (`INSTANT_CHAT`, turns), 0 for global actions. |
@@ -317,6 +319,11 @@ own network class, so a client knows it); `alive` whether the player's cycle rid
 are not synced to clients (the 0.2.9 protocol has no field for them); the login
 announcement on the console names them.
 
+**Other names over the cycles.** `setConfig("SHOWN_NAMES", "<id>=<name>;...")` (never saved) gives the name
+tag over another player's cycle in a network game another name, by the player's network `id`: the page's
+"tronstats nicknames" setting (`web/page/src/platform/nicknames.ts`). Only what this client draws changes;
+nothing is sent to the server. Players not in the list keep their names; `""` shows everyone's own.
+
 ## Events
 
 `aa.on(type, function (data, type) {...})`. Every event carries a JSON object.
@@ -328,6 +335,7 @@ announcement on the console names them.
 | `console` | `{line, text}` | every line the game console prints, `line` with color codes, `text` without: chat, server messages, round results, setting changes, errors. Everything the desktop console shows; the page owns the console display. The client's own `BROWSER:` diagnostics are not among them (stdout only; "Diagnostics" below) unless `BROWSER_CONSOLE_LOG` is 1. |
 | `chat` | `{line, text, playerId, name, local}` | a chat line arrived (a subset of the `console` lines, tagged): `line`/`text` are the full `name: text` line as formatted by the server (with/without colors), `playerId`/`name`/`local` identify the sender (`null`/`false` if unknown, e.g. server messages routed through chat). Own lines come back from the server too. |
 | `menuAct` | `{act, id?}` | the desktop client only: its Esc menu drawn by the game (`src/tron/gHudMenu.h`) chose a lane that is the page's. `act` is `leave` or `eventPage` (the page does them), or `settings`, `friends`, `teams` or `player` (`id` the player's network id): the page opens that part with the keys, and Esc there sends `host_menu_back` so the game's menu shows again |
+| `firstTurn` | `{}` | the desktop client only: the local player's first turn in a network game, once per session (the own cycle's direction changed). The page is hidden while the game runs and never sees the turn key; the play page sends its `first_turn` from this (`input: "game"`) |
 | `menuOpen` | `{}` | the player pressed the key bound to `INGAME_MENU` (Escape by default): the desktop client opened its in-game menu here; the page should open (or close) its menu overlay. A score table that is up is hidden first (a `scores` event with `show: false`), so it is not up again when the menu closes - the test page shows the team list (`getTeams`/`joinTeam`/`createTeam`), the spectator switch, a login field and disconnect |
 | `authRequest` | `{username, serverMessage, method, failed}` | the server asks for a password (after `login()`, a `/login` chat line, or on its own on servers that require it): `username` the account the server wants the password for, `serverMessage` its prompt ("Login with Authority forums", "Login with Local Account"), `method` the scrambling method, `failed` whether the previous attempt was refused. The desktop client adds `canRemember` (an OS password store is there) and `stored` (it keeps a password for this login). The page shows a password form and answers with `auth()` or `authCancel()`; `getState().authPending` is `true` meanwhile. The request is dropped when the session ends. No password material is ever part of an event. |
 | `consoleOpen` | `{}` | the key bound to `CONSOLE_INPUT` was pressed: the page should open its console command input |
@@ -422,6 +430,14 @@ the team's first player by id in the team's colour, each next one lighter, the l
 Cycles, walls, explosions and the name labels (each its own shade) agree; `replayState().players[].shade`
 gives each one's shade (0..255) for the page's lists and feed. Set it before the first round loads.
 
+**Camera on a cycle.** `setConfig("REPLAY_CAMERA_VIEW", "fov=90;back=6;rise=4;...")` (never saved) puts the game's
+cameras on a cycle (custom, follow, smart, inside) at these values in place of the replay's one stock camera: `fov`,
+`back`, `rise`, `back_speed`, `rise_speed`, `pitch` (a slope), `turn`, `turn_180`, `zoom`, `glance_back`, `glance_rise`,
+`glance_back_speed`, `glance_rise_speed`, `glance_pitch`, `in_turn`, as the CAMERA_CUSTOM_*, CAMERA_GLANCE_*,
+START_FOV and CAMERA_IN_TURN_SPEED settings have them. A key left out keeps the stock value; `""` is the stock camera.
+The mode is `replayCamera`'s. The page sets it from the viewer's own settings ("Use my own camera") or a clip's saved
+view; scripted views (`replayView`) keep their own field of view.
+
 **Explosions.** `setConfig("EXPLOSION_STYLE", "1")` replaces the game's rays with the broadcast
 explosion: a flash on the floor and the walls round it, a shock ring in the cycle's colour, the
 hole's cut edges glowing white and cooling to the wall's colour, the cycle's shards thrown up and
@@ -465,7 +481,16 @@ allow list: the cycle, wall, zone, team, score and limit settings and the arena'
 access levels or the server's identity), teams, players, each cycle's spawn, a turn state on each
 corner (from the server's walls, else from a sync whose turn count went up), a sample at each sync
 and a brake state where the brake changed, deaths, zones and players leaving. No pings: the file is the
-compact public form, version 2. At the round's end the file comes
+compact public form, version 2.
+
+The players' public auths (`name@forums`) go into the file too (`Ev_Auths`, `src/tron/gRecordFormat.h`): one table in
+the round's setup, then one event for each change. The client is not told anyone's auth, so the page gives them:
+`setConfig("RECORD_AUTHS", "<id>=<auth>;...")` (never saved), by network `id`, from the server's info as the platform
+reads it (`web/page/src/platform/nicknames.ts`; only the logins the server shows to everyone, and no name two players
+have). A server's login line ("X has been logged in as Y.") pairs a player with an auth at once, but only an auth that
+list holds is written. `""` gives none. Never a real name, never a hidden login.
+
+At the round's end the file comes
 as a `recordRound` event:
 
 ```js
@@ -481,7 +506,9 @@ as a `recordRound` event:
   running: false,            // true: the round goes on (recordFlush); a later event of the round (the same unixTime) has more of it
   winner: "Team blue",       // the round's winner as the server said it (below), else null
   players: 8,                // players with a cycle in the round
-  bytes: "UkNH..." }         // the record file, base64
+  bytes: "UkNH...",          // the record file, base64
+  view: "UkNH..." }          // with RECORD_LOCAL_VIEW 1: the round's view file (the local players' own views),
+                             // base64; absent when it has none
 ```
 
 **Killer, cause and winner come from what the server says** (casual play: the server is trusted, nothing is
@@ -503,11 +530,14 @@ is left, or cut by a disconnect, comes as it was at the last poll (4 a second), 
 such a round is not sent, nor is a round the client cannot write. `recordFlush()` sends what there is of the round that
 runs and lets it go on (the page asks when it hides: the tab may be closed next; on the desktop client it does nothing).
 `getState()` says `recordSince` (the game time the recording of this round began at) and `recordUnix` (its event's
-`unixTime`), both `null` while no round is recorded.
+`unixTime`), both `null` while no round is recorded, and then `recordWhy`: `"off"` (`RECORD_LOCAL 0`),
+`"between"` (the next round is not in play yet) or `"dropped"` (the recording of this round stopped; it is recorded
+again once, from the next frame, as a round joined there); `null` while one is. `watching` is the id of the player whose cycle
+the camera follows while it is not this client's own (spectating, or dead), else `null`: a clip's FOLLOW.
 While a round is recorded, `chat` events also carry `gameTime` (the round's game time) and
 `recordRound` (that round's serial; `null` between rounds), so the page can keep the public lines with
 it (the page keeps public lines only). With `RECORD_LOCAL 0` the hooks do no work. Test runs:
-`RECORD_LOCAL_DIR <folder>` (never saved) also writes each round there as `<unixTime>-<serial>.rcgr`,
+`RECORD_LOCAL_DIR <folder>` (never saved; not in a desktop release, only in its test builds) also writes each round there as `<unixTime>-<serial>.rcgr`,
 and the console gets a `RECORD_LOCAL: round ...` line per round (its size, states, corners, the time
 the file took).
 
@@ -533,8 +563,13 @@ the file took).
   follow: 1646,          // the player the camera follows, or null
   camera: "smart",       // inside, custom, free, follow, smart, server, smartin
   view: "game",          // the scripted view (replayView): game, orbit, chase, fly, pose, split, frame
+  views: [1646],         // the players whose own view came for this round (replayViews; newer bundles)
+  ownView: -1,           // the player whose own view is shown (replayView mode player), or -1
+  glance: -1,            // that player's glance key held now: 0 forward, 1 back, 2 right, 3 left; -1 none
   eye: [12.5, -40, 22],  // where the camera stands (grid units; z up), or null
   look: [12.5, -30, 20], // the point it looks at (a scripted view's; the game camera's: 10 units ahead), or null
+  drawn: [12.5, -40, 22, 1.571, -0.2, 70], // the game camera's last picture as drawn, with its glance: eye, yaw and
+                         // pitch (radians), fov; as a pose of the player's own view (newer bundles; absent in a scripted view)
   alive: 6,              // living cycles
   players: [{ id, name, team, score, alive, x?, y?, color: [r, g, b], shade? }],   // name with colour codes; team: a team id or null; x, y: where a living cycle is drawn now; shade: with REPLAY_SHADES, the drawn colour 0..255
   teams: [{ id, name, score }]
@@ -558,7 +593,8 @@ the answer is a Promise of the same (the native game reads the file; `desktop/wi
   map: "Z-Man/fortress/...",
   winner: 2,                       // the team the record names as the winner, or null
   teams: [{ id, name, color: [r, g, b], scoreStart, scoreEnd }],   // scores once the setup is done and at the end
-  players: [{ id, name, team, color: [r, g, b] }],                 // name with colour codes; team: a team id or null
+  players: [{ id, name, team, auth, color: [r, g, b] }],           // name with colour codes; team: a team id or null;
+                                                                   // auth: the player's last public auth in the file, or null
   deaths: [{ t, player, killer, cause, x, y }],    // killer: a player id or null;
                                                    // cause: "frag", "suicide", "teamkill", "zone" or "other"
   zones: [{ id, t, x, y, radius, color: [r, g, b], effect, team, fell, gone, radii }],
@@ -581,6 +617,21 @@ built in this session (call again after the first round loads), else `null`. `pa
 cycle's states as the record has them (its spawn, then each state: at a turn in old records, more
 often in new ones), six numbers each: the time, the place, the direction (a unit vector) and the
 speed. Between two states the cycle drives straight on.
+
+### The player's own view (`replayViews()`)
+
+`aa.replayViews(bytes)` gives the client a round's view file: what the players' own clients said of their cameras
+(the platform gives a viewer only the players it may see). It is kept for the round of its serial (also a round that
+comes later); `replayState().views` lists the players of the round shown whose view came. `false`: the file does
+not read (an error event `replayViews: ...` says why).
+
+`aa.replayView({ mode: "player", player: 1646 })` then shows that player's view: the game's own camera on the
+player's cycle with the player's camera settings (field of view, CAMERA_CUSTOM_*, CAMERA_GLANCE_* and the glance
+switches), the player's view mode and the player's camera keys (glances held as long as they were, zoom and look) at
+their times; it is not a scripted view (`view` stays `game`). A free camera of the player shows as the player's
+start camera. It stays over seeks, rebuilds and the next rounds; a round without the player's view follows the
+player with the game camera. Any other `replayView()`, `replayFollow()` or `replayCamera()` ends it, and the
+viewer's own camera settings come back (they are never saved meanwhile). `false`: no view of that player in this round.
 
 ### Scripted cameras (`replayView()`, `replayFly()`)
 
@@ -681,6 +732,13 @@ smoothed over about 0.15 s. `look` adds radians now (mouse drags: send each delt
 turns to the left (counter-clockwise seen from above), pitch looks up; the pitch stops at 80
 degrees either way. The camera stays within 20 units of the arena's rim and between 0.5 and 400
 above the floor.
+
+`aa.replayGlance(which, down)` is a glance key of the viewer going down (`true`) or up
+(`false`); `which` is `"forward"`, `"back"`, `"right"` or `"left"`. It glances as the
+GLANCE_* bindings do in a game, with the player's own glance settings (CAMERA_GLANCE_MODE,
+CAMERA_GLANCE_RETURN and the others). Only the game's cameras on a cycle glance: a press in a
+scripted view or the free camera does nothing and gives `false`; a release always ends the
+glance. A scripted view that starts ends a held glance.
 
 ### Keys while a replay plays (test page)
 
@@ -948,10 +1006,11 @@ page passes only allowlisted lines to `importConfig`, so an edited text cannot r
 `TRAIL_GLASS`), graphics, display and sound. Guests (the platform answers them `403`) and signed-out players stay local. Nothing in the
 engine changes for this.
 
-Settings that are not part of `user.cfg` (`savable: false` in `getConfig`: the
+Settings that are not part of `user.cfg` (the
 `settings_*.cfg` values, `tSettingItem`) would be lost on reload; natively the user puts
 them into `var/autoexec.cfg` by hand. The browser client writes that file itself on
-every save with a fixed list — the custom camera: `CAMERA_CUSTOM_BACK`, `_RISE`,
+every save with a fixed list (the desktop client writes `var/page_settings.cfg`;
+`getConfig` and `listConfig` give these `savable: true`) — the custom camera: `CAMERA_CUSTOM_BACK`, `_RISE`,
 `_PITCH`, `_TURN_SPEED`, `_BACK_FROMSPEED`, `_RISE_FROMSPEED`, `_ZOOM`,
 `_TURN_SPEED_180`, the glance (`CAMERA_GLANCE_BACK/_RISE/_PITCH/_BACK_FROMSPEED/_RISE_FROMSPEED`) and `CAMERA_IN_TURN_SPEED`, and the attract scene's `SCENE_CAMERA_X/_Y/_Z/_PITCH/_DIR/_FOV`,
 `SCENE_TRANSITION_TIME`, `SCENE_WALLS_LENGTH`, `SCENE_ARENA_SIZE`, `SCENE_RIM`,

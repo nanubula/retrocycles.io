@@ -2,7 +2,7 @@
 // servers see it, which requests are for it, and which are answered at once, asked about first, or left to the prompt.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { answerFor, asksFor, communityChoiceOf, communityLoginOf, joinLoginWanted, keptAnswerFor, loginLineOf, loginNameOf, teamStepOf } from "../src/platform/communityLogin.ts";
+import { answerFor, asksFor, communityChoiceOf, communityLoginOf, joinLoginWanted, keptAnswerFor, loginLineOf, loginNameOf, ownAuthorityRequest, playAsWanted, teamStepOf } from "../src/platform/communityLogin.ts";
 import type { PlatformConfig, PlatformUser } from "../src/platform/types.ts";
 
 const config = (authority: string, communityAuthority?: string) => ({ apiVersion: "1", authority, communityAuthority, features: {} }) as unknown as PlatformConfig;
@@ -69,6 +69,25 @@ test("a kept login: at once when started or said yes to, else asked about first"
 
 test("a kept login answered once on this server in the run: asked about after that", () => {
   assert.equal(keptAnswerFor({ username: "tester", failed: false, stored: true }, true, true, true), "ask");
+});
+
+// a kept password that a server refused in this run (a password changed since) is asked for again, not sent
+test("a kept password a server refused in this run: the prompt", () => {
+  assert.equal(keptAnswerFor({ username: "tester", failed: false, stored: true }, true, true, false, "tester", true), "prompt");
+  assert.equal(keptAnswerFor({ username: "tester", failed: false, stored: true }, false, false, false, null, true), "prompt");
+});
+
+// The OS store keeps a login by name and method only: tester@forums and tester@retrocycles.io (both md5, no prefix or
+// suffix) share an entry. A request for the platform's own authority never takes the kept one, signed in or not
+test("a request for the platform's own authority, by its message or the whole login", () => {
+  const ask = (username: string, serverMessage: string) => ({ username, serverMessage });
+  assert.equal(ownAuthorityRequest(ask("tester", "Login with Authority retrocycles.io"), "retrocycles.io"), true);
+  assert.equal(ownAuthorityRequest(ask("tester@retrocycles.io", ""), "retrocycles.io"), true);
+  assert.equal(ownAuthorityRequest(ask("Tester", "Please log in with your retrocycles.io account."), "Retrocycles.io"), true);
+  assert.equal(ownAuthorityRequest(ask("tester", "Login with Authority forums"), "retrocycles.io"), false);
+  assert.equal(ownAuthorityRequest(ask("tester@forums", "Login with Authority forums"), "retrocycles.io"), false);
+  assert.equal(ownAuthorityRequest(ask("tester", "Login, please"), "retrocycles.io"), false);
+  assert.equal(ownAuthorityRequest(ask("tester", "Login with Authority retrocycles.io"), null), false);
 });
 
 test("nothing kept, or the kept one refused: the prompt", () => {
@@ -164,4 +183,24 @@ test("a login at each join: every community server, with the exceptions", () => 
   assert.equal(want(false, "account", true, false, true), false);
   assert.equal(want(false, "off"), false);
   assert.equal(want(true, "off"), false);
+});
+
+// the desktop client's "play as" (the login token's ID) follows the ID in use, also one that comes by itself
+test("a first link with nothing chosen: the new ID is in use, and the platform plays as it", () => {
+  const ids = [linked("new@forums")];
+  const choice = communityChoiceOf(null, ACCOUNT, ids);
+  assert.deepEqual(choice, { kind: "linked", login: "new@forums" });
+  assert.deepEqual(playAsWanted(choice, ids), { gid: "new@forums" });
+  // after the platform has it: no change
+  assert.equal(playAsWanted(choice, [linked("new@forums", true)]), null);
+  assert.equal(playAsWanted({ kind: "linked", login: "New@Forums" }, [linked("new@forums", true)]), null);
+});
+
+test("play as: the account in use clears a linked ID; off and an unknown list change nothing", () => {
+  const ids = [linked("a@forums", true), linked("b@ct")];
+  assert.deepEqual(playAsWanted({ kind: "account", login: ACCOUNT }, ids), { gid: null });
+  assert.equal(playAsWanted({ kind: "account", login: ACCOUNT }, [linked("a@forums")]), null);
+  assert.deepEqual(playAsWanted({ kind: "linked", login: "b@ct" }, ids), { gid: "b@ct" });
+  assert.equal(playAsWanted({ kind: "off" }, ids), null);
+  assert.equal(playAsWanted({ kind: "linked", login: "a@forums" }, null), null);
 });

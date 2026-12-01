@@ -132,6 +132,7 @@ void gPageHostOpenUrl( std::string const & url, std::string const & testCommand 
 // the page's files: rcdesktop://desktop.retrocycles.invalid/<path> from the page folder, nothing outside it
 @interface gRcFiles : NSObject < WKURLSchemeHandler >
 @property ( nonatomic, copy ) NSString * folder;
+@property ( nonatomic, copy ) NSString * policy; //!< the page's Content-Security-Policy; "" if it has none
 @end
 
 static NSString * sg_MimeType( NSString * extension )
@@ -169,11 +170,22 @@ static NSString * sg_MimeType( NSString * extension )
     NSInteger const status = body ? 200 : 404;
     if ( !body )
         body = [NSData data];
-    NSDictionary * headers = @{
+    NSMutableDictionary * headers = [NSMutableDictionary dictionaryWithDictionary:@{
         @"Content-Type" : body.length || status == 200 ? sg_MimeType( file.pathExtension ? file.pathExtension : @"" ) : @"text/plain",
         @"Content-Length" : [NSString stringWithFormat:@"%lu", ( unsigned long )body.length],
         @"Cache-Control" : @"no-cache"
-    };
+    }];
+    // the page's Content-Security-Policy (desktop/win/build_page.sh writes it beside index.html, which has it as a <meta> too)
+    if ( !self.policy )
+    {
+        NSString * policy = [NSString stringWithContentsOfFile:[self.folder stringByAppendingPathComponent:@"content-security-policy.txt"]
+                                                      encoding:NSUTF8StringEncoding error:nil];
+        NSCharacterSet * lineEnds = [NSCharacterSet newlineCharacterSet];
+        self.policy = policy && [policy rangeOfCharacterFromSet:lineEnds].location == NSNotFound ? policy : @"";
+    }
+    NSString * extension = file.pathExtension.lowercaseString;
+    if ( status == 200 && self.policy.length && ( [extension isEqualToString:@"html"] || [extension isEqualToString:@"htm"] ) )
+        headers[ @"Content-Security-Policy" ] = self.policy;
     NSHTTPURLResponse * response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:headers];
     [task didReceiveResponse:response];
     [task didReceiveData:body];

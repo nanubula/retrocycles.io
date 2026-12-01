@@ -1,5 +1,6 @@
 // Match day: which "Your match" panel a rostered player sees, and
-// how the page follows the events it plays in. Pure, no imports but types, tournamentRules and announce (tests/matchDay.test.ts):
+// how the page follows the events it plays in. Pure but for the tab's list of played matches (sessionStorage), no
+// imports but types, tournamentRules and announce (tests/matchDay.test.ts):
 // useMatchDay.ts wires it to the platform and App.tsx shows the panel.
 //
 // Following: GET /v1/tournaments/mine on start and every few minutes; for each event listed, its
@@ -38,6 +39,43 @@ export interface Where {
   serverId: string | null; // the network game's room (its server id)
   viaMatch: string | null; // the match the running game was joined for (GO TO MATCH), if any
   wasIn(matchId: string): boolean; // this page played in that match's room before, this load
+}
+
+// The matches this tab played in, kept in sessionStorage (with no storage, as in the tests, nothing is kept): a
+// reload in the middle of a match still gets REJOIN while the room's heartbeat names the player
+const PLAYED_KEY = "rc.matchPlayed";
+const PLAYED_MAX = 40;
+
+function storage(): Storage | null {
+  try {
+    return typeof sessionStorage === "undefined" ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function playedList(): string[] {
+  try {
+    const raw: unknown = JSON.parse(storage()?.getItem(PLAYED_KEY) ?? "[]");
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function playedHere(matchId: string): boolean {
+  return playedList().includes(matchId);
+}
+
+export function notePlayed(matchId: string) {
+  const s = storage();
+  const list = playedList();
+  if (!s || list.includes(matchId)) return;
+  try {
+    s.setItem(PLAYED_KEY, JSON.stringify([...list, matchId].slice(-PLAYED_MAX)));
+  } catch {
+    // a full or blocked storage: this load only (App's own list)
+  }
 }
 
 interface Base {
@@ -152,10 +190,14 @@ export function panelOf(e: TournamentDetail, where: Where): MatchPanel | null {
   const played = matches.some((x) => sideOf(x, teamId) && CLOSED.has(x.state) && x.state !== "cancelled");
 
   if (m && side && LIVE_STATES.has(m.state)) {
-    if (inMatchRoom(m, where)) return null; // the scoreboard has it
+    if (inMatchRoom(m, where)) {
+      notePlayed(m.id);
+      return null; // the scoreboard has it
+    }
+    const wasIn = where.wasIn(m.id) || playedHere(m.id);
     // I play there in another client (the room's heartbeat names my entry): nothing to ask here. A page that
-    // left the room itself still gets REJOIN at once (the heartbeat may still name me)
-    if (me.rosterEntryId && me.presence?.inRoom.includes(me.rosterEntryId) && !where.wasIn(m.id)) return null;
+    // left the room itself (also before a reload) still gets REJOIN at once (the heartbeat may still name me)
+    if (me.rosterEntryId && me.presence?.inRoom.includes(me.rosterEntryId) && !wasIn) return null;
     const votes = m.backupVotes ?? { a: false, b: false };
     const gap = m.interrupted ?? null;
     const parts: ReadyParts = {
@@ -170,7 +212,7 @@ export function panelOf(e: TournamentDetail, where: Where): MatchPanel | null {
       presence: presenceOf(e)
     };
     if (where.inGame) return { ...parts, kind: "elsewhere" };
-    if (where.wasIn(m.id)) return { ...parts, kind: "disconnected" };
+    if (wasIn) return { ...parts, kind: "disconnected" };
     return { ...parts, kind: "ready" };
   }
   if (m && side && m.state === "scheduled") {

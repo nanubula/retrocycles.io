@@ -115,6 +115,10 @@ public:
     //! on while a chat line of a player goes to the console (engine/ePlayer.cpp): the lines that end then are chat lines
     static bool s_printingChat;
 
+    //! asked for each line that ends: true makes it a chat line too (a direct message the room prints,
+    //! tron/gHudFeed.cpp). NULL: only s_printingChat makes chat lines
+    static bool (*s_chatLine)(tString const & line);
+
     //! true: the newest lines come back, as many as the console at rest shows (also the ones that went while hidden),
     //! and no line goes until Hold(false)
     void Hold(bool hold);

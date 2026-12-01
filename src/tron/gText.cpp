@@ -159,6 +159,8 @@ public:
     gTextTexture( std::string const & text, gTextFace face )
     : rISurfaceTexture( rTextureGroups::TEX_OBJ, false, false, true ), text_( text ), face_( face ), pixels_( 0 )
     {
+        // a text has no untextured look: with Models off (TEXTURE_MODE_2 -1) every name tag drew as a box of its colour
+        LoadAlways();
         int need = (int)text_.size() * 16 * TX_K + 2 * TX_PAD;
         height_ = TX_ROWS * TX_K + 2 * TX_PAD;   // 512
         if ( face_ == gTextBanner )

@@ -39,6 +39,8 @@ void se_SoundExit();
 //void se_SoundLock();
 //void se_SoundUnlock();
 void se_SoundPause(bool p);
+//! whether the sound device is paused now (SDL3 without a device: true, nothing plays)
+bool se_SoundDevicePaused();
 void se_SoundMenu();
 
 //! asked by the mixer before each buffer: true leaves the game's sound effects out of it (the music plays on). Set

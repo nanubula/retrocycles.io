@@ -78,6 +78,7 @@ public:
     static const tPathResource& Resource();
 
     static void SetData( const tString& dir );       // set location of data directory
+    static const tString& DataDir();                 // location of the data directory (the install's own, without the user data directory)
     static void SetUserData( const tString& dir );   // set location of user data directory
     static const tString& UserData();                // location of the user data directory (the desktop client's crashes/ is in it)
     static void SetConfig( const tString& dir );     // set location of config directory

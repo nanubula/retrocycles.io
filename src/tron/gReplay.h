@@ -70,14 +70,25 @@ bool Camera( std::string const & what );
 void Close();
 
 //! A scripted camera over the replay (web/wasm/API.md "replayView"): the spec as flat JSON, "mode" game, orbit,
-//! chase, fly or pose and its numbers. False for a spec it cannot use; nothing changes then.
+//! chase, fly or pose and its numbers. False for a spec it cannot use; nothing changes then. "mode" player with
+//! "player" an id: the player's own view, the game camera on the player's cycle with the player's camera
+//! settings, view mode and camera keys at their times; only for a player LoadViews gave views of in this round.
 bool View( std::string const & spec );
+//! A round's view file (gReplayView.h: the round's start and the views the page may show), kept by its round's serial
+//! for that round. False with a reason for a file that does not read; nothing changes then.
+bool LoadViews( uint8_t const * data, size_t size, std::string & error );
+//! the player whose view is shown, or -1
+int OwnView();
 //! The split view (replayView mode "split"): the viewer's camera drawn into the left and the right half of the
 //! screen, each over its zone. False when there is no split view: the game draws its viewports as always.
 bool RenderViews();
 //! The fly camera's input: the held movement (forward, right, up; each -1..1) if hasMove, the look to add now
 //! (radians: yaw to the left, pitch up), fast: 1 on, 0 off, -1 as it was. Only in the fly view.
 void Fly( bool hasMove, double forward, double right, double up, double yaw, double pitch, int fast );
+//! A glance key of the viewer went down or up (0 forward, 1 back, 2 right, 3 left): the glance of a game (the
+//! player's own glance settings, CAMERA_GLANCE_RETURN too). Only from a game camera on a cycle: a press in a scripted
+//! view or the free camera does nothing (false); a release always ends the glance.
+bool Glance( int key, bool down );
 
 //! The name a cycle's name tag shows for this player name of the record, if the page gives one (REPLAY_NAMES).
 bool ShownName( std::string const & recorded, std::string & shown );

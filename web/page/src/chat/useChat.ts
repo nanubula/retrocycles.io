@@ -69,7 +69,13 @@ function runsRaw(runs: Run[]): string {
   return runs.map((r, i) => (r.color ? "0x" + r.color.slice(1) : i > 0 ? "0xRESETT" : "") + r.text).join("");
 }
 
-export function filterEntry(e: ChatEntry): ChatEntry {
+export function filterEntry(entry: ChatEntry): ChatEntry {
+  // the staff warning's strong style is for our rooms only: any other server can print the same words
+  let e = entry;
+  if (e.staff) {
+    const { staff: _notOurs, ...plain } = e;
+    e = plain;
+  }
   if (e.kind !== "say" && e.kind !== "team" && e.kind !== "whisper" && e.kind !== "server") return e;
   const raw = e.runs ? runsRaw(e.runs) : e.text;
   const out = filterChat(raw);
@@ -80,7 +86,7 @@ export function filterEntry(e: ChatEntry): ChatEntry {
 // utf8: the room carries UTF-8 chat (an official room: the client was told setChatUtf8); in
 // any other room what Latin-1 cannot hold goes out as '?', which the page says once.
 // filtered: a server that is not ours (community, Direct Connect): its lines go through the
-// page's own chat filter
+// page's own chat filter, and none of them is a staff warning
 export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf8: boolean, social: ChatSocial | null = null, filtered = false): ChatView {
   const [store] = useState(createChatStore);
   const [mutes, setMutes] = useState<ReadonlySet<string>>(() => new Set());

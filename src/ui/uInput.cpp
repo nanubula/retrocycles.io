@@ -614,6 +614,37 @@ void su_HandleDelayedEvents ()
 
 void ( *su_keyObserver )( int sym, bool down, int origin ) = 0;
 
+static double su_keyEventAge = -1;
+
+double su_KeyEventAge()
+{
+    return su_keyEventAge;
+}
+
+#ifndef DEDICATED
+//! how long ago the system got this key or button event, in seconds; -1: not known
+static double su_EventAge( SDL_Event const & e )
+{
+#if defined( AA_SDL3 )
+    Uint64 const stamp = ( e.type == SDL_KEYDOWN || e.type == SDL_KEYUP ) ? e.key.timestamp : e.button.timestamp;
+    Uint64 const now = SDL_GetTicksNS();
+    if ( stamp == 0 || stamp > now )
+        return stamp == 0 ? -1 : 0;
+    double const age = double( now - stamp ) * 1e-9;
+#elif defined( __EMSCRIPTEN__ )
+    double const stamp = ( e.type == SDL_KEYDOWN || e.type == SDL_KEYUP ) ? e.key.time : e.button.time;
+    if ( stamp <= 0 )
+        return -1;
+    double const age = ( SDL_ShimNow() - stamp ) * 1e-3;
+#else
+    double const age = -1;
+    (void)e;
+#endif
+    // a time from an odd clock is no time
+    return age >= 0 && age < 1 ? age : -1;
+}
+#endif
+
 bool su_HandleEvent(SDL_Event &e, bool delayed ){
 #ifndef DEDICATED
     int sym=-1;
@@ -690,7 +721,11 @@ bool su_HandleEvent(SDL_Event &e, bool delayed ){
         pressed[sym]=(realpm>0);
         if ( pm > 0 && keymap[sym]->IsDoubleBind( sym ) )
             return true;
-        return (keymap[sym]->Activate(pm, delayed ));
+        // a delayed key is acted on later, at no time of its own
+        su_keyEventAge = delayed ? -1 : su_EventAge( e );
+        bool const handled = keymap[sym]->Activate(pm, delayed );
+        su_keyEventAge = -1;
+        return handled;
 
     }
     else

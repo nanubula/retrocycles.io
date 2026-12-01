@@ -24,6 +24,7 @@
 #else
 #include <arpa/inet.h>
 #include <cerrno>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -168,6 +169,29 @@ Route LookUp( bool ipv6 )
     close( s );
 #endif
     return route;
+}
+
+std::string LookUpIPv4( std::string const & host )
+{
+#ifdef WIN32
+    StartWinsock();
+#endif
+    addrinfo hints;
+    memset( &hints, 0, sizeof( hints ) );
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo * found = NULL;
+    if ( host.empty() || getaddrinfo( host.c_str(), NULL, &hints, &found ) != 0 || !found )
+        return std::string();
+    std::string ip;
+    if ( found->ai_family == AF_INET && found->ai_addr )
+    {
+        unsigned char bytes[4];
+        memcpy( bytes, &reinterpret_cast< sockaddr_in * >( found->ai_addr )->sin_addr, 4 );
+        ip = std::to_string( bytes[0] ) + "." + std::to_string( bytes[1] ) + "." + std::to_string( bytes[2] ) + "." + std::to_string( bytes[3] );
+    }
+    freeaddrinfo( found );
+    return ip;
 }
 
 bool ProxySet()

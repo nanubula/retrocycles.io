@@ -7,9 +7,14 @@
 # (right-click, Open, or xattr -d com.apple.quarantine), and library validation would refuse its libraries under the hardened runtime.
 # MAC_SIGN_IDENTITY set ("Developer ID Application: <name> (<team>)", in the keychain of this run): hardened runtime, a secure
 # timestamp and desktop/mac/entitlements.plist, as notarization needs.
+# REQUIRE_DEVELOPER_ID=1: no ad hoc signature; without MAC_SIGN_IDENTITY it stops with an error.
 set -e
 target=${1:?path}
 here=$(cd "$(dirname "$0")" && pwd)
+if [ -z "$MAC_SIGN_IDENTITY" ] && [ "${REQUIRE_DEVELOPER_ID:-0}" = 1 ]; then
+  echo "::error::a Developer ID signature is required, but MAC_SIGN_IDENTITY is not set: $target"
+  exit 1
+fi
 if [ -n "$MAC_SIGN_IDENTITY" ]; then
   opts=(--force --sign "$MAC_SIGN_IDENTITY" --options runtime --timestamp)
   main=(--entitlements "$here/entitlements.plist")

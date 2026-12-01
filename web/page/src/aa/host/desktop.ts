@@ -13,7 +13,9 @@
 // message. Messages after it wait until it is sent, so the game sees every call in the page's order.
 import type { EmscriptenModule } from "../types";
 import { desktopCanPlay } from "./desktopAddress";
-import type { MasterServer } from "./interface";
+import { hostKeyNow } from "../../keyboard";
+import { masterNote, type MasterListener, type MasterServer } from "./interface";
+import type { CommunityServer } from "../../platform/communityList";
 
 interface ConfigItem {
   name: string;
@@ -60,11 +62,13 @@ export function startDesktop(module: EmscriptenModule): void {
   // for the stylesheets: the parts that move a borderless window (shell.css)
   document.documentElement.dataset.desktop = "";
   // what goes to the game, in order: a message, or a record file's bytes (which may wait for its shared buffer)
-  type Out = string | { id: number; kind: "load" | "info"; data: Uint8Array };
+  type Out = string | { id: number; kind: "load" | "views" | "info"; data: Uint8Array };
   const out: Out[] = [];
   let sharedBuffers = false; // _caps: the game makes shared buffers
+  let listsMaster = false; // _caps: the game takes the classic list from the page (host_master_list)
+  let pingsMaster = false; // _caps: the game asks one server of the list again (host_master "ping host:port")
   let bufferFor = 0; // the bytes whose buffer the game is making
-  const bytesWaiting = new Map<number, { kind: "load" | "info"; data: Uint8Array }>();
+  const bytesWaiting = new Map<number, { kind: "load" | "views" | "info"; data: Uint8Array }>();
   const pump = () => {
     while (!bufferFor && out.length) {
       const x = out.shift()!;
@@ -96,11 +100,11 @@ export function startDesktop(module: EmscriptenModule): void {
   });
   let nextBytes = 1;
   const infoWaiting = new Map<number, (json: string) => void>();
-  (module as unknown as { __aaBytes(kind: "load" | "info", data: Uint8Array): number | Promise<string> }).__aaBytes = (kind, data) => {
+  (module as unknown as { __aaBytes(kind: "load" | "views" | "info", data: Uint8Array): number | Promise<string> }).__aaBytes = (kind, data) => {
     const id = nextBytes++;
     // a copy: the page may reuse its buffer before the bytes go
     out.push({ id, kind, data: data.slice() });
-    if (kind === "load") {
+    if (kind === "load" || kind === "views") {
       pump();
       return 1;
     }
@@ -125,6 +129,8 @@ export function startDesktop(module: EmscriptenModule): void {
     replayText = JSON.stringify(replay);
   };
   const config = new Map<string, ConfigItem>();
+  // the values holdConfig keeps for the export (the account sync's copy) while the page changes them for a while
+  const heldConfig = new Map<string, string>();
   const symOfCode = new Map<string, number>();
   const codeOfSym = new Map<number, string>();
 
@@ -215,6 +221,10 @@ export function startDesktop(module: EmscriptenModule): void {
     },
     aa_replay_fly: (hasMove: number, forward: number, right: number, up: number, yaw: number, pitch: number, fast: number) =>
       send("aa_replay_fly", hasMove, forward, right, up, yaw, pitch, fast),
+    aa_replay_glance: (key: number, down: number) => {
+      send("aa_replay_glance", key, down);
+      return 1;
+    },
     aa_get_state: () => stateText,
     aa_get_players: () => JSON.stringify(state.players ?? []),
     aa_get_cycle: () => cycleText,
@@ -261,6 +271,20 @@ export function startDesktop(module: EmscriptenModule): void {
       return JSON.stringify(Array.from(config.values()).filter((i) => i.name.startsWith(start)));
     },
     aa_save_config: () => send("aa_save_config"),
+    // an older game does not know these: it ignores them (and saves what the page set, as before)
+    aa_hold_config: (name: string) => {
+      const key = name.toUpperCase();
+      const item = config.get(key);
+      if (!item) return 0;
+      if (!heldConfig.has(key)) heldConfig.set(key, item.value);
+      send("aa_hold_config", key);
+      return 1;
+    },
+    aa_release_config: (name: string) => {
+      const key = name.toUpperCase();
+      heldConfig.delete(key);
+      send("aa_release_config", key);
+    },
     aa_get_bindings: () => JSON.stringify(bindings),
     aa_get_actions: () => actionsText,
     aa_set_binding: (action: string, player: number, sym: number) => {
@@ -325,7 +349,7 @@ export function startDesktop(module: EmscriptenModule): void {
     // user.cfg's shape, from the mirror: what the game would write, minus what it keeps only in the file
     aa_export_config: () => {
       let text = "";
-      for (const item of config.values()) if (item.savable) text += item.name + " " + item.value + "\n";
+      for (const item of config.values()) if (item.savable) text += item.name + " " + (heldConfig.get(item.name) ?? item.value) + "\n";
       for (const b of bindings) text += "KEYBOARD " + b.keysym + " PLAYER_BIND " + b.action + " " + b.player + "\n";
       return text;
     },
@@ -539,6 +563,8 @@ export function startDesktop(module: EmscriptenModule): void {
         return;
       case "_caps":
         sharedBuffers = !!(JSON.parse(json) as { sharedBuffers?: boolean }).sharedBuffers;
+        listsMaster = !!(JSON.parse(json) as { masterList?: boolean }).masterList;
+        pingsMaster = !!(JSON.parse(json) as { masterPing?: boolean }).masterPing;
         return;
       case "_replay":
         replay = JSON.parse(json);
@@ -561,10 +587,10 @@ export function startDesktop(module: EmscriptenModule): void {
         return;
       }
       case "_key":
-        // what the game window got before the focus reached the webview, in order
-        if (pageWantsKeys() && !heldUntil) {
+        // what the game window got before the focus reached the webview, in order; out of a game every key is the page's
+        if (hostKeyNow({ pageKeys: pageWantsKeys(), inGame: IN_GAME.test(state.state ?? ""), holding: !!heldUntil })) {
           const k = JSON.parse(json);
-          const target = document.activeElement as HTMLElement;
+          const target = (document.activeElement as HTMLElement | null) ?? document.body;
           if (/^(INPUT|TEXTAREA)$/.test(target.tagName) && k.key.length === 1) document.execCommand("insertText", false, k.key);
           else target.dispatchEvent(new KeyboardEvent("keydown", { ...k, bubbles: true, cancelable: true }));
         } else {
@@ -574,13 +600,15 @@ export function startDesktop(module: EmscriptenModule): void {
         }
         return;
       case "_master": {
-        // {busy, servers}: busy while the master server is asked or the servers polled (gBrowserDesktop.cpp)
-        const m = JSON.parse(json) as { busy?: boolean; servers?: MasterServer[] } | MasterServer[];
-        if (Array.isArray(m)) masterListener?.(m, false);
-        else masterListener?.(m.servers ?? [], !!m.busy);
+        // {busy, servers, master}: busy while the master server is asked or the servers polled; master, how the last ask
+        // of the master servers failed (gBrowserDesktop.cpp)
+        const m = JSON.parse(json) as { busy?: boolean; servers?: MasterServer[]; master?: string } | MasterServer[];
+        if (Array.isArray(m)) masterListener?.(m, false, null);
+        else masterListener?.(m.servers ?? [], !!m.busy, masterNote(m.master));
         return;
       }
       case "_session":
+      case "_clip":
       case "_signin":
       case "_context":
       case "_cockpits":
@@ -609,11 +637,25 @@ export function startDesktop(module: EmscriptenModule): void {
   (window as unknown as { __rcDesktop: Record<string, unknown> }).__rcDesktop.send = send;
 
   // the classic server list (interface.ts)
-  let masterListener: ((list: MasterServer[], busy: boolean) => void) | null = null;
-  (window as unknown as { __rcDesktop: Record<string, unknown> }).__rcDesktop.requestMaster = (fn: (list: MasterServer[], busy: boolean) => void, refresh = false) => {
+  let masterListener: MasterListener | null = null;
+  (window as unknown as { __rcDesktop: Record<string, unknown> }).__rcDesktop.requestMaster = (fn: MasterListener, refresh = false) => {
     masterListener = fn;
     send("host_master", refresh ? "refresh" : "");
   };
+  // the platform's list first (interface.ts requestMasterServers): the saved list while it comes, then the list itself,
+  // which the game takes as a master's and polls. Only a game that says so (_caps masterList)
+  (window as unknown as { __rcDesktop: Record<string, unknown> }).__rcDesktop.canListMaster = () => listsMaster;
+  (window as unknown as { __rcDesktop: Record<string, unknown> }).__rcDesktop.showSavedMaster = (fn: MasterListener) => {
+    masterListener = fn;
+    send("host_master", "saved");
+  };
+  (window as unknown as { __rcDesktop: Record<string, unknown> }).__rcDesktop.listMaster = (fn: MasterListener, servers: CommunityServer[]) => {
+    masterListener = fn;
+    send("host_master_list", JSON.stringify(servers));
+  };
+  (window as unknown as { __rcDesktop: Record<string, unknown> }).__rcDesktop.canPingMaster = () => pingsMaster;
+  (window as unknown as { __rcDesktop: Record<string, unknown> }).__rcDesktop.pingMaster = (host: string, port: number) =>
+    send("host_master", "ping " + host + ":" + port);
 
   // errors go where a tester can read them
   window.addEventListener("error", (e) => send("host_log", String(e.message)));

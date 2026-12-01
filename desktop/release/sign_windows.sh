@@ -10,8 +10,13 @@
 #   AZURE_SIGNING_PROFILE    the certificate profile
 #   AZURE_SIGNING_TOKEN      an access token for https://codesigning.azure.net
 #   JSIGN_JAR                path to jsign.jar
+# REQUIRE_AUTHENTICODE=1: without them it stops with an error (the release workflow, README.md "Code signatures").
 set -e
 if [ -z "$AZURE_SIGNING_TOKEN" ] || [ -z "$AZURE_SIGNING_ENDPOINT" ] || [ -z "$AZURE_SIGNING_ACCOUNT" ] || [ -z "$AZURE_SIGNING_PROFILE" ]; then
+  if [ "${REQUIRE_AUTHENTICODE:-0}" = 1 ]; then
+    echo "::error::Authenticode is required, but the Azure Artifact Signing secrets are missing: $*"
+    exit 1
+  fi
   echo "AUTHENTICODE SKIPPED: no Azure Artifact Signing secrets in this run. These files stay unsigned: $*"
   exit 0
 fi

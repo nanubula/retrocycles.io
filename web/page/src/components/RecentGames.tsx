@@ -55,13 +55,13 @@ import { Fragment, forwardRef, useCallback, useEffect, useImperativeHandle, useM
 import type { ReplayEngine, GraphicsSettings } from "../platform/replay";
 import type { ReplayPack } from "../platform/replayPack";
 import type { TourSource } from "../platform/tournaments";
-import { deleteAll, deleteSession, roundBytes, setKeep, setRecordOn, useLocalSessions, useRecordPrefs, type LocalRound, type LocalSession } from "../platform/localGames";
+import { deleteAll, deleteSession, roundBytes, roundView, setKeep, setRecordOn, useLocalSessions, useRecordPrefs, type LocalRound, type LocalSession } from "../platform/localGames";
 import { platformState, subscribePlatform } from "../platform/session";
 import { Switch } from "./settings/controls";
 import { localMatches, oneRoundEach, summaryOf, youWon, type SessionMatch } from "../platform/localGamesModel";
 import { mergeSessions, pickupKey, recentRows, roundResult, serverMatches, serverModeOf, serverSeconds, type PickupVisit, type RecentEntry, type RecentRow, type ReplayShare, type ServerRound, type ServerSession, type ServerSessionDetail, type RoundResult } from "../platform/recentModel";
 import { PlatformError } from "../platform/client";
-import { isGone, loadShared, shareLink, useServerGames, useSessionDetails, type ServerGames, type SessionDetails } from "../platform/playerReplays";
+import { isGone, loadShared, roundViews, shareLink, useServerGames, useSessionDetails, type ServerGames, type SessionDetails } from "../platform/playerReplays";
 import { clipViewer, laterViewer, oneRecording, packViewer, viewerEvent, viewerSource } from "../platform/recentViewer";
 import { clockText } from "../platform/history";
 import { Replay, type ReplayHandle } from "./tournaments/history/Replay";
@@ -74,6 +74,7 @@ import { dayGroups, firstSection, pickupIdOf, pickupMomentOf, shownSection, with
 import { recordTeamColour } from "./tournaments/history/replay/pure";
 import { ClipsSection, type ClipsHandle } from "./ClipsSection";
 import { clipLink, clipOfSave, isKeptFull, LIVE_CLIPS, saveFile, useClips, type ClipsApi } from "../platform/clips";
+import { linkCopied } from "../platform/shareEvents";
 import { CLIP_EMBED, EMBED, clipOutLink, fullPageLink, pageRoot } from "../links";
 import { isDesktop } from "../aa/host/interface";
 import { fileStem, type ClipInfo, type ClipOrigin, type MyClip, type TronstatsClip } from "../platform/clipsModel";
@@ -460,7 +461,7 @@ function RoundList({ lines, matches, canWatch, onWatch, onShare }: { lines: Roun
                 <span className="rg-round-score">{r.score === null ? "" : num(r.score)}</span>
               </button>
               {r.shareId !== null && onShare && (
-                <button type="button" className="rg-round-share" aria-label={t("recent.shareRound", { n })} title={t("recent.shareRound", { n })} onClick={() => onShare(r.shareId as number, n)}>
+                <button type="button" className="rg-round-share" aria-label={t("recent.shareRound", { n })} data-tip={t("recent.shareRound", { n })} onClick={() => onShare(r.shareId as number, n)}>
                   <Icon name="link" />
                 </button>
               )}
@@ -922,7 +923,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
           save: !clipsOn ? null : async (o, w, camera, title) => {
             const made = await clipsApi.save(o, w, camera, title);
             clips.changed({ saved: clipOfSave(made, { kind: o.kind, title, from: w.from, to: w.to, camera, mode, startedAt, place, players, pickupMatchId: o.kind === "pickup" ? o.matchId : null }) });
-            return { link: clipLink(made.token) };
+            return { link: clipLink(made.token, made.id) };
           }
         }
       : null;
@@ -937,9 +938,16 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
       const origin = async (fileUrl: string): Promise<ClipOrigin | null> => {
         const serial = Number(fileUrl.split("/").pop()?.replace(/\.rcgr$/, ""));
         const r = s.rounds.find((x) => x.serial === serial);
-        return r ? { kind: "device", mode: s.mode, server: stripColors(serverName(s)), startedAt: r.unixTime, bytes: () => bytes(s.id, serial) } : null;
+        return r
+          ? { kind: "device", mode: s.mode, server: stripColors(serverName(s)), startedAt: r.unixTime, bytes: () => bytes(s.id, serial), recordId: r.selfId ?? null, view: r.hasView ? () => roundView(s.id, serial) : undefined }
+          : null;
       };
-      return { key: "local-" + s.id, ...viewerEvent("local-" + s.id, stripColors(serverName(s)), s.mode, s.startedAt), source: localSource(s, bytes), title: [stripColors(serverName(s)), modeWord(s.mode)], round: watch.round, clip: hostOf(origin, stripColors(serverName(s)), s.mode, Math.floor(s.startedAt / 1000), []) };
+      // the player's own view of a round this device recorded with RECORD_LOCAL_VIEW
+      const views = (fileUrl: string) => {
+        const serial = Number(fileUrl.split("/").pop()?.replace(/\.rcgr$/, ""));
+        return s.rounds.some((x) => x.serial === serial && x.hasView) ? roundView(s.id, serial).catch(() => null) : Promise.resolve(null);
+      };
+      return { key: "local-" + s.id, views, ...viewerEvent("local-" + s.id, stripColors(serverName(s)), s.mode, s.startedAt), source: localSource(s, bytes), title: [stripColors(serverName(s)), modeWord(s.mode)], round: watch.round, self: s.self || null, clip: hostOf(origin, stripColors(serverName(s)), s.mode, Math.floor(s.startedAt / 1000), []) };
     }
     if (watch.kind === "pickup" || watch.kind === "tronstats") {
       const m: Pick<PickupMatch, "id" | "pack"> & Partial<PickupMatch> = watch.kind === "pickup" ? watch.m : { id: watch.c.pickup!.matchId, pack: null };
@@ -971,13 +979,13 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
       if (!s) return null;
       const id = "server-" + s.id;
       const pack = server.load({ session: s.id });
-      return { key: id, ...viewerEvent(id, stripColors(s.server), s.mode, s.startedAt * 1000), source: laterViewer(pack, id, true), title: [stripColors(s.server), modeWord(serverModeOf(s.mode))], round: watch.round, clip: hostOf(roomOrigin(pack), stripColors(s.server), s.mode, s.startedAt, []) };
+      return { key: id, views: roundViews(pack), ...viewerEvent(id, stripColors(s.server), s.mode, s.startedAt * 1000), source: laterViewer(pack, id, true), title: [stripColors(s.server), modeWord(serverModeOf(s.mode))], round: watch.round, clip: hostOf(roomOrigin(pack), stripColors(s.server), s.mode, s.startedAt, []) };
     }
     const l = shares.find((x) => x.token === watch.token);
     if (!l) return null;
     const id = "link-" + l.token;
     const pack = server.load({ token: l.token });
-    return { key: id, ...viewerEvent(id, stripColors(l.server), l.mode, l.startedAt * 1000), source: laterViewer(pack, id, false), title: [stripColors(l.server), modeWord(serverModeOf(l.mode))], round: 0, clip: hostOf(roomOrigin(pack), stripColors(l.server), l.mode, l.startedAt, []) };
+    return { key: id, views: roundViews(pack, l.token), ...viewerEvent(id, stripColors(l.server), l.mode, l.startedAt * 1000), source: laterViewer(pack, id, false), title: [stripColors(l.server), modeWord(serverModeOf(l.mode))], round: 0, clip: hostOf(roomOrigin(pack), stripColors(l.server), l.mode, l.startedAt, []) };
     // the sources stay for one watch: a new list read does not start the viewer again
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [watch, clipsOn, clipsShown, clipSignedIn]);
@@ -985,7 +993,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
   if (shared) return <SharedView token={shared} engine={engine} graphics={graphics} onLeave={onBack} handle={replayRef} />;
   if (clip) return <ClipView token={clip} api={clipsApi} engine={engine} graphics={graphics} onLeave={onBack} handle={replayRef} />;
   if (match && !watch) return <MatchLink state={linkFail} onRetry={() => setLinkTries((n) => n + 1)} onLeave={onBack} />;
-  if (watch?.kind === "clip") return <ClipView token={watch.c.token} api={clipsApi} engine={engine} graphics={graphics} onLeave={backFromWatch} handle={replayRef} own />;
+  if (watch?.kind === "clip") return <ClipView token={watch.c.token} clipId={watch.c.id} api={clipsApi} engine={engine} graphics={graphics} onLeave={backFromWatch} handle={replayRef} own />;
 
   if (watch && viewer)
     return (
@@ -1008,7 +1016,9 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
             clip: viewer.clip,
             play: "play" in viewer ? viewer.play : null,
             link: "link" in viewer ? viewer.link : null,
-            draft: draftOpen && (watch.kind === "server" || watch.kind === "local") ? { gameTime: draftOpen.gameTime, seconds: draftOpen.seconds, self: draftOpen.self, onSaved: () => removeDraft(draftOpen.id) } : null
+            self: "self" in viewer ? viewer.self : null,
+            views: "views" in viewer ? viewer.views : null,
+            draft: draftOpen && (watch.kind === "server" || watch.kind === "local") ? { gameTime: draftOpen.gameTime, seconds: draftOpen.seconds, self: draftOpen.follow ?? draftOpen.self, onSaved: () => removeDraft(draftOpen.id) } : null
           }}
         />
       </div>
@@ -1149,7 +1159,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
         )}
         {!linksTab && (
           <>
-            <span className={"rg-save" + (on ? " is-on" : "")}>
+            <span className={"rg-save" + (on ? " is-on" : "")} data-tip={t("recent.sendsSay")}>
               <span className="rg-state" id="st-rg-save-key">
                 {t("recent.save")}
               </span>
@@ -1243,7 +1253,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
                 ) : null}
                 {/* this device: on any server, with no sign-in */}
                 <p className={"sb-none-say" + (serverOn || signedIn === false ? " rg-none-more" : "")}>
-                  {on ? t("recent.deviceOnSay") : signedIn === false ? t("recent.deviceOffSignedOutSay") : t("recent.deviceOffSay")}
+                  {(on ? t("recent.deviceOnSay") : signedIn === false ? t("recent.deviceOffSignedOutSay") : t("recent.deviceOffSay")) + " " + t("recent.sendsSay")}
                 </p>
                 {(!on || signedIn === false) && (
                   <div className="rg-none-acts">
@@ -1326,7 +1336,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
                                 <span
                                   className="rg-fold"
                                   aria-hidden="true"
-                                  title={isOpen ? t("recent.fold.close") : t("recent.fold.open")}
+                                  data-tip={isOpen ? t("recent.fold.close") : t("recent.fold.open")}
                                   onClick={(ev) => {
                                     ev.stopPropagation();
                                     setOpen(e.key, !isOpen);
@@ -1616,7 +1626,7 @@ function LocalDetails({ s, canWatch, sure, onWatch, onKeep, onDelete, onUnsure }
           <button type="button" className="sb-join rg-watch-act" disabled={!canWatch || !s.rounds.length} onClick={() => onWatch(0)}>
             {t("recent.watch")}
           </button>
-          <button type="button" className={"sb-spectate rg-keep" + (s.keep ? " is-on" : "")} aria-pressed={s.keep} onClick={onKeep} title={t("recent.keepSay")}>
+          <button type="button" className={"sb-spectate rg-keep" + (s.keep ? " is-on" : "")} aria-pressed={s.keep} onClick={onKeep} data-tip={t("recent.keepSay")}>
             {s.keep && <Icon name="check" className="rg-keep-icon" />}
             {s.keep ? t("recent.keptAct") : t("recent.keep")}
           </button>
@@ -1739,12 +1749,12 @@ function ServerDetails({ s, alsoHere, detail, canWatch, sharing, onWatch, onShar
             {/* the game kept past 7 days, and its record as a file */}
             <div className={"rg-d-row rg-d-more" + (keep === null ? " is-one" : " is-two")}>
               {keep !== null && (
-                <button type="button" className={"sb-spectate rg-keep" + (keep ? " is-on" : "")} aria-pressed={keep} disabled={keeping} onClick={flipKeep} title={t("recent.keepServerSay")}>
+                <button type="button" className={"sb-spectate rg-keep" + (keep ? " is-on" : "")} aria-pressed={keep} disabled={keeping} onClick={flipKeep} data-tip={t("recent.keepServerSay")}>
                   {keep && <Icon name="check" className="rg-keep-icon" />}
                   {keep ? t("recent.keptServer") : t("recent.keepServer")}
                 </button>
               )}
-              <button type="button" className="sb-spectate rg-download" disabled={getting === "busy"} onClick={download} title={t("recent.downloadSay")}>
+              <button type="button" className="sb-spectate rg-download" disabled={getting === "busy"} onClick={download} data-tip={t("recent.downloadSay")}>
                 {getting === "busy" ? t("recent.downloading") : t("recent.download")}
               </button>
             </div>
@@ -1780,7 +1790,7 @@ function LinkWell({ token }: { token: string }) {
       <label className="dc-well rg-link-well">
         <input ref={field} readOnly value={url} aria-label={t("recent.sh.url")} onFocus={(e) => e.currentTarget.select()} spellCheck={false} />
       </label>
-      <button type="button" className={"sb-bookmark rg-copy" + (copied ? " is-on" : "")} onClick={() => void copyText(url, field.current).then(setCopied)} aria-live="polite">
+      <button type="button" className={"sb-bookmark rg-copy" + (copied ? " is-on" : "")} onClick={() => void copyText(url, field.current).then((ok) => (setCopied(ok), ok && linkCopied("replay")))} aria-live="polite">
         <Icon name={copied ? "check" : "copy"} className="sb-bookmark-icon" />
         {copied ? t("recent.sh.copied") : t("recent.sh.copy")}
       </button>
@@ -1942,7 +1952,7 @@ function SharedView({ token, engine, graphics, onLeave, handle }: SharedViewProp
     const { source, startedAt } = packViewer(got.pack, id, false);
     const first = got.pack.played?.[0] ?? null;
     const name = first ? stripColors(first.server) : t("recent.sv.title");
-    return { id, source, ...viewerEvent(id, name, first?.mode ?? null, startedAt), title: [name, modeWord(serverModeOf(first?.mode ?? null))] };
+    return { id, source, views: roundViews(Promise.resolve(got.pack), token), ...viewerEvent(id, name, first?.mode ?? null, startedAt), title: [name, modeWord(serverModeOf(first?.mode ?? null))] };
   }, [got, token]);
 
   if (viewer)
@@ -1958,7 +1968,7 @@ function SharedView({ token, engine, graphics, onLeave, handle }: SharedViewProp
           graphics={graphics}
           go={onLeave}
           handle={handle}
-          local={{ title: viewer.title.filter(Boolean).join("   "), back: onLeave, app: "retrocycles://replay/" + token }}
+          local={{ title: viewer.title.filter(Boolean).join("   "), back: onLeave, app: "retrocycles://replay/" + token, views: viewer.views }}
         />
       </div>
     );
@@ -2067,11 +2077,12 @@ interface ClipViewProps {
   onLeave(): void;
   handle: { current: ReplayHandle | null };
   own?: boolean; // the player's own clip from CLIPS: BACK goes to the list
+  clipId?: string; // the clip's number when the page has it (the player's own list): its link's campaign
 }
 
 // the clip's one round in the viewer, its window in a loop with its camera, its title and maker; WATCH
 // THE REST OF THE ROUND for every clip (a clip's file is its whole round). No sign-in. A dead link says so calmly, with a way into the game
-export function ClipView({ token, api, engine, graphics, onLeave, handle, own = false }: ClipViewProps) {
+export function ClipView({ token, api, engine, graphics, onLeave, handle, own = false, clipId }: ClipViewProps) {
   const [got, setGot] = useState<{ info: ClipInfo; pack: ReplayPack } | "dead" | "limited" | "failed" | null>(null);
   const [tries, setTries] = useState(0);
   const actRef = useRef<HTMLButtonElement>(null);
@@ -2106,8 +2117,11 @@ export function ClipView({ token, api, engine, graphics, onLeave, handle, own = 
     const { source, startedAt } = clipViewer(pack, id, pickup, pickup || tour, tour, info.rest ? () => api.round(token) : null);
     const place = stripColors(info.place) || t("clip.untitled");
     const mode = info.kind === "pickup" ? pickupModeWord(info.mode) : modeWord(serverModeOf(info.mode)) ?? modeWord(info.mode);
-    const play: ClipPlay = { win: { from: info.from, to: info.to }, camera: info.camera, title: info.title, by: info.by ? stripColors(info.by) : null, token, noRest: info.rest === false };
-    return { id, source, ...viewerEvent(id, place, info.mode, info.startedAt ? info.startedAt * 1000 : startedAt), title: [place, mode], play, shades: pickup, match: info.match };
+    const play: ClipPlay = { win: { from: info.from, to: info.to }, camera: info.camera, title: info.title, by: info.by ? stripColors(info.by) : null, token, id: info.id ?? clipId ?? null, noRest: info.rest === false };
+    // the view file of the clip's player: one file for its round, the clip's own and its whole round alike
+    let viewFile: Promise<ArrayBuffer | null> | null = null;
+    const views = info.views.length && api.views ? () => (viewFile ??= api.views!(token)) : null;
+    return { id, source, views, ...viewerEvent(id, place, info.mode, info.startedAt ? info.startedAt * 1000 : startedAt), title: [place, mode], play, shades: pickup, match: info.match };
   }, [got, token]);
 
   if (viewer)
@@ -2123,7 +2137,7 @@ export function ClipView({ token, api, engine, graphics, onLeave, handle, own = 
           graphics={graphics}
           go={onLeave}
           handle={handle}
-          local={{ title: viewer.title.filter(Boolean).join("   "), back: onLeave, shades: viewer.shades, play: viewer.play, match: viewer.match,
+          local={{ title: viewer.title.filter(Boolean).join("   "), back: onLeave, shades: viewer.shades, play: viewer.play, match: viewer.match, views: viewer.views,
             app: own || CLIP_EMBED === token ? undefined : "retrocycles://clip/" + token,
             embed: CLIP_EMBED === token ? { out: clipOutLink(token) } : null }}
         />

@@ -25,11 +25,11 @@
 // values change where they stand (a count that changed turns over in place); the order is
 // taken again on REFRESH, a filter, a search or a sort. It shows what the platform or servers.json
 // says, a dash where it says nothing. The keys are App's: it hands them to key() first.
-import { isDesktop, masterEntries, requestMasterServers } from "../aa/host/interface";
+import { isDesktop, listMasterServers, masterEntries, pingMasterServer, requestMasterServers, type MasterListener, type MasterNote } from "../aa/host/interface";
 import { desktopKeys } from "../aa/host/desktopAddress";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ServerEntry } from "../aa/types";
-import { isTextField, moveFocus } from "../keyboard";
+import { focusFree, isTextField, moveFocus } from "../keyboard";
 import type { FriendsList } from "../platform/types";
 import {
   applyFilters,
@@ -62,7 +62,8 @@ import { DirectPane } from "./DirectConnect";
 import { parseAddress, type DirectAddress } from "../directAddress";
 import { DIRECT_OFFERED, directEntry, isBlocked, loadSaved, noteWarned, probe as probeAddress, storeSaved, warnedFor, type Probe, type SavedServer } from "../platform/direct";
 import { Icon } from "./Icons";
-import { timeUrl } from "../platform/quickplay";
+import { communityServers, timeUrl } from "../platform/quickplay";
+import { PING_KEY_MS, REFRESH_KEY_MS, classicAddress, classicKey, keyGate, startClassicPoll } from "../classicPoll";
 import { num, t, type PlainKey } from "../i18n";
 
 export interface ServerBrowserHandle {
@@ -96,8 +97,6 @@ const NO_SAVED: SavedServer[] = [];
 
 const NARROW = "(max-width: 760px)";
 const REFRESH_MS = 20000;
-// the desktop client's classic servers polled again (their players and pings: one small packet each)
-const CLASSIC_MS = 30000;
 
 // a group of the board: a tier's head with its rows (tier null: rows with no head)
 type Section = { tier: Tier | null; rows: ServerView[] };
@@ -275,22 +274,45 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
   const [classicBusy, setClassicBusy] = useState(false);
   // the line over EMPTY shows for the first fill and a REFRESH, not for the quiet polls between
   const [classicShown, setClassicShown] = useState(true);
-  const askClassic = useCallback((refresh: boolean) => {
+  // the master servers did not answer (or refused): the list is the one the game saved, and a line says so
+  const [classicNote, setClassicNote] = useState<MasterNote | null>(null);
+  // the game still asks the masters or polls the servers (the quiet polls wait for it)
+  const classicBusyNow = useRef(false);
+  const onClassic = useCallback<MasterListener>((list, busy, note) => {
+    classicBusyNow.current = busy;
+    setClassic(masterEntries(list));
+    setClassicNote(note);
+    setClassicBusy(busy);
+    if (!busy) setClassicShown(false);
+  }, []);
+  // fresh: the platform's copy of the masters' list first (on open, REFRESH and R; communityList.ts), the master servers
+  // when it fails
+  const askClassic = useCallback((refresh: boolean, fresh = refresh) => {
+    classicBusyNow.current = true;
     setClassicBusy(true);
     if (refresh) setClassicShown(true);
-    requestMasterServers((list, busy) => {
-      setClassic(masterEntries(list));
-      setClassicBusy(busy);
-      if (!busy) setClassicShown(false);
-    }, refresh);
-  }, []);
-  // on open, then polled again with the board (the master server is asked once a run, and on REFRESH)
+    requestMasterServers(onClassic, refresh, fresh ? communityServers : undefined);
+  }, [onClassic]);
+  // on open, then while it is open (classicPoll.ts): the game asks the servers again every 10 s, the platform's list
+  // comes again every 15 s. A platform list that fails then keeps the list there is: no master is asked
   useEffect(() => {
     if (!open || !isDesktop()) return;
-    askClassic(false);
-    const again = window.setInterval(() => askClassic(false), CLASSIC_MS);
-    return () => window.clearInterval(again);
-  }, [open, askClassic]);
+    askClassic(false, true);
+    return startClassicPoll({
+      askGame: () => {
+        classicBusyNow.current = true;
+        requestMasterServers(onClassic, false);
+      },
+      askPlatform: async () => {
+        const list = await communityServers();
+        if (list) listMasterServers(onClassic, list);
+      },
+      busy: () => classicBusyNow.current,
+    });
+  }, [open, askClassic, onClassic]);
+  // R (the whole list, as REFRESH) and P (the row's server asked again), as the classic browser's keys
+  const refreshKey = useRef(keyGate(REFRESH_KEY_MS));
+  const pingKey = useRef(keyGate(PING_KEY_MS));
   // how many classic servers have answered the poll (a ping)
   const classicAnswered = useMemo(() => classic.filter((s) => typeof s.lobby?.ping === "number").length, [classic]);
   const views = useMemo(() => {
@@ -408,6 +430,12 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
       setRegionOpen(false);
     }
   }, [open]);
+  // the list comes after the page (the board still loading, no server to show): it takes the focus when it comes, unless
+  // the player put the focus somewhere meanwhile. The arrows, Enter and Esc work at once, with no click first
+  const listShown = loaded && stops.length > 0;
+  useEffect(() => {
+    if (open && listShown && focusFree(document.activeElement)) listRef.current?.focus({ preventScroll: true });
+  }, [open, listShown]);
 
   const counts = useMemo(() => {
     const scoped = (sc: Scope) => views.filter((v) => inScope(v, sc)).length;
@@ -686,6 +714,21 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
         return true;
       }
       const onBoard = !target || target === listRef.current || target === document.body || target.id === "canvas";
+      // R (the whole list, as REFRESH, at most once per 2 s) and P (the row's server asked again by the game, at most once
+      // per 0.5 s a row: a classic row only), as the classic browser's keys
+      const classic = classicKey(e, isTextField(target), onBoard);
+      if (classic === "refresh") {
+        e.preventDefault();
+        if (refreshKey.current("list", performance.now())) refresh();
+        return true;
+      }
+      if (classic === "ping") {
+        const at = focused ? classicAddress(focused.key) : null;
+        if (!at) return false;
+        e.preventDefault();
+        if (pingKey.current(focused!.key, performance.now())) pingMasterServer(at.host, at.port);
+        return true;
+      }
       if (!onBoard) return false;
       const page = Math.max(1, Math.floor((listRef.current?.clientHeight ?? 600) / 72) - 1);
       switch (e.key) {
@@ -957,16 +1000,25 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
                   </li>
                 );
               })}
-              {isDesktop() && classicBusy && classicShown && (
+              {isDesktop() && ((classicBusy && classicShown) || classicNote) && (
                 <li className="sb-tier is-fill" role="presentation">
                   <p className="sb-fill" role="status" aria-live="polite">
                     {t("connect.browser.community")}
-                    <span className="sb-fill-say">
-                      {classicAnswered === 0 ? t("connect.browser.communityAsking") : t("connect.browser.communityAnswered", { answered: num(classicAnswered), total: num(classic.length) })}
-                    </span>
-                    <span className="sb-fill-bar" aria-hidden="true">
-                      <span style={{ transform: "scaleX(" + (classic.length > 0 ? classicAnswered / classic.length : 0) + ")" }} />
-                    </span>
+                    {classicNote && (
+                      <span className="sb-fill-say">
+                        {t(classicNote === "refused" ? "connect.browser.communityRefused" : "connect.browser.communityNoAnswer")}
+                      </span>
+                    )}
+                    {classicBusy && classicShown && (classicAnswered > 0 || !classicNote) && (
+                      <span className="sb-fill-say">
+                        {classicAnswered === 0 ? t("connect.browser.communityAsking") : t("connect.browser.communityAnswered", { answered: num(classicAnswered), total: num(classic.length) })}
+                      </span>
+                    )}
+                    {classicBusy && classicShown && (
+                      <span className="sb-fill-bar" aria-hidden="true">
+                        <span style={{ transform: "scaleX(" + (classic.length > 0 ? classicAnswered / classic.length : 0) + ")" }} />
+                      </span>
+                    )}
                   </p>
                 </li>
               )}
@@ -1177,7 +1229,7 @@ function Players({ v }: { v: ServerView }) {
       {v.humans > 0 && <i className="sb-live" aria-hidden="true" />}
       <Count value={String(v.humans)}>{num(v.humans)}</Count>
       <span className="sb-max">{max}</span>
-      {!!v.bots && <span className="sb-bots" title={t("connect.browser.bots", { n: v.bots })}>+{num(v.bots)}</span>}
+      {!!v.bots && <span className="sb-bots" data-tip={t("connect.browser.bots", { n: v.bots })}>+{num(v.bots)}</span>}
     </span>
   );
 }
@@ -1220,6 +1272,7 @@ function ServerRow({ view: v, on, onPick, onJoin }: { view: ServerView; on: bool
               {t("connect.browser.friends", { n: v.friends })}
             </span>
           )}
+          {v.rubber !== null && <span className="sb-rubber">{t("connect.browser.rubber", { n: num(v.rubber, { maximumFractionDigits: 2 }) })}</span>}
           <span className="sb-desc">{v.description}</span>
         </small>
       </span>
@@ -1336,7 +1389,7 @@ function Details({
           aria-expanded={release}
           aria-controls="sb-release"
           aria-label={release ? t("connect.detail.hideVersion") : t("connect.detail.showVersion")}
-          title={release ? t("connect.detail.hideVersionTitle") : t("connect.detail.versionTitle")}
+          data-tip={release ? t("connect.detail.hideVersionTitle") : t("connect.detail.versionTitle")}
           onClick={onRelease}
         >
           <Icon name="info" />
@@ -1414,7 +1467,7 @@ function Details({
             className={"sb-bookmark" + (bookmarked ? " is-on" : "")}
             aria-pressed={bookmarked}
             aria-label={t("connect.detail.bookmark")}
-            title={bookmarked ? t("connect.detail.bookmarkedTitle") : t("connect.detail.bookmarkTitle")}
+            data-tip={bookmarked ? t("connect.detail.bookmarkedTitle") : t("connect.detail.bookmarkTitle")}
             onClick={onBookmark}
           >
             <Icon name="bookmark" className="sb-bookmark-icon" />

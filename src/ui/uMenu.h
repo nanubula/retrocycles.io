@@ -151,8 +151,10 @@ protected:
     uMenu  *menu;
     tOutput helpText;
 
+    // selectFrom, selectTo: the characters shown as selected (::DisplayText)
     void DisplayText(REAL x,REAL y,const char *text,bool selected,
-                     REAL alpha=1,int center=0,int cursor=0,int cursorPos=0, rTextField::ColorMode colorMode = rTextField::COLOR_USE );
+                     REAL alpha=1,int center=0,int cursor=0,int cursorPos=0, rTextField::ColorMode colorMode = rTextField::COLOR_USE,
+                     int selectFrom=0, int selectTo=0 );
     void DisplayTextSpecial(REAL x,REAL y,const char *text,bool selected,
                             REAL alpha=1,int center=0);
 public:
@@ -420,9 +422,21 @@ protected:
     tString *content;
     int      cursorPos;
     int		maxLength_;
+    // the selection's other end (Shift with a move, Ctrl+A), -1: none. The selection runs between it and cursorPos
+    int      selectFrom_;
 
     // color mode used for rendering
     rTextField::ColorMode colorMode_;
+
+    //! the selection, if any, at the content as it is now (others change the content too: the history, completions)
+    bool HasSelection();
+    void ClearSelection(){ selectFrom_ = -1; }
+    //! the selected text goes; the cursor stands where it began
+    void DeleteSelection();
+    //! the text (Latin-1) goes in at the cursor, in place of the selection, as far as the field has room
+    void InsertText( std::string const & latin1 );
+    //! whether the selected text may go to the clipboard (not a password's)
+    virtual bool Copyable() const { return true; }
 public:
     uMenuItemString(uMenu *M,const tOutput& desc,
                     const tOutput& help,tString &c, int maxLength = 1024 );
@@ -445,7 +459,16 @@ public:
     {
         return colorMode_;
     }
+
+    //! the key that pastes: Ctrl+V or Shift+Insert (Cmd+V on macOS)
+    static bool IsPasteKey( SDL_Event const & e );
 };
+
+#ifndef DEDICATED
+//! the system clipboard as UTF-8 (SDL's); a test sets its own
+extern std::string ( *su_clipboardRead )();
+extern void ( *su_clipboardWrite )( std::string const & utf8 );
+#endif
 
 class uMenuItemStringWithHistory : protected uMenuItemString {
 protected:

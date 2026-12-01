@@ -6,9 +6,12 @@
 //   field) and the game never sees it (the instant chat the game binds to F8 does not go out).
 // - App.tsx says what a press does (setLiveClipHandler): only while a game plays, and only where the game is recorded.
 //   The browser may never see a key another program takes for the whole system (Alt+F10 with NVIDIA ShadowPlay).
+// - On the desktop client the game window has the keys in a game: the game takes the key for the page while a handler
+//   is set (aa/host/interface.ts hostClipKey) and says each press; the rest of the time the key is the game's.
 import { useSyncExternalStore } from "react";
 import { isCombo } from "./clipKey";
-import { clipKey } from "./clipPrefs";
+import { clipKey, onClipPrefs } from "./clipPrefs";
+import { hostClipKey, isDesktop, onHostClip } from "../aa/host/interface";
 import { DRAFT_MAX, readDrafts, type ClipDraft } from "./clipsModel";
 
 export type { ClipDraft } from "./clipsModel";
@@ -78,11 +81,26 @@ export function useDrafts(): ClipDraft[] {
 
 // ---- the key in a game ----------------------------------------------------------------------------
 
-type Handler = (e: KeyboardEvent) => boolean; // true: the press was taken
+type Handler = () => boolean; // true: the press was taken
 let handler: Handler | null = null;
+let keyGiven: string | null = null;
+
+// the desktop game takes the key while there is a handler, and only then
+function giveKey() {
+  const key = handler ? clipKey() : "";
+  if (key === keyGiven) return;
+  keyGiven = key;
+  hostClipKey(key);
+}
 
 export function setLiveClipHandler(fn: Handler | null) {
   handler = fn;
+  if (isDesktop()) giveKey();
+}
+
+if (isDesktop()) {
+  onHostClip(() => void handler?.());
+  onClipPrefs(giveKey);
 }
 
 function pageHasKeys(target: EventTarget | null): boolean {
@@ -98,7 +116,7 @@ if (typeof window !== "undefined")
     (e) => {
       if (!handler || pageHasKeys(e.target) || !isCombo(e, clipKey())) return;
       // a held key repeats: one press, one clip
-      if (e.repeat || handler(e)) {
+      if (e.repeat || handler()) {
         e.preventDefault();
         e.stopImmediatePropagation();
       }

@@ -62,6 +62,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <cstdlib>
 #include <cstddef>
 #include <cstdint>
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -1250,6 +1251,15 @@ void Flush()
     s_primCount = carry.size();
 }
 
+// a color set while a list is compiled: the list's own from here (RecordBatch's callerColor)
+void RecordColorSet()
+{
+    if (sr_GLES2ColorEndsListBatch(s_recording != 0, s_recordColorSet, !s_idx.empty()))
+        Flush();
+    if (s_recording)
+        s_recordColorSet = true;
+}
+
 // --- selective bloom ----------------------------------------------------------
 //
 // The mask is not a threshold over the finished frame: only draws that declare
@@ -1813,8 +1823,7 @@ void EmitArrayVertex(unsigned index)
             s_normal[i] = ReadArray(s_normalArray, index, i);
     if (s_colorArray.enabled)
     {
-        if (s_recording)
-            s_recordColorSet = true;
+        RecordColorSet();
         for (int i = 0; i < 3; ++i)
             s_color[i] = ReadArray(s_colorArray, index, i);
         s_color[3] = s_colorArray.size > 3 ? ReadArray(s_colorArray, index, 3) : 1;
@@ -2752,8 +2761,7 @@ void glVertex4f(GLfloat x, GLfloat y, GLfloat z, GLfloat w)
 void glColor3f(GLfloat r, GLfloat g, GLfloat b)
 {
     ++s_stats.immediateCalls;
-    if (s_recording)
-        s_recordColorSet = true;
+    RecordColorSet();
     SetVec4(s_color, r, g, b, 1);
 }
 
@@ -2765,8 +2773,7 @@ void glColor3fv(GLfloat const* v)
 void glColor4f(GLfloat r, GLfloat g, GLfloat b, GLfloat a)
 {
     ++s_stats.immediateCalls;
-    if (s_recording)
-        s_recordColorSet = true;
+    RecordColorSet();
     SetVec4(s_color, r, g, b, a);
 }
 
@@ -3555,6 +3562,11 @@ void glDrawElements(GLenum mode, GLsizei count, GLenum type, void const* indices
 // drawn and the state is put back at glEndList. Textures must be uploaded
 // before (a texture upload is not compiled).
 
+bool sr_GLES2ColorEndsListBatch(bool recording, bool listColorSet, bool batchHasVertices)
+{
+    return recording && !listColorSet && batchHasVertices;
+}
+
 void sr_GLES2MergeListWords(uint32_t* caller, uint32_t const* base, uint32_t const* list, uint32_t const* touched, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
@@ -3824,9 +3836,48 @@ GLint gluBuild2DMipmaps(GLenum target, GLint internalFormat, GLsizei width, GLsi
 {
     EnsureInit();
     BindForUpload();
+    // a mipmapped texture without its levels is incomplete: it samples as black, or as nothing. The levels are checked,
+    // and made on the CPU where the driver's glGenerateMipmap refuses (RGB and RGBA bytes, all the game uploads)
+    for (int i = 0; i < 8 && emscripten_glGetError() != GL_NO_ERROR; ++i)
+        ;
     TexImage(target, 0, internalFormat, width, height, format, type, data);
+    if (emscripten_glGetError() != GL_NO_ERROR)
+    {
+        LogOnce("a texture upload failed");
+        return 1;
+    }
     emscripten_glGenerateMipmap(target);
-    return 0;
+    if (emscripten_glGetError() == GL_NO_ERROR)
+        return 0;
+    LogOnce("glGenerateMipmap failed: mipmaps made on the CPU");
+    format = UnsizedFormat(format);
+    int const channels = format == GL_RGBA ? 4 : format == GL_RGB ? 3 : 0;
+    if (!channels || type != GL_UNSIGNED_BYTE || !data)
+        return 1;
+    // each level the box average of the one before
+    std::vector<unsigned char> level(static_cast<unsigned char const*>(data),
+                                     static_cast<unsigned char const*>(data) + size_t(width) * height * channels);
+    std::vector<unsigned char> next;
+    for (GLint mip = 1; width > 1 || height > 1; ++mip)
+    {
+        GLsizei const w = width > 1 ? width / 2 : 1, h = height > 1 ? height / 2 : 1;
+        next.assign(size_t(w) * h * channels, 0);
+        for (GLsizei y = 0; y < h; ++y)
+            for (GLsizei x = 0; x < w; ++x)
+            {
+                GLsizei const x0 = std::min(2 * x, width - 1), x1 = std::min(2 * x + 1, width - 1);
+                GLsizei const y0 = std::min(2 * y, height - 1), y1 = std::min(2 * y + 1, height - 1);
+                for (int c = 0; c < channels; ++c)
+                    next[(size_t(y) * w + x) * channels + c] = static_cast<unsigned char>(
+                        (level[(size_t(y0) * width + x0) * channels + c] + level[(size_t(y0) * width + x1) * channels + c] +
+                         level[(size_t(y1) * width + x0) * channels + c] + level[(size_t(y1) * width + x1) * channels + c] + 2) / 4);
+            }
+        level.swap(next);
+        width = w;
+        height = h;
+        emscripten_glTexImage2D(target, mip, format, width, height, 0, format, type, &level[0]);
+    }
+    return emscripten_glGetError() == GL_NO_ERROR ? 0 : 1;
 }
 
 // frame level calls

@@ -41,7 +41,7 @@ export const FriendsCell = forwardRef<HTMLButtonElement, FriendsCellProps>(funct
 export function MessagesCell({ unread, disabled, onOpen }: { unread: number; disabled: boolean; onOpen(): void }) {
   const label = unread > 0 ? t("social.cell.messages", { n: unread }) : t("social.cell.messagesNone");
   return (
-    <button className={"status-cell status-icon status-messages" + (unread > 0 ? " has-new" : "")} id="messages-cell" type="button" disabled={disabled} aria-label={label} title={label} onClick={onOpen}>
+    <button className={"status-cell status-icon status-messages" + (unread > 0 ? " has-new" : "")} id="messages-cell" type="button" disabled={disabled} aria-label={label} data-tip={label} onClick={onOpen}>
       <Icon name="message" className="status-glyph" />
       {unread > 0 && (
         <span className="status-count" id="messages-count">

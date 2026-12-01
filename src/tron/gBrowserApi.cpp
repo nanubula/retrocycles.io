@@ -36,6 +36,7 @@ GNU General Public License for more details.
 #include "gScene.h"
 #include "gReplay.h"
 #include "gRecordLocal.h"
+#include "gViewReport.h"
 #include "gCycle.h"
 #include "gRouteGuide.h"
 #include "gHudFeed.h"
@@ -299,6 +300,18 @@ std::string StateJson()
     bool const recording = gRecordLocal::On() && gRecordLocal::RecordingRound() >= 0;
     json += ",\"recordSince\":" + ( recording ? std::to_string( gRecordLocal::RecordingSince() ) : std::string( "null" ) );
     json += ",\"recordUnix\":" + ( recording ? std::to_string( gRecordLocal::RecordingUnix() ) : std::string( "null" ) );
+    // why none is, for the clip key's note: "off", "between" (rounds), "dropped"; null while one is
+    char const * const notRecording = recording ? 0 : gRecordLocal::NotRecordingWhy();
+    json += ",\"recordWhy\":" + ( notRecording ? JsonString( notRecording ) : std::string( "null" ) );
+    // the player whose cycle the first local player's camera follows while it is not their own (spectating, or dead):
+    // the clip key's FOLLOW; null else
+    {
+        ePlayer * config = ePlayer::PlayerConfig( 0 );
+        gCycle const * cycle = config && config->cam ? dynamic_cast< gCycle const * >( config->cam->Center() ) : NULL;
+        eNetGameObject const * own = config && config->netPlayer ? config->netPlayer->Object() : NULL;
+        ePlayerNetID const * watched = cycle && cycle != own ? cycle->Player() : NULL;
+        json += ",\"watching\":" + ( watched ? std::to_string( watched->ID() ) : std::string( "null" ) );
+    }
     // the selected candidate pair, JSON.stringify'd by the transport glue from the browser's stats
     json += ",\"ice\":" + ( gBrowserIceRoute().empty() ? std::string( "null" ) : gBrowserIceRoute() );
 #ifdef __EMSCRIPTEN__
@@ -416,7 +429,11 @@ void RecordRound( gRecordLocal::Finished const & r )
     json += ",\"start\":" + std::to_string( r.start ) + ",\"end\":" + std::to_string( r.end );
     json += ",\"joined\":" + JsonBool( r.joined ) + ",\"ended\":" + JsonBool( r.ended ) + ",\"running\":" + JsonBool( r.running );
     json += ",\"winner\":" + ( r.winner.empty() ? std::string( "null" ) : JsonString( r.winner ) );
-    json += ",\"players\":" + std::to_string( r.players ) + ",\"bytes\":\"" + Base64( r.bytes ) + "\"}";
+    json += ",\"players\":" + std::to_string( r.players ) + ",\"bytes\":\"" + Base64( r.bytes ) + "\"";
+    // the round's view file (RECORD_LOCAL_VIEW 1), only when it has views
+    if ( !r.view.empty() )
+        json += ",\"view\":\"" + Base64( r.view ) + "\"";
+    json += "}";
     Emit( "recordRound", json );
 }
 
@@ -472,6 +489,44 @@ double sg_nextCheck = 0;
 // the `round` event: whether the last round event said a round is in play
 bool sg_roundInPlay = false;
 
+#ifndef __EMSCRIPTEN__
+// the `firstTurn` event (the desktop client): the local player's first turn in a network game, once per session. The page
+// is hidden while the game runs, so it never sees the turn key (App.tsx first_turn). A turn is the own cycle's winding
+// number changed since the cycle was first seen alive; a new round forgets the cycle
+gCycle const * sg_turnCycle = NULL;
+int sg_turnWinding = 0;
+bool sg_turnSent = false;
+
+void FirstTurnFrame()
+{
+    if ( sg_BrowserConnectPhase() != 5 )
+    {
+        sg_turnCycle = NULL;
+        sg_turnSent = false;
+        return;
+    }
+    if ( sg_turnSent )
+        return;
+    ePlayerNetID * player = LocalPlayer();
+    gCycle const * cycle = player ? dynamic_cast< gCycle const * >( player->Object() ) : NULL;
+    if ( !cycle || !cycle->Alive() )
+    {
+        sg_turnCycle = NULL;
+        return;
+    }
+    if ( cycle != sg_turnCycle )
+    {
+        sg_turnCycle = cycle;
+        sg_turnWinding = cycle->WindingNumber();
+        return;
+    }
+    if ( cycle->WindingNumber() == sg_turnWinding )
+        return;
+    sg_turnSent = true;
+    Emit( "firstTurn", "{}" );
+}
+#endif
+
 // no player and no team has a point: a match starts, or nobody scored yet
 bool NoScores()
 {
@@ -497,6 +552,8 @@ void RoundFrame()
         sg_roundInPlay = false;
         sg_deaths.clear();
         sg_scoresSeen = false;
+        // the game feed the desktop client draws (gHudFeed.cpp): the session's lines go with it
+        gHudFeedClear();
         return;
     }
     bool started = false;
@@ -512,6 +569,10 @@ void RoundFrame()
             sg_deaths.clear();
             sg_scoresSeen = false;
         }
+#ifndef __EMSCRIPTEN__
+        if ( started )
+            sg_turnCycle = NULL;
+#endif
         Emit( "round", started ? "{\"state\":\"started\"}" : "{\"state\":\"ended\"}" );
     }
 }
@@ -556,10 +617,11 @@ void gBrowserApiInit()
     ePlatform::SetMoveCallback( &MoveNotice );
     ePlatform::SetRouteGuideCallback( &gRouteGuide::OnRouteGuide );
 #ifdef __EMSCRIPTEN__
-    std::string const capabilities = std::string( ePLATFORM_CAPABILITY_MOVE ) + " " + ePLATFORM_CAPABILITY_ROUTE;
+    std::string const capabilities = std::string( ePLATFORM_CAPABILITY_MOVE ) + " " + ePLATFORM_CAPABILITY_ROUTE + " " + gVIEW_CAPABILITY;
 #else
     // the desktop client: UTF-8 chat too, and it says what it is
-    std::string const capabilities = std::string( ePLATFORM_CAPABILITY_UTF8 ) + " " + ePLATFORM_CAPABILITY_MOVE + " " + ePLATFORM_CAPABILITY_ROUTE + " " + ePLATFORM_CAPABILITY_DESKTOP;
+    std::string const capabilities = std::string( ePLATFORM_CAPABILITY_UTF8 ) + " " + ePLATFORM_CAPABILITY_MOVE + " " + ePLATFORM_CAPABILITY_ROUTE + " " + ePLATFORM_CAPABILITY_DESKTOP + " " +
+                                     gVIEW_CAPABILITY;
 #endif
     ePlatform::SetClientCapabilities( tString( capabilities.c_str() ) );
 }
@@ -618,6 +680,9 @@ int gBrowserApiDeaths( ePlayerNetID const * player )
 void gBrowserApiFrame()
 {
     RoundFrame();
+#ifndef __EMSCRIPTEN__
+    FirstTurnFrame();
+#endif
     sg_ReadyFrame();
 
     double const now = tRealSysTimeFloat();
@@ -708,6 +773,18 @@ EMSCRIPTEN_KEEPALIVE int aa_replay_load( uint8_t const * data, int size )
     return 1;
 }
 
+// a round's view file: the players' own views the page may show, for "mode": "player" of replayView
+EMSCRIPTEN_KEEPALIVE int aa_replay_views( uint8_t const * data, int size )
+{
+    std::string error;
+    if ( size <= 0 || !gReplay::LoadViews( data, size_t( size ), error ) )
+    {
+        EmitError( "replayViews: " + ( size <= 0 ? std::string( "empty file" ) : error ) );
+        return 0;
+    }
+    return 1;
+}
+
 EMSCRIPTEN_KEEPALIVE void aa_replay_play()
 {
     gReplay::Play();
@@ -773,6 +850,12 @@ EMSCRIPTEN_KEEPALIVE int aa_replay_view( char const * spec )
 EMSCRIPTEN_KEEPALIVE void aa_replay_fly( int hasMove, double forward, double right, double up, double yaw, double pitch, int fast )
 {
     gReplay::Fly( hasMove != 0, forward, right, up, yaw, pitch, fast );
+}
+
+// a glance key of the viewer went down (down 1) or up (0): 0 forward, 1 back, 2 right, 3 left (API.md "replayGlance")
+EMSCRIPTEN_KEEPALIVE int aa_replay_glance( int key, int down )
+{
+    return gReplay::Glance( key, down != 0 ) ? 1 : 0;
 }
 
 EMSCRIPTEN_KEEPALIVE char const * aa_get_state()
@@ -894,7 +977,7 @@ EMSCRIPTEN_KEEPALIVE char const * aa_get_config( char const * name )
     std::ostringstream value;
     item->WriteVal( value );
     std::string json = "{\"name\":" + JsonString( key ) + ",\"value\":" + JsonString( value.str() );
-    json += ",\"savable\":" + JsonBool( item->Save() && item->CanSave() );
+    json += ",\"savable\":" + JsonBool( ( item->Save() && item->CanSave() ) || gBrowserSettingKept( key ) );
     json += ",\"writable\":" + JsonBool( item->Writable() );
     json += ",\"requiredLevel\":" + JsonString( tCurrentAccessLevel::GetName( item->GetRequiredLevel() ) );
     json += "}";
@@ -975,7 +1058,7 @@ EMSCRIPTEN_KEEPALIVE char const * aa_list_config( char const * prefix )
             json += ",";
         first = false;
         json += "{\"name\":" + JsonString( i->first ) + ",\"value\":" + JsonString( value.str() )
-              + ",\"savable\":" + JsonBool( item->Save() ) + ",\"writable\":" + JsonBool( item->Writable() ) + "}";
+              + ",\"savable\":" + JsonBool( item->Save() || gBrowserSettingKept( i->first ) ) + ",\"writable\":" + JsonBool( item->Writable() ) + "}";
     }
     json += "]";
     return Return( json );
@@ -984,6 +1067,23 @@ EMSCRIPTEN_KEEPALIVE char const * aa_list_config( char const * prefix )
 EMSCRIPTEN_KEEPALIVE void aa_save_config()
 {
     gBrowserPersistSave();
+}
+
+// a value the page sets for a while (a replay's HUD and look): user.cfg keeps the value it has now until
+// aa_release_config, or until a game starts (gBrowserConnect, gBrowserStartLocal put it back then). Plain setConfig
+// calls change the value meanwhile, the saved one stays
+EMSCRIPTEN_KEEPALIVE int aa_hold_config( char const * name )
+{
+    tString key( name ? name : "" );
+    tToUpper( key );
+    if ( HiddenFromPage( key ) )
+        return 0;
+    return tConfItemBase::Hold( key, tConfItemBase::Hold_Page ) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE void aa_release_config( char const * name )
+{
+    tConfItemBase::Release( tString( name ? name : "" ), tConfItemBase::Hold_Page );
 }
 
 static char const * BrowserKeyName( int sym )
@@ -1383,7 +1483,7 @@ std::string gBrowserApiConfigChanges( std::string const & alsoName )
         last = now;
         json += json.empty() ? "[" : ",";
         json += "{\"name\":" + JsonString( name ) + ",\"value\":" + JsonString( now )
-              + ",\"savable\":" + JsonBool( item->Save() ) + ",\"writable\":" + JsonBool( item->Writable() ) + "}";
+              + ",\"savable\":" + JsonBool( item->Save() || gBrowserSettingKept( name.c_str() ) ) + ",\"writable\":" + JsonBool( item->Writable() ) + "}";
     }
     if ( !json.empty() )
         json += "]";
@@ -1434,6 +1534,8 @@ void gBrowserApiCall( std::string const & name, std::vector< std::string > const
     else if ( name == "aa_console" ) aa_console( s(0) );
     else if ( name == "aa_set_config" ) aa_set_config( s(0), s(1) );
     else if ( name == "aa_save_config" ) aa_save_config();
+    else if ( name == "aa_hold_config" ) aa_hold_config( s(0) );
+    else if ( name == "aa_release_config" ) aa_release_config( s(0) );
     else if ( name == "aa_set_binding" ) aa_set_binding( s(0), n(1), n(2) );
     else if ( name == "aa_unbind" ) aa_unbind( n(0) );
     else if ( name == "aa_vote" ) aa_vote( n(0), n(1) );
@@ -1459,6 +1561,7 @@ void gBrowserApiCall( std::string const & name, std::vector< std::string > const
     else if ( name == "aa_replay_close" ) aa_replay_close();
     else if ( name == "aa_replay_view" ) aa_replay_view( s(0) );
     else if ( name == "aa_replay_fly" ) aa_replay_fly( n(0), d(1), d(2), d(3), d(4), d(5), n(6) );
+    else if ( name == "aa_replay_glance" ) aa_replay_glance( n(0), n(1) );
 }
 #endif
 

@@ -47,6 +47,7 @@ const PAGE = {
   "rc.rubberGlow": "off",
   "rc.aliveCount": "1",
   "rc.killFeed": "off",
+  "rc.killFeedClassic": "1",
   "rc.lang": "de",
   "rc.touchLayout": "{\"a\":1}",
   "rc.cookies": "yes",
@@ -75,6 +76,7 @@ test("the blob keeps the allowlisted lines, in a stable order", () => {
       '# rc rc.aliveCount="1"',
       '# rc rc.hudStyle="classic"',
       '# rc rc.killFeed="off"',
+      '# rc rc.killFeedClassic="1"',
       '# rc rc.lang="de"',
       '# rc rc.rubberGlow="off"',
       '# rc rc.showFps="1"',
@@ -141,7 +143,7 @@ test("the never list holds against everything the allowlist lets through", () =>
 test("the round trip is stable", () => {
   const blob = buildBlob(EXPORT, PAGE);
   const p = parseBlob(blob);
-  assert.deepEqual(p.page, { "rc.aliveCount": "1", "rc.hudStyle": "classic", "rc.killFeed": "off", "rc.lang": "de", "rc.rubberGlow": "off", "rc.showFps": "1" });
+  assert.deepEqual(p.page, { "rc.aliveCount": "1", "rc.hudStyle": "classic", "rc.killFeed": "off", "rc.killFeedClassic": "1", "rc.lang": "de", "rc.rubberGlow": "off", "rc.showFps": "1" });
   assert.equal(buildBlob(p.engineLines.join("\n"), p.page), blob);
   assert.equal(hashBlob(blob), hashBlob(buildBlob(p.engineLines.join("\n"), p.page)));
 });
@@ -149,7 +151,7 @@ test("the round trip is stable", () => {
 test("a page key not set goes as null and comes back as null", () => {
   const blob = buildBlob("COLOR_R_1 1", {});
   assert.match(blob, /# rc rc\.hudStyle=null/);
-  assert.deepEqual(parseBlob(blob).page, { "rc.aliveCount": null, "rc.hudStyle": null, "rc.killFeed": null, "rc.lang": null, "rc.rubberGlow": null, "rc.showFps": null });
+  assert.deepEqual(parseBlob(blob).page, { "rc.aliveCount": null, "rc.hudStyle": null, "rc.killFeed": null, "rc.killFeedClassic": null, "rc.lang": null, "rc.rubberGlow": null, "rc.showFps": null });
 });
 
 test("the hash is stable under reordering and ignores dropped lines", () => {
@@ -173,7 +175,7 @@ test("merge: the account wins where both have a setting, this device's own are k
   const merged = mergeBlobs(local, remote);
   assert.deepEqual(parseBlob(merged), {
     engineLines: ["COLOR_B_1 2", "COLOR_R_1 9", "KEYBOARD 120 PLAYER_BIND CHAT 1", "KEYBOARD 97 PLAYER_BIND GLANCE_LEFT 1", "SHOW_TIME 1"],
-    page: { "rc.aliveCount": null, "rc.hudStyle": "classic", "rc.killFeed": null, "rc.lang": "de", "rc.rubberGlow": null, "rc.showFps": null }
+    page: { "rc.aliveCount": null, "rc.hudStyle": "classic", "rc.killFeed": null, "rc.killFeedClassic": null, "rc.lang": "de", "rc.rubberGlow": null, "rc.showFps": null }
   });
   assert.equal(mergeBlobs(merged, remote), merged);
   assert.equal(parseBlob(mergeBlobs(local, "not a blob")).engineLines.length, 4);

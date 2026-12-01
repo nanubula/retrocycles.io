@@ -35,6 +35,7 @@ GNU General Public License for more details.
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 #include <string>
 
@@ -116,6 +117,12 @@ public:
     bool Glancing() const { return glancingBack || glancingLeft || glancingForward; }
     bool Glancing04() const { eCoord d; return ActiveGlance( d ); }
     bool HoldReturning() const { return returnGlanceRequest || smartGlanceReturn; }
+    // how far the glance turns the view from where the camera points, degrees
+    REAL GlanceAngle() const { return AngleDeg( dir, View() ); }
+    // where the camera stands on the floor plan, its height and field of view
+    eCoord Pos() const { return pos; }
+    REAL Z() const { return z; }
+    REAL Fov() const { return fov; }
 };
 
 // one world: a grid, a cycle and a camera in the given mode
@@ -187,6 +194,11 @@ struct GlanceWorld
 
     // view relative to the driving direction, degrees
     REAL ViewToCycle() const { return AngleDeg( cycle->Direction(), camera->View() ); }
+
+    // the cycle relative to the view (0: the cycle is in the middle of the picture), degrees
+    REAL CycleOffView() const { return AngleDeg( camera->View(), cycle->Position() - camera->Pos() ); }
+    // the camera's distance from the cycle on the floor plan
+    REAL CycleDistance() const { return ( cycle->Position() - camera->Pos() ).Norm(); }
 };
 
 struct GlanceResult
@@ -306,6 +318,13 @@ struct GlanceSetup
         sr_screenHeight = screenHeight;
         se_KillGameTimer();
     }
+};
+
+// a replay plays (se_replayMode) while it lives
+struct ReplayMode
+{
+    ReplayMode() { se_replayMode = true; }
+    ~ReplayMode() { se_replayMode = false; }
 };
 }
 
@@ -477,6 +496,59 @@ TEST_SUITE( "eCamera glance" )
         SetConf( "CAMERA_GLANCE_MODE -1" );
     }
 
+    TEST_CASE( "0.4's glance on the custom camera keeps the cycle in the picture through turns" )
+    {
+        // 0.4 turns the camera round the cycle while a glance is held: the cycle stays in the middle of the
+        // picture at the custom camera's distance, whatever the cycle does meanwhile
+        GlanceSetup setup;
+        Apply( Combination{ false, false, false } );
+        char const * const glanceModes[] = { "CAMERA_GLANCE_MODE 0", "CAMERA_GLANCE_MODE 1", "CAMERA_GLANCE_MODE 2" };
+        GlanceKind const kinds[] = { GLANCE_BACK, GLANCE_LEFT };
+        for ( char const * glanceMode : glanceModes )
+            for ( GlanceKind kind : kinds )
+                for ( int side : { 1, -1 } )
+                {
+                    CAPTURE( glanceMode );
+                    CAPTURE( KindName( kind ) );
+                    CAPTURE( side );
+                    SetConf( glanceMode );
+                    GlanceWorld w( CAMERA_CUSTOM );
+                    REAL const distance = w.CycleDistance();
+                    REAL worstOff = 0, nearest = distance, farthest = distance;
+                    auto measure = [&]( int frames )
+                    {
+                        for ( int i = 0; i < frames; ++i )
+                        {
+                            w.Step();
+                            REAL const off = fabs( w.CycleOffView() );
+                            REAL const d = w.CycleDistance();
+                            worstOff = off > worstOff ? off : worstOff;
+                            nearest = d < nearest ? d : nearest;
+                            farthest = d > farthest ? d : farthest;
+                        }
+                    };
+                    Press( *w.camera, kind, true );
+                    measure( 30 );
+                    // two quick turns and one after a while, the glance held through all
+                    w.TurnCycle( side );
+                    measure( 10 );
+                    w.TurnCycle( side );
+                    measure( 40 );
+                    w.TurnCycle( -side );
+                    measure( 40 );
+                    Press( *w.camera, kind, false );
+                    measure( 60 );
+                    if ( Report() )
+                        printf( "%s, %s glance, turns to %d: cycle off the view up to %.1f deg, distance %.1f .. %.1f (%.1f before)\n",
+                                glanceMode, KindName( kind ), side, worstOff, nearest, farthest, distance );
+                    CHECK( worstOff < 10 );
+                    CHECK( nearest > distance * .5 );
+                    CHECK( farthest < distance * 1.5 );
+                    CHECK( fabs( w.ViewToCycle() ) < 5 );
+                }
+        SetConf( "CAMERA_GLANCE_MODE -1" );
+    }
+
     TEST_CASE( "a new CAMERA_GLANCE_MODE while a glance key is down leaves no glance held" )
     {
         GlanceSetup setup;
@@ -522,6 +594,114 @@ TEST_SUITE( "eCamera glance" )
             // 0.4's glance forward on the release (CAMERA_GLANCE_RETURN), nothing else
             w.Steps( 60 );
             CHECK( fabs( w.ViewToCycle() ) < 5 );
+        }
+        SetConf( "CAMERA_GLANCE_MODE -1" );
+    }
+
+    TEST_CASE( "a replay's custom camera takes the view REPLAY_CAMERA_VIEW gives (Use my own camera)" )
+    {
+        GlanceSetup setup;
+        Apply( Combination{ false, false, false } );
+        SetConf( "CAMERA_GLANCE_MODE -1" );
+        ReplayMode replay;
+        // the stock replay camera: 6 back and .5 more for each m/s; the test cycle drives at 10 m/s
+        SetConf( "REPLAY_CAMERA_VIEW" );
+        REAL stockDistance = 0, stockFov = 0;
+        {
+            GlanceWorld w( CAMERA_CUSTOM );
+            w.Steps( 600 );
+            stockDistance = w.CycleDistance();
+            stockFov = w.camera->Fov();
+        }
+        // a viewer's own camera, as the page writes it (platform/clipsModel.ts viewSetting)
+        SetConf( "REPLAY_CAMERA_VIEW fov=70;back=30;rise=20;back_speed=0;rise_speed=0;pitch=-0.7;turn=40;turn_180=2;zoom=0;"
+                 "glance_back=30;glance_rise=20;glance_back_speed=0;glance_rise_speed=0;glance_pitch=-0.7;in_turn=40" );
+        REAL ownDistance = 0, ownFov = 0;
+        {
+            GlanceWorld w( CAMERA_CUSTOM );
+            w.Steps( 600 );
+            ownDistance = w.CycleDistance();
+            ownFov = w.camera->Fov();
+            // the view changes while the camera is up: the new values reach it
+            SetConf( "REPLAY_CAMERA_VIEW fov=100;back=15;rise=10;back_speed=0;rise_speed=0;pitch=-0.7;turn=40;turn_180=2;zoom=0;"
+                     "glance_back=15;glance_rise=10;glance_back_speed=0;glance_rise_speed=0;glance_pitch=-0.7;in_turn=40" );
+            w.Steps( 600 );
+            CHECK( fabs( w.CycleDistance() - 15 ) < 1.5 );
+            CHECK( fabs( w.camera->Fov() - 100 ) < .01 );
+        }
+        SetConf( "REPLAY_CAMERA_VIEW" );
+        if ( Report() )
+            printf( "replay custom camera: stock %.1f back, fov %.0f; own %.1f back, fov %.0f\n", stockDistance, stockFov, ownDistance, ownFov );
+        CHECK( fabs( stockDistance - 11 ) < 1.5 );
+        CHECK( fabs( stockFov - 90 ) < .01 );
+        CHECK( fabs( ownDistance - 30 ) < 1.5 );
+        CHECK( fabs( ownFov - 70 ) < .01 );
+    }
+
+    TEST_CASE( "a replay's viewer glances by GlanceKey on a cycle, not on the free camera" )
+    {
+        GlanceSetup setup;
+        Apply( Combination{ false, false, false } );
+        char const * const glanceModes[] = { "CAMERA_GLANCE_MODE -1", "CAMERA_GLANCE_MODE 2" };
+        for ( char const * glanceMode : glanceModes )
+        {
+            CAPTURE( glanceMode );
+            SetConf( glanceMode );
+            {
+                // the game camera on a cycle: left as the binding does it, and forward again on the release
+                GlanceWorld w( CAMERA_CUSTOM );
+                ReplayMode replay;
+                CHECK( w.camera->GlanceKey( 3, true ) );
+                w.Steps( 60 );
+                // this game's glance is at 90 degrees by then; 0.4's turns the camera round more slowly
+                CHECK( w.ViewToCycle() > 45 );
+                if ( strstr( glanceMode, "-1" ) )
+                    CHECK( fabs( w.ViewToCycle() - 90 ) < 5 );
+                CHECK( w.camera->GlanceKey( 3, false ) );
+                w.Steps( 60 );
+                CHECK( fabs( w.ViewToCycle() ) < 5 );
+                CHECK( !w.camera->GlanceKey( 4, true ) );
+                CHECK( !w.camera->GlanceKey( -1, true ) );
+
+                // a scripted view starts while the back glance is held: no glance is left
+                w.camera->GlanceKey( 1, true );
+                w.Steps( 10 );
+                CHECK( ( w.camera->Glancing() || w.camera->Glancing04() ) );
+                w.camera->StopGlance();
+                CHECK( !w.camera->Glancing() );
+                CHECK( !w.camera->Glancing04() );
+                CHECK( fabs( w.camera->GlanceAngle() ) < .01 );
+                w.camera->GlanceKey( 1, false );
+                w.Steps( 60 );
+                CHECK( fabs( w.ViewToCycle() ) < 5 );
+            }
+            {
+                // the free camera (a scripted view): the keys are taken and turn nothing
+                GlanceWorld w( CAMERA_FREE );
+                ReplayMode replay;
+                REAL const before = AngleDeg( eCoord( 1, 0 ), w.camera->View() );
+                CHECK( w.camera->GlanceKey( 3, true ) );
+                CHECK( w.camera->GlanceKey( 1, true ) );
+                w.Steps( 30 );
+                CHECK( !w.camera->Glancing() );
+                CHECK( !w.camera->Glancing04() );
+                CHECK( fabs( w.camera->GlanceAngle() ) < .01 );
+                CHECK( w.camera->GlanceKey( 3, false ) );
+                CHECK( w.camera->GlanceKey( 1, false ) );
+                w.Steps( 30 );
+                CHECK( !w.camera->Glancing04() );
+                CHECK( fabs( AngleDeg( eCoord( 1, 0 ), w.camera->View() ) - before ) < .01 );
+            }
+        }
+        {
+            // a game's free camera glances as before
+            SetConf( "CAMERA_GLANCE_MODE -1" );
+            GlanceWorld w( CAMERA_FREE );
+            w.camera->GlanceKey( 3, true );
+            w.Steps( 30 );
+            CHECK( w.camera->Glancing() );
+            CHECK( fabs( w.camera->GlanceAngle() ) > 45 );
+            w.camera->GlanceKey( 3, false );
         }
         SetConf( "CAMERA_GLANCE_MODE -1" );
     }

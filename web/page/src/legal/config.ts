@@ -26,6 +26,8 @@ export interface LegalConfig {
   postalAddress: string | null;
   governingLaw: string | null; // e.g. "the laws of England and Wales" / "the State of New York, USA"
   effectiveDate: string | null; // e.g. "1 November 2026"
+  // the privacy policy's own date, when it changes without the other documents
+  privacyEffectiveDate: string | null;
 
   // the server operator agreement (/operators/, unlisted): its version, which an application
   // names and the platform checks (its Operators:AgreementVersion), and the date it takes effect
@@ -70,6 +72,7 @@ export const LEGAL: LegalConfig = {
   postalAddress: "30 N Gould St, Ste R, Sheridan, WY 82801, USA",
   governingLaw: "the laws of the State of Wyoming, USA",
   effectiveDate: "17 October 2026",
+  privacyEffectiveDate: "1 December 2026",
 
   operatorAgreementVersion: "1",
   operatorAgreementDate: "10 November 2026",

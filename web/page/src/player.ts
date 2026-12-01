@@ -99,7 +99,7 @@ export function usePlayer(aa: Aa | null, apiUrl: string | null = null): Player {
       aa.saveConfig();
       setRaw(next);
     } else if (item && item.value) {
-      // a name an earlier page or import cut inside a colour code ("0xff0000Very0x00"): kept as a room keeps it
+      // a name longer than a room keeps (an earlier page, an import): kept as a room keeps it
       const kept = cutName(configText(item.value));
       if (kept && kept !== configText(item.value)) {
         aa.setConfig("PLAYER_1", kept);

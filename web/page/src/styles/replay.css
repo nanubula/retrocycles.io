@@ -462,6 +462,33 @@ body.is-replay .status { display: none; }
 .rp-clean-say.is-note { color: var(--ink); }
 .rp.is-resting .rp-clean-say.is-note { opacity: 1; }
 
+/* ---- the player's view ------------------------------------------------------------- */
+
+/* under the score bar, centered: whose view it is (the player's cycle colour as its swatch) and the glance held, three
+   fixed cells that light cyan (the focus colour) while the player holds that glance. It stays when the dock rests: it
+   says what the picture is */
+.rp-pov {
+  position: absolute;
+  left: 50%;
+  top: calc(70 * var(--u));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: stretch;
+  background: var(--rp-strip);
+  pointer-events: none;
+}
+.rp-pov-head { display: flex; flex-direction: column; justify-content: center; gap: calc(2 * var(--u)); padding: calc(6 * var(--u)) calc(14 * var(--u)) calc(7 * var(--u)); }
+.rp-pov-word { color: var(--ink-quiet); font-size: calc(11 * var(--u)); font-weight: 600; letter-spacing: 0.14em; line-height: 1; text-transform: uppercase; }
+.rp-pov-name { display: flex; align-items: center; gap: calc(7 * var(--u)); max-width: calc(260 * var(--u)); overflow: hidden; color: var(--ink); font-size: calc(16 * var(--u)); font-weight: 600; letter-spacing: 0.04em; line-height: 1.1; text-overflow: ellipsis; white-space: nowrap; }
+.rp-pov-name .rp-swatch { background: var(--who); }
+.rp-pov-glance { display: flex; border-left: 1px solid var(--hairline); }
+.rp-pov-cell { display: grid; place-items: center; width: calc(30 * var(--u)); color: rgba(242, 244, 247, 0.28); transition: color 90ms ease-out, background-color 90ms ease-out; }
+.rp-pov-cell .rp-glyph { width: calc(16 * var(--u)); height: calc(16 * var(--u)); stroke-width: 2.25; }
+.rp-pov-cell.is-held { background: rgba(47, 211, 255, 0.16); color: var(--trail); }
+@media (prefers-reduced-motion: reduce) {
+  .rp-pov-cell { transition: none; }
+}
+
 /* ---- the dock ------------------------------------------------------------------------------- */
 
 /* a video player's bar: the timeline over one row of small controls, each group on a plate of
@@ -673,6 +700,7 @@ body.is-replay .status { display: none; }
 .rp-msub { margin: calc(12 * var(--u)) 0 calc(4 * var(--u)); padding: 0 calc(16 * var(--u)); color: var(--ink-quiet); font-size: calc(12 * var(--u)); font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; }
 .rp-mbody { padding: calc(2 * var(--u)) calc(16 * var(--u)) calc(8 * var(--u)); }
 .rp-msay { margin: calc(8 * var(--u)) 0 calc(2 * var(--u)); padding: 0 calc(16 * var(--u)); color: var(--ink-quiet); font-family: var(--font-ui); font-size: calc(13 * var(--u)); line-height: 1.45; }
+.rp-msay + .rp-msub { margin-top: calc(22 * var(--u)); }
 /* a switch: a square track and a square knob, the page's own; on is the ink */
 .rp-mtog input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .rp-switch { position: relative; flex: none; width: calc(30 * var(--u)); height: calc(16 * var(--u)); border: 1px solid rgba(142, 156, 176, 0.55); transition: background-color 140ms ease-out, border-color 140ms ease-out; }
@@ -767,6 +795,8 @@ body.is-replay .status { display: none; }
 .rp-clip-say { margin: calc(12 * var(--u)) calc(16 * var(--u)) 0; color: var(--ink-quiet); font-size: calc(13 * var(--u)); line-height: 1.45; }
 .rp-clip-group { display: block; margin-top: calc(14 * var(--u)); padding: 0 calc(16 * var(--u)); }
 .rp-clip-group > .rp-msub { display: block; margin: 0 0 calc(6 * var(--u)); padding: 0; }
+/* FOLLOW with the maker's own camera: the line under the players, at the group's edge */
+.rp-clip-group > .rp-msay { padding: 0; }
 .rp-clip-note { margin: calc(8 * var(--u)) 0 0; color: var(--ink-quiet); font-size: calc(13 * var(--u)); line-height: 1.45; }
 .rp-clip-fail { margin: 0 0 calc(10 * var(--u)); padding: calc(6 * var(--u)) calc(10 * var(--u)); background: var(--failed); color: #000; font-family: var(--font-label); font-size: calc(14 * var(--u)); font-weight: 600; line-height: 1.35; }
 

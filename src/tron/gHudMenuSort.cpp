@@ -14,10 +14,11 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
 
-/* The Esc menu's lanes and layout: see gHudMenuSort.h. The lanes are GameMenu.tsx's home view; every measure is
-   styles/first-minute.css' (.gm, .gm-panel, .gm-actions, .gm-players, .gm-head, .lane, .lane.prow, .gm-notice and its
-   two media queries for small windows) and profile.css' .sheet-x, in the page's unit `u`, with the browser's rules where
-   they matter: a face's ascent and descent rounded to whole pixels, text at line-height 1 centred on its lane. */
+/* The Esc menu's lanes and layout: see gHudMenuSort.h. The lanes are GameMenu.tsx's home view, the room panel is
+   MenuRoom.tsx's with menuRoom.ts' groups and columns; every measure is styles/first-minute.css' (.gm, .gm-panel,
+   .gm-actions, .gm .lane, .gm-room, .gm-head, .rm-head, .rm-row, .gm-notice and its media queries for small windows) and
+   profile.css' .sheet-x, in the page's unit `u`, with the browser's rules where they matter: a face's ascent and descent
+   rounded to whole pixels, text at line-height 1 centred on its lane. */
 
 #include "gHudMenuSort.h"
 #include "gHudScoresSort.h"
@@ -25,10 +26,12 @@ GNU General Public License for more details.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 bool gMenuPlayer::operator==( gMenuPlayer const & o ) const
 {
-    return id == o.id && name == o.name && r == o.r && g == o.g && b == o.b && score == o.score && local == o.local && bot == o.bot;
+    return id == o.id && name == o.name && r == o.r && g == o.g && b == o.b && score == o.score && local == o.local && bot == o.bot &&
+           team == o.team && teamName == o.teamName && tr == o.tr && tg == o.tg && tb == o.tb && teamScore == o.teamScore;
 }
 
 bool gMenuState::operator==( gMenuState const & o ) const
@@ -40,26 +43,99 @@ bool gMenuState::operator==( gMenuState const & o ) const
 bool gMenuWords::operator==( gMenuWords const & o ) const
 {
     return resume == o.resume && teams == o.teams && eventPage == o.eventPage && invite == o.invite && friends == o.friends && settings == o.settings &&
-           leave == o.leave && players == o.players && training == o.training && you == o.you && bot == o.bot && esc == o.esc;
+           leave == o.leave && players == o.players && training == o.training && you == o.you && bot == o.bot && esc == o.esc && yours == o.yours &&
+           noTeam == o.noTeam;
+}
+
+namespace
+{
+//! people by name, then bots by name
+struct ByName
+{
+    std::vector< gMenuPlayer > const & players;
+    bool operator()( size_t a, size_t b ) const
+    {
+        if ( players[a].bot != players[b].bot )
+            return !players[a].bot;
+        return gScoreNameBefore( players[a].name, players[b].name );
+    }
+};
+}
+
+std::vector< gMenuGroup > gMenuGroups( std::vector< gMenuPlayer > const & players )
+{
+    std::vector< gMenuGroup > groups;
+    if ( players.empty() )
+        return groups;
+    ByName const byName = { players };
+    // a team game: a team of two or more (a game of teams of one is every player for themselves)
+    std::vector< int > teams;
+    bool shared = false;
+    int mine = -1;
+    for ( size_t i = 0; i < players.size(); ++i )
+    {
+        int const t = players[i].team;
+        if ( players[i].local )
+            mine = t;
+        if ( t < 0 )
+            continue;
+        if ( std::find( teams.begin(), teams.end(), t ) != teams.end() )
+            shared = true;
+        else
+            teams.push_back( t );
+    }
+    if ( !shared )
+    {
+        gMenuGroup all;
+        all.head = false;
+        all.team = -1;
+        all.r = all.g = all.b = 15;
+        all.own = false;
+        for ( size_t i = 0; i < players.size(); ++i )
+            all.players.push_back( i );
+        std::stable_sort( all.players.begin(), all.players.end(), byName );
+        groups.push_back( all );
+        return groups;
+    }
+    // the game's order, the player's own team first
+    std::sort( teams.begin(), teams.end() );
+    std::vector< int >::iterator const own = std::find( teams.begin(), teams.end(), mine );
+    if ( own != teams.end() )
+        std::rotate( teams.begin(), own, own + 1 );
+    teams.push_back( -1 );
+    for ( size_t k = 0; k < teams.size(); ++k )
+    {
+        gMenuGroup group;
+        group.head = true;
+        group.team = teams[k];
+        group.r = group.g = group.b = 15;
+        group.own = teams[k] >= 0 && teams[k] == mine;
+        for ( size_t i = 0; i < players.size(); ++i )
+            if ( players[i].team == teams[k] )
+            {
+                if ( group.players.empty() )
+                {
+                    group.name = players[i].teamName;
+                    group.r = players[i].tr;
+                    group.g = players[i].tg;
+                    group.b = players[i].tb;
+                }
+                group.players.push_back( i );
+            }
+        if ( group.players.empty() )
+            continue;
+        std::stable_sort( group.players.begin(), group.players.end(), byName );
+        groups.push_back( group );
+    }
+    return groups;
 }
 
 std::vector< size_t > gMenuPlayerOrder( std::vector< gMenuPlayer > const & players )
 {
     std::vector< size_t > order;
-    for ( size_t i = 0; i < players.size(); ++i )
-        order.push_back( i );
-    struct ByName
-    {
-        std::vector< gMenuPlayer > const & players;
-        bool operator()( size_t a, size_t b ) const
-        {
-            if ( players[a].bot != players[b].bot )
-                return !players[a].bot;
-            return gScoreNameBefore( players[a].name, players[b].name );
-        }
-    };
-    ByName const byName = { players };
-    std::stable_sort( order.begin(), order.end(), byName );
+    std::vector< gMenuGroup > const groups = gMenuGroups( players );
+    for ( size_t k = 0; k < groups.size(); ++k )
+        order.insert( order.end(), groups[k].players.begin(), groups[k].players.end() );
     return order;
 }
 
@@ -134,16 +210,19 @@ int Swatch( int r, int g, int b )
     return rgb;
 }
 
-//! the measures that change with the window (first-minute.css' two media queries), in pixels
+//! the measures that change with the window (first-minute.css' media queries), in pixels
 struct Sizes
 {
     bool column;                  // max-width 760px: the panels in a column, the way out above them at the right
-    float left, top, width;       // .gm's place; `width` the panels' in a column
-    float bottom;                 // how low the menu may reach
-    float laneH, laneSize;        // .lane
-    float rowH, rowSize;          // .lane.prow
-    float actionsTop, actionsBottom, actionsW;
-    float playersTop, playersW, playersMax;
+    float left, top, right, bottom; // .gm's inset: the box the menu stands in
+    float lift;                   // .gm::before: how far below the box's top the panels start when they leave room
+    float laneH, laneSize, laneIn;  // .gm .lane: height, font size, the words' inset
+    float actionsTop, actionsBottom, actionsSide, actionsW;
+    float roomTop, roomBottom, roomSide; // .gm-room's padding
+    float titleSize, roomSize;    // .gm-head-title, .gm-head-room
+    float headH, headGap, headSize, swatch, stateSize; // .rm-head
+    float rowH, rowSize, dot, markSize, scoreW;      // .rm-row
+    float colW, colGap;           // .rm-cols
 };
 
 Sizes SizesFor( float u, float W, float H )
@@ -151,40 +230,69 @@ Sizes SizesFor( float u, float W, float H )
     Sizes s;
     s.column = W <= 760;
     bool const low = H <= 540;
-    s.left = s.column ? .04f * W : 40 * u;
-    s.top = low ? .04f * H : s.column ? .14f * H : .265f * H;
-    s.width = W - 2 * s.left;
-    s.bottom = s.column && low ? .96f * H : H;
-    s.laneH = 86 * u;
-    s.laneSize = 40 * u;
-    s.rowH = 62 * u;
-    s.rowSize = 26 * u;
-    s.actionsTop = 26 * u;
-    s.actionsBottom = 12 * u;
-    s.playersTop = 26 * u;
-    s.playersMax = .68f * H;
+    s.left = s.right = s.column ? .04f * W : 40 * u;
+    s.top = s.bottom = low ? .03f * H : s.column ? .04f * H : 40 * u;
+    s.lift = s.column ? 0 : std::max( 0.f, .265f * H - 40 * u );
+    s.laneH = 64 * u;
+    s.laneSize = 32 * u;
+    s.laneIn = 30 * u;
+    s.actionsTop = 20 * u;
+    s.actionsBottom = 10 * u;
+    s.actionsSide = 22 * u;
+    s.roomTop = 22 * u;
+    s.roomBottom = 20 * u;
+    s.roomSide = 24 * u;
+    s.titleSize = 26 * u;
+    s.roomSize = 16 * u;
+    s.headH = 36 * u;
+    s.headGap = 8 * u;
+    s.headSize = 17 * u;
+    s.swatch = 14 * u;
+    s.stateSize = 13 * u;
+    s.rowH = 32 * u;
+    s.rowSize = 19 * u;
+    s.dot = 10 * u;
+    s.markSize = 13 * u;
+    s.scoreW = 40 * u;
+    s.colW = 300 * u;
+    s.colGap = 22 * u;
     if ( s.column )
     {
-        s.laneH = 56;
-        s.laneSize = 26;
-        s.rowH = 46;
-        s.rowSize = 18;
-        s.actionsTop = 40;
-        s.playersMax = .4f * H;
+        s.laneH = 48;
+        s.laneSize = 22;
+        s.laneIn = 22;
+        s.actionsTop = 12;
+        s.actionsBottom = 6;
+        s.roomTop = 14;
+        s.roomBottom = 12;
+        s.roomSide = 14;
+        s.titleSize = 18;
+        s.roomSize = 13;
+        s.headH = 44;
+        s.headGap = 6;
+        s.headSize = 14;
+        s.swatch = 14;
+        s.stateSize = 11;
+        s.rowH = 40;
+        s.rowSize = 16;
+        s.dot = 10;
+        s.markSize = 11;
+        s.scoreW = 36;
     }
     if ( low )
     {
-        s.laneH = std::max( 38.f, std::min( .105f * H, 56.f ) );
-        s.laneSize = 22;
-        s.rowH = 36;
-        s.rowSize = 17;
-        s.actionsTop = 10;
-        s.actionsBottom = 6;
-        s.playersTop = 12;
-        s.playersMax = .92f * H;
+        s.laneH = std::max( 34.f, std::min( .095f * H, 48.f ) );
+        s.laneSize = 20;
+        s.actionsTop = 8;
+        s.actionsBottom = 4;
+        s.rowH = 30;
+        s.rowSize = 15;
+        s.headH = 32;
+        s.headGap = 4;
+        s.headSize = 13;
+        s.roomTop = 10;
     }
-    s.actionsW = s.column ? s.width : 388 * u;
-    s.playersW = s.column ? s.width : 441 * u;
+    s.actionsW = s.column ? W - s.left - s.right : 340 * u;
     return s;
 }
 
@@ -244,6 +352,11 @@ public:
     {
         return ( lineHeight - Ascent( face, size ) - Descent( face, size ) ) * .5f + Ascent( face, size );
     }
+    //! the baseline of a line of text centred in a box `h` high at `y` (align-items: center, line-height 1)
+    float Middle( gMenuFace face, float size, float y, float h ) const
+    {
+        return y + h * .5f + ( Ascent( face, size ) - Descent( face, size ) ) * .5f;
+    }
 
     void Put( gMenuText t, float x, float baseline, float clip = 1e9f )
     {
@@ -265,10 +378,16 @@ public:
     void Panel( float x, float y, float w, float h, float alpha )
     {
         Rect( x, y, w, h, GROUND, alpha );
-        Rect( x, y, w, 1, LINE, .38f );
-        Rect( x, y + h - 1, w, 1, LINE, .38f );
-        Rect( x, y + 1, 1, h - 2, LINE, .38f );
-        Rect( x + w - 1, y + 1, 1, h - 2, LINE, .38f );
+        Border( x, y, w, h, LINE, .38f );
+    }
+
+    //! a 1 px line round a box
+    void Border( float x, float y, float w, float h, int rgb, float alpha )
+    {
+        Rect( x, y, w, 1, rgb, alpha );
+        Rect( x, y + h - 1, w, 1, rgb, alpha );
+        Rect( x, y + 1, 1, h - 2, rgb, alpha );
+        Rect( x + w - 1, y + 1, 1, h - 2, rgb, alpha );
     }
 
     //! a line of words wrapped to `width` at spaces (white-space: normal), or anywhere (overflow-wrap: anywhere)
@@ -327,6 +446,53 @@ std::string Word( gMenuAct act, gMenuWords const & words )
     default: return std::string();
     }
 }
+
+//! a row of the room panel (menuRoom.ts RoomRow): a team's head, or a player (`player` into the state's players)
+struct Row
+{
+    int group;
+    int player; // -1: the group's head
+};
+
+//! the rows cut into `count` columns at the allowed cuts (`cut[i]`: a column may start at row i), the tallest column as
+//! low as it can be; empty when they cannot be cut so
+std::vector< std::vector< Row > > Cut( std::vector< Row > const & rows, std::vector< float > const & heights, std::vector< bool > const & cut, int count, float & tallest )
+{
+    size_t const n = rows.size();
+    std::vector< float > pre( 1, 0 );
+    for ( size_t i = 0; i < n; ++i )
+        pre.push_back( pre.back() + heights[i] );
+    float const none = std::numeric_limits< float >::infinity();
+    std::vector< std::vector< float > > best( count + 1, std::vector< float >( n + 1, none ) );
+    std::vector< std::vector< int > > from( count + 1, std::vector< int >( n + 1, -1 ) );
+    best[0][0] = 0;
+    for ( int k = 1; k <= count; ++k )
+        for ( size_t i = 1; i <= n; ++i )
+            for ( size_t j = k - 1; j < i; ++j )
+            {
+                if ( j > 0 && !cut[j] )
+                    continue;
+                float const h = std::max( best[k - 1][j], pre[i] - pre[j] );
+                if ( h < best[k][i] )
+                {
+                    best[k][i] = h;
+                    from[k][i] = int( j );
+                }
+            }
+    std::vector< std::vector< Row > > cols;
+    tallest = best[count][n];
+    if ( tallest == none )
+        return cols;
+    cols.resize( count );
+    size_t i = n;
+    for ( int k = count; k > 0; --k )
+    {
+        size_t const j = size_t( from[k][i] );
+        cols[k - 1].assign( rows.begin() + j, rows.begin() + i );
+        i = j;
+    }
+    return cols;
+}
 }
 
 int gMenuHitAt( gMenuLayout const & layout, float x, float y )
@@ -345,6 +511,37 @@ float gMenuWheel( gMenuLayout const & layout, float scroll, int notches )
     return std::max( 0.f, std::min( layout.scrollMost, scroll + 100.f * notches ) );
 }
 
+int gMenuAcross( gMenuLayout const & layout, int selected, bool left )
+{
+    gMenuHit const * from = NULL;
+    for ( size_t i = 0; i < layout.hits.size() && !from; ++i )
+        if ( layout.hits[i].lane == selected )
+            from = &layout.hits[i];
+    if ( !from )
+        return selected;
+    float const mid = from->y + from->h * .5f;
+    int best = selected;
+    float score = std::numeric_limits< float >::infinity();
+    for ( size_t i = 0; i < layout.hits.size(); ++i )
+    {
+        gMenuHit const & h = layout.hits[i];
+        if ( h.lane < 0 || h.lane == selected )
+            continue;
+        // wholly to that side
+        if ( left ? h.x + h.w > from->x + 1 : h.x < from->x + from->w - 1 )
+            continue;
+        float const dx = left ? from->x - ( h.x + h.w ) : h.x - ( from->x + from->w );
+        float const dy = std::max( 0.f, std::max( h.y - mid, mid - ( h.y + h.h ) ) );
+        float const s = dy * 4 + dx;
+        if ( s < score )
+        {
+            score = s;
+            best = h.lane;
+        }
+    }
+    return best;
+}
+
 gMenuLayout gMenuLay( gMenuState const & state, gMenuWords const & words, int selected, float scroll, float W, float H, gMenuFontMetrics const & font, gMenuMeasure const & measure, bool follow )
 {
     std::vector< gMenuHit > panels;
@@ -357,34 +554,142 @@ gMenuLayout gMenuLay( gMenuState const & state, gMenuWords const & words, int se
     while ( actions < lanes.size() && lanes[ actions ].act != gMenuAct_Player )
         ++actions;
     bool const players = !state.players.empty();
+    float const boxW = W - s.left - s.right, boxH = H - s.top - s.bottom;
 
     // the way out (SheetClose): 50u high; ESC and the cross, 10u apart, in 16u and 12u of padding
     gMenuText const esc = lay.Text( gScoreUpper( words.esc ), 15 * u, .1f, gMenuFace_Label, INK_QUIET );
     float const closeH = 50 * u;
     float const closeW = 1 + 16 * u + lay.Width( esc ) + 10 * u + 24 * u + 12 * u + 1;
 
-    float x = s.left, y = s.top;
-    float closeX, closeY;
+    // .gm-actions' height: its padding, the lanes, the invite's answer (Overpass 16u at 1.45, 52ch at most, 20u under
+    // the lanes, the link in ink 6u under it)
+    float const laneX0 = 1 + s.actionsSide, laneW = s.actionsW - 2 - 2 * s.actionsSide;
+    std::vector< std::string > noticeLines, linkLines;
+    float const noticeSize = 16 * u, noticeLineH = 1.45f * noticeSize;
+    if ( !state.notice.empty() )
+    {
+        gMenuText const zero = lay.Text( "0", noticeSize, 0, gMenuFace_Ui, INK_REST );
+        float const width = std::min( laneW, 52 * lay.Width( zero ) );
+        noticeLines = lay.Wrap( lay.Text( state.notice, noticeSize, 0, gMenuFace_Ui, INK_REST ), width, false );
+        linkLines = lay.Wrap( lay.Text( state.link, noticeSize, 0, gMenuFace_Ui, INK ), width, true );
+    }
+    float const noticeH = noticeLines.empty() ? 0 : 20 * u + noticeLineH * noticeLines.size() + 6 * u + noticeLineH * linkLines.size();
+    float const actionsH = 1 + s.actionsTop + s.laneH * actions + noticeH + s.actionsBottom + 1;
+
+    // the room panel: its head, then the groups' rows in columns (menuRoom.ts roomColumns)
+    std::vector< gMenuGroup > const groups = gMenuGroups( state.players );
+    std::vector< Row > rows;
+    std::vector< float > heights;
+    std::vector< bool > teamCut, rowCut;
+    for ( size_t k = 0; k < groups.size(); ++k )
+    {
+        if ( groups[k].head )
+        {
+            Row const head = { int( k ), -1 };
+            teamCut.push_back( true );
+            rowCut.push_back( rows.empty() || rows.back().player >= 0 );
+            rows.push_back( head );
+            heights.push_back( s.headGap + s.headH );
+        }
+        for ( size_t i = 0; i < groups[k].players.size(); ++i )
+        {
+            Row const row = { int( k ), int( groups[k].players[i] ) };
+            teamCut.push_back( false );
+            rowCut.push_back( rows.empty() || rows.back().player >= 0 );
+            rows.push_back( row );
+            heights.push_back( s.rowH );
+        }
+    }
+    gMenuText const title = lay.Text( gScoreUpper( words.players ) + " (" + Number( int( state.players.size() ) ) + ")", s.titleSize, .04f, gMenuFace_Label, INK_REST );
+    gMenuText room = lay.Text( state.local ? words.training : state.room, s.roomSize, 0, gMenuFace_Label, INK_QUIET );
+    float const titleAbove = lay.Above( gMenuFace_Label, title.size, title.size ), roomAbove = lay.Above( gMenuFace_Label, room.size, room.size );
+    float const headAbove = std::max( titleAbove, roomAbove );
+    float const headBelow = std::max( title.size - titleAbove, room.size - roomAbove );
+    // the panel less its columns: border, padding, the head and its hairline
+    float const roomOver = 1 + s.roomTop + headAbove + headBelow + 12 * u + 1 + s.roomBottom + 1;
+    // the height the columns may take: the box's (beside the actions), or what the actions leave in a column
+    float const roomMost = s.column ? boxH - closeH - 8 * u - actionsH - 8 * u : boxH;
+    float const fit = roomMost - roomOver - 6 * u;
+    // as many columns as the width leaves beside the actions and the way out
+    int most = 1;
+    if ( !s.column )
+    {
+        float const wide = boxW - s.actionsW - 8 * u - closeW - 8 * u - 2 * s.roomSide - 2;
+        most = std::max( 1, std::min( 3, int( std::floor( ( wide + s.colGap ) / ( s.colW + s.colGap ) ) ) ) );
+    }
+    std::vector< std::vector< Row > > cols;
+    if ( !rows.empty() )
+    {
+        // the fewest columns that fit, cut between teams where that fits; none fits: the most, and the list scrolls
+        cols.assign( 1, rows );
+        for ( int count = 1; count <= std::min( most, int( rows.size() ) ); ++count )
+        {
+            float tallest = 0;
+            std::vector< std::vector< Row > > byTeam = Cut( rows, heights, teamCut, count, tallest );
+            if ( !byTeam.empty() && tallest <= fit )
+            {
+                cols = byTeam;
+                break;
+            }
+            std::vector< std::vector< Row > > byRow = Cut( rows, heights, rowCut, count, tallest );
+            if ( !byRow.empty() )
+            {
+                cols = byRow;
+                if ( tallest <= fit )
+                    break;
+            }
+        }
+    }
+    // each column's height as drawn: a head at a column's top has no gap over it
+    float listH = 0;
+    for ( size_t c = 0; c < cols.size(); ++c )
+    {
+        float h = 0;
+        for ( size_t i = 0; i < cols[c].size(); ++i )
+            h += cols[c][i].player >= 0 ? s.rowH : ( i ? s.headGap : 0 ) + s.headH;
+        listH = std::max( listH, h );
+    }
+    float const colsW = s.column ? s.actionsW - 2 - 2 * s.roomSide : cols.size() * s.colW + ( cols.size() - 1 ) * s.colGap;
+    float const roomW = colsW + 2 + 2 * s.roomSide;
+    float const shown = std::max( 0.f, std::min( listH, roomMost - roomOver ) );
+    float const roomH = roomOver + shown;
+
+    // where the panels stand: the box's top, lowered by .gm::before as far as the tallest panel leaves room
+    float const content = s.column ? closeH + 8 * u + actionsH + ( players ? 8 * u + roomH : 0 ) : std::max( std::max( actionsH, players ? roomH : 0.f ), closeH );
+    float const top = s.top + std::max( 0.f, std::min( s.lift, boxH - content ) );
+    float actionsX = s.left, actionsY = top, roomX = 0, roomY = 0, closeX, closeY = top;
     if ( s.column )
     {
-        // above the panels, at their right
-        closeX = s.left + s.width - closeW;
-        closeY = y;
-        y += closeH + 8 * u;
+        closeX = s.left + boxW - closeW;
+        actionsY = top + closeH + 8 * u;
+        roomX = s.left;
+        roomY = actionsY + actionsH + 8 * u;
     }
     else
     {
-        closeX = s.left + s.actionsW + 8 * u + ( players ? s.playersW + 8 * u : 0 );
-        closeY = y;
+        roomX = s.left + s.actionsW + 8 * u;
+        roomY = top;
+        closeX = players ? roomX + roomW + 8 * u : roomX;
     }
 
-    // .gm-actions: padding top, 28u right, bottom, 32u left; the lanes as wide as the box inside
+    // .gm-actions: the lanes as wide as the box inside its padding
     {
-        float const panelX = x, panelY = y;
-        size_t const panelAt = out.rects.size();
-        float const laneX = panelX + 1 + 32 * u;
-        float const laneW = s.actionsW - 2 - 60 * u;
-        float ly = panelY + 1 + s.actionsTop;
+        lay.Panel( actionsX, actionsY, s.actionsW, actionsH, .9f );
+        gMenuHit const panel = { actionsX, actionsY, s.actionsW, actionsH, gMenuHit_Panel };
+        panels.push_back( panel );
+        float const laneX = actionsX + laneX0;
+        float ly = actionsY + 1 + s.actionsTop;
+        // one size for all lanes, small enough that the widest word fits in bold: the focused lane is bold, and its
+        // word must not be cut (LEAVE THE GAME at full size bold can be wider than the lane), nor change size with the focus
+        float laneSize = s.laneSize;
+        {
+            float const room = laneW - s.laneIn - 16 * u;
+            float widest = 0;
+            for ( size_t i = 0; i < actions; ++i )
+                widest = std::max( widest, lay.Width( lay.Text( gScoreUpper( Word( lanes[i].act, words ) ), s.laneSize, .03f, gMenuFace_LabelBold, INK ) ) );
+            if ( widest > room && room > 0 )
+                laneSize = std::floor( s.laneSize * room / widest );
+        }
         for ( size_t i = 0; i < actions; ++i )
         {
             bool const focus = int( i ) == selected;
@@ -396,161 +701,193 @@ gMenuLayout gMenuLay( gMenuState const & state, gMenuWords const & words, int se
             else if ( i + 1 < actions )
                 lay.Rect( laneX, ly + s.laneH - 1, laneW, 1, LINE, .3f );
             gMenuFace const face = focus ? gMenuFace_LabelBold : gMenuFace_Label;
-            gMenuText const text = lay.Text( gScoreUpper( Word( lanes[i].act, words ) ), s.laneSize, .03f, face, focus ? INK : INK_REST );
-            float const baseline = ly + s.laneH * .5f + ( lay.Ascent( face, s.laneSize ) - lay.Descent( face, s.laneSize ) ) * .5f;
-            lay.Put( text, laneX + 34 * u, baseline, laneX + laneW - 16 * u );
+            gMenuText const text = lay.Text( gScoreUpper( Word( lanes[i].act, words ) ), laneSize, .03f, face, focus ? INK : INK_REST );
+            lay.Put( text, laneX + s.laneIn, lay.Middle( face, laneSize, ly, s.laneH ), laneX + laneW - 16 * u );
             gMenuHit const hit = { laneX, ly, laneW, s.laneH, int( i ) };
             out.hits.push_back( hit );
             ly += s.laneH;
         }
-        // the invite's answer: Overpass 16u at 1.45, 52ch at most, 20u under the lanes; the link in ink under it
-        if ( !state.notice.empty() )
+        if ( !noticeLines.empty() )
         {
-            float const size = 16 * u, lineH = 1.45f * size;
-            gMenuText zero = lay.Text( "0", size, 0, gMenuFace_Ui, INK_REST );
-            float const width = std::min( laneW, 52 * lay.Width( zero ) );
-            float const above = lay.Above( gMenuFace_Ui, size, lineH );
+            float const above = lay.Above( gMenuFace_Ui, noticeSize, noticeLineH );
             ly += 20 * u;
-            gMenuText const say = lay.Text( state.notice, size, 0, gMenuFace_Ui, INK_REST );
-            std::vector< std::string > lines = lay.Wrap( say, width, false );
-            for ( size_t i = 0; i < lines.size(); ++i, ly += lineH )
-                lay.Put( lay.Text( lines[i], size, 0, gMenuFace_Ui, INK_REST ), laneX, ly + above );
+            for ( size_t i = 0; i < noticeLines.size(); ++i, ly += noticeLineH )
+                lay.Put( lay.Text( noticeLines[i], noticeSize, 0, gMenuFace_Ui, INK_REST ), laneX, ly + above );
             ly += 6 * u;
-            gMenuText const link = lay.Text( state.link, size, 0, gMenuFace_Ui, INK );
-            lines = lay.Wrap( link, width, true );
-            for ( size_t i = 0; i < lines.size(); ++i, ly += lineH )
-                lay.Put( lay.Text( lines[i], size, 0, gMenuFace_Ui, INK ), laneX, ly + above );
+            for ( size_t i = 0; i < linkLines.size(); ++i, ly += noticeLineH )
+                lay.Put( lay.Text( linkLines[i], noticeSize, 0, gMenuFace_Ui, INK ), laneX, ly + above );
         }
-        float const panelH = ly + s.actionsBottom + 1 - panelY;
-        // the box's ground and border go under its lanes
-        std::vector< gMenuRect > box;
-        {
-            gMenuLayout scratch;
-            Lay boxLay( font, measure, scratch );
-            boxLay.Panel( panelX, panelY, s.actionsW, panelH, .9f );
-            gMenuHit const hit = { panelX, panelY, s.actionsW, panelH, gMenuHit_Panel };
-            panels.push_back( hit );
-            box = scratch.rects;
-        }
-        out.rects.insert( out.rects.begin() + panelAt, box.begin(), box.end() );
-        if ( s.column )
-            y += panelH + 8 * u;
-        else
-            x += s.actionsW + 8 * u;
     }
 
-    // .gm-players: the head (PLAYERS (n), the room), then the rows; a long room scrolls inside the box
+    // .gm-room: the head (PLAYERS (n), the room), then the columns; a room past three columns scrolls inside the box
+    out.columns = int( cols.size() );
     if ( players )
     {
-        float const panelX = x, panelY = y;
-        float const left = panelX + 1 + 30 * u;
-        float const width = s.playersW - 2 - 60 * u;
-        float py = panelY + 1 + s.playersTop;
-        size_t const panelAt = out.rects.size();
-
-        gMenuText const title = lay.Text( gScoreUpper( words.players ) + " (" + Number( int( state.players.size() ) ) + ")", 32 * u, .04f, gMenuFace_Label, INK_REST );
-        gMenuText room = lay.Text( state.local ? words.training : state.room, 18 * u, 0, gMenuFace_Label, INK_QUIET );
-        float const titleAbove = lay.Above( gMenuFace_Label, title.size, title.size ), roomAbove = lay.Above( gMenuFace_Label, room.size, room.size );
-        float const above = std::max( titleAbove, roomAbove );
-        float const below = std::max( title.size - titleAbove, room.size - roomAbove );
-        lay.Put( title, left, py + above );
-        float const roomRoom = std::max( 0.f, width - lay.Width( title ) - 16 * u );
-        room = lay.Fit( room, roomRoom );
-        lay.Put( room, left + width - lay.Width( room ), py + above );
-        py += above + below + 14 * u;
-        lay.Rect( left, py, width, 1, LINE, .3f );
+        lay.Panel( roomX, roomY, roomW, roomH, .9f );
+        gMenuHit const panel = { roomX, roomY, roomW, roomH, gMenuHit_Panel };
+        panels.push_back( panel );
+        float const left = roomX + 1 + s.roomSide;
+        float py = roomY + 1 + s.roomTop;
+        lay.Put( title, left, py + headAbove );
+        room = lay.Fit( room, std::max( 0.f, colsW - lay.Width( title ) - 16 * u ) );
+        lay.Put( room, left + colsW - lay.Width( room ), py + headAbove );
+        py += headAbove + headBelow + 12 * u;
+        lay.Rect( left, py, colsW, 1, LINE, .3f );
         py += 1;
 
-        // the rows, and how much of them the box shows
-        std::vector< size_t > const order = gMenuPlayerOrder( state.players );
-        float const listH = s.rowH * order.size();
-        float const maxBox = std::min( s.playersMax, s.bottom - panelY );
-        float const shown = std::max( s.rowH, std::min( listH, maxBox - ( py - panelY ) - 30 * u - 1 ) );
         // the focused row in sight, as the browser scrolls it (block: nearest)
-        float most = std::max( 0.f, listH - shown );
-        if ( follow && selected >= int( actions ) && selected < int( lanes.size() ) )
+        float const most = std::max( 0.f, listH - shown );
+        int lane = int( actions );
+        for ( size_t c = 0; c < cols.size(); ++c )
         {
-            float const rowTop = s.rowH * ( selected - actions );
-            if ( rowTop < scroll )
-                scroll = rowTop;
-            else if ( rowTop + s.rowH > scroll + shown )
-                scroll = rowTop + s.rowH - shown;
+            float y = 0, from = 0;
+            for ( size_t i = 0; i < cols[c].size(); ++i )
+            {
+                Row const & row = cols[c][i];
+                if ( row.player < 0 )
+                {
+                    y += i ? s.headGap : 0;
+                    from = y;
+                    y += s.headH;
+                    continue;
+                }
+                // a team's first player brings its head into sight too
+                if ( i == 0 || cols[c][i - 1].player >= 0 )
+                    from = y;
+                if ( follow && lane == selected )
+                {
+                    if ( from < scroll )
+                        scroll = from;
+                    else if ( y + s.rowH > scroll + shown )
+                        scroll = y + s.rowH - shown;
+                }
+                y += s.rowH;
+                ++lane;
+            }
         }
         scroll = std::max( 0.f, std::min( most, scroll ) );
         out.scroll = scroll;
         out.scrollMost = most;
         out.listX = left;
         out.listY = py;
-        out.listW = width;
+        out.listW = colsW;
         out.listH = shown;
         float const clipTop = py, clipBottom = py + shown;
+        // a rect cut to the list's box
+        auto clipped = [&]( float rx, float ry, float rw, float rh, int rgb, float alpha ) {
+            float const t = std::max( ry, clipTop ), b = std::min( ry + rh, clipBottom );
+            lay.Rect( rx, t, rw, b - t, rgb, alpha );
+        };
+        // a text cut at the list's box (a row half out of it, as the browser clips the list)
+        auto put = [&]( gMenuText t, float x, float baseline, float clip ) {
+            t.clipTop = clipTop;
+            t.clipBottom = clipBottom;
+            lay.Put( t, x, baseline, clip );
+        };
 
-        for ( size_t i = 0; i < order.size(); ++i )
+        lane = int( actions );
+        for ( size_t c = 0; c < cols.size(); ++c )
         {
-            gMenuPlayer const & p = state.players[ order[i] ];
-            float const rowY = py + s.rowH * i - scroll;
-            if ( rowY + s.rowH <= clipTop || rowY >= clipBottom )
-                continue;
-            bool const focus = int( actions + i ) == selected;
+            float const cx = left + c * ( s.colW + s.colGap );
+            float const cw = s.column ? colsW : s.colW;
+            float y = py - scroll;
+            for ( size_t i = 0; i < cols[c].size(); ++i )
             {
-                float const top = std::max( rowY, clipTop ), bottom = std::min( rowY + s.rowH, clipBottom );
-                gMenuHit const hit = { left, top, width, bottom - top, int( actions + i ) };
-                out.hits.push_back( hit );
+                Row const & row = cols[c][i];
+                gMenuGroup const & group = groups[ row.group ];
+                if ( row.player < 0 )
+                {
+                    // a team's head: swatch, name, count | YOUR TEAM | the team's score; the own team in ink on a lifted
+                    // ground
+                    if ( i )
+                        y += s.headGap;
+                    if ( y + s.headH > clipTop && y < clipBottom )
+                    {
+                        if ( group.own )
+                            clipped( cx, y, cw, s.headH, INK, .05f );
+                        clipped( cx, y + s.headH - 1, cw, 1, LINE, group.own ? .38f : .3f );
+                        int const rgb = group.own ? INK : group.team < 0 ? INK_QUIET : INK_REST;
+                        float x = cx + 8 * u;
+                        float const sy = y + ( s.headH - s.swatch ) * .5f;
+                        if ( group.team >= 0 )
+                            clipped( x, sy, s.swatch, s.swatch, Swatch( group.r, group.g, group.b ), 1 );
+                        else
+                        {
+                            clipped( x, sy, s.swatch, 1, INK_QUIET, 1 );
+                            clipped( x, sy + s.swatch - 1, s.swatch, 1, INK_QUIET, 1 );
+                            clipped( x, sy + 1, 1, s.swatch - 2, INK_QUIET, 1 );
+                            clipped( x + s.swatch - 1, sy + 1, 1, s.swatch - 2, INK_QUIET, 1 );
+                        }
+                        x += s.swatch + 10 * u;
+                        float const base = lay.Middle( gMenuFace_LabelBold, s.headSize, y, s.headH );
+                        float const right = cx + cw - 6 * u;
+                        // the score at the right end, YOUR TEAM before it
+                        int teamScore = 0;
+                        bool hasScore = false;
+                        for ( size_t k = 0; k < group.players.size() && group.team >= 0; ++k )
+                        {
+                            teamScore = hasScore ? std::max( teamScore, state.players[ group.players[k] ].teamScore ) : state.players[ group.players[k] ].teamScore;
+                            hasScore = true;
+                        }
+                        float end = right - s.scoreW;
+                        if ( hasScore )
+                        {
+                            gMenuText score = lay.Text( Number( teamScore ), s.headSize, .02f, gMenuFace_LabelBold, rgb );
+                            score.tabular = true;
+                            put( score, right - lay.Width( score ), base, 1e9f );
+                        }
+                        if ( group.own )
+                        {
+                            gMenuText yours = lay.Text( gScoreUpper( words.yours ), s.stateSize, .1f, gMenuFace_LabelBold, INK );
+                            end -= 10 * u + lay.Width( yours );
+                            put( yours, end, lay.Middle( gMenuFace_LabelBold, s.stateSize, y, s.headH ), 1e9f );
+                        }
+                        gMenuText count = lay.Text( Number( int( group.players.size() ) ), s.headSize, .02f, gMenuFace_Label, INK_QUIET );
+                        count.tabular = true;
+                        gMenuText name = lay.Text( gScoreUpper( group.team < 0 ? words.noTeam : group.name ), s.headSize, .06f, gMenuFace_LabelBold, rgb );
+                        name = lay.Fit( name, std::max( 0.f, end - 10 * u - x - 10 * u - lay.Width( count ) ) );
+                        put( name, x, base, 1e9f );
+                        put( count, x + lay.Width( name ) + 10 * u, base, 1e9f );
+                    }
+                    y += s.headH;
+                    continue;
+                }
+                gMenuPlayer const & p = state.players[ row.player ];
+                bool const focus = lane == selected;
+                if ( y + s.rowH > clipTop && y < clipBottom )
+                {
+                    float const top = std::max( y, clipTop ), bottom = std::min( y + s.rowH, clipBottom );
+                    gMenuHit const hit = { cx, top, cw, bottom - top, lane };
+                    out.hits.push_back( hit );
+                    if ( group.own )
+                        clipped( cx, y, cw, s.rowH, INK, .05f );
+                    if ( focus )
+                    {
+                        clipped( cx, y, cw, s.rowH, FOCUS, .96f );
+                        clipped( cx, y, 4 * u, s.rowH, INK, 1 );
+                    }
+                    // the row: 12u in, the dot, 10u, the name and its mark, the score in 40u at the right, 6u from the end
+                    float const dx = cx + 12 * u;
+                    clipped( dx, y + ( s.rowH - s.dot ) * .5f, s.dot, s.dot, Swatch( p.r, p.g, p.b ), 1 );
+                    float const nameX = dx + s.dot + 10 * u, scoreRight = cx + cw - 6 * u;
+                    gMenuFace const face = focus || p.local ? gMenuFace_LabelBold : gMenuFace_Label;
+                    float const base = lay.Middle( face, s.rowSize, y, s.rowH );
+                    std::string const markWord = p.local ? words.you : p.bot ? words.bot : std::string();
+                    gMenuText mark = lay.Text( gScoreUpper( markWord ), s.markSize, .1f, gMenuFace_Label, INK_QUIET );
+                    float const markW = markWord.empty() ? 0 : 10 * u + lay.Width( mark );
+                    gMenuText name = lay.Text( p.name, s.rowSize, .01f, face, INK );
+                    name = lay.Fit( name, std::max( 0.f, scoreRight - s.scoreW - 10 * u - nameX - markW ) );
+                    put( name, nameX, base, 1e9f );
+                    if ( !markWord.empty() )
+                        put( mark, nameX + lay.Width( name ) + 10 * u, lay.Middle( gMenuFace_Label, s.markSize, y, s.rowH ), 1e9f );
+                    gMenuText score = lay.Text( Number( p.score ), s.rowSize, .01f, face, INK );
+                    score.tabular = true;
+                    put( score, scoreRight - lay.Width( score ), base, 1e9f );
+                }
+                y += s.rowH;
+                ++lane;
             }
-            // a rect cut to the list's box
-            auto clipped = [&]( float rx, float ry, float rw, float rh, int rgb, float alpha ) {
-                float const top = std::max( ry, clipTop ), bottom = std::min( ry + rh, clipBottom );
-                lay.Rect( rx, top, rw, bottom - top, rgb, alpha );
-            };
-            if ( focus )
-            {
-                clipped( left, rowY, width, s.rowH, FOCUS, .96f );
-                clipped( left, rowY, 4 * u, s.rowH, INK, 1 );
-            }
-            else if ( i + 1 < order.size() )
-                clipped( left, rowY + s.rowH - 1, width, 1, LINE, .3f );
-
-            // the grid: 30u swatch | the name and its mark | 56u score, 20u apart, 4u in from the row's ends
-            float const cx = left + 4 * u, cw = width - 8 * u;
-            clipped( cx, rowY + ( s.rowH - 30 * u ) * .5f, 30 * u, 30 * u, Swatch( p.r, p.g, p.b ), 1 );
-            float const whoX = cx + 30 * u + 20 * u, whoRight = cx + cw - 56 * u - 20 * u;
-            gMenuFace const face = focus ? gMenuFace_LabelBold : gMenuFace_Label;
-            gMenuText name = lay.Text( p.name, s.rowSize, .01f, face, INK );
-            float const markSize = 19 * u;
-            std::string const markWord = p.local ? words.you : p.bot ? words.bot : std::string();
-            gMenuText mark = lay.Text( gScoreUpper( markWord ), markSize, .08f, gMenuFace_Label, INK_QUIET );
-            mark.clipTop = clipTop;
-            mark.clipBottom = clipBottom;
-            float const markW = markWord.empty() ? 0 : 18 * u + lay.Width( mark );
-            float const nameAbove = lay.Above( face, s.rowSize, s.rowSize ), markAbove = lay.Above( gMenuFace_Label, markSize, markSize );
-            float const whoAbove = markWord.empty() ? nameAbove : std::max( nameAbove, markAbove );
-            float const whoBelow = markWord.empty() ? s.rowSize - nameAbove : std::max( s.rowSize - nameAbove, markSize - markAbove );
-            float const whoBase = rowY + ( s.rowH - whoAbove - whoBelow ) * .5f + whoAbove;
-            name = lay.Fit( name, std::max( 0.f, whoRight - whoX - markW ) );
-            // a row half out of the box: its letters cut at the box's edge, as the browser clips the list
-            name.clipTop = clipTop;
-            name.clipBottom = clipBottom;
-            lay.Put( name, whoX, whoBase );
-            if ( !markWord.empty() )
-                lay.Put( mark, whoX + lay.Width( name ) + 18 * u, whoBase );
-            gMenuText score = lay.Text( Number( p.score ), s.rowSize, .01f, face, INK );
-            score.tabular = true;
-            score.clipTop = clipTop;
-            score.clipBottom = clipBottom;
-            float const scoreBase = rowY + s.rowH * .5f + ( lay.Ascent( face, s.rowSize ) - lay.Descent( face, s.rowSize ) ) * .5f;
-            lay.Put( score, cx + cw - lay.Width( score ), scoreBase );
         }
-        float const panelH = py + shown + 30 * u + 1 - panelY;
-        std::vector< gMenuRect > box;
-        {
-            gMenuLayout scratch;
-            Lay boxLay( font, measure, scratch );
-            boxLay.Panel( panelX, panelY, s.playersW, panelH, .9f );
-            gMenuHit const hit = { panelX, panelY, s.playersW, panelH, gMenuHit_Panel };
-            panels.push_back( hit );
-            box = scratch.rects;
-        }
-        out.rects.insert( out.rects.begin() + panelAt, box.begin(), box.end() );
     }
 
     // the way out: its box, ESC, the cross (Icons.tsx "x": M6 6l12 12M18 6L6 18 on a 24 grid, 1.75 wide, square ends)
@@ -558,10 +895,7 @@ gMenuLayout gMenuLay( gMenuState const & state, gMenuWords const & words, int se
         lay.Rect( closeX, closeY, closeW, closeH, GROUND, .6f );
         gMenuHit const hit = { closeX, closeY, closeW, closeH, gMenuHit_Close };
         out.hits.push_back( hit );
-        lay.Rect( closeX, closeY, closeW, 1, LINE, .38f );
-        lay.Rect( closeX, closeY + closeH - 1, closeW, 1, LINE, .38f );
-        lay.Rect( closeX, closeY + 1, 1, closeH - 2, LINE, .38f );
-        lay.Rect( closeX + closeW - 1, closeY + 1, 1, closeH - 2, LINE, .38f );
+        lay.Border( closeX, closeY, closeW, closeH, LINE, .38f );
         float const middle = closeY + closeH * .5f;
         float const escX = closeX + 1 + 16 * u;
         lay.Put( esc, escX, middle + ( lay.Ascent( gMenuFace_Label, esc.size ) - lay.Descent( gMenuFace_Label, esc.size ) ) * .5f );

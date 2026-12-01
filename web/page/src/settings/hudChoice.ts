@@ -43,9 +43,14 @@ export function is04(cockpitFile: string): boolean {
 export function classicHudChoice(cockpitFile: string): string {
   return is04(cockpitFile) ? cockpitFile : HUD_029;
 }
+// a name with a blank, a quote or a backslash goes in quotes, " and \ escaped: the game writes it so too and reads it
+// back without them (src/tron/cockpit/cCockpit.cpp cCockpitFileLine, cCockpitFileFromLine)
+export function cockpitFileText(file: string): string {
+  return /[\s"'\\]/.test(file) ? '"' + file.replace(/["\\]/g, "\\$&") + '"' : file;
+}
 export function classicHudValues(choice: string): [string, string][] {
   return [
-    ["COCKPIT_FILE", choice === HUD_029 ? "" : choice],
+    ["COCKPIT_FILE", choice === HUD_029 ? "" : cockpitFileText(choice)],
     ["SHOW_HUD", "1"]
   ];
 }

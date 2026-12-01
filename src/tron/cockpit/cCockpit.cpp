@@ -186,25 +186,70 @@ tString cCockpitFileTitle(tString const &name) {
 
 static tString sc_cockpitFile;
 
+tString cCockpitFileFromLine(std::string const &line) {
+    static char const *const blanks = " \t\r\n";
+    size_t const start = line.find_first_not_of(blanks);
+    if (start == std::string::npos)
+        return tString();
+    std::string name = line.substr(start, line.find_last_not_of(blanks) - start + 1);
+    char const quote = name[0];
+    if (name.size() >= 2 && (quote == '"' || quote == '\'') && name.back() == quote) {
+        std::string inner;
+        for (size_t i = 1; i + 1 < name.size(); ++i) {
+            char const next = name[i + 1];
+            if (name[i] == '\\' && i + 2 < name.size() && (next == '"' || next == '\'' || next == '\\'))
+                ++i;
+            inner += name[i];
+        }
+        name = inner;
+    }
+    return tString(name.c_str());
+}
+
+std::string cCockpitFileLine(tString const &name) {
+    std::string const text(static_cast<char const *>(name));
+    if (text.find_first_of(" \t\r\n\"'\\") == std::string::npos)
+        return text;
+    std::string quoted = "\"";
+    for (char const c : text) {
+        if (c == '"' || c == '\\')
+            quoted += '\\';
+        quoted += c;
+    }
+    return quoted + "\"";
+}
+
 // COCKPIT_FILE takes only the names of the files that come with the game and of those in the cockpit folder; any other
-// name gives the default file, and no name at all the classic HUD
+// name gives the default file, and no name at all the classic HUD. The name is the whole rest of the line (a name with
+// a blank, from an old user.cfg without quotes too), and it is written in quotes when it needs them
 class cCockpitFileConf : public tConfItem<tString> {
 public:
     cCockpitFileConf() : tConfItemBase("COCKPIT_FILE"), tConfItem<tString>("COCKPIT_FILE", sc_cockpitFile) {}
     void ReadVal(std::istream &s) {
         std::string rest;
         std::getline(s, rest);
-        size_t const start = rest.find_first_not_of(" \t\r");
-        if (start == std::string::npos) {
-            if (*static_cast<char const *>(*target)) {
-                *target = tString();
-                changed = true;
-            }
+        tString name = cCockpitFileFromLine(rest);
+        if (*static_cast<char const *>(name))
+            name = cCockpitFileName(name);
+        if (name == *target)
+            return;
+        if (!Writable()) {
+            con << tOutput("$nconfig_error_protected", title);
             return;
         }
-        std::istringstream value(rest.substr(start) + "\n");
-        tConfItem<tString>::ReadVal(value);
-        *target = cCockpitFileName(*target);
+        if (printChange) {
+            tOutput o;
+            o.SetTemplateParameter(1, title);
+            o.SetTemplateParameter(2, *target);
+            o.SetTemplateParameter(3, name);
+            o << "$config_value_changed";
+            con << o;
+        }
+        *target = name;
+        changed = true;
+    }
+    void WriteVal(std::ostream &s) {
+        s << cCockpitFileLine(*target);
     }
 };
 static cCockpitFileConf sc_cockpitFileConf;

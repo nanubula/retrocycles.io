@@ -65,6 +65,24 @@ public:
 
     bool IsSynced() const; //!< returns whether the timer is synced sufficiently well to allow rendering
 
+    //! the client's estimate of the server's clock, for the timer's tests
+    struct Diag
+    {
+        REAL offset;          //!< startTimeOffset_'s average: where the syncs put the start
+        REAL offsetVariance;  //!< its expected variance
+        REAL smoothedOffset;  //!< the offset in use (startTimeSmoothedOffset_)
+        REAL drift;           //!< the clock rate correction (startTimeDrift_'s average); the game clock runs at speed + drift
+        REAL lastRemoteTime;  //!< the server's time in the last sync, with the ping added
+        REAL lastSyncOffset;  //!< the start that sync gave alone
+        int syncs;            //!< syncs processed so far
+    };
+    Diag GetDiag() const;
+
+    //! a sync from the server, as ReadSync takes it (for the tests)
+    void TestReceiveSync( REAL remoteTime, REAL remoteSpeed ){ remoteCurrentTime_ = remoteTime; remoteSpeed_ = remoteSpeed; sync_ = true; }
+    //! the start a client's timer has (eTimer(nMessage&)), and a client's handling of its own clock, for the tests
+    void TestClientStart(){ lastStartTime_ = lastRemoteTime_ = 0; startTimeDrift_.Reset(); startTimeDrift_.Add( 0, 10000 ); testClient_ = true; }
+
 private:
     mutable double creationSystemTime_; //!< the rough system time this timer was created at
     double smoothedSystemTime_;         //!< the smoothed system time
@@ -76,6 +94,12 @@ private:
     
     REAL lastStartTime_;                //!< last received start time
     REAL lastRemoteTime_;               //!< last received time
+    REAL lastRawStartTime_ = 0;         //!< the start the last sync gave without the ping (the clock rate)
+    REAL lastRawRemoteTime_ = 0;        //!< the last received time without the ping
+    int syncCount_ = 0;                 //!< syncs processed (GetDiag)
+    bool resync_ = false;               //!< the client's clock had a break: the next sync starts the estimate again
+    int clockJumps_ = 0;                //!< the clock jumps tSysTime had caught at the last SyncTime
+    bool testClient_ = false;           //!< TestClientStart
 
     bool sync_;                         //!< is a sync ready to process?
     REAL remoteCurrentTime_, remoteSpeed_; //!< if so, the sync data

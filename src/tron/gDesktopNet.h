@@ -75,6 +75,9 @@ int NextCheckMs( State state, double secondsInState );
 Route LookUp( bool ipv6 );
 //! a proxy is set for this user
 bool ProxySet();
+//! a host name's IPv4 address as text ("192.0.2.1"), empty when there is none. The OS's lookup, which can take seconds: for a
+//! worker thread (it is thread-safe), not the frame (nServerInfo's master list)
+std::string LookUpIPv4( std::string const & host );
 //! all of it now. A test build reads the override file that RETROCYCLES_NET_TEST names first.
 State Now();
 

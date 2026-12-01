@@ -225,6 +225,40 @@ TEST_SUITE("cCockpit")
         CHECK( cCockpitCurrentFile() == before );
     }
 
+    TEST_CASE("COCKPIT_FILE takes the whole line as the name and writes it so that it reads back the same")
+    {
+        // the rest of the line, trimmed, without the quotes around it
+        CHECK( cCockpitFileFromLine( "  AATeam/classic.aacockpit.xml \r" ) == "AATeam/classic.aacockpit.xml" );
+        CHECK( cCockpitFileFromLine( "my hud.aacockpit.xml" ) == "my hud.aacockpit.xml" );
+        CHECK( cCockpitFileFromLine( "\"my hud.aacockpit.xml\"" ) == "my hud.aacockpit.xml" );
+        CHECK( cCockpitFileFromLine( "'my hud.aacockpit.xml'" ) == "my hud.aacockpit.xml" );
+        CHECK( cCockpitFileFromLine( "\"a \\\"b\\\" \\\\c\"" ) == "a \"b\" \\c" );
+        CHECK( cCockpitFileFromLine( "\"x" ) == "\"x" );
+        CHECK( cCockpitFileFromLine( " \t" ) == "" );
+        // written as it is, or in quotes when it needs them; each reads back the same
+        CHECK( cCockpitFileLine( tString( "AATeam/classic.aacockpit.xml" ) ) == "AATeam/classic.aacockpit.xml" );
+        CHECK( cCockpitFileLine( tString( "my hud.aacockpit.xml" ) ) == "\"my hud.aacockpit.xml\"" );
+        CHECK( cCockpitFileLine( tString( "a\"b" ) ) == "\"a\\\"b\"" );
+        for ( char const * name : { "", "AATeam/classic.aacockpit.xml", "my hud.aacockpit.xml", " lead and end ", "a\"b", "\"q\"", "'q'",
+                                    "a\\b", "end\\", "tab\there", "two  blanks" } )
+        {
+            CAPTURE( name );
+            CHECK( cCockpitFileFromLine( cCockpitFileLine( tString( name ) ) ) == name );
+        }
+
+        // the item: a quoted name of a file that comes with the game; a name with a blank as a whole, not its first word
+        tString const before = cCockpitCurrentFile();
+        Run( "COCKPIT_FILE \"AATeam/classic.aacockpit.xml\"" );
+        CHECK( cCockpitCurrentFile() == "AATeam/classic.aacockpit.xml" );
+        Run( "COCKPIT_FILE" );
+        CHECK( cCockpitCurrentFile() == "" );
+        Run( "COCKPIT_FILE AATeam/classic.aacockpit.xml and more" );
+        CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        Run( "COCKPIT_FILE   AATeam/classic.aacockpit.xml  " );
+        CHECK( Value( "COCKPIT_FILE" ) == "AATeam/classic.aacockpit.xml" );
+        cCockpitSetFile( before );
+    }
+
     TEST_CASE("values format and compare as in 0.4")
     {
         cValue::Int minutes( 5 );
@@ -258,6 +292,42 @@ TEST_SUITE("cCockpit")
         CHECK_FALSE( cValue::ParseFloat( tString( "player_speed" ), f ) );
     }
 
+    TEST_CASE("a HUD file's widths, digits and numbers stay in range")
+    {
+        cValue::Int wide( 5 );
+        wide.SetMinsize( 2000000000 );
+        CHECK( std::strlen( wide.GetString() ) == 64 );
+        wide.SetMinsize( -3 );
+        CHECK( wide.GetString() == "5" );
+        cValue::Float exact( 2.25f );
+        exact.SetPrecision( 1000 );
+        CHECK( exact.GetString() == "2.250000000" );
+        exact.SetPrecision( -1 );
+        CHECK( exact.GetString() == "2" );
+
+        cXmlDocument doc;
+        REQUIRE( doc.Read( "<Resource type=\"aacockpit\"><Position x=\"nan\" y=\"inf\"/><Size width=\"1e39\" height=\"0.5\"/></Resource>", "range" ) );
+        cXmlNode position = doc.Root().GetFirstChild();
+        while ( position && !position.IsOfType( "Position" ) )
+            ++position;
+        REQUIRE( position );
+        float x = 7, y = 7;
+        position.GetProp( "x", x );
+        position.GetProp( "y", y );
+        CHECK( x == 7 );
+        CHECK( y == 7 );
+        cXmlNode size = position;
+        ++size;
+        while ( size && !size.IsOfType( "Size" ) )
+            ++size;
+        REQUIRE( size );
+        float width = 1, height = 1;
+        size.GetProp( "width", width );
+        size.GetProp( "height", height );
+        CHECK( width == 1 );
+        CHECK( height == doctest::Approx( 0.5 ) );
+    }
+
     TEST_CASE("a 0.4 user.cfg brings its camera settings, EXPLOSION_HUD and COCKPIT_FILE")
     {
         std::istringstream in( sc_user04 );
@@ -265,7 +335,7 @@ TEST_SUITE("cCockpit")
         tSettingsImport::ReadLines( in, true, RealLookup, result );
 
         // the camera settings are settings user.cfg does not keep, in 0.4 too: they go to the game's own autoexec.cfg. Here
-        // user.cfg keeps the glance mode and its two switches (the Settings page sets them)
+        // user.cfg keeps 0.4's glance settings (the Settings page sets them; no stock .cfg file sets them at the start)
         for ( char const * name : { "CAMERA_EYE_DISTANCE", "CAMERA_FREE_START_PITCH", "CAMERA_FREE_START_ROTATE",
                                     "CAMERA_GLANCE_ANGULAR_VELOCITY", "CAMERA_GLANCE_ANGULAR_VELOCITY_BONUS", "CAMERA_GLANCE_MODE",
                                     "CAMERA_GLANCE_RETURN", "CAMERA_GLANCE_RETURN_STOP", "CAMERA_GLANCE_RETURN_STOP_SMART",
@@ -274,8 +344,8 @@ TEST_SUITE("cCockpit")
         {
             CAPTURE( name );
             std::string const n( name );
-            bool const user = n == "COCKPIT_FILE" || n == "EXPLOSION_HUD" || n == "CAMERA_GLANCE_MODE" || n == "CAMERA_GLANCE_RETURN" ||
-                              n == "CAMERA_GLANCE_STACKING";
+            bool const user = n == "COCKPIT_FILE" || n == "EXPLOSION_HUD" || n.compare( 0, 14, "CAMERA_GLANCE_" ) == 0 ||
+                              n.compare( 0, 21, "CAMERA_SMART_GLANCING" ) == 0;
             CHECK( RealLookup( name ) == ( user ? tSettingsImport::Kind_Saved : tSettingsImport::Kind_Unsaved ) );
             bool found = false;
             for ( std::string const & line : user ? result.saved : result.unsaved )
@@ -289,16 +359,16 @@ TEST_SUITE("cCockpit")
         CHECK( Has( result.saved, "ALLOW_CAM_1_7 1" ) );
         CHECK( Has( result.saved, "ALLOW_CAM_1_5 0" ) );
         CHECK( Has( result.saved, "ALLOW_CAM_1_6 1" ) );
-        // PLAYER_1, the four camera lines, COCKPIT_FILE, EXPLOSION_HUD and the three glance lines
-        size_t const saved = 10;
+        // PLAYER_1, the four camera lines, COCKPIT_FILE, EXPLOSION_HUD and the nine glance lines
+        size_t const saved = 16;
 #else
         // the player settings are the client's
-        size_t const saved = 5;
+        size_t const saved = 11;
 #endif
         CHECK( Has( result.unknown, "CAMERA_GLANCE_SNAP" ) );
         CHECK( Has( result.machine, "SAVED_IN_VERSION" ) );
         CHECK( result.saved.size() == saved );
-        CHECK( result.unsaved.size() == 11 );
+        CHECK( result.unsaved.size() == 5 );
         CHECK( result.keys == 0 );
 
         tSettingsImport::Install install;
@@ -307,7 +377,7 @@ TEST_SUITE("cCockpit")
         install.version = "0.4.0";
         std::string const report = tSettingsImport::Report( install, result );
         std::ostringstream imported;
-        imported << "Imported: " << saved + 11 << " settings, 0 key binds";
+        imported << "Imported: " << saved + 5 << " settings, 0 key binds";
         CHECK( report.find( imported.str() ) != std::string::npos );
 
         // run them: the cockpit file that is not one of the game's gives the default
@@ -489,6 +559,14 @@ TEST_SUITE("cCockpit")
         Run( "COCKPIT_FILE vov/other.aacockpit.xml" );
         CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
         Run( "COCKPIT_FILE ../vov/mine-0.0.1.aacockpit.xml" );
+        CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        // a name with a blank is no cockpit folder name (tSettingsImport::IsCockpitName): read whole, it gives the default
+        folder.Write( "vov/my hud.aacockpit.xml", sc_mine );
+        cCockpitImportedRefresh();
+        CHECK( cCockpitFileNames().size() == 8 );
+        Run( "COCKPIT_FILE \"vov/my hud.aacockpit.xml\"" );
+        CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        Run( "COCKPIT_FILE vov/my hud.aacockpit.xml" );
         CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
         Run( "COCKPIT_FILE" );
 

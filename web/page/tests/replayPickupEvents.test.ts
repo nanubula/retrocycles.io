@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { eventsOfPack, withKillPoints, type PackEvent } from "../src/components/tournaments/history/replay/pure.ts";
-import { isSumo, planShots, ringDistance, ringShare, sumoDistance, sumoSpec, sumoZone, wideSpec, zoneRadiusAt, SUMO_FOV, SUMO_LEAST, SUMO_RING, SUMO_TURN, WIDE_ZOOM } from "../src/components/tournaments/history/replay/director.ts";
+import { openingCam } from "../src/components/tournaments/history/replay/prefs.ts";
+import { gameKind, isSumo, planShots, ringDistance, ringShare, sumoDistance, sumoSpec, sumoZone, wideSpec, zoneRadiusAt, SUMO_FOV, SUMO_LEAST, SUMO_RING, SUMO_TURN, WIDE_ZOOM } from "../src/components/tournaments/history/replay/director.ts";
 import type { ReplayEvent, RoundFacts, Side } from "../src/components/tournaments/history/replay/model.ts";
 import type { RoundInfo } from "../src/aa/types.ts";
 
@@ -89,9 +90,32 @@ test("a side's base taken takes tronstats' points; teams without a side get one 
   assert.equal(eventsOfPack(many, info(), sides).length, 1);
 });
 
-test("isSumo: the pickup rooms' team sumo and sumobar only", () => {
-  for (const m of ["tst", "sbt", "pickup-tst", "Team Sumo", "sumobar"]) assert.equal(isSumo(m), true, m);
-  for (const m of ["fort", "qp-ffa", "private-sumo", "", null]) assert.equal(isSumo(m), false, String(m));
+test("isSumo: team sumo, sumobar and a device's sumo, not the 1v1 rooms", () => {
+  for (const m of ["tst", "sbt", "pickup-tst", "Team Sumo", "sumobar", "sumo", "Chicago Sumobar"]) assert.equal(isSumo(m), true, m);
+  for (const m of ["fort", "qp-ffa", "private-sumo", "fortress", "deathmatch", "", null]) assert.equal(isSumo(m), false, String(m));
+});
+
+test("gameKind: the mode first, else the server's name", () => {
+  assert.equal(gameKind("sumo", "Some Server"), "sumo");
+  assert.equal(gameKind("sbt", ""), "sumo");
+  assert.equal(gameKind("fortress", "Chicago Sumobar"), "fortress");
+  assert.equal(gameKind("qp-fort", null), "fortress");
+  assert.equal(gameKind("fort", null), "fortress");
+  assert.equal(gameKind("deathmatch", "Sumo Lovers"), "other");
+  assert.equal(gameKind("private-sumo", null), "other");
+  assert.equal(gameKind("", "Chicago Sumobar"), "sumo");
+  assert.equal(gameKind(null, "Open Fortress US"), "fortress");
+  assert.equal(gameKind(null, "Snake Survival"), "other");
+});
+
+test("openingCam: FOLLOW for a game that is not sumo or fortress, unless the viewer chose", () => {
+  const none = { cam: "auto" as const, camSet: false };
+  assert.equal(openingCam(none, false, "other"), "follow");
+  assert.equal(openingCam(none, false, "sumo"), "auto");
+  assert.equal(openingCam(none, false, "fortress"), "auto");
+  assert.equal(openingCam(none, true, "other"), "auto");
+  assert.equal(openingCam({ cam: "auto", camSet: true }, false, "other"), "auto");
+  assert.equal(openingCam({ cam: "wide", camSet: true }, false, "sumo"), "wide");
 });
 
 function facts(sumo: boolean, events: ReplayEvent[]): RoundFacts {

@@ -37,7 +37,7 @@ const CODE_KEY: Record<string, PlainKey> = {
   guest: "profile.error.guest",
   linking_off: "profile.error.linking_off",
   game_passwords_off: "profile.error.game_passwords_off",
-  too_many_game_passwords: "profile.error.too_many_game_passwords",
+  game_passwords_retired: "profile.error.game_passwords_retired",
   game_password_not_found: "profile.error.game_password_not_found",
   csrf_header_missing: "profile.error.csrf_header_missing",
   origin_not_allowed: "profile.error.origin_not_allowed",

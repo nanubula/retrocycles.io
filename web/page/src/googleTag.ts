@@ -3,15 +3,20 @@
 // (GET /v1/platform/config googleAnalytics: the EEA, the UK, Switzerland, or a country it cannot
 // tell; platform README "Google Analytics").
 //
-// - Consent not needed: the tag runs with analytics_storage granted (the _ga cookies), no banner.
-// - Consent needed: analytics_storage denied (cookieless pings) until the visitor presses Accept
-//   on the banner (components/CookieBanner.tsx); Decline keeps it denied. The choice is kept in
+// - Consent not needed: the tag runs with analytics_storage granted (the _ga cookies), no banner. A Decline (/?cookies) or
+//   Settings' USAGE STATISTICS off (the same choice) keeps gtag.js from loading at all.
+// - Consent needed: gtag.js is not loaded at all until the visitor presses Accept on the banner
+//   (components/CookieBanner.tsx): nothing goes to Google before, and Decline keeps it so. The
+//   events of the page load wait in the dataLayer and go once it loads. The choice is kept in
 //   localStorage (rc.cookies: "granted" or "denied"; blocked storage asks again next time).
 //   /?cookies shows the banner again anywhere, so a choice can be changed (the privacy page links it).
 // - Always: the ad signals denied; nothing with Global Privacy Control, in community mode, or
 //   inside Discord (its proxy lets the Activity reach its own origin only), or in an automated
-//   browser (a test run). The X embed loads the tag but never shows the banner (a post's card
-//   is no place for one): there it stays denied.
+//   browser (a test run). The X embed never shows the banner (a post's card is no place for
+//   one): where consent is needed, it loads the tag only after an Accept on the site.
+// - The desktop client never loads the tag either. Where the platform wants consent for the usage statistics
+//   (analytics.ts), its page asks about them alone (desktopAsks: the banner without Google's name), with the same
+//   stored answer, and sends nothing until Accept.
 // - No inline script (the Content-Security-Policy has none): gtag() is defined here and gtag.js
 //   is added as a script from www.googletagmanager.com, crossorigin so it passes the page's
 //   cross-origin isolation (it answers with CORS and CORP headers).
@@ -22,9 +27,11 @@
 // - The page's own campaign codes (?c=, the usage events' campaign) become GA's campaign when the
 //   address has no utm_ parameters of its own: page_location carries them (campaignLocation).
 //   page_location is always set, to the path and the campaign only: no other parameter reaches GA.
+import { useSyncExternalStore } from "react";
 import { platformSession } from "./platform/session";
 import { automated, deviceClass, type EventName, type Props } from "./platform/analytics";
 import { DISCORD, EMBED, publicPath } from "./links";
+import { isDesktop } from "./aa/host/interface";
 
 declare global {
   interface Window {
@@ -38,6 +45,35 @@ const KEY = "rc.cookies";
 
 let started = false;
 let measurementId: string | null = null;
+let loaded = false;
+
+// gtag.js itself, once: where consent is needed, only after Accept (tagLoads)
+function loadTag() {
+  if (loaded || !measurementId) return;
+  loaded = true;
+  const script = document.createElement("script");
+  script.async = true;
+  script.crossOrigin = "anonymous";
+  script.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(measurementId);
+  document.head.appendChild(script);
+}
+
+// Google's cookies (analytics_storage) by the stored choice
+export function storageGranted(required: boolean, stored: CookieChoice | null): boolean {
+  return required ? stored === "granted" : stored !== "denied";
+}
+
+// whether gtag.js loads at the start: where consent is needed only with an Accept kept from before; elsewhere unless the
+// visitor declined or turned off Settings' USAGE STATISTICS (the same choice): off means no Google at all
+export function tagLoads(required: boolean, stored: CookieChoice | null): boolean {
+  return required ? stored === "granted" : stored !== "denied";
+}
+
+// the desktop client's question about the usage statistics alone: only where they are on and need consent, and not
+// answered yet (or /?cookies)
+export function desktopAsks(analyticsOn: boolean, required: boolean, stored: CookieChoice | null, askAgain: boolean): boolean {
+  return analyticsOn && required && (askAgain || stored === null);
+}
 // GA's events waiting for the platform's answer (null once it answered)
 let waiting: [string, Record<string, string | number>][] | null = [];
 let bannerUp = false;
@@ -103,8 +139,16 @@ export function cookieChoice(): CookieChoice | null {
 
 const choiceListeners = new Set<(choice: CookieChoice) => void>();
 
-export function onCookieChoice(listener: (choice: CookieChoice) => void) {
+export function onCookieChoice(listener: (choice: CookieChoice) => void): () => void {
   choiceListeners.add(listener);
+  return () => {
+    choiceListeners.delete(listener);
+  };
+}
+
+// the stored answer for rendering (Settings' USAGE STATISTICS switch sets it with chooseCookies)
+export function useCookieChoice(): CookieChoice | null {
+  return useSyncExternalStore(onCookieChoice, readChoice, () => null);
 }
 
 // the banner's Accept / Decline
@@ -115,6 +159,7 @@ export function chooseCookies(choice: CookieChoice) {
   if (!measurementId) return;
   gtag("consent", "update", { analytics_storage: choice });
   if (choice === "denied") clearGoogleCookies();
+  else loadTag();
 }
 
 // once per page load, after the platform has answered
@@ -140,11 +185,17 @@ export function startGoogleTag() {
   void platformSession().then((state) => {
     if (state.mode !== "platform") return;
     const ga = state.config.googleAnalytics;
+    if (isDesktop()) {
+      // no Google in the desktop client (cookies of an older page that loaded the tag go too); analytics.ts reads the same rule
+      clearGoogleCookies();
+      if (desktopAsks(state.config.features.analytics === true, ga?.consentRequired === true, readChoice(), askAgain)) setBanner(true);
+      return;
+    }
     if (!ga || typeof ga.measurementId !== "string" || !/^G-[A-Z0-9]+$/.test(ga.measurementId)) return;
     measurementId = ga.measurementId;
     const required = ga.consentRequired !== false;
     const stored = readChoice();
-    const granted = required ? stored === "granted" : stored !== "denied";
+    const granted = storageGranted(required, stored);
 
     gtag("consent", "default", {
       analytics_storage: granted ? "granted" : "denied",
@@ -158,11 +209,7 @@ export function startGoogleTag() {
     for (const [name, params] of waiting ?? []) gtag("event", name, params);
     waiting = null;
 
-    const script = document.createElement("script");
-    script.async = true;
-    script.crossOrigin = "anonymous";
-    script.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(measurementId);
-    document.head.appendChild(script);
+    if (tagLoads(required, stored)) loadTag();
 
     if (!EMBED && (askAgain || (required && stored === null))) setBanner(true);
   }).finally(() => {
@@ -208,6 +255,8 @@ function campaignLocation(): string {
 // a usage event (analytics.ts track()), as GA's event when GA has one for it
 export function gaEvent(name: EventName, props?: Props) {
   if (waiting === null && !measurementId) return;
+  // turned off during the visit: a tag that already loaded hears nothing more
+  if (readChoice() === "denied") return;
   let event: string | null = null;
   const params: Record<string, string | number> = {};
   switch (name) {

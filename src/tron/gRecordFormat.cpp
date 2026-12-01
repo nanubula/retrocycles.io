@@ -20,6 +20,8 @@ namespace
 {
 float const kCoord = 1e7f;
 float const kTime = 1e8f;
+float const kAngle = 8;     // radians, a little past a turn either way
+float const kFov = 360;     // degrees
 
 class Out
 {
@@ -330,6 +332,64 @@ bool Write( std::vector< uint8_t > & out, Text const & t )
     return o.Done();
 }
 
+bool WriteAuths( std::vector< uint8_t > & out, std::vector< Auth > const & auths )
+{
+    if ( auths.size() > 65535 )
+        return false;
+    Out o( out, Ev_Auths );
+    o.U16( uint16_t( auths.size() ) );
+    for ( Auth const & a : auths )
+    {
+        o.U16( a.player );
+        o.Str( a.auth, Limits::kMaxAuth );
+    }
+    return o.Done();
+}
+
+bool Write( std::vector< uint8_t > & out, PingCharity const & p )
+{
+    Out o( out, Ev_PingCharity );
+    o.U8( p.of );
+    o.U16( p.player );
+    o.F32( p.t );
+    o.U32( uint32_t( p.value ) );
+    return o.Done();
+}
+
+bool Write( std::vector< uint8_t > & out, View const & v )
+{
+    Out o( out, Ev_View );
+    o.U16( v.player );
+    o.F32( v.t );
+    o.U8( v.kind );
+    switch ( v.kind )
+    {
+    case ViewKind_Key:
+        o.U8( v.key );
+        o.U8( uint8_t( ( v.down ? 1 : 0 ) | ( v.eventClock ? 2 : 0 ) ) );
+        break;
+    case ViewKind_Mode:
+        o.U8( v.mode );
+        break;
+    case ViewKind_Setting:
+        o.U8( v.setting );
+        o.F32( v.value );
+        break;
+    case ViewKind_Pose:
+        o.F32( v.x );
+        o.F32( v.y );
+        o.F32( v.z );
+        o.F32( v.yaw );
+        o.F32( v.pitch );
+        o.F32( v.fov );
+        break;
+    default:
+        // a kind from a newer writer: its kind only
+        break;
+    }
+    return o.Done();
+}
+
 size_t FrameAt( uint8_t const * data, size_t size, int & type )
 {
     if ( size < 3 )
@@ -433,12 +493,66 @@ bool EventReader::Next( Event & e )
             e.roundEnd.t = in.F32( kTime );
             e.roundEnd.winnerTeam = in.U16();
             break;
+        case Ev_View:
+            e.view.player = in.U16();
+            e.view.t = in.F32( kTime );
+            e.view.kind = in.U8();
+            switch ( e.view.kind )
+            {
+            case ViewKind_Key:
+            {
+                e.view.key = in.U8();
+                uint8_t const flags = in.U8();
+                e.view.down = flags & 1;
+                e.view.eventClock = ( flags >> 1 ) & 1;
+                break;
+            }
+            case ViewKind_Mode:
+                e.view.mode = in.U8();
+                break;
+            case ViewKind_Setting:
+                e.view.setting = in.U8();
+                e.view.value = in.F32( kCoord );
+                break;
+            case ViewKind_Pose:
+                e.view.x = in.F32( kCoord );
+                e.view.y = in.F32( kCoord );
+                e.view.z = in.F32( kCoord );
+                e.view.yaw = in.F32( kAngle );
+                e.view.pitch = in.F32( kAngle );
+                e.view.fov = in.F32( kFov );
+                break;
+            default:
+                // a kind from a newer writer: the event keeps its kind only
+                break;
+            }
+            break;
+        case Ev_PingCharity:
+            e.pingCharity.of = in.U8();
+            e.pingCharity.player = in.U16();
+            e.pingCharity.t = in.F32( kTime );
+            e.pingCharity.value = int32_t( in.U32() );
+            ok = e.pingCharity.of <= 1;
+            break;
         case Ev_Text:
             e.text.kind = in.U8();
             e.text.player = in.U16();
             e.text.t = in.F32( kTime );
             e.text.text = in.Str();
             break;
+        case Ev_Auths:
+        {
+            size_t const n = in.U16();
+            e.auths.clear();
+            for ( size_t i = 0; i < n && in.Ok(); ++i )
+            {
+                Auth a;
+                a.player = in.U16();
+                a.auth = in.Str( Limits::kMaxAuth );
+                e.auths.push_back( std::move( a ) );
+            }
+            break;
+        }
         default:
             // a type this reader does not know
             pos_ += frame;
@@ -879,7 +993,7 @@ bool WriteCompactFile( std::vector< uint8_t > & out, std::vector< Event > const 
             haveStart = true;
             start = e.clock.t;
         }
-        if ( e.type == Ev_Clock || e.type == Ev_Text )
+        if ( e.type == Ev_Clock || e.type == Ev_Text || e.type == Ev_PingCharity )
             continue;
         if ( e.type != Ev_Cycle )
         {
@@ -912,6 +1026,9 @@ bool WriteCompactFile( std::vector< uint8_t > & out, std::vector< Event > const 
             case Ev_Zone: ok = Write( other, e.zone ); break;
             case Ev_SetupDone: ok = WriteSetupDone( other, e.t ); break;
             case Ev_RoundEnd: ok = Write( other, e.roundEnd ); break;
+            case Ev_Auths: ok = WriteAuths( other, e.auths ); break;
+            // the view stays: a public file never gets it (PublicCopy), the round's view file is made of it
+            case Ev_View: ok = Write( other, e.view ); break;
             default: ok = false; break;
             }
             if ( !ok )
@@ -1107,6 +1224,12 @@ bool EventTime( Event const & e, float & t )
         return true;
     case Ev_RoundEnd:
         t = e.roundEnd.t;
+        return true;
+    case Ev_View:
+        t = e.view.t;
+        return true;
+    case Ev_PingCharity:
+        t = e.pingCharity.t;
         return true;
     case Ev_Text:
         t = e.text.t;
@@ -1463,9 +1586,43 @@ std::string ToText( Event const & e )
     case Ev_RoundEnd:
         std::snprintf( b, sizeof b, "ROUND_END t=%.4f winner=%d", e.roundEnd.t, e.roundEnd.winnerTeam );
         return b;
+    case Ev_View:
+    {
+        View const & v = e.view;
+        if ( v.kind == ViewKind_Key )
+            std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d key=%d %s%s", v.t, v.player, v.key, v.down ? "down" : "up", v.eventClock ? "" : " frame_clock" );
+        else if ( v.kind == ViewKind_Mode )
+            std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d mode=%d", v.t, v.player, v.mode );
+        else if ( v.kind == ViewKind_Setting )
+            std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d setting=%d value=%.4g", v.t, v.player, v.setting, v.value );
+        else if ( v.kind == ViewKind_Pose )
+            std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d pose=%.2f,%.2f,%.2f yaw=%.3f pitch=%.3f fov=%.1f", v.t, v.player, v.x, v.y, v.z, v.yaw,
+                           v.pitch, v.fov );
+        else
+            std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d kind=%d", v.t, v.player, v.kind );
+        return b;
+    }
+    case Ev_PingCharity:
+        std::snprintf( b, sizeof b, "PING_CHARITY t=%.4f %s id=%d value=%d", e.pingCharity.t, e.pingCharity.of ? "server" : "player",
+                       e.pingCharity.player, int( e.pingCharity.value ) );
+        return b;
     case Ev_Text:
         std::snprintf( b, sizeof b, "TEXT t=%.4f kind=%d player=%d text=%.300s", e.text.t, e.text.kind, e.text.player, e.text.text.c_str() );
         return b;
+    case Ev_Auths:
+    {
+        std::string out = "AUTHS";
+        for ( Auth const & a : e.auths )
+        {
+            if ( out.size() > 800 )
+            {
+                out += " ...";
+                break;
+            }
+            out += " " + std::to_string( a.player ) + "=" + a.auth.substr( 0, 80 );
+        }
+        return out;
+    }
     default:
         std::snprintf( b, sizeof b, "UNKNOWN type=%d", e.type );
         return b;

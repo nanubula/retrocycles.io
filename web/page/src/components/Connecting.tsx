@@ -138,7 +138,7 @@ export function Connecting({ kind, session, resource, finding, sub, keys, duel, 
         <StepLine id={key} label={label} say={say} />
         {finding?.phase === "duel" ? (
           <div className="connect-link" id="duel-link">
-            <p className="connect-link-text" id="duel-link-text" title={finding.link}>
+            <p className="connect-link-text" id="duel-link-text" data-tip={finding.link}>
               {finding.link}
             </p>
             {onCopy && (

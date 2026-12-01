@@ -5155,6 +5155,55 @@ static tConfItem< REAL > sg_fadeOutNameOpacity( "FADEOUT_NAME_OPACITY", fadeOutN
 static bool sg_displayColoredNameOverCycles = false;
 static tConfItem< bool > sg_displayColoredNameOverCyclesConf( "DISPLAY_COLORED_NAMES_OVER_CYCLES", sg_displayColoredNameOverCycles );
 
+// the names this viewer sees over other players' cycles in a network game instead of their own (the page's "tronstats
+// nicknames" setting, web/wasm/API.md SHOWN_NAMES): entries "<network id>=<name>" split by ";". Only what this client
+// draws changes: nothing is sent, and it is never saved
+class gShownNamesConf: public tConfItemLine
+{
+public:
+    gShownNamesConf( char const * title, tString & s ): tConfItemBase( title ), tConfItemLine( title, s ) {}
+    bool Save() override { return false; }
+};
+static tString sg_shownNames;
+static gShownNamesConf sg_shownNamesConf( "SHOWN_NAMES", sg_shownNames );
+
+//! the name SHOWN_NAMES gives the player with this network id; false: none
+static bool sg_ShownName( unsigned short id, tString & shown )
+{
+    static std::string parsedFrom;
+    static std::map< unsigned short, std::string > names;
+    // read again only when the value changed (each name tag of each frame asks)
+    char const * const value = static_cast< char const * >( sg_shownNames );
+    if ( parsedFrom != value )
+    {
+        parsedFrom = value;
+        std::string const & config = parsedFrom;
+        names.clear();
+        size_t from = 0;
+        while ( from < config.size() )
+        {
+            size_t end = config.find( ';', from );
+            if ( end == std::string::npos )
+                end = config.size();
+            std::string const entry = config.substr( from, end - from );
+            from = end + 1;
+            size_t const eq = entry.find( '=' );
+            if ( eq == std::string::npos || eq + 1 >= entry.size() )
+                continue;
+            int const key = atoi( entry.substr( 0, eq ).c_str() );
+            if ( key > 0 && key < 65536 )
+                names[ static_cast< unsigned short >( key ) ] = entry.substr( eq + 1 );
+        }
+    }
+    if ( names.empty() || sn_GetNetState() != nCLIENT )
+        return false;
+    auto const it = names.find( id );
+    if ( it == names.end() )
+        return false;
+    shown = tString( it->second.c_str() );
+    return true;
+}
+
 
 void gCycle::RenderName( const eCamera* cam ) {
     if ( !this->Player() )
@@ -5238,8 +5287,11 @@ void gCycle::RenderName( const eCamera* cam ) {
     // a replay can show the tournament's name for the player (gReplay.h ShownName)
     tString name = this->player->GetName();
     std::string shown;
+    tString nickname;
     if ( gReplay::ShownName( std::string( static_cast< char const * >( name ) ), shown ) )
         name = tString( shown.c_str() );
+    else if ( sg_ShownName( this->player->ID(), nickname ) )
+        name = nickname;
     else if ( sg_displayColoredNameOverCycles )
         name = this->player->GetColoredName();
     // the name follows the cycle smoothly: on whole pixels it stepped as the cycle moved, and shook

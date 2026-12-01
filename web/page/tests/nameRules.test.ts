@@ -17,11 +17,34 @@ test("a long name is cut by what it shows, its codes whole", () => {
   assert.equal(cutName("FifteenLettersA0x123456B"), "FifteenLettersA");
 });
 
-test("no colour code or piece of one at the end of a kept name", () => {
+test("no colour code at the end of a kept name, and no piece of one that the cut made", () => {
   assert.equal(cutName("Name0x123456"), "Name");
-  assert.equal(cutName("0xff0000Very0x00"), "0xff0000Very");
-  assert.equal(cutName("0x"), "");
   assert.equal(cutName("Plain"), "Plain");
+  assert.equal(cutName("abcdefghijklm0xffzz"), "abcdefghijklm");
+  assert.equal(cutName("abcdefghijk0xff88zz"), "abcdefghijk");
+});
+
+test("a whole name keeps what only looks like a piece of a code", () => {
+  assert.equal(cutName("10x10"), "10x10");
+  assert.equal(cutName("0xff0000Very0x00"), "0xff0000Very0x00");
+  assert.equal(cutName("0x"), "0x");
+  assert.equal(cutName("10x"), "10x");
+  assert.equal(cutName("10x0x123456"), "10x");
+  // only codes after the fifteenth character that shows: no cut, the piece stays
+  assert.equal(cutName("abcdefghijklm0x" + "0x123456"), "abcdefghijklm0x");
+});
+
+test("a typed change past the limit is refused whole, a code being typed does not count", () => {
+  const name = "Speedracer";
+  // the code typed before the name, one character at a time
+  let typed = name;
+  for (let i = 1; i <= 8; i++) typed = typedName("0xff8800".slice(0, i) + name, typed).value;
+  assert.equal(typed, "0xff8800Speedracer");
+  assert.equal(typedName("Fifteen_letters" + "X", "Fifteen_letters").value, "Fifteen_letters");
+  assert.equal(typedName("a".repeat(20), "Kid").value, "Kid");
+  // a name too long already is cut
+  assert.equal(typedName("a".repeat(20), "b".repeat(20)).value, "a".repeat(15));
+  assert.equal(typedName("Name0x12").value, "Name0x12");
 });
 
 test("while typing, a code being typed stays and nothing goes past the limit", () => {

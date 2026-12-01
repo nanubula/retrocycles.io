@@ -138,6 +138,38 @@ TEST_SUITE("gHudChatSort")
         CHECK( Plain( odd.message ) == "spaced" );
     }
 
+    TEST_CASE("a name with many color codes: the whole name, no second colon; a /me line as it came")
+    {
+        // the line a sty+ct server sends for "42NakedAnts", a code before each part
+        std::string const line = "0xff00004" "0x00ff002" "0xffff00Naked" "0x00ffffAnts" "0xffff7f: XD";
+        gChatLine const say = Chat( line, "42NakedAnts" );
+        CHECK( say.kind == gChat_Say );
+        CHECK( Plain( say.nameRuns ) == "42NakedAnts" );
+        CHECK( say.nameRuns.size() == 4 );
+        CHECK( Plain( say.message ) == "XD" );
+        CHECK( Shown( gChatSpans( say ) ) == "[4][2][Naked][Ants][: ][XD]" );
+
+        // what the name cut at 16 bytes did: "42: NakedAnts: XD"
+        gChatLine const cut = Chat( line, "42" );
+        CHECK( Plain( cut.nameRuns ) + ": " + Plain( cut.message ) == "42: NakedAnts: XD" );
+
+        // /me (ePlayer.cpp se_ChatMe): no "name: " before it
+        std::string const me = "0xffffff* " "0xff00004" "0x00ff002" "0xffff00Naked" "0x00ffffAnts" "0xffff7f are corner eaters" "0xffffff *";
+        gChatLine const action = Chat( me, "42NakedAnts" );
+        CHECK( action.kind == gChat_Say );
+        CHECK( action.me );
+        CHECK( Plain( action.nameRuns ) == "42NakedAnts" );
+        CHECK( Plain( action.message ) == "* 42NakedAnts are corner eaters *" );
+        std::vector< gChatSpan > const spans = gChatSpans( action );
+        std::string shown;
+        for ( size_t i = 0; i < spans.size(); ++i )
+            shown += spans[i].text;
+        CHECK( shown == "* 42NakedAnts are corner eaters *" );
+
+        // a line that only starts with a star stays a line of its sender
+        CHECK_FALSE( Chat( "* 42NakedAntsXD", "42NakedAnts" ).me );
+    }
+
     TEST_CASE("console lines: events, presences, the game's bookkeeping left out, the rest the server's")
     {
         gChatLine const kill = Console( "Foe core dumped Pal for 1 point." );
@@ -173,6 +205,44 @@ TEST_SUITE("gHudChatSort")
         CHECK( server.message[0].text == "Welcome" );
         CHECK( server.message[0].colour == 0xff8800 );
         CHECK( server.message[1].text == " to the room" );
+    }
+
+    TEST_CASE("a direct message the official room prints to a desktop player is a whisper, hidden with the players' chat")
+    {
+        gChatLine const from = Console( "0xff8cff[from Nanu @ Fortress US] I core dumped him\n" );
+        CHECK( from.kind == gChat_Whisper );
+        CHECK_FALSE( from.local );
+        CHECK( from.name == "Nanu" );
+        CHECK( Plain( from.nameRuns ) == "Nanu @ Fortress US" );
+        CHECK( Plain( from.message ) == "I core dumped him" );
+        CHECK( gChatIsPlayerChat( from.kind ) );
+        std::vector< gChatSpan > const got = gChatSpans( from );
+        REQUIRE( got.size() == 5 );
+        CHECK( got[0].text == "[from " );
+        CHECK( got[1].text == "Nanu @ Fortress US" );
+        CHECK( got[1].colour == gChatWhisper );
+        CHECK( got[4].text == "I core dumped him" );
+
+        // the player's own message on its way
+        gChatLine const to = Console( "0xff8cff[to Nanu] yes" );
+        CHECK( to.kind == gChat_Whisper );
+        CHECK( to.local );
+        CHECK( to.to == "Nanu" );
+        CHECK( Plain( to.message ) == "yes" );
+
+        // at rest with CHAT_ONLY_WHEN_TYPING the whisper is left out, the room's unread note stays
+        std::vector< gChatLine > list;
+        gChatAppend( list, from, 40 );
+        gChatAppend( list, Console( "You have 2 unread messages; /r answers the last (Nanu)." ), 40 );
+        std::vector< size_t > const rest = gChatAtRest( list, 1, 12, 8, true, 0, false );
+        REQUIRE( rest.size() == 1 );
+        CHECK( list[rest[0]].kind == gChat_Server );
+
+        // the same words without the whisper's colour, or not in the room's form: as before
+        gChatLine out;
+        CHECK_FALSE( gChatSortDirect( "[from Nanu] hi", 0, out ) );
+        CHECK_FALSE( gChatSortDirect( "0xff8cffSent to Nanu.", 0, out ) );
+        CHECK( Console( "[from Nanu] hi" ).kind == gChat_Server );
     }
 
     TEST_CASE("a line longer than the patterns read is a plain server line")

@@ -302,6 +302,10 @@ bool su_HandleEvent(SDL_Event &e, bool delayed );	// handle event during gamepla
 //! sees each key press and release during gameplay: the key, and where the system says it came from (0 hardware, 1 injected, 2 other,
 //! 3 unknown: rKeyOrigin.h). Client integrity's input report counts the turn and brake keys from here (gIntegrityInput.h)
 extern void ( *su_keyObserver )( int sym, bool down, int origin );
+//! while su_HandleEvent passes a key or mouse button on: how long ago the system got it, in seconds, from the event's own
+//! time (desktop: SDL3's timestamp; page: the browser's KeyboardEvent.timeStamp). -1 at any other time, or if the system
+//! gave no time. The camera report stamps camera keys with it.
+double su_KeyEventAge();
 void su_HandleDelayedEvents( );				// set menu state
 
 void su_InputSync(); // tells the input system that a new frame has been drawn;

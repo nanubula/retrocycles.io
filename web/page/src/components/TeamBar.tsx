@@ -4,8 +4,9 @@
 //     (big and easy to read). The server's name, one line on why, then the choice; SPECTATE puts it
 //     away and watches. Its acts take the pointer and never the focus: the game keeps its keys. On the desktop client it
 //     is marked data-aa-pointer: the game shows the page and gives it the mouse while it is up.
-//   MenuTeams: the in-game menu's block, above RESUME, while the player is on no team, so they can join later.
-//   MenuTeams with `view`: the in-game menu's TEAMS view, in any team game while the player is on a team: the teams with JOIN, the player's own team marked, SPECTATE.
+//   The in-game menu's room panel (MenuRoom.tsx): the teams with their players, JOIN on the teams' heads, while the
+//     player is on no team (home) and in the TEAMS view of a player on a team in any team game, the player's own team marked, SPECTATE there. MenuTeams: the menu's block above
+//     RESUME while such a player must log in first.
 // Every JOIN sends the game's own team wish (the classic team menu's act), so the server's rules decide. The answer shows
 // at once where the press was (not much feedback after a press on blue or gold): the pressed team marked
 // JOINING, then the server's answer in one line under the teams (teamPick.ts): on the team, on it from the next round,
@@ -44,8 +45,7 @@ function swatchOf(team: AaTeam): string {
 }
 
 // the teams worth a row: the player's own team first, then the ones the player may join, the fuller first; five at most
-// in the panel, four in the menu (a full or locked team is no choice, and a long list pushed the menu's own lanes out of
-// sight). A team asked for stays while the answer is awaited, joinable or not now
+// in the panel (a full or locked team is no choice). A team asked for stays while the answer is awaited, joinable or not now
 function shownTeams(choice: TeamChoice, most: number): AaTeam[] {
   const asked = choice.pick && choice.pick.team !== "new" ? choice.pick.team : null;
   const own = choice.teams.filter((team) => team.id === choice.current);
@@ -56,7 +56,7 @@ function shownTeams(choice: TeamChoice, most: number): AaTeam[] {
 }
 
 // the one line on why
-function sayOf(choice: TeamChoice): string {
+export function sayOf(choice: TeamChoice): string {
   if (choice.step === "account") return t("game.teams.accountSay");
   if (choice.step === "logging" || choice.step === "login") return t("game.teams.loginSay");
   return choice.current != null ? t("game.teams.changeSay") : t("game.teams.say");
@@ -87,7 +87,7 @@ export function pickSay(pick: TeamPick | null | undefined): { text: string; tone
 }
 
 // a row's word at its end: JOIN, JOINING while the answer is awaited, YOUR TEAM, NEXT ROUND
-function goOf(choice: TeamChoice, team: AaTeam): string {
+export function goOf(choice: TeamChoice, team: AaTeam): string {
   const pick = choice.pick;
   if (pick && pick.team === team.id) {
     if (pick.state === "pending" || pick.state === "slow" || pick.state === "waiting") return t("game.teams.joiningShort");
@@ -98,7 +98,7 @@ function goOf(choice: TeamChoice, team: AaTeam): string {
   return t("game.teams.join");
 }
 
-const chosen = (choice: TeamChoice, team: AaTeam) =>
+export const chosen = (choice: TeamChoice, team: AaTeam) =>
   !!choice.pick && choice.pick.team === team.id && choice.pick.state !== "refused";
 
 const keepFocus = (e: MouseEvent<HTMLButtonElement>) => e.preventDefault();
@@ -189,55 +189,15 @@ export function TeamBar({ choice }: { choice: TeamChoice }) {
   );
 }
 
-// view: the TEAMS view of a player on a team (SPECTATE here; the menu's BACK under it), else the block above RESUME
-export function MenuTeams({ choice, view = false }: { choice: TeamChoice; view?: boolean }) {
-  const answer = pickSay(choice.pick);
+// the in-game menu's block above RESUME for a player on no team who must log in first (account, login, logging); the team
+// choice itself is the room panel's (MenuRoom.tsx: JOIN on the teams' heads)
+export function MenuTeams({ choice }: { choice: TeamChoice }) {
   return (
-    <div className={"gm-duel gm-teams" + (view ? " is-view" : "")} id="menu-teams" role="group" aria-label={t("game.teams.label")}>
+    <div className="gm-duel gm-teams" id="menu-teams" role="group" aria-label={t("game.teams.label")}>
       <p className="gm-duel-say">
         <span>{choice.server}</span>
       </p>
       <p className="gm-say">{sayOf(choice)}</p>
-      {choice.step === "teams" && (
-        <>
-          {shownTeams(choice, 4).map((team, i) => {
-            const own = team.id === choice.current;
-            const on = chosen(choice, team);
-            return (
-              <button
-                key={team.id}
-                className={"lane team-lane" + (on ? " is-chosen" : "") + (own ? " is-own" : "")}
-                type="button"
-                id={"menu-team-" + team.id}
-                data-first={view && i === (own ? 1 : 0) ? "" : undefined}
-                aria-pressed={on}
-                aria-disabled={own || undefined}
-                onClick={() => !own && choice.onJoin(team)}
-              >
-                <span className="team-swatch" style={{ background: swatchOf(team) }} aria-hidden="true" />
-                <span className="team-name">
-                  <Colored text={team.coloredName || team.name} />
-                </span>
-                <span className="team-n">{num(team.players)}</span>
-                {(own || on || view) && <span className={"team-lane-state" + (own || on ? "" : " is-join")}>{goOf(choice, team)}</span>}
-              </button>
-            );
-          })}
-          {choice.onNew && (
-            <button className="lane" type="button" id="menu-teams-new" onClick={choice.onNew}>
-              {t("game.teams.new")}
-            </button>
-          )}
-          <p className={"gm-say gm-teams-answer " + (answer?.tone ?? "")} id="menu-teams-answer" role="status">
-            {answer?.text ?? ""}
-          </p>
-          {view && (
-            <button className="lane lane-small" type="button" id="menu-teams-spectate" onClick={choice.onSpectate}>
-              {t("game.teams.spectate")}
-            </button>
-          )}
-        </>
-      )}
       {choice.step === "logging" && <p className="gm-say">{t("game.teams.loggingSay")}</p>}
       {choice.step === "account" && (
         <button className="lane" type="button" id="menu-teams-account" onClick={choice.onAccount}>

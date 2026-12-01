@@ -69,4 +69,14 @@ TEST_SUITE("rGLES2 display lists")
         sr_GLES2MergeListWords( caller, base, list, touched, 1 );
         CHECK( caller[0] == 2 );
     }
+
+    // a list's vertices before its first color take the caller's color: they go in a batch of their own
+    TEST_CASE("the list's first color ends the open batch")
+    {
+        CHECK( sr_GLES2ColorEndsListBatch( true, false, true ) );
+        // no vertices yet, a color of the list's own before, no list
+        CHECK_FALSE( sr_GLES2ColorEndsListBatch( true, false, false ) );
+        CHECK_FALSE( sr_GLES2ColorEndsListBatch( true, true, true ) );
+        CHECK_FALSE( sr_GLES2ColorEndsListBatch( false, false, true ) );
+    }
 }

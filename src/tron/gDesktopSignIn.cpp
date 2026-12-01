@@ -16,6 +16,39 @@ GNU General Public License for more details.
 
 #include "gDesktopSignIn.h"
 
+#include <cctype>
+
+std::string gDesktopSignInOrigin( std::string const & url )
+{
+    size_t const colon = url.find( "://" );
+    if ( colon == std::string::npos )
+        return std::string();
+    std::string scheme = url.substr( 0, colon );
+    for ( char & c : scheme )
+        c = static_cast< char >( std::tolower( static_cast< unsigned char >( c ) ) );
+    if ( scheme != "http" && scheme != "https" )
+        return std::string();
+    size_t const start = colon + 3;
+    size_t end = url.find_first_of( "/?#", start );
+    if ( end == std::string::npos )
+        end = url.size();
+    std::string authority = url.substr( start, end - start );
+    if ( authority.empty() || authority.find_first_of( "@\\ \t\r\n" ) != std::string::npos )
+        return std::string();
+    for ( char & c : authority )
+        c = static_cast< char >( std::tolower( static_cast< unsigned char >( c ) ) );
+    size_t const port = authority.rfind( ':' );
+    if ( port != std::string::npos && authority.find( ']', port ) == std::string::npos )
+    {
+        std::string const number = authority.substr( port + 1 );
+        if ( ( scheme == "https" && number == "443" ) || ( scheme == "http" && number == "80" ) || number.empty() )
+            authority.resize( port );
+    }
+    if ( authority.empty() || authority[0] == ':' )
+        return std::string();
+    return scheme + "://" + authority;
+}
+
 #ifndef __EMSCRIPTEN__
 
 #include <algorithm>

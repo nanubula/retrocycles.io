@@ -755,6 +755,7 @@ static tList<nWaitForAck> sn_pendingAcks;
 
 //static eTimer netTimer;
 static nTimeRolling netTime;
+static nPingBreakFilter sn_pingBreaks;
 
 #ifdef NET_DEBUG
 static int acks=0;
@@ -854,7 +855,8 @@ void nWaitForAck::Ackt(unsigned short id,unsigned short peer){
 
             // calculate and average ping
             REAL thisping=netTime - ack->timeFirstSent;
-            sn_Connections[peer].ping.Add( thisping, 1/(1 + 10 * REAL(ack->timeouts * ack->timeouts * ack->timeouts ) ) );
+            if ( sn_pingBreaks.Usable( ack->timeFirstSent ) )
+                sn_Connections[peer].ping.Add( thisping, 1/(1 + 10 * REAL(ack->timeouts * ack->timeouts * ack->timeouts ) ) );
 
             ack->AckExtraAction();
             delete ack;
@@ -3443,7 +3445,7 @@ sn_ConnectState sn_connectState;
 REAL const sn_loginWait = 20, sn_loginWaitPre0252 = 5;
 }
 
-void sn_ConnectBegin( nAddress const & server, nLoginType loginType, nSocket const * socket )
+void sn_ConnectBegin( nAddress const & server, nLoginType loginType, nSocket const * socket, REAL wait )
 {
     sn_ConnectState & st = sn_connectState;
     st.server = server;
@@ -3514,7 +3516,7 @@ void sn_ConnectBegin( nAddress const & server, nLoginType loginType, nSocket con
     login_succeeded=false;
 
     st.mess = mess;
-    st.timeout = tSysTimeFloat() + ( loginType == Login_Pre0252 ? sn_loginWaitPre0252 : sn_loginWait );
+    st.timeout = tSysTimeFloat() + ( wait > 0 ? wait : loginType == Login_Pre0252 ? sn_loginWaitPre0252 : sn_loginWait );
     st.nextSend = tSysTimeFloat() + .25/5;
 }
 
@@ -3936,6 +3938,7 @@ void sn_Receive(){
     */
 
     netTime=tSysTimeFloat();
+    sn_pingBreaks.Receive( netTime );
     //	new_id=0;
     sn_Connections[MAXCLIENTS+1].ping.Reset();
 

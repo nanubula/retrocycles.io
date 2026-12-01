@@ -19,7 +19,8 @@ GNU General Public License for more details.
 
 class tString;
 
-//! The game feed drawn by the game, with the MODERN HUD it draws (gHudModern.h): the page's feed
+//! The game feed drawn by the game, with the MODERN HUD it draws (gHudModern.h), and with the classic HUD when the
+//! player turns it on (HUD_KILL_FEED_CLASSIC): the page's feed
 //! (web/page/src/components/GameFeed.tsx, styles/hud.css .feed) with the same measures, colours and words. The room's
 //! events (kills, crashes, bases, zones, rounds: gHudFeedSort.h) at the top right, the newest on top, at most 5, each
 //! gone 8 seconds after it came. The lines come from the console, as the page's do, so any server's work. While the
@@ -29,11 +30,19 @@ class tString;
 //! the feed is chosen (HUD_KILL_FEED): off, its events show in the chat lines, or on the console
 bool gHudFeedOn();
 
+//! the feed is drawn now: the MODERN HUD with HUD_KILL_FEED on, or the classic HUD (0.2.9 or 0.4) with
+//! HUD_KILL_FEED_CLASSIC on (off by default). The desktop client only
+bool gHudFeedActive();
+
 //! the feed is up: drawn in the last second (the game's chat lines, gHudChat.cpp, leave its events out then)
 bool gHudFeedUp();
 
 //! a chat line as the chat hook gets it (ePlayer.cpp se_browserChatHook): its copy on the console is no event
 void gHudFeedChat( tString const & line );
+
+//! no session (gBrowserApi.cpp, every frame out of a room or a local game): the lines go, so the home screen's
+//! backdrop does not show them and the next game does not start with them
+void gHudFeedClear();
 
 //! draws the feed in the whole window, `width` x `height` pixels, in the window's -1..1 coordinates
 void gHudFeedDraw( int width, int height );

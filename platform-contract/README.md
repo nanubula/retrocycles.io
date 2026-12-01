@@ -1192,6 +1192,7 @@ promptly, at most once per second, when its player counts change or it applied a
   "protocolMin": 0,
   "protocolMax": 17,
   "platformLogin": true,
+  "rubber": 5,
   "moderation": { "chatFilter": true, "sanctions": true, "reports": true },
   "players": [
     { "netId": 12, "gid": "g-7f3a9c01@retrocycles", "ping": 42, "spectator": false, "client": "browser" },
@@ -1226,6 +1227,10 @@ promptly, at most once per second, when its player counts change or it applied a
   overlap it is refused at login ("incompatible"). The program `version` string says nothing
   about this; compatibility is decided on these.
 - `platformLogin`: the `PLATFORM_LOGIN` setting (the server accepts login tokens).
+- `rubber`: the `CYCLE_RUBBER` setting now (a number, 0 or more), for server browsers. Added
+  later in v0: a heartbeat without it comes from an older server, whose rubber is unknown. The
+  same number is in the server's big server info, after the settings digest's walls length,
+  behind the marker word `0x7263` (stock clients stop reading before it).
 - `moderation`: the moderation of section 5 in force on this server, each a boolean:
   `chatFilter` (`PLATFORM_CHAT_FILTER`: chat lines are checked with the platform before
   delivery; it follows the setting while the server runs, but a filter off at start stays

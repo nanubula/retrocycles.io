@@ -56,6 +56,7 @@ const LABELS: Partial<Record<keyof LegalConfig | string, string>> = {
   postalAddress: "postal address",
   governingLaw: "governing law and courts",
   effectiveDate: "effective date",
+  privacyEffectiveDate: "effective date",
   operatorAgreementDate: "effective date",
   emailProvider: "email provider",
   guestRetention: "guest retention period",
@@ -122,14 +123,22 @@ async function repoStars(): Promise<number | null> {
 async function desktopReleases(): Promise<unknown> {
   const file = (process.env.RC_DESKTOP_RELEASES || "").trim();
   if (file) return JSON.parse(readFileSync(file, "utf8"));
+  // no list: the download pages are built with the links to the releases page only (the page's script reads the list
+  // again in the browser), and the build says so
+  const none = (why: string) => {
+    console.warn("legal-pages: no desktop release list from GitHub (" + why + "): the download pages link the releases page only");
+    return null;
+  };
   try {
     const res = await fetch(RELEASES_API, {
       headers: { Accept: "application/vnd.github+json" },
       signal: AbortSignal.timeout(5000)
     });
-    return res.ok ? await res.json() : null;
-  } catch {
-    return null;
+    if (!res.ok) return none("HTTP " + res.status);
+    const list: unknown = await res.json();
+    return Array.isArray(list) ? list : none("not a list");
+  } catch (e) {
+    return none(e instanceof Error ? e.message : String(e));
   }
 }
 
@@ -160,6 +169,7 @@ function values(facts: BuildFacts): Values {
     postalAddress: LEGAL.postalAddress,
     governingLaw: LEGAL.governingLaw,
     effectiveDate: LEGAL.effectiveDate,
+    privacyEffectiveDate: LEGAL.privacyEffectiveDate ?? LEGAL.effectiveDate,
     operatorAgreementVersion: LEGAL.operatorAgreementVersion,
     operatorAgreementDate: LEGAL.operatorAgreementDate,
     minimumAge: String(LEGAL.minimumAge),

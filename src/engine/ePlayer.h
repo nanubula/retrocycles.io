@@ -82,6 +82,10 @@ class eVoter;
 //! again
 std::string se_HighlightName( std::string const & name, std::string message );
 
+//! a player's name as the other end sent it (ePlayerNetID::ReadSync), cut: from a client at 16 bytes, color codes
+//! counted; from the server only where it shows more than 15 characters (then the plain name, cut)
+void se_CutRemoteName( tString & name, bool fromServer );
+
 #ifdef AA_PAGE_HOST
 // browser build: set by gBrowserApi.cpp when the page says the room carries UTF-8 chat (an
 // official room); the chat line is then sent as UTF-8 instead of Latin-1
@@ -114,9 +118,9 @@ extern se_ScoresDrawnHook * se_scoresDrawnHook;
 bool se_ScoresShown();
 // the chat line and the console line (tron/gMenus.cpp) while they are typed: while this says true, the game draws the
 // line in the page's look (the desktop client's INTERFACE_CHAT 2, src/tron/gHudChat.cpp), and the classic line and the
-// dark band under it are not drawn. Called as the line opens, with its text and cursor (both live while it is
-// open), and with NULL as it closes. The keys stay the classic line's
-typedef bool se_TypedLineHook( tString const * text, int const * cursor, bool console );
+// dark band under it are not drawn. Called as the line opens, with its text, cursor and the selection's other end (-1:
+// none; all live while it is open), and with NULL as it closes. The keys stay the classic line's
+typedef bool se_TypedLineHook( tString const * text, int const * cursor, int const * selectFrom, bool console );
 extern se_TypedLineHook * se_typedLineHook;
 // and when the player types text the chat line cannot show (outside Latin-1: an input method's Chinese, Japanese or
 // Korean, an emoji): the page's chat line takes over with the text so far (`typed`, Latin-1, the new text `utf8`
@@ -589,6 +593,36 @@ extern tList<ePlayerNetID> se_PlayerNetIDs;
 extern int    sr_viewportBelongsToPlayer[MAX_VIEWPORTS];
 
 void se_ChatState( ePlayerNetID::ChatFlags flag, bool cs);
+
+//! a line the local players type (the chat line, the console line): open while this lives, closed also when an
+//! exception leaves the line's menu
+class eTypedLine
+{
+public:
+    explicit eTypedLine( ePlayerNetID::ChatFlags flag ): flag_( flag ) { se_ChatState( flag_, true ); }
+    ~eTypedLine()
+    {
+        try
+        {
+            Close();
+        }
+        catch ( ... )
+        {
+        }
+    }
+    void Close()
+    {
+        if ( !open_ )
+            return;
+        open_ = false;
+        se_ChatState( flag_, false );
+    }
+private:
+    eTypedLine( eTypedLine const & );
+    eTypedLine & operator=( eTypedLine const & );
+    ePlayerNetID::ChatFlags flag_;
+    bool open_ = true;
+};
 
 // CHAT_ONLY_WHEN_TYPING (0: the chat always shows): while it is 1, the players' chat at rest is not drawn in a game. It
 // shows while the chat line or the console line is open, with the lines that came while it was hidden. Every chat

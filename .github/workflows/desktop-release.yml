@@ -1,12 +1,15 @@
 # A desktop client release (desktop/release/README.md). A tag desktop.N builds Windows (cross compiled) and Linux from this
 # source, signs the Windows files if the signing secrets exist, writes and signs the manifest, and makes a pre-release on the test channel.
-# Promote it with desktop-channels.yml. A manual run on an existing tag can go to stable at once.
+# Promote it with desktop-channels.yml. A manual run on an existing tag can go to stable at once. A release lower than the newest
+# release on its channel stops before anything is published (desktop/release/README.md, "Channel checks").
 #
 # Secrets: DESKTOP_MINISIGN_KEY (a minisign key without password, NOT the server release key MINISIGN_SECRET_KEY). Optional: AZURE_* for Authenticode;
 # MAC_CERT_P12, MAC_CERT_PASSWORD and MAC_SIGN_IDENTITY for the Developer ID signature, NOTARY_KEY_ID, NOTARY_ISSUER_ID and NOTARY_KEY for
 # notarization (desktop/mac/README.md);
 # DESKTOP_L2_RELEASE_KEY for client integrity (also the source of the shuffle seed, shuffle.py), DESKTOP_INTEGRITY_URL and DESKTOP_INTEGRITY_ADMIN_KEY to publish it. There are no secret build settings: only keys.
-# Each of these skips with a clear log line when its secret is absent.
+# Each of these skips with a clear log line when its secret is absent, except a signature that the repository variable DESKTOP_SIGNING
+# requires: "none" (or unset), "authenticode", "developer-id", or both of the last two. Then a missing secret stops the job, unless a
+# manual run sets allow_unsigned (desktop/release/README.md, "Code signatures").
 #
 # Every release here is --latest=false: the server updater reads releases/latest on this repo.
 # Every job that reads a signing secret runs in the environment desktop-release, which holds them (desktop/release/README.md, "Environments").
@@ -26,6 +29,10 @@ on:
         type: choice
         options: [test, stable]
         default: test
+      allow_unsigned:
+        description: "Publish without the code signatures that the variable DESKTOP_SIGNING requires"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,6 +52,8 @@ jobs:
       number: ${{ steps.tag.outputs.number }}
       version: ${{ steps.tag.outputs.version }}
       label: ${{ steps.tag.outputs.label }}
+      authenticode: ${{ steps.signing.outputs.authenticode }}
+      developer_id: ${{ steps.signing.outputs.developer_id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -67,6 +76,28 @@ jobs:
             echo "version=$(bash desktop/release/version.sh name "$number")"
             echo "label=$(bash desktop/release/version.sh label "$number")"
           } >> "$GITHUB_OUTPUT"
+      - id: signing
+        name: The code signatures this release needs
+        env:
+          DESKTOP_SIGNING: ${{ vars.DESKTOP_SIGNING }}
+          ALLOW_UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_unsigned }}
+        run: |
+          authenticode=0; developer_id=0
+          read -ra words <<< "${DESKTOP_SIGNING//,/ }"
+          for word in "${words[@]}"; do
+            case "$word" in
+              none) ;;
+              authenticode) authenticode=1 ;;
+              developer-id) developer_id=1 ;;
+              *) echo "::error::DESKTOP_SIGNING: unknown word $word (none, authenticode, developer-id)"; exit 1 ;;
+            esac
+          done
+          if [ "$ALLOW_UNSIGNED" = true ] && [ $((authenticode + developer_id)) -gt 0 ]; then
+            echo "::warning::allow_unsigned: this release goes out without the signatures that DESKTOP_SIGNING requires ($DESKTOP_SIGNING)"
+            authenticode=0; developer_id=0
+          fi
+          echo "required: Authenticode $authenticode, Developer ID $developer_id"
+          { echo "authenticode=$authenticode"; echo "developer_id=$developer_id"; } >> "$GITHUB_OUTPUT"
       - name: A data-only rebuild?
         run: |
           git fetch -q --tags origin || true
@@ -78,6 +109,24 @@ jobs:
             echo "::error::desktop/release/update-keys.txt holds no key: this build could never update itself. See desktop/release/README.md."
             exit 1
           fi
+      # the channel check comes from the workflow's own commit: an older tag's source may not have it
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: tools
+          sparse-checkout: desktop/release
+      - name: Not below the newest release on the channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ steps.tag.outputs.number }}
+        run: |
+          bash tools/desktop/release/check_channel.sh releases "$RUNNER_TEMP/releases.jsonl"
+          newest=$(python3 tools/desktop/release/check_channel.py newest --channel "$CHANNEL" --releases "$RUNNER_TEMP/releases.jsonl")
+          if [ "$N" -lt "$newest" ]; then
+            echo "::error::desktop.$N is lower than desktop.$newest, which is on $CHANNEL already: nothing is published on $CHANNEL. A data-only rebuild for stable: run this workflow by hand on the tag with channel stable."
+            exit 1
+          fi
+          echo "desktop.$N on $CHANNEL; the newest release there now: desktop.$newest (0: none)"
 
   windows:
     name: Windows packages
@@ -118,8 +167,13 @@ jobs:
       - name: Authenticode tools
         env:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          REQUIRE_AUTHENTICODE: ${{ needs.check.outputs.authenticode }}
         run: |
           if [ -z "$AZURE_CLIENT_ID" ]; then
+            if [ "$REQUIRE_AUTHENTICODE" = 1 ]; then
+              echo "::error::DESKTOP_SIGNING requires Authenticode, but there is no AZURE_CLIENT_ID secret"
+              exit 1
+            fi
             echo "AUTHENTICODE SKIPPED: no AZURE_CLIENT_ID secret. This release will be unsigned and SmartScreen will warn."
             exit 0
           fi
@@ -139,6 +193,10 @@ jobs:
           token=$(curl -fsS -X POST "https://login.microsoftonline.com/$AZURE_TENANT_ID/oauth2/v2.0/token" \
             --data-urlencode "client_id=$AZURE_CLIENT_ID" --data-urlencode "client_secret=$AZURE_CLIENT_SECRET" \
             --data-urlencode "grant_type=client_credentials" --data-urlencode "scope=https://codesigning.azure.net/.default" | jq -r .access_token)
+          if [ -z "$token" ] || [ "$token" = null ]; then
+            echo "::error::no Azure access token"
+            exit 1
+          fi
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
       - name: Packages, signed if the secrets exist
@@ -147,6 +205,7 @@ jobs:
           AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
           AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
           AZURE_SIGNING_TOKEN: ${{ steps.azure.outputs.token }}
+          REQUIRE_AUTHENTICODE: ${{ needs.check.outputs.authenticode }}
         run: |
           # jsign runs on this runner's Java, and needs the container's mingw and NSIS only for the launcher and the installer. So the
           # three steps run in turn: stage and launcher in the image, sign here, pack in the image.
@@ -274,8 +333,13 @@ jobs:
         env:
           MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          REQUIRE_DEVELOPER_ID: ${{ needs.check.outputs.developer_id }}
         run: |
           if [ -z "$MAC_CERT_P12" ]; then
+            if [ "$REQUIRE_DEVELOPER_ID" = 1 ]; then
+              echo "::error::DESKTOP_SIGNING requires a Developer ID signature, but there is no MAC_CERT_P12 secret"
+              exit 1
+            fi
             echo "DEVELOPER ID SKIPPED: no MAC_CERT_P12 secret. This release is signed ad hoc and Gatekeeper will refuse the download."
             exit 0
           fi
@@ -297,6 +361,7 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          REQUIRE_DEVELOPER_ID: ${{ needs.check.outputs.developer_id }}
         run: |
           n=${{ needs.check.outputs.number }}
           bash desktop/release/build_launcher.sh macos build/launcher
@@ -342,6 +407,24 @@ jobs:
           python3 desktop/release/make_manifest.py new --channel "$CHANNEL" --release "${{ needs.check.outputs.number }}" \
             --base-url "$base" --out "$CHANNEL.json" dist/*.json
           rm dist/*.json
+      # the channel check comes from the workflow's own commit: an older tag's source may not have it
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: tools
+          sparse-checkout: desktop/release
+      - name: Still not below the newest release on the channel, before anything is published or signed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ needs.check.outputs.number }}
+        run: |
+          bash tools/desktop/release/check_channel.sh releases "$RUNNER_TEMP/releases.jsonl"
+          newest=$(python3 tools/desktop/release/check_channel.py newest --channel "$CHANNEL" --releases "$RUNNER_TEMP/releases.jsonl")
+          if [ "$N" -lt "$newest" ]; then
+            echo "::error::desktop.$N is lower than desktop.$newest, which is on $CHANNEL already: nothing is published on $CHANNEL. A data-only rebuild for stable: run this workflow by hand on the tag with channel stable."
+            exit 1
+          fi
+          echo "desktop.$N on $CHANNEL; the newest release there now: desktop.$newest (0: none)"
       - name: Client integrity, the platform's release list
         env:
           DESKTOP_INTEGRITY_URL: ${{ secrets.DESKTOP_INTEGRITY_URL }}

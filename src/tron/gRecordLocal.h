@@ -1,14 +1,20 @@
 // The client's own recording of its games: with RECORD_LOCAL 1 (off by default; the page turns it on),
 // a client in a network game builds each round it sees from start to end into a game record (gRecordFormat.h, the
 // compact public form, version 2) from what the server sends it: the round's map and its gameplay settings (an allow
-// list), teams, players, cycles (gRecordLocalRound.h), deaths, zones and players leaving. At the round's end the file
+// list), teams, players and their public auths (RECORD_AUTHS from the page, the server's login lines), cycles
+// (gRecordLocalRound.h), deaths, zones and players leaving. At the round's end the file
 // goes to the host: a `recordRound` event to the page (gBrowserApi.cpp), or with RECORD_LOCAL_DIR (test runs) a file.
 // Spectating counts too. A round joined in its middle (or the setting turned on in it) is recorded from there, the
 // trails that stand then included; a round that is left, or cut by a disconnect, is recorded up to there. Flush gives
 // what there is of a round that goes on (the page asks when it may be closed).
 //
 // The hooks must never slow or break play: with the setting off each is one test of a flag, and anything odd drops the
-// round, never the game.
+// round, never the game. A dropped round is recorded again once, from the next frame in play, as a round joined there;
+// each drop is a `RECORD_LOCAL:` line on stderr with its reason.
+//
+// With RECORD_LOCAL_VIEW 1 too (off by default), the local players' own views (gRecord::Ev_View, gViewCapture.h) go into
+// a view file of the round (Finished::view): the compact form with the round's start and the views. It stays on the
+// device: the page gets the round as before, and RECORD_LOCAL_DIR writes it beside the round's file.
 
 #ifndef ArmageTron_gRecordLocal_H
 #define ArmageTron_gRecordLocal_H
@@ -16,6 +22,11 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+
+namespace gRecord
+{
+struct View;
+}
 
 class gCycle;
 class gNetPlayerWall;
@@ -38,6 +49,9 @@ void PlayEntered();                                 //!< the round comes into pl
 void PlayLeft( bool leaving );                      //!< the round left play (leaving: the game is being left)
 void Frame( bool inPlay );                          //!< once a frame of a game (gGame::GameLoop)
 void Reset();                                       //!< a game starts or ends: nothing open goes on
+//! RECORD_LOCAL_VIEW 1 and a round is being recorded: the views are wanted
+bool ViewWanted();
+void View( gRecord::View const & view );            //!< a local player's own view (gViewCapture.cpp)
 
 //! the serial of the round being recorded, or -1 (a chat line's round for the page)
 int RecordingRound();
@@ -45,6 +59,9 @@ int RecordingRound();
 float RecordingSince();
 //! when its recording began (Finished::unixTime of its file); only while RecordingRound() is not -1
 int64_t RecordingUnix();
+//! why no round is recorded now, for the page's clip note: "off" (the setting is off), "between" (the next round has
+//! not come into play), "dropped" (this round's recording stopped); 0 while one is
+char const * NotRecordingWhy();
 
 //! the round being recorded as it is now, to the host (Finished::running true); it goes on
 void Flush();
@@ -53,6 +70,7 @@ void Flush();
 struct Finished
 {
     std::vector< uint8_t > bytes;   //!< the record file
+    std::vector< uint8_t > view;    //!< the round's view file (RECORD_LOCAL_VIEW 1); empty: no views
     uint32_t serial = 0;
     int64_t unixTime = 0;
     std::string map;

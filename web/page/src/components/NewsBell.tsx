@@ -48,7 +48,7 @@ export const NewsCell = forwardRef<HTMLButtonElement, NewsCellProps>(function Ne
         aria-controls="news-panel"
         aria-expanded={open}
         aria-label={label}
-        title={label}
+        data-tip={label}
         onClick={onToggle}
       >
         <Icon name="bell" className="status-glyph" />

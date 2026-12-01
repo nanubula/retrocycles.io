@@ -228,7 +228,8 @@ export function approachPoints(b: Beat, r: BeatRound, since: number, reach = REA
     const deaths = r.deaths.get(id) ?? [];
     if (deaths.some((d) => d < since - 0.05)) continue;
     const end = Math.min(b.t, deaths.find((d) => d >= since - 0.05) ?? Infinity);
-    for (let t = since; t <= end + 1e-6; t += 0.5) {
+    // a segment is 2 minutes at most: no more half seconds than that
+    for (let t = Math.max(since, end - 120); t <= end + 1e-6; t += 0.5) {
       const p = posOn(path, t);
       if (p && Math.hypot(p[0] - b.x, p[1] - b.y) <= reach) out.push(p);
     }

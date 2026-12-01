@@ -6,7 +6,7 @@
 import type { TeamChoice } from "./TeamBar";
 import { forwardRef, type ReactNode } from "react";
 import { GameMenu, type CardSocial, type GameMenuHandle, type MenuDuel, type MenuFriends, type MenuMoveAsk } from "./GameMenu";
-import type { AaPlayer } from "../aa/types";
+import type { AaPlayer, AaTeam } from "../aa/types";
 import type { ReasonId, ReportResult, ReportTarget } from "../platform/reports";
 import { t } from "../i18n";
 
@@ -33,11 +33,12 @@ interface GameFrameProps {
   moveAsk?: MenuMoveAsk | null; // a server's move elsewhere
   teams?: TeamChoice | null; // a server that is not ours, the player on no team (TeamBar.tsx)
   teamSwitch?: TeamChoice | null; // a team game, the player on a team: the menu's TEAMS (TeamBar.tsx)
+  roomTeams?: AaTeam[]; // the room's teams: the menu's room panel groups its players by them
   children?: ReactNode;
 }
 
 export const GameFrame = forwardRef<GameMenuHandle, GameFrameProps>(function GameFrame(
-  { local, serverName, menuOpen, players, canReport, level, invite, onInvite, onLeave, onEventPage, fullGame, onFullGame, onCloseMenu, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch, children },
+  { local, serverName, menuOpen, players, canReport, level, invite, onInvite, onLeave, onEventPage, fullGame, onFullGame, onCloseMenu, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch, roomTeams, children },
   ref
 ) {
   return (
@@ -65,6 +66,7 @@ export const GameFrame = forwardRef<GameMenuHandle, GameFrameProps>(function Gam
         duel={duel}
         moveAsk={moveAsk}
         teams={teams}
+        roomTeams={roomTeams}
         teamSwitch={teamSwitch}
       />
       {children}

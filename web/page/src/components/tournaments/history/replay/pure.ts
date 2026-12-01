@@ -160,11 +160,14 @@ export function eventsOfPack(list: PackEvent[], info: RoundInfo, sides: Map<numb
 
 const TAG_SPLIT = /[|[\]/\\:]+/;
 
-// a player's name as the viewer shows it: the archive's merged player (the pack's links, else the name
-// without its clan tag when that is a roster name of its side), or as the recording has it
-export function shownName(name: string, mode: NameMode, links: Record<string, string> | null, roster: string[]): string {
+// a player's name as the viewer shows it: their tronstats nickname (tied to their login, the pack's nicks), else the
+// archive's merged player (the pack's links, else the name without its clan tag when that is a roster name of its side),
+// or as the recording has it
+export function shownName(name: string, mode: NameMode, links: Record<string, string> | null, roster: string[], nicks?: Record<string, string> | null): string {
   const plain = plainName(name).trim();
   if (mode === "recording") return plain;
+  const nick = nicks?.[plain];
+  if (nick) return nick;
   const linked = links?.[plain];
   if (linked) return linked;
   const keys = new Map(roster.map((r) => [nameKey(r), r]));
@@ -179,7 +182,7 @@ export function shownName(name: string, mode: NameMode, links: Record<string, st
   return plain;
 }
 
-// a team's name without the year it carries in the archive ("Redemption 2022": "Redemption")
+// a team's name without the year it carries in the archive ("Driftglass 2022": "Driftglass")
 export function teamShownName(name: string): string {
   const cut = name.replace(/\s*[([]?(?:19|20)\d\d[)\]]?\s*$/, "").trim();
   return cut || name;
@@ -286,4 +289,17 @@ export const cannotBuild = (s: ReplayState | null): boolean => !!s && !s.loading
 export function teamColumns<T>(teams: T[]): [T[], T[]] {
   const half = Math.ceil(teams.length / 2);
   return [teams.slice(0, half), teams.slice(half)];
+}
+
+// what Esc does in the viewer, the first that applies: the CLIP panel, the video sheet, the menu, the chat closes, the
+// layers hidden with H come back; with nothing open, the leave question opens (Esc never leaves at
+// once). A held Esc opens no question
+export type EscapeStep = "clip" | "video" | "menu" | "chat" | "clean" | "ask" | "none";
+export function escapeStep(s: { clipOpen: boolean; videoOpen: boolean; menu: boolean; chatOpen: boolean; clean: boolean; repeat: boolean }): EscapeStep {
+  if (s.clipOpen) return "clip";
+  if (s.videoOpen) return "video";
+  if (s.menu) return "menu";
+  if (s.chatOpen) return "chat";
+  if (s.clean) return "clean";
+  return s.repeat ? "none" : "ask";
 }

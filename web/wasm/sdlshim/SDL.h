@@ -57,6 +57,8 @@ char const* SDL_GetError(void);
 void SDL_ClearError(void);
 void SDL_Delay(Uint32 ms);
 Uint32 SDL_GetTicks(void);
+// the browser's clock (performance.now, ms), which its events' timeStamp uses; not in SDL
+double SDL_ShimNow(void);
 
 /* --- surfaces ----------------------------------------------------------- */
 
@@ -384,6 +386,7 @@ typedef struct SDL_KeyboardEvent
     Uint8 which;
     Uint8 state;
     SDL_keysym keysym;
+    double time;    // the browser's KeyboardEvent.timeStamp (ms on SDL_ShimNow's clock); 0: none
 } SDL_KeyboardEvent;
 
 typedef struct SDL_MouseMotionEvent
@@ -402,6 +405,7 @@ typedef struct SDL_MouseButtonEvent
     Uint8 button;
     Uint8 state;
     Uint16 x, y;
+    double time;    // the browser's MouseEvent.timeStamp (ms on SDL_ShimNow's clock); 0: none
 } SDL_MouseButtonEvent;
 
 typedef struct SDL_ResizeEvent

@@ -223,6 +223,8 @@ struct Typed
 {
     tString const * text;
     int const * cursor;
+    // the selection's other end (-1: none)
+    int const * selectFrom;
     bool console;
     // what was drawn last, and when the text or the cursor last changed (the caret then shows at once)
     std::string last;
@@ -231,7 +233,7 @@ struct Typed
     // the text's scroll in its field, in pixels
     REAL scroll;
 
-    Typed(): text( NULL ), cursor( NULL ), console( false ), lastCursor( -1 ), changedAt( 0 ), scroll( 0 ) {}
+    Typed(): text( NULL ), cursor( NULL ), selectFrom( NULL ), console( false ), lastCursor( -1 ), changedAt( 0 ), scroll( 0 ) {}
 };
 Typed sg_typed;
 
@@ -308,7 +310,7 @@ std::string SettingHelp( std::string const & name )
 }
 
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
-bool TypedLine( tString const * text, int const * cursor, bool console )
+bool TypedLine( tString const * text, int const * cursor, int const * selectFrom, bool console )
 {
     sg_typed = Typed();
     sg_suggest = gSuggest( &MatchSettings );
@@ -316,6 +318,7 @@ bool TypedLine( tString const * text, int const * cursor, bool console )
         return false;
     sg_typed.text = text;
     sg_typed.cursor = cursor;
+    sg_typed.selectFrom = selectFrom;
     sg_typed.console = console;
     sg_typed.changedAt = tRealSysTimeFloat();
     if ( console )
@@ -362,6 +365,8 @@ struct LineShown
 {
     std::string text;
     int cursor;
+    // the selection's other end, -1: none (the selection runs between it and the cursor)
+    int selectFrom;
     bool console, caret;
     int width, height;
     REAL top, scroll;
@@ -370,8 +375,8 @@ struct LineShown
 
     bool operator==( LineShown const & o ) const
     {
-        return text == o.text && cursor == o.cursor && console == o.console && caret == o.caret && width == o.width &&
-               height == o.height && top == o.top && scroll == o.scroll && suggest == o.suggest;
+        return text == o.text && cursor == o.cursor && selectFrom == o.selectFrom && console == o.console && caret == o.caret &&
+               width == o.width && height == o.height && top == o.top && scroll == o.scroll && suggest == o.suggest;
     }
 };
 
@@ -590,9 +595,23 @@ void DrawLine( LineShown const & shown )
     canvas.Rect( x + w - 1, y + 1, 1, h - 2, border );
     canvas.Rect( x + 1, y + 1, 4 * well.u, h - 2, Hex( gChatInk ) );
 
+    // the selection: the page's (page.css ::selection, --trail behind black text), the line box high, inside the field
+    REAL const baseline = well.Baseline( UI, well.input.size );
+    REAL selectLeft = 0, selectRight = 0;
+    if ( shown.selectFrom >= 0 && shown.selectFrom != shown.cursor )
+    {
+        std::vector< float > const stops = well.Stops();
+        int const from = std::min( shown.selectFrom, shown.cursor ), to = std::max( shown.selectFrom, shown.cursor );
+        selectLeft = std::max( fieldLeft, REAL( std::floor( fieldLeft + stops[ from ] - shown.scroll ) ) );
+        selectRight = std::min( fieldRight, REAL( std::floor( fieldLeft + stops[ to ] - shown.scroll ) ) );
+        REAL const size = well.input.size;
+        REAL const ascent = std::floor( Ascent( UI ) * size + .5f ), descent = std::floor( Descent( UI ) * size + .5f );
+        if ( selectRight > selectLeft )
+            canvas.Rect( selectLeft, baseline - ascent, selectRight - selectLeft, ascent + descent, Hex( gChatTrail ) );
+    }
+
     RenderEnd();
 
-    REAL const baseline = well.Baseline( UI, well.input.size );
     TextPass text;
     text.shadow = false;
     text.Add( well.key, well.contentLeft, well.Baseline( LABEL_REGULAR, well.key.size ), colour );
@@ -601,6 +620,17 @@ void DrawLine( LineShown const & shown )
     input.cutRight = fieldRight;
     text.Add( input, fieldLeft - shown.scroll, baseline, colour );
     text.Draw( canvas, well.u );
+    // the selected letters again over it, in black
+    if ( selectRight > selectLeft )
+    {
+        TextPass selected;
+        selected.shadow = false;
+        Text cut = well.input;
+        cut.cutLeft = selectLeft;
+        cut.cutRight = selectRight;
+        selected.Add( cut, fieldLeft - shown.scroll, baseline, Hex( 0x000000 ) );
+        selected.Draw( canvas, well.u );
+    }
 
     // the caret over the text: a pixel wide, the text's line box high, in the channel's colour
     if ( shown.caret )
@@ -820,6 +850,7 @@ void gHudChatLineDraw( int width, int height )
     Typed & typed = sg_typed;
     std::string const text( static_cast< char const * >( *typed.text ) );
     int const cursor = std::max( 0, std::min( int( text.size() ), *typed.cursor ) );
+    int const selectFrom = typed.selectFrom && *typed.selectFrom >= 0 && *typed.selectFrom <= int( text.size() ) ? *typed.selectFrom : -1;
     if ( text != typed.last || cursor != typed.lastCursor )
     {
         typed.last = text;
@@ -830,6 +861,7 @@ void gHudChatLineDraw( int width, int height )
     LineShown shown;
     shown.text = text;
     shown.cursor = cursor;
+    shown.selectFrom = selectFrom;
     shown.console = typed.console;
     shown.caret = std::fmod( now - typed.changedAt, 2 * BLINK_SECONDS ) < BLINK_SECONDS;
     shown.width = width;

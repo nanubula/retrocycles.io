@@ -98,10 +98,12 @@ static void sg_Log( char const * format, ... )
 
 static std::string sg_HelperPath()
 {
-    // a test can name another one
+#ifdef AA_DESKTOP_TEST_BUILD
+    // a test build can name another one
     char const * other = getenv( "RC_PAGE_HOST" );
     if ( other && *other )
         return other;
+#endif
     char exe[4096] = { 0 };
     ssize_t const n = readlink( "/proc/self/exe", exe, sizeof( exe ) - 1 );
     std::string const path = n > 0 ? std::string( exe, n ) : std::string( "./armagetronad" );
@@ -531,8 +533,13 @@ static bool sg_Spawn()
     gHelper * h = new gHelper;
     h->shm = static_cast< uint8_t const * >( map );
     h->fd = pair[0];
-    // the helper tries WebKit's sandbox at each start, and goes without it where it cannot run
+    // the helper tries WebKit's sandbox at each start, and goes without it where it cannot run. Only a test build can
+    // start it without
+#ifdef AA_DESKTOP_TEST_BUILD
     h->sandbox = !getenv( "RC_PAGE_HOST_NO_SANDBOX" );
+#else
+    h->sandbox = true;
+#endif
     std::string const helper = sg_HelperPath();
     // the argument list is made before the fork: the child only execs
     std::string a[8] = { helper, std::to_string( pair[1] ), std::to_string( shm ), sg_folder, sg_data, std::to_string( sg_viewWidth ),

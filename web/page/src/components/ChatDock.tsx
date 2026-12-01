@@ -28,7 +28,9 @@
 // while it is in view, and the conversations' polled last message says when to ask it at once.
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import * as api from "../platform/client";
-import { socialText } from "../platform/friends";
+import { touchPrimary } from "../compact";
+import { friendsReadCount, refreshFriends, socialText } from "../platform/friends";
+import { friendGoneState, type GoneCheck } from "../platform/friendGone";
 import { markRead, onMessage, useConversations, useStreamState } from "../platform/messages";
 import type { FriendInfo, FriendsList, MessageInfo, Person, PlatformState } from "../platform/types";
 import { whereText, online } from "./Friends";
@@ -162,6 +164,8 @@ export const ChatDock = forwardRef<ChatDockHandle, ChatDockProps>(function ChatD
 
   const personOf = (userId: string): Person | null =>
     friendOf(userId)?.user ?? conversations.find((c) => c.user.userId === userId)?.user ?? tabs.find((x) => x.userId === userId)?.person ?? null;
+  // a tab's name as the newest list has it (the friends list, else the conversations), not as it was when the tab came
+  const tabName = (x: Tab): string => (personOf(x.userId) ?? x.person).name;
 
   const show = (userId: string, focus: boolean) => {
     const person = personOf(userId);
@@ -172,7 +176,9 @@ export const ChatDock = forwardRef<ChatDockHandle, ChatDockProps>(function ChatD
     setSendError(null);
     setSendHint(null);
     setOpenId(userId);
-    if (focus) setFocusWell((n) => n + 1);
+    // the well takes the keys at once, with the mouse and the keyboard; not on a touch device, where the focus opens
+    // the screen's keyboard over the conversation before the player asks to type
+    if (focus && !touchPrimary()) setFocusWell((n) => n + 1);
   };
 
   // the window folded to its tab; the focus to that tab (else the messages cell, else the chip)
@@ -416,7 +422,23 @@ export const ChatDock = forwardRef<ChatDockHandle, ChatDockProps>(function ChatD
     if (focusWell && !hidden) wellRef.current?.focus({ preventScroll: true });
   }, [focusWell, hidden, openId]);
 
-  const friendGone = !!openId && !!friends && !friendOf(openId);
+  // their newest message here (the counts' last one, else the stream's): a list read before it
+  // may not have the friend yet, so "no longer friends" waits for a list read after it
+  const lastOf = openId ? conversations.find((c) => c.user.userId === openId)?.last : undefined;
+  const newestTheirs = Math.max(lastOf && lastOf.from === openId ? lastOf.id : 0, ...(messages ?? []).filter((m) => m.from === openId).map((m) => m.id));
+  const [goneCheck, setGoneCheck] = useState<GoneCheck | null>(null);
+  useEffect(() => {
+    setGoneCheck(openId ? { userId: openId, reads: friendsReadCount() } : null);
+  }, [openId, newestTheirs]);
+  const gone = openId ? friendGoneState(friends, openId, goneCheck, friendsReadCount()) : "friends";
+  const askedFor = useRef<GoneCheck | null>(null);
+  useEffect(() => {
+    if (gone !== "ask" || !goneCheck || !apiUrl) return;
+    if (askedFor.current === goneCheck) return;
+    askedFor.current = goneCheck;
+    void refreshFriends().catch(() => {});
+  }, [gone, goneCheck, apiUrl]);
+  const friendGone = gone === "gone";
   const over = draft.length - MAX;
 
   // past the limit: a screen reader hears it once, when it is crossed (the count is not live)
@@ -559,10 +581,10 @@ export const ChatDock = forwardRef<ChatDockHandle, ChatDockProps>(function ChatD
                 {t("social.friends.join")}
               </button>
             )}
-            <button className="dm-icon" id="dm-minimize" type="button" aria-label={t("social.dm.minimizeWith", { name: person.name })} title={t("social.dm.minimize")} onClick={() => minimize()}>
+            <button className="dm-icon" id="dm-minimize" type="button" aria-label={t("social.dm.minimizeWith", { name: person.name })} data-tip={t("social.dm.minimize")} onClick={() => minimize()}>
               <Icon name="minus" />
             </button>
-            <button className="dm-icon dm-close" id="dm-close" type="button" aria-label={t("social.dm.closeWith", { name: person.name })} title={t("social.dm.close")} onClick={() => close(openId)}>
+            <button className="dm-icon dm-close" id="dm-close" type="button" aria-label={t("social.dm.closeWith", { name: person.name })} data-tip={t("social.dm.close")} onClick={() => close(openId)}>
               <Icon name="x" />
             </button>
           </header>
@@ -656,7 +678,7 @@ export const ChatDock = forwardRef<ChatDockHandle, ChatDockProps>(function ChatD
                     type="submit"
                     aria-disabled={!!pendingHere || !draft.trim() || over > 0}
                     aria-label={t("social.dm.send")}
-                    title={t("social.dm.send")}
+                    data-tip={t("social.dm.send")}
                   >
                     <Icon name="arrow-up" />
                   </button>
@@ -690,7 +712,7 @@ export const ChatDock = forwardRef<ChatDockHandle, ChatDockProps>(function ChatD
                 id="dm-tab-more"
                 type="button"
                 aria-label={t("social.dm.more", { n: folded.length })}
-                title={folded.map((x) => x.person.name).join(", ")}
+                data-tip={folded.map((x) => tabName(x)).join(", ")}
                 onClick={() => show(folded[folded.length - 1].userId, true)}
               >
                 <span className="dm-tab-name">{t("social.dm.moreShort", { n: folded.length })}</span>
@@ -712,7 +734,7 @@ export const ChatDock = forwardRef<ChatDockHandle, ChatDockProps>(function ChatD
                   className="dm-tab-open"
                   id={"dm-tab-" + x.userId}
                   type="button"
-                  aria-label={n ? t("social.dm.tabNew", { name: x.person.name, n }) : t("social.dm.label", { name: x.person.name })}
+                  aria-label={n ? t("social.dm.tabNew", { name: tabName(x), n }) : t("social.dm.label", { name: tabName(x) })}
                   onPointerDown={(e) => pressStart(x.userId, e)}
                   onPointerUp={pressEnd}
                   onPointerCancel={pressEnd}
@@ -727,11 +749,11 @@ export const ChatDock = forwardRef<ChatDockHandle, ChatDockProps>(function ChatD
                   }}
                 >
                   <i className="dm-swatch" aria-hidden="true" style={f?.presence?.color ? { background: f.presence.color } : undefined} />
-                  <span className="dm-tab-name">{x.person.name}</span>
+                  <span className="dm-tab-name">{tabName(x)}</span>
                   {n > 0 && <span className="dm-tab-n">{n}</span>}
                   {line && <span className="dm-tab-line">{line}</span>}
                 </button>
-                <button className="dm-tab-x" type="button" aria-label={t("social.dm.closeWith", { name: x.person.name })} title={t("social.dm.close")} onClick={() => close(x.userId)}>
+                <button className="dm-tab-x" type="button" aria-label={t("social.dm.closeWith", { name: tabName(x) })} data-tip={t("social.dm.close")} onClick={() => close(x.userId)}>
                   <Icon name="x" />
                 </button>
               </li>

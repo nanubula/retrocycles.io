@@ -1960,3 +1960,97 @@ body.is-friends .ck-banner { display: none; }
     max-width: min(560px, 52vw);
   }
 }
+
+/* ---- a staff warning that no room showed (components/StaffNotice.tsx) --------------- */
+/* the quit question's panel, wider, with the room's red bar above the title; I UNDERSTAND in ink with the ink bar */
+.staff-notice {
+  position: fixed;
+  z-index: 950;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(520 * var(--u));
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: calc(24 * var(--u)) calc(30 * var(--u)) calc(20 * var(--u));
+  border: 1px solid var(--cell-line);
+  border-top: calc(4 * var(--u)) solid #ff4040;
+  background: rgba(8, 11, 16, 0.97);
+  font-family: var(--font-label);
+  color: var(--ink);
+}
+.staff-notice-title { margin: 0 0 calc(12 * var(--u)); font-size: calc(22 * var(--u)); font-weight: 600; line-height: 1.2; color: #ff4040; }
+.staff-notice-reason { margin: 0 0 calc(22 * var(--u)); font-size: calc(20 * var(--u)); line-height: 1.35; overflow-wrap: anywhere; }
+.staff-notice-ok {
+  margin: 0;
+  padding: calc(8 * var(--u)) 0;
+  border: 0;
+  border-bottom: calc(4 * var(--u)) solid var(--ink);
+  background: none;
+  cursor: pointer;
+  font-family: var(--font-label);
+  font-size: calc(18 * var(--u));
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.staff-notice-ok:focus { outline: none; }
+
+/* ---- the desktop game's quit question (components/QuitAsk.tsx) ---------------------- */
+/* a panel in the middle of the screen: the question in ink, QUIT (with its key cell) and CANCEL as quiet caps words,
+   the focused one in ink with the 4u ink bar under it; no motion */
+.quit-ask {
+  position: fixed;
+  z-index: 900;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(400 * var(--u));
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: calc(24 * var(--u)) calc(30 * var(--u)) calc(20 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: rgba(8, 11, 16, 0.96);
+  font-family: var(--font-label);
+  color: var(--ink);
+}
+.quit-ask-say { margin: 0 0 calc(20 * var(--u)); font-size: calc(26 * var(--u)); font-weight: 600; line-height: 1.2; }
+.quit-ask-acts { display: flex; gap: calc(30 * var(--u)); }
+.quit-ask-act {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  margin: 0;
+  padding: calc(8 * var(--u)) 0;
+  border: 0;
+  border-bottom: calc(4 * var(--u)) solid transparent;
+  background: none;
+  cursor: pointer;
+  font-family: var(--font-label);
+  font-size: calc(18 * var(--u));
+  line-height: 1;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-rest);
+}
+.quit-ask-act:hover,
+.quit-ask-act:focus { color: var(--ink); outline: none; }
+.quit-ask-act:focus-visible,
+.quit-ask-act:focus { border-bottom-color: var(--ink); font-weight: 600; }
+.quit-ask-key {
+  display: inline-grid;
+  place-items: center;
+  min-width: calc(30 * var(--u));
+  height: calc(26 * var(--u));
+  padding: 0 calc(6 * var(--u));
+  box-sizing: border-box;
+  border: 1px solid var(--cell-line);
+  background: rgba(8, 11, 16, 0.9);
+  font-family: var(--font-label);
+  font-size: calc(13 * var(--u));
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+}

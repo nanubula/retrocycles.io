@@ -49,6 +49,7 @@ let hostCockpits: HostCockpit[] | null = null;
 const cockpitListeners = new Set<(files: HostCockpit[]) => void>();
 let hostDisplays: HostDisplay[] | null = null;
 const displayListeners = new Set<(displays: HostDisplay[]) => void>();
+let clipListener: (() => void) | null = null;
 
 if (isDesktop()) {
   hostBridge().addEventListener("message", (e) => {
@@ -79,8 +80,34 @@ if (isDesktop()) {
       const displays = (JSON.parse(json) as { displays?: HostDisplay[] }).displays;
       hostDisplays = Array.isArray(displays) ? displays : [];
       for (const fn of displayListeners) fn(hostDisplays);
-    }
+    } else if (type === "_clip") clipListener?.();
   });
+}
+
+// The clip key in a game (platform/liveClips.ts): the game window has the keys there, so the game takes the key for the
+// page (gBrowserDesktop.cpp gDesktopClipKey) and says each press (_clip). The page gives the key while a game it can clip
+// plays ("" none: the key is the game's again), and the note of a press as one line in the game's console.
+export function hostClipKey(key: string): void {
+  if (isDesktop()) hostSend("host_clip_key", key);
+}
+
+export function hostClipNote(text: string): void {
+  if (isDesktop()) hostSend("host_clip_note", text);
+}
+
+// a line the page says over a game (a friend's message, a refused name) as one line in the game's console: the desktop
+// client's chat there is the game's, and the page's own chat is not seen. Control characters become blanks
+export function consoleLineOf(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+}
+
+export function hostConsoleNote(text: string): void {
+  const line = consoleLineOf(text);
+  if (line) hostClipNote(line);
+}
+
+export function onHostClip(fn: (() => void) | null): void {
+  clipListener = fn;
 }
 
 // a 0.4 HUD file COCKPIT_FILE takes (src/tron/cockpit/cCockpit.h): one that comes with the game (builtIn), or one in the cockpit
@@ -164,6 +191,11 @@ export function onHostNet(fn: (status: HostNetStatus) => void): () => void {
 // the game looks again now (off its frame thread), for a player who chose something that needs the network
 export function hostNetCheck(): void {
   hostSend("host_net_check");
+}
+
+// the desktop game quits (gBrowserDesktop.cpp host_quit, as Shift+Esc does): Settings' QUIT GAME, Esc on the home screen
+export function hostQuit(): void {
+  hostSend("host_quit");
 }
 
 export function hostUpdateCheck(): void {
@@ -272,6 +304,8 @@ export function resumeHostContext(): string | null {
   return hostContext;
 }
 
+import type { CommunityServer } from "../../platform/communityList";
+
 // one server of the classic master list, as the desktop client hears it (src/tron/gBrowserDesktop.cpp)
 export interface MasterServer {
   name: string;
@@ -284,14 +318,67 @@ export interface MasterServer {
   release: string;
   names?: string[]; // its players' names, when it answered the game's poll with them
   ip?: string; // the IP address the game's poll reached (host may be a host name)
+  rubber?: number; // CYCLE_RUBBER, when the server answered the poll with it (ours do)
 }
 
-// asks the game for the classic list; fn hears it as it fills (busy: the master server asked or the servers polled
-// still). The list the game saved comes at once; refresh asks the master server again (REFRESH), else it is asked once a
-// run. Not on the browser: nothing happens.
-export function requestMasterServers(fn: (list: MasterServer[], busy: boolean) => void, refresh = false): void {
-  const host = (window as unknown as { __rcDesktop?: { requestMaster?(f: typeof fn, refresh?: boolean): void } }).__rcDesktop;
-  host?.requestMaster?.(fn, refresh);
+// how the game's last ask of the master servers failed: none answered, or one refused this client. The list is then the
+// one the game saved.
+export type MasterNote = "noAnswer" | "refused";
+
+export function masterNote(value: unknown): MasterNote | null {
+  return value === "noAnswer" || value === "refused" ? value : null;
+}
+
+// busy: the master server asked or the servers polled still; note: the last ask of the master servers failed
+export type MasterListener = (list: MasterServer[], busy: boolean, note: MasterNote | null) => void;
+
+interface MasterHost {
+  requestMaster?(f: MasterListener, refresh?: boolean): void;
+  // a game that takes a list from the page (gBrowserDesktop.cpp host_master "saved", host_master_list)
+  canListMaster?(): boolean;
+  showSavedMaster?(f: MasterListener): void;
+  listMaster?(f: MasterListener, servers: CommunityServer[]): void;
+  // a game that asks one server again (host_master "ping host:port")
+  canPingMaster?(): boolean;
+  pingMaster?(host: string, port: number): void;
+}
+
+const masterHost = (): MasterHost | undefined => (window as unknown as { __rcDesktop?: MasterHost }).__rcDesktop;
+
+// asks the game for the classic list; fn hears it as it fills. The list the game saved comes at once; refresh asks the
+// master server again (REFRESH), else it is asked once a run. Not on the browser: nothing happens.
+// With fromPlatform (the platform's copy of the masters' list, communityList.ts) and a game that takes it: the saved list
+// shows while it comes; a list goes to the game, which shows it and asks those servers itself for this player's ping and
+// counts. No list (no answer in time, an error, empty or too old): the game asks the master servers, as without it.
+export function requestMasterServers(fn: MasterListener, refresh = false, fromPlatform?: () => Promise<CommunityServer[] | null>): void {
+  const host = (window as unknown as { __rcDesktop?: MasterHost }).__rcDesktop;
+  if (!fromPlatform || !host?.canListMaster?.() || !host.showSavedMaster || !host.listMaster) {
+    host?.requestMaster?.(fn, refresh);
+    return;
+  }
+  host.showSavedMaster(fn);
+  void fromPlatform()
+    .catch(() => null)
+    .then((list) => {
+      if (list && list.length) host.listMaster!(fn, list);
+      else host.requestMaster?.(fn, refresh);
+    });
+}
+
+// the platform's list to the game while the Server Browser is open (the quiet poll): false when the game cannot take it
+export function listMasterServers(fn: MasterListener, servers: CommunityServer[]): boolean {
+  const host = masterHost();
+  if (!servers.length || !host?.canListMaster?.() || !host.listMaster) return false;
+  host.listMaster(fn, servers);
+  return true;
+}
+
+// P: the game asks one server of its list again for its whole info (ping, players, name); false when it cannot
+export function pingMasterServer(host: string, port: number): boolean {
+  const h = masterHost();
+  if (!h?.canPingMaster?.() || !h.pingMaster) return false;
+  h.pingMaster(host, port);
+  return true;
 }
 
 // a master list's servers as board entries: UDP only, so not for the browser
@@ -307,6 +394,7 @@ export function masterEntries(list: MasterServer[]): ServerEntry[] {
       maxPlayers: s.maxPlayers,
       ping: s.reachable ? s.ping : undefined,
       release: s.release || undefined,
+      rubber: typeof s.rubber === "number" ? s.rubber : undefined,
       official: false,
       browser: false,
       ...(s.names && s.names.length > 0 ? { roster: s.names.map((name) => ({ name })) } : {})

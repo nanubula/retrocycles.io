@@ -59,13 +59,13 @@ export interface ChatEntry {
   // event: the points it granted (negative when lost), absent when it moved no score
   points?: number;
   // a kill: the player it core dumped (plain), and the points that player lost for it, folded in
-  // from the game's next line (appendEntry): "Gdb +3 core dumped Nanu −2"
+  // from the game's next line (appendEntry): "Gdb +3 core dumped Wren −2"
   victim?: string;
   victimPoints?: number;
   // a rider who crashed on their own (a wall, the rim, a zone, a suicide): who (plain). With victim
   // and fault, the game feed's victim (GameFeed.tsx)
   death?: string;
-  // the victim's side of a kill ("Nanu lost 2 points since it caused a general protection
+  // the victim's side of a kill ("Wren lost 2 points since it caused a general protection
   // fault"): who lost them (plain); appendEntry folds it into that kill
   fault?: string;
   // a direct message through the platform, drawn as a whisper: the other
@@ -75,7 +75,14 @@ export interface ChatEntry {
   // the server sent it, colour codes left out. Never drawn; a report carries it, so moderators
   // read what was said rather than the stars
   raw?: string;
+  // server: a staff warning for this player (the room's player_notice): drawn strongly, kept in the compact view
+  staff?: boolean;
+  // say: a /me line ("* name text *"): `runs` is the whole line, drawn with no "name: "
+  me?: boolean;
 }
+
+// the room's line for a staff warning (the platform's ModerationNotices.WarningPrefix)
+export const STAFF_WARNING = /^Warning from the Retrocycles staff: /;
 
 export interface Speaker {
   name: string;
@@ -168,6 +175,9 @@ export function sortChat(e: ChatEvent, players: AaPlayer[], at: number): ChatEnt
   const from: Speaker = { name, runs: named ? toRuns(rawRange(raw, 0, name.length)) : [{ text: name, color: null }], local: e.local, id: e.playerId };
   // the message from plain offset `at`: as written, colours included
   const msg = (start: number) => ({ text: text.slice(start), runs: toRuns(rawRange(raw, start)) });
+  // "* name text *": a /me line (the game's se_ChatMe), the whole line is the message
+  if (!named && !!name && text.startsWith("* " + name + " "))
+    return entry("say", { from: { ...from, runs: toRuns(rawRange(raw, 2, 2 + name.length)) }, me: true, ...msg(0) }, at);
   if (!named) return entry("say", { from, ...msg(0) }, at);
   const rest = text.slice(name.length);
   if (rest.startsWith(": ")) return entry("say", { from, ...msg(name.length + 2) }, at);
@@ -341,6 +351,27 @@ function pieces(m: RegExpExecArray, said: Said, raw: string, lead: number): Part
   return out;
 }
 
+// a direct message as an official room prints it to a desktop player (src/tron/gPlatformSocial.cpp
+// Deliver and Answer): in the whisper's pink, "[from name] text", "[from name @ room] text", or
+// "[to name] text" for the player's own message on its way
+const ROOM_DM = /^\[(from|to) (.+?)(?: @ (.+?))?\] (.*)$/;
+const WHISPER_CODE = "0xff8cff";
+
+// the room's direct message as a whisper (CHAT_ONLY_WHEN_TYPING hides it as it hides the
+// players' chat), or null for any other line
+export function sortRoomDirect(raw: string, at: number): ChatEntry | null {
+  const trimmed = raw.trimStart();
+  if (!trimmed.toLowerCase().startsWith(WHISPER_CODE)) return null;
+  const m = ROOM_DM.exec(stripCodes(trimmed));
+  if (!m) return null;
+  const [, way, name, where, text] = m;
+  const mine = way === "to";
+  const other: Speaker = { name, runs: [{ text: name, color: null }], local: false, id: null };
+  const me: Speaker = { name: "", runs: [], local: true, id: null };
+  // the room's line names the other player only: no user id
+  return entry("whisper", { from: mine ? me : other, to: mine ? name : "", toYou: !mine, text, runs: [{ text, color: null }], dm: { userId: "", where: where ?? null } }, at);
+}
+
 // a console line (`line` with its colour codes; the event's `text` is the same without), or
 // null for a line the overlay does not show
 export function sortConsole(line: string, at: number): ChatEntry | null {
@@ -349,6 +380,8 @@ export function sortConsole(line: string, at: number): ChatEntry | null {
   const t = full.trimStart();
   const lead = full.length - t.length;
   if (!t) return null;
+  const direct = sortRoomDirect(raw, at);
+  if (direct) return direct;
   for (const [kind, rules] of [["event", EVENTS_D], ["presence", PRESENCE_D]] as const) {
     for (const [re, make, points, role] of rules) {
       const m = re.exec(t);
@@ -368,7 +401,7 @@ export function sortConsole(line: string, at: number): ChatEntry | null {
     }
   }
   if (NOISE.some((re) => re.test(t))) return null;
-  return entry("server", { text: t, runs: toRuns(rawRange(raw, lead)) }, at);
+  return entry("server", { text: t, runs: toRuns(rawRange(raw, lead)), ...(STAFF_WARNING.test(t) ? { staff: true } : {}) }, at);
 }
 
 // how far back, and how soon after, a victim's line finds its kill (the game prints the two

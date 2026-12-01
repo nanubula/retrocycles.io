@@ -20,7 +20,7 @@ import type { Aa } from "./aa/types";
 import { isDesktop } from "./aa/host/interface";
 import { DISCORD_PLATFORM } from "./discord";
 import { DISCORD, EMBED } from "./links";
-import { applyFrameRate, type HudStyle } from "./settings/hudStyle";
+import { applyFrameRate, gameFeedFor, type HudStyle } from "./settings/hudStyle";
 
 const QUERY = "(max-width: 760px), (max-height: 540px)";
 const STORE = "rc.compactHud";
@@ -129,10 +129,12 @@ export function pageMetersAvailable(aa: Aa | null): boolean {
   return !isDesktop();
 }
 
-// the desktop client draws the game feed itself with its MODERN HUD (INTERFACE_HUD 2, src/tron/gHudFeed.cpp): the chat
-// lines at rest leave its events out then, as they do for the page's own feed
-export function gameDrawsFeed(aa: Aa | null): boolean {
-  return !!aa && isDesktop() && aa.getConfig("INTERFACE_HUD")?.value === "2";
+// the desktop client draws the game feed itself with its MODERN HUD (INTERFACE_HUD 2, src/tron/gHudFeed.cpp) while
+// `modernOn`, and with its classic HUD (0) while `classicOn` (HUD_KILL_FEED_CLASSIC): the chat lines at rest leave its
+// events out then, as they do for the page's own feed
+export function gameDrawsFeed(aa: Aa | null, modernOn: boolean, classicOn: boolean): boolean {
+  if (!aa || !isDesktop()) return false;
+  return gameFeedFor(aa.getConfig("INTERFACE_HUD")?.value, modernOn, classicOn);
 }
 
 // a config value as the game writes it back ("0.175000" for "0.175")
@@ -174,6 +176,32 @@ export function withPlayerHudValues(text: string): string {
     .join("\n");
 }
 
+// the player's own values while the page holds the HUD switches (a game runs under MODERN or compact), else null
+let held: Record<string, string> | null = null;
+
+// user.cfg lines to import (the account's settings, applied in a game): while the page holds the HUD switches, their
+// lines become the player's own values that come back at the game's end, and the page's values stay in the game
+export function withHeldHudValues(text: string): string {
+  if (!held) return text;
+  const own = held;
+  let kept = false;
+  const out = text.split("\n").filter((line) => {
+    const m = /^\s*(\S+)\s+(.*?)\s*$/.exec(line);
+    const name = m?.[1]?.toUpperCase();
+    if (!m || !name || !(name in own)) return true;
+    own[name] = m[2];
+    kept = true;
+    return false;
+  });
+  if (kept) writeStore(own);
+  return out.join("\n");
+}
+
+// for the tests: the page holds these values as the player's own
+export function holdHudValuesForTest(values: Record<string, string> | null): void {
+  held = values;
+}
+
 // the game's HUD while `playing` (a network or local game): `style` the player's choice
 // (hudStyle.ts), `pageMeters` the client can tell the page its cycle's meters (CycleHud draws
 // them then, with MODERN); `touch` a touch device (its menu cell takes the frame rate's corner)
@@ -197,6 +225,7 @@ export function useGameHud(aa: Aa | null, playing: boolean, compact: boolean, st
       if (item) before[name] = item.value;
     }
     writeStore(before);
+    held = before;
     let applied: Record<string, string> = {};
     const keepAspect = KEEP_ASPECT in before;
     const apply = () => {
@@ -211,6 +240,7 @@ export function useGameHud(aa: Aa | null, playing: boolean, compact: boolean, st
       for (const name of Object.keys(before)) if (same(aa.getConfig(name)?.value, applied[name])) aa.setConfig(name, before[name]);
       aa.saveConfig();
       writeStore(null);
+      if (held === before) held = null;
     };
   }, [aa, playing, compact, modern]);
 

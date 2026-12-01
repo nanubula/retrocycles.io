@@ -71,7 +71,7 @@ export function MatchSummary({ summary, board, onSave, onClose, onHold }: MatchS
     >
       <div className="ms-top">
         <h2 className="ms-head">{match.result === "aborted" ? t("game.summary.ended") : t("game.summary.over")}</h2>
-        <button className="ms-x" type="button" id="summary-close" tabIndex={-1} aria-label={t("game.summary.closeLabel")} title={t("game.summary.closeTitle")} onMouseDown={keepFocus} onClick={onClose}>
+        <button className="ms-x" type="button" id="summary-close" tabIndex={-1} aria-label={t("game.summary.closeLabel")} data-tip={t("game.summary.closeTitle")} onMouseDown={keepFocus} onClick={onClose}>
           <Icon name="x" className="ms-x-icon" />
         </button>
       </div>

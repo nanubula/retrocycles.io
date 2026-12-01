@@ -6,13 +6,18 @@
 ; SOURCE says which package it is (app/config/classic.cfg, app/release.txt). An older Classic install had its own name: the
 ; installer removes it (OLD_CLASSIC_KEY), but never the player's data.
 ;
+; There is no folder page: an install goes to the player's own %LOCALAPPDATA%\Programs\Retrocycles, which other users of the
+; computer cannot write, or into the folder of the install that is there already (its InstallLocation), so an upgrade stays where it is.
+;
 ; Switches, also for tests in a scratch folder:
 ;   /D=<folder>       where to install (NSIS's own, must be the last argument)
 ;   /S                silent
 ;   /NOSHELL          no shortcuts and no Apps & Features entry. The uninstaller then touches neither.
 ;   /DATADIR=<folder> the player data the uninstaller may remove when asked, instead of %APPDATA%\Retrocycles Desktop
 ; Uninstaller: /S silent; /REMOVEDATA also removes the player data. Without it the data stays, and silent never asks.
-; Passwords and sessions in the Windows Credential Manager stay in any case: desktop/release/README.md.
+; Removing the data also removes our entries in the Windows Credential Manager: the sign-in ("Retrocycles device session")
+; and the kept logins ("Retrocycles classic login/<name>/<method>"), found by that prefix. Nothing else there is touched.
+;   /CREDTEST=rc-test-<n>  for tests: in place of ours, the entries "rc-test-<n> session" and "rc-test-<n> login/*"
 
 Unicode true
 SetCompressor /SOLID lzma
@@ -35,6 +40,7 @@ ManifestDPIAware true
 Name "${PRODUCT}"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\${PRODUCT}"
+InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 BrandingText "${PRODUCT} ${VERSION}"
 ShowInstDetails nevershow
 Icon "..\..\tron.ico"
@@ -44,7 +50,6 @@ UninstallIcon "..\..\tron.ico"
 !define MUI_UNICON "..\..\tron.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
-!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -55,6 +60,42 @@ Var NoShell
 Var DataDir
 Var OldDir
 Var OldMoved
+
+; Removes our entries in the Windows Credential Manager (src/tron/gBrowserDesktop.cpp sg_sessionStoreDefault,
+; src/engine/ePlayer.cpp se_LoginStoreKey): the session by its name, the logins by their prefix (CredEnumerateW's filter).
+Function un.RemoveCredentials
+  StrCpy $R0 "Retrocycles device session"
+  StrCpy $R1 "Retrocycles classic login/*"
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/CREDTEST=" $R2
+  ${IfNot} ${Errors}
+    StrCpy $R3 $R2 8
+    ${If} $R3 != "rc-test-"
+      Return ; a test's names only
+    ${EndIf}
+    StrCpy $R0 "$R2 session"
+    StrCpy $R1 "$R2 login/*"
+  ${EndIf}
+  ClearErrors
+  ; CRED_TYPE_GENERIC = 1
+  System::Call 'advapi32::CredDeleteW(w R0, i 1, i 0) i .r0'
+  System::Call 'advapi32::CredEnumerateW(w R1, i 0, *i .r1, *p .r2) i .r0'
+  ${If} $0 <> 0
+    StrCpy $3 0
+    ${DoWhile} $3 < $1
+      ; the array holds pointers to CREDENTIALW; TargetName is at offset 8 (after Flags and Type) in both builds
+      IntOp $4 $3 * ${NSIS_PTR_SIZE}
+      IntPtrOp $5 $2 + $4
+      System::Call '*$5(p .r6)'
+      IntPtrOp $6 $6 + 8
+      System::Call '*$6(p .r7)'
+      System::Call 'advapi32::CredDeleteW(p r7, i 1, i 0) i .r0'
+      IntOp $3 $3 + 1
+    ${Loop}
+    System::Call 'advapi32::CredFree(p r2)'
+  ${EndIf}
+FunctionEnd
 
 Section "Install"
   ${GetParameters} $0
@@ -183,16 +224,18 @@ Section "Uninstall"
     ${EndIf}
   ${EndIf}
 
-  ; the player's settings stay unless the player asks: both packages use this folder
+  ; the player's settings, sign-in and kept logins stay unless the player asks: both packages use them
   ${If} $DataDir != ""
     ${GetParameters} $0
     ClearErrors
     ${GetOptions} $0 "/REMOVEDATA" $1
     ${IfNot} ${Errors}
       RMDir /r "$DataDir"
+      Call un.RemoveCredentials
     ${ElseIfNot} ${Silent}
-      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also remove your settings, key map and saved games from$\n$DataDir?" IDNO keep
+      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also remove your settings, key map, saved games, sign-in and saved passwords?$\n$\nThe files are in $DataDir." IDNO keep
       RMDir /r "$DataDir"
+      Call un.RemoveCredentials
       keep:
     ${EndIf}
   ${EndIf}

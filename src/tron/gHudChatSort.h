@@ -40,6 +40,7 @@ struct gChatLine
     std::string name;                 // say, team, whisper: the speaker, plain
     std::vector< gFeedRun > nameRuns; // the speaker's name in its colours
     bool local;                       // the speaker is the player at this keyboard
+    bool me;                          // say: a /me line ("* name text *"), drawn as it is, with no "name: "
     std::string to;                   // team: "team", "spectators" or another team; whisper: the other player
     std::vector< gFeedRun > toRuns;   // whisper: the other player's name in its colours
     std::vector< gFeedRun > message;  // say, team, whisper, server: the text in its colours
@@ -47,12 +48,17 @@ struct gChatLine
     double at;                        // when it came, in seconds
     int id;                           // given by gChatAppend: the drawing is rebuilt when the lines shown change
 
-    gChatLine(): kind( gChat_Server ), local( false ), at( 0 ), id( 0 ) {}
+    gChatLine(): kind( gChat_Server ), local( false ), me( false ), at( 0 ), id( 0 ) {}
 };
 
 //! a chat line as the chat hook gets it ("name: text" with its colour codes) and its sender's plain name (empty when
 //! none) as a say, team or whisper line (sort.ts sortChat)
 void gChatSortChat( std::string const & line, std::string const & name, bool local, double at, gChatLine & out );
+
+//! a direct message as an official room prints it to a desktop player (gPlatformSocial.cpp Deliver and Answer), in
+//! the whisper's pink: "[from name] text", "[from name @ room] text", or "[to name] text" for the player's own on its
+//! way. True fills `out` as a whisper, so CHAT_ONLY_WHEN_TYPING hides it as the players' chat (sort.ts sortRoomDirect)
+bool gChatSortDirect( std::string const & line, double at, gChatLine & out );
 
 //! a console line as an event, a presence or a server line; false for the game's bookkeeping, which the overlay leaves
 //! out (sort.ts sortConsole). `events` false: the line is known to be no event (gFeedSort said so)
@@ -122,6 +128,8 @@ struct gChatSpan
 //! the page's colours (styles/faces.css, chat.css)
 int const gChatInk = 0xf2f4f7, gChatInkRest = 0xb3bfcf, gChatInkQuiet = 0x8995a6;
 int const gChatSay = 0xffff7f, gChatTeam = 0x8fe9ff, gChatWhisper = 0xff8cff;
+//! the selection's ground (page.css ::selection: --trail, black letters)
+int const gChatTrail = 0x2fd3ff;
 
 //! the line's font size in the page's unit u: chat 20, events 19, presences and the server's lines 17
 int gChatSize( gChatKind kind );

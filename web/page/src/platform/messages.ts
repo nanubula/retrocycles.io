@@ -9,7 +9,7 @@
 // page asks for the conversations every 30 s, so nothing waits for the stream to come back.
 import { useEffect, useSyncExternalStore } from "react";
 import * as api from "./client";
-import { friendsAccount, refreshFriends } from "./friends";
+import { friendsAccount, refreshFriends, refreshFriendsSoon } from "./friends";
 import { platformState, subscribePlatform } from "./session";
 import type { ConversationInfo, MessageInfo } from "./types";
 
@@ -49,7 +49,19 @@ export function useStreamState(): StreamState {
 let conversations: ConversationInfo[] = [];
 const conversationListeners = new Set<() => void>();
 
+// A message from the other one that the conversations did not have before (by its id): their name in the friends
+// list may be old, so the list is read again (friends.ts refreshFriendsSoon)
+export function newFromOthers(before: readonly ConversationInfo[], after: readonly ConversationInfo[]): boolean {
+  const had = new Map(before.map((c) => [c.user.userId, c.last?.id ?? 0]));
+  return after.some((c) => !!c.last && c.last.from === c.user.userId && c.last.id > (had.get(c.user.userId) ?? 0));
+}
+
+// the conversations were read once (the first read finds history, not news)
+let conversationsRead = false;
+
 function setConversations(list: ConversationInfo[]) {
+  if (conversationsRead && newFromOthers(conversations, list)) refreshFriendsSoon();
+  conversationsRead = true;
   conversations = list;
   for (const l of conversationListeners) l();
 }
@@ -111,6 +123,8 @@ export function onMessage(fn: Listener): () => void {
 function deliver(m: MessageInfo) {
   if (m.id <= newest) return;
   newest = m.id;
+  const p = platformState();
+  if (p.mode === "platform" && p.user && m.from !== p.user.id) refreshFriendsSoon();
   for (const l of messageListeners) l(m);
 }
 

@@ -3,6 +3,7 @@
 #define ArmageTron_PARSER_H
 
 #include "defs.h"
+#include "tString.h"
 #include <libxml/parser.h>
 #include <libxml/tree.h>
 
@@ -13,6 +14,10 @@ class ePoint;
 class gGame;
 class gWallRim;
 class gXMLCharReturn;
+
+//! true if a map's <Setting> may set this item: network game settings and a few server
+//! side game rules, never commands, includes, addresses or access settings, nor the client's own settings
+bool gMapSettingAllowed( tString const & name );
 
 /*
 Note to the reader: In the full World idea, the parser should, 

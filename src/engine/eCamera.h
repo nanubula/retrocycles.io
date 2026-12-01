@@ -48,6 +48,22 @@ class eGrid;
 class uActionCamera;
 class uActionTooltip;
 
+//! What a player's own camera does: its keys, its view mode, its settings and its pose, for the room's record
+//! and the client's own recording. gViewCapture.cpp is the one sink. The numbers are those of gRecord::ViewKey and
+//! gRecord::ViewSetting. A replay's camera says nothing.
+class eCameraViewSink
+{
+public:
+    virtual ~eCameraViewSink() {}
+    //! whether the sink wants anything of this player's camera now (false: the camera skips the work)
+    virtual bool Wanted( ePlayer const * player ) = 0;
+    virtual void Key( ePlayer const * player, int key, bool down ) = 0;
+    virtual void Mode( ePlayer const * player, int mode ) = 0;
+    virtual void Setting( ePlayer const * player, int setting, float value ) = 0;
+    //! the eye, where it looks (yaw from the x axis, pitch up; radians) and the field of view (degrees), as drawn
+    virtual void Pose( ePlayer const * player, float x, float y, float z, float yaw, float pitch, float fov ) = 0;
+};
+
 //extern REAL se_cameraRise; // how far down does the current camera look?
 //extern REAL se_cameraZ;
 
@@ -99,7 +115,8 @@ protected:
 
     tCHECKED_PTR(rViewport) vp;
 
-    eCoord centerPosLast;
+    eCoord centerPosLast;      //!< last frame's centerpos (the smoothed point the cameras look ahead to)
+    eCoord centerPosRawLast_;  //!< last frame's CenterPos() (the cycle itself): 0.4's glance moves with it
     REAL  userCameraControl;
     REAL  centerIncam;
 
@@ -125,6 +142,20 @@ protected:
     void Glance04( int key, bool pressed );        //!< a glance key (0 forward, 1 back, 2 right, 3 left) went down or up
     eCoord NextDirIfGlancing( eCoord const & dir, eCoord const & targetDir, REAL ts ) const;
 
+    // what viewSink was last told of this camera
+    unsigned viewKeysHeld_ = 0;                    //!< the camera keys held, one bit per gRecord::ViewKey
+    int viewModeSaid_ = -1;
+    float viewSettingsSaid_[ 32 ];                 //!< 1e30: not told yet (all again at each new life of the cycle)
+    bool viewWasWanted_ = false;                   //!< ViewWanted() at the last main picture
+    unsigned replayKeysHeld_ = 0;                  //!< a replay's player's view: the recorded camera keys held
+    int replayOwnFovSeen_ = -1;                    //!< the own view's field of view this camera took
+    static uActionCamera * ViewKeyAction( int key );   //!< a camera key by its gRecord::ViewKey
+    bool ViewWanted() const;                       //!< viewSink wants this camera's view
+    void ViewKey( int key, bool down );            //!< a camera key, told only when it changes and is wanted
+    void ViewFrame( eCoord const & eye, eCoord const & look );  //!< the mode, settings and pose as drawn
+    float drawn_[ 6 ] = { 0, 0, 0, 0, 0, 0 };      //!< the main picture's eye (x, y, z), yaw, pitch and fov as drawn
+    bool haveDrawn_ = false;
+
     bool renderingMain_;	// flag indicating whether the current rendering process is the main process or just a mirror effect
 
     static bool InterestingToWatch(eGameObject const * g);
@@ -141,6 +172,9 @@ public:
     bool AutoSwitchIncam();
 
     bool RenderingMain() const { return renderingMain_;  }
+    //! the last main picture's camera as drawn, with its glance: eye x, y, z, yaw and pitch (radians, as a pose of the
+    //! player's own view has them) and fov. False: nothing drawn yet
+    bool Drawn( float out[ 6 ] ) const;
     void SetRenderingMain( bool f ){ renderingMain_ = f; }
 
     const ePlayerNetID* Player() const;
@@ -188,7 +222,7 @@ public:
     //! where the camera stands and looks, and its smoothing: a camera made again (a replay's seek) goes on from there
     struct Pose
     {
-        eCoord pos, lastPos, dir, top, centerDirSmooth, centerDirLast, centerPos, centerPosSmooth, centerPosLast;
+        eCoord pos, lastPos, dir, top, centerDirSmooth, centerDirLast, centerPos, centerPosSmooth, centerPosLast, centerPosRawLast;
         REAL z = 0, rise = 0, fov = 0, turning = 0, smoothTurning = 0, distance = 0, zNear = 0, lastSwitch = 0;
         REAL smartcamSkewSmooth = 0, smartcamIncamSmooth = 0, smartcamFrontSmooth = 0, centerSpeedSmooth = 0;
         REAL userCameraControl = 0, centerIncam = 0;
@@ -198,16 +232,43 @@ public:
     //! the near clipping plane is never nearer than this (0: as the camera finds it). A replay's scripted view
     //! far above the floor sets it, so the depth buffer keeps surfaces close together apart at a distance.
     static REAL nearFloor;
+    //! a replay's stock field of view (a scripted view without its own keeps it, whatever REPLAY_CAMERA_VIEW says)
+    static REAL ReplayStockFov();
+
+    // *** a player's own view in a replay: the game's own camera with the player's
+    // settings and the player's camera keys at their recorded times, as in the player's game
+    enum { kOwnSettings = 32 };                    //!< gRecord::ViewSetting_Count; the settings in its order
+    //! this camera's player's setting now (gRecord::ViewSetting), as a view event says it
+    float OwnSetting( int setting ) const;
+    //! the player's settings for the replay's cameras (have: the ones known); the viewer's own values are kept and
+    //! come back at ReplayOwnOff. The replay's stock camera (REPLAY_CAMERA_VIEW) is out meanwhile
+    static void ReplayOwnSettings( float const * values, bool const * have );
+    static void ReplayOwnOff();
+    static bool ReplayOwnOn();
+    //! a recorded camera key (gRecord::ViewKey) down or up; SWITCH_VIEW does nothing (the recorded modes say it). False:
+    //! no such key
+    bool ReplayKey( int key, bool down );
+    //! once a game step: the held analog keys (zoom, look, move) act, as the input system makes them each frame
+    void ReplayHeldKeys( REAL ts );
+    //! all recorded keys up, no glance left
+    void ReplayKeysUp();
     //! drawn over the world as soon as the grid is drawn, with its matrices and depth (the replay's explosions and
     //! name labels: drawn earlier, the walls and cycles drawn after them would paint over them); in the order added
     typedef void ( *AfterWorld )( eCamera const * cam );
     static void AddAfterWorld( AfterWorld step );
+    //! where a player's own camera reports what it does; 0: nowhere
+    static eCameraViewSink * viewSink;
     //! the part of the screen it draws into (a replay's split view draws it twice, into each half)
     rViewport * Viewport() const { return vp; }
     void SetViewport( rViewport * v ) { vp = v; }
     //! the camera at its center, set back as its mode wants, as a new camera starts
     void PlaceBehindCenter();
     bool Act(uActionCamera *act,REAL x);
+    //! a glance key (0 forward, 1 back, 2 right, 3 left) went down or up, as the player's glance bindings do it
+    //! through Act (a replay's viewer: the page holds the keys, gReplay::Glance)
+    bool GlanceKey( int key, bool down );
+    //! no glance of either kind is held any more, and the view looks ahead at once (a replay's scripted view starts)
+    void StopGlance();
 
 #ifndef DEDICATED
     void Render();

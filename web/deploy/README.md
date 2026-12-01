@@ -77,10 +77,14 @@ resource through the proxy on this host: `http://host/path` becomes
 
 The proxy (`resource_proxy.caddy`):
 - only forwards `GET` and `HEAD` for `*.xml` and `*.dtd`, and only to the hosts in
-  `AA_RESOURCE_UPSTREAMS` (a regex alternation, default `resource.armagetronad.net`). A host
-  without a port is fetched over https, `host:port` over plain http. Anything else gets a 403.
+  `AA_RESOURCE_UPSTREAMS` (exact host names, each with an optional `:port`, separated by `|`;
+  default `resource.armagetronad.net`). A name is compared as a whole. A host without a port
+  is fetched over https, `host:port` over plain http. Anything else gets a 403.
 - adds `Access-Control-Allow-Origin` (`AA_RESOURCE_CORS_ORIGIN`) and a day of
   `Cache-Control`. It stores nothing; browsers cache maps themselves.
+- serves every answer as inert data (`Content-Type: text/plain`, `nosniff`, a sandbox
+  Content-Security-Policy), drops the upstream's cookies and redirects, and sends the upstream
+  none of the player's cookies or headers.
 - serves a file from `resource/<host>/<path>` instead, if one is there.
 
 To use your own repository, add its host to `AA_RESOURCE_UPSTREAMS` and restart Caddy.

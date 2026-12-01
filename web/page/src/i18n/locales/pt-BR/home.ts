@@ -39,7 +39,6 @@ export const home = {
 
   "home.social.friendsOff": "esta plataforma não tem amigos",
   "home.social.needAccount": "crie uma conta para adicionar amigos (Perfil, no canto superior direito)",
-  "home.social.noAccount": "{name} não tem conta e não pode ser adicionado",
   "home.social.friendsNow": "você e {name} agora são amigos",
   "home.social.requestSent": "pedido de amizade enviado para {name}",
   "home.social.mutedEverywhere": "{name} está silenciado em todas as salas",
@@ -57,7 +56,7 @@ export const home = {
   "home.embed.play": "Jogar",
   "home.embed.loading": "Carregando",
   "home.embed.say": "Motos de luz no seu navegador. Sem download.",
-  "home.embed.together": "Você está aqui {together}. Todos que apertam JOGAR correm na mesma sala.",
+  "home.embed.together": "Você está aqui {together}. Todos que apertam JOGAR entram na mesma sala.",
   "home.discord.together": "Você está aqui {together}. PARTIDA RÁPIDA coloca todos na mesma sala.",
   "home.embed.withOne": "com {a}",
   "home.embed.withTwo": "com {a} e {b}",
@@ -91,6 +90,7 @@ export const home = {
 
   "home.cookies.aria": "Cookies",
   "home.cookies.ask": "Podemos coletar estatísticas de uso e usar cookies do Google Analytics, para ver como as pessoas encontram e jogam o jogo?",
+  "home.cookies.askDesktop": "Podemos coletar estatísticas de uso, para ver como as pessoas encontram e jogam o jogo?",
   "home.cookies.privacy": "Privacidade",
   "home.cookies.decline": "Recusar",
   "home.cookies.accept": "Aceitar",
@@ -103,5 +103,10 @@ export const home = {
   "home.news.empty": "Ainda não há notícias.",
   "home.news.asking": "Carregando as notícias.",
   "home.news.failed": "As notícias não carregaram. Uma nova tentativa é feita na próxima vez que você abrir o sino.",
-  "home.news.opens": "Abre em uma nova aba."
+  "home.news.opens": "Abre em uma nova aba.",
+  "home.quit.ask": "Sair do Retrocycles?",
+  "home.quit.yes": "Sair",
+  "home.quit.no": "Cancelar",
+  "home.staff.title": "Aviso da equipe do Retrocycles",
+  "home.staff.ok": "Entendi"
 } satisfies Translation<typeof En>;

@@ -148,6 +148,13 @@ export async function listSessions(): Promise<LocalSession[]> {
   return all.sort((a, b) => b.endedAt - a.endedAt);
 }
 
+// the round's view file, kept beside its round under the round's key and ".view"; null: none
+export async function roundView(session: string, serialNo: number): Promise<ArrayBuffer | null> {
+  const d = await db();
+  const v = await asked(d.transaction(ROUNDS).objectStore(ROUNDS).get(roundKey(session, serialNo) + ".view"));
+  return v instanceof ArrayBuffer ? v : null;
+}
+
 export async function roundBytes(session: string, serialNo: number): Promise<ArrayBuffer | null> {
   const d = await db();
   const v = await asked(d.transaction(ROUNDS).objectStore(ROUNDS).get(roundKey(session, serialNo)));
@@ -173,7 +180,10 @@ async function remove(ids: string[]) {
   const tx = d.transaction([SESSIONS, ROUNDS], "readwrite");
   for (const id of ids) {
     const s = (await asked(tx.objectStore(SESSIONS).get(id))) as LocalSession | undefined;
-    for (const r of s?.rounds ?? []) tx.objectStore(ROUNDS).delete(roundKey(id, r.serial));
+    for (const r of s?.rounds ?? []) {
+      tx.objectStore(ROUNDS).delete(roundKey(id, r.serial));
+      tx.objectStore(ROUNDS).delete(roundKey(id, r.serial) + ".view");
+    }
     tx.objectStore(SESSIONS).delete(id);
   }
   await done(tx);
@@ -235,8 +245,9 @@ export function keepRound(e: RecordRoundEvent, chat: ChatLine[], pageMode: strin
   return serial(async () => {
     const bytes = decode(e.bytes);
     if (!bytes || bytes.length < 8) return;
-    // signed in: to the platform too, rounds only
-    saveRound(e, bytes);
+    const view = e.view ? decode(e.view) : null;
+    // signed in: to the platform too, rounds only (and the player's own view, kept only with their setting on)
+    saveRound(e, bytes, view);
     const all = await listSessions();
     // a round after a reload of the page starts a session of its own only if it does not continue the last
     const { session, serial: stored, kept } = placeRound(all, e, chat, pageMode, newId);
@@ -244,6 +255,8 @@ export function keepRound(e: RecordRoundEvent, chat: ChatLine[], pageMode: strin
     const d = await db();
     const tx = d.transaction([SESSIONS, ROUNDS], "readwrite");
     tx.objectStore(ROUNDS).put(bytes.buffer, roundKey(session.id, stored));
+    if (view && view.length >= 8) tx.objectStore(ROUNDS).put(view.buffer, roundKey(session.id, stored) + ".view");
+    else tx.objectStore(ROUNDS).delete(roundKey(session.id, stored) + ".view");
     tx.objectStore(SESSIONS).put({ ...session, size: sessionSize(session.rounds, session.chat) });
     await done(tx);
     current = session.id;
@@ -382,7 +395,8 @@ export function useLocalRecorder(aa: Aa | null, ready: boolean, ctx: RecorderCon
       if (!raw || typeof raw.text !== "string" || typeof raw.recordRound !== "number") return;
       const e: ChatEvent = { ...raw, line: decodeGameText(raw.line ?? raw.text), text: decodeGameText(raw.text), name: raw.name === null ? null : decodeGameText(raw.name) };
       const kind = sortChat(e, [], 0).kind;
-      const line = chatLineOf(kind, { ...raw, text: e.text }, clock++);
+      // the line with its colour codes (the name in its colours, as the game's chat shows it)
+      const line = chatLineOf(kind, { ...raw, text: e.line ?? e.text }, clock++);
       if (!line) return;
       const list = lines.get(line.round) ?? [];
       if (list.length < 2000) list.push(line);

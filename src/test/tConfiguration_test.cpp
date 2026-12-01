@@ -1,5 +1,7 @@
 #include "doctest.h"
 #include "tConfiguration.h"
+#include <sstream>
+#include <string>
 
 #include "MockConsole.h"
 #include "ConfItemTempValue.h"
@@ -162,6 +164,77 @@ TEST_SUITE("tConfiguration")
         }
     }
 #endif
+}
+
+// held values (Hold): user.cfg keeps the player's value while a replay or the attract scene changes it
+static int st_testHeldHud = 1;
+static tConfItem< int > st_testHeldHudConf( "TEST_HELD_HUD", st_testHeldHud );
+
+static std::string st_SavedLine( char const * name )
+{
+    std::ostringstream all;
+    tConfItemBase::SaveAll( all );
+    std::istringstream lines( all.str() );
+    std::string line;
+    while ( std::getline( lines, line ) )
+    {
+        std::istringstream words( line );
+        std::string first, value;
+        words >> first;
+        if ( first == name )
+        {
+            std::getline( words >> std::ws, value );
+            return value;
+        }
+    }
+    return "<none>";
+}
+
+static void st_SetTestHud( char const * value )
+{
+    tCurrentAccessLevel level( tAccessLevel_Owner, true );
+    std::stringstream line( std::string( "TEST_HELD_HUD " ) + value + "\n" );
+    tConfItemBase::LoadLine( line );
+}
+
+TEST_CASE( "a held value is saved as it was when the hold began" )
+{
+    st_SetTestHud( "1" );
+    CHECK( tConfItemBase::Hold( tString( "test_held_hud" ), tConfItemBase::Hold_Page ) );
+    st_SetTestHud( "0" );
+    CHECK( st_testHeldHud == 0 );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    // a second hold keeps the first text
+    CHECK( tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Page ) );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    std::string text;
+    CHECK( tConfItemBase::HeldText( tString( "TEST_HELD_HUD" ), text ) );
+    CHECK( text == "1" );
+    // another holder's release does not end it
+    tConfItemBase::Release( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Scene );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    tConfItemBase::Release( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Page );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "0" );
+    CHECK( !tConfItemBase::HeldText( tString( "TEST_HELD_HUD" ), text ) );
+    CHECK( !tConfItemBase::Hold( tString( "NO_SUCH_ITEM_HELD" ), tConfItemBase::Hold_Page ) );
+    st_SetTestHud( "1" );
+}
+
+TEST_CASE( "RestoreHeld puts a holder's values back and ends its holds" )
+{
+    st_SetTestHud( "1" );
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Scene );
+    st_SetTestHud( "0" );
+    tConfItemBase::RestoreHeld( tConfItemBase::Hold_Page ); // not the page's: stays
+    CHECK( st_testHeldHud == 0 );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    tConfItemBase::RestoreHeld( tConfItemBase::Hold_Scene );
+    CHECK( st_testHeldHud == 1 );
+    std::string text;
+    CHECK( !tConfItemBase::HeldText( tString( "TEST_HELD_HUD" ), text ) );
+    st_SetTestHud( "0" );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "0" );
+    st_SetTestHud( "1" );
 }
 
 // TODO: More comprehensive tConfiguration tests could be added, but the system

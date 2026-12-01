@@ -22,11 +22,17 @@
 #include "tResourceManager.h"
 #include "tString.h"
 
-// the largest body a fetch accepts: the URL comes from the game server
-static constexpr size_t st_maxResourceBytes = 16 * 1024 * 1024;
+#include <ctype.h>
 
 #ifdef LIBCURL_PROTOCOL_HTTP
 #include <curl/curl.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <sys/socket.h>
+#include <netinet/in.h>
+#endif
 
 class tCurlGlobal
 {
@@ -64,38 +70,183 @@ public:
         return _handle;
     }
 
+    //! where the answer goes, with the byte limit
     struct Sink
     {
-        std::ostream* o;
-        size_t left;
+        std::ostream * out;
+        size_t written;
+        size_t maxBytes;
         bool tooLarge;
     };
 
-    static size_t write_to_ostream(char* data, size_t size, size_t nmemb, void* sink)
+    static size_t write_to_ostream(char* data, size_t size, size_t nmemb, void* sinkPointer)
     {
-        auto* s = static_cast<Sink*>(sink);
+        Sink & sink = *static_cast<Sink*>(sinkPointer);
         size_t const bytes = size * nmemb;
-        // more than the cap: returning less than given stops the transfer (CURLE_WRITE_ERROR)
-        if (bytes > s->left)
+        // past the limit: a short count makes curl stop with CURLE_WRITE_ERROR
+        if ( bytes > sink.maxBytes - sink.written )
         {
-            s->tooLarge = true;
+            sink.tooLarge = true;
             return 0;
         }
-        s->left -= bytes;
-        s->o->write(data, bytes);
-        // Return the number of bytes processed
+        sink.out->write(data, bytes);
+        sink.written += bytes;
         return bytes;
+    }
+
+    //! the address check before each connection
+    struct SocketCheck
+    {
+        tResourceManager::FetchOptions const * options;
+        bool refused;
+    };
+
+    static curl_socket_t open_checked_socket(void* checkPointer, curlsocktype purpose, struct curl_sockaddr* address)
+    {
+        SocketCheck & check = *static_cast<SocketCheck*>(checkPointer);
+        tResourceManager::AddressKind kind = tResourceManager::Address_Refused;
+        if ( purpose == CURLSOCKTYPE_IPCXN && address->family == AF_INET && address->addrlen >= sizeof(sockaddr_in) )
+        {
+            sockaddr_in const * in = reinterpret_cast<sockaddr_in const *>(&address->addr);
+            kind = tResourceManager::ClassifyIPv4(reinterpret_cast<unsigned char const *>(&in->sin_addr));
+        }
+        else if ( purpose == CURLSOCKTYPE_IPCXN && address->family == AF_INET6 && address->addrlen >= sizeof(sockaddr_in6) )
+        {
+            sockaddr_in6 const * in6 = reinterpret_cast<sockaddr_in6 const *>(&address->addr);
+            kind = tResourceManager::ClassifyIPv6(reinterpret_cast<unsigned char const *>(&in6->sin6_addr));
+        }
+        if ( !tResourceManager::AddressAllowed(kind, *check.options) )
+        {
+            check.refused = true;
+            return CURL_SOCKET_BAD;
+        }
+        return socket(address->family, address->socktype, address->protocol);
     }
 };
 #endif
 
-// server determined resource repository
+// server determined resource repository. The server sends it to its clients, and old clients
+// can only fetch plain http: it stays http
 tString tResourceManager::resRepoServer("http://resource.armagetronad.net/resource/");
 // the nSettingItem is in gStuff.cpp
 
+#if defined(LIBCURL_PROTOCOL_HTTP) || defined(__EMSCRIPTEN__)
+// the official repository also serves https: fetch it that way, also when a server names it with http
+static char const st_officialRepoHttp[] = "http://resource.armagetronad.net/";
+static tString st_SecureRepository( tString const & repository )
+{
+    if ( !repository.StartsWith( st_officialRepoHttp ) )
+        return repository;
+    tString secure( "https://" );
+    secure << repository.SubStr( 7 );
+    return secure;
+}
+#define tRESOURCE_REPO_CLIENT "https://resource.armagetronad.net/resource/"
+#else
+static tString const & st_SecureRepository( tString const & repository )
+{
+    return repository;
+}
+#define tRESOURCE_REPO_CLIENT "http://resource.armagetronad.net/resource/"
+#endif
+
 // client determined resource repository
-tString tResourceManager::resRepoClient("http://resource.armagetronad.net/resource/");
+tString tResourceManager::resRepoClient(tRESOURCE_REPO_CLIENT);
 static tSettingItem<tString> conf_res_repo("RESOURCE_REPOSITORY_CLIENT", tResourceManager::resRepoClient);
+
+#ifndef DEDICATED
+// game servers name the URLs the client fetches: by default only public internet addresses, checked at every
+// connection (after each redirect and after the name lookup). A player on a LAN server can allow private ones
+static bool st_resourcePrivateNetworks = false;
+static tConfItem<bool> st_resourcePrivateNetworksConf("RESOURCE_PRIVATE_NETWORKS", st_resourcePrivateNetworks);
+#endif
+
+bool tResourceManager::AllowedScheme( char const * URI )
+{
+    if ( !URI )
+        return false;
+    // the scheme, lower case, up to the colon
+    char scheme[8];
+    size_t length = 0;
+    while ( length < sizeof(scheme) - 1 && URI[length] && URI[length] != ':' )
+    {
+        scheme[length] = static_cast<char>( tolower( static_cast<unsigned char>( URI[length] ) ) );
+        ++length;
+    }
+    scheme[length] = 0;
+    if ( URI[length] != ':' || URI[length + 1] != '/' || URI[length + 2] != '/' )
+        return false;
+    return strcmp( scheme, "http" ) == 0 || strcmp( scheme, "https" ) == 0;
+}
+
+tResourceManager::AddressKind tResourceManager::ClassifyIPv4( unsigned char const * a )
+{
+    if ( a[0] == 0 )                                    // 0.0.0.0/8, "this network"
+        return Address_Refused;
+    if ( a[0] == 169 && a[1] == 254 )                   // link-local, cloud metadata
+        return Address_Refused;
+    if ( a[0] >= 224 )                                  // multicast, reserved, broadcast
+        return Address_Refused;
+    if ( a[0] == 192 && a[1] == 0 && a[2] == 0 )        // IETF protocol assignments
+        return Address_Refused;
+    if ( a[0] == 198 && ( a[1] & 0xfe ) == 18 )         // 198.18.0.0/15, benchmarking
+        return Address_Refused;
+    if ( a[0] == 127 )                                  // loopback
+        return Address_Private;
+    if ( a[0] == 10 )                                   // private
+        return Address_Private;
+    if ( a[0] == 172 && ( a[1] & 0xf0 ) == 16 )         // 172.16.0.0/12, private
+        return Address_Private;
+    if ( a[0] == 192 && a[1] == 168 )                   // private
+        return Address_Private;
+    if ( a[0] == 100 && ( a[1] & 0xc0 ) == 64 )         // 100.64.0.0/10, carrier grade NAT and VPNs
+        return Address_Private;
+    return Address_Public;
+}
+
+tResourceManager::AddressKind tResourceManager::ClassifyIPv6( unsigned char const * a )
+{
+    static unsigned char const zero[16] = { 0 };
+    bool const firstTenZero = memcmp( a, zero, 10 ) == 0;
+
+    // ::ffff:a.b.c.d, an IPv4 address
+    if ( firstTenZero && a[10] == 0xff && a[11] == 0xff )
+        return ClassifyIPv4( a + 12 );
+    // 64:ff9b::a.b.c.d, NAT64 of an IPv4 address
+    static unsigned char const nat64[12] = { 0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0 };
+    if ( memcmp( a, nat64, 12 ) == 0 )
+        return ClassifyIPv4( a + 12 );
+    if ( memcmp( a, zero, 15 ) == 0 )
+    {
+        if ( a[15] == 1 )                               // ::1, loopback
+            return Address_Private;
+        return Address_Refused;                         // ::, unspecified (and ::0.0.0.x)
+    }
+    if ( firstTenZero && a[10] == 0 && a[11] == 0 )     // ::a.b.c.d, the old IPv4 compatible form
+        return Address_Refused;
+    if ( a[0] == 0xff )                                 // multicast
+        return Address_Refused;
+    if ( a[0] == 0xfe && ( a[1] & 0x80 ) == 0x80 )      // fe80::/10 link-local, fec0::/10 site-local
+        return Address_Refused;
+    if ( ( a[0] & 0xfe ) == 0xfc )                      // fc00::/7, unique local
+        return Address_Private;
+    return Address_Public;
+}
+
+bool tResourceManager::AddressAllowed( AddressKind kind, FetchOptions const & options )
+{
+    if ( !options.publicAddressesOnly )
+        return true;
+    switch ( kind )
+    {
+    case Address_Public:
+        return true;
+    case Address_Private:
+        return options.allowPrivateAddresses;
+    default:
+        return false;
+    }
+}
 
 #ifdef __EMSCRIPTEN__
 /* The asynchronous fetch. One request at a time: fetch(url) in the page,
@@ -283,10 +434,12 @@ bool tResourceManager::BrowserPrefetchBegin( char const * uri, char const * spec
         f.urls.push_back( inlineUrl );
     if ( uri && uri[0] && strcmp( "0", uri ) )
         f.urls.push_back( uri );
-    if ( resRepoServer.Len() > 2 )
-        f.urls.push_back( std::string( static_cast< char const * >( resRepoServer ) ) + file );
-    if ( resRepoClient.Len() > 2 && resRepoClient != resRepoServer )
-        f.urls.push_back( std::string( static_cast< char const * >( resRepoClient ) ) + file );
+    tString const repoServer( st_SecureRepository( resRepoServer ) );
+    tString const repoClient( st_SecureRepository( resRepoClient ) );
+    if ( repoServer.Len() > 2 )
+        f.urls.push_back( std::string( static_cast< char const * >( repoServer ) ) + file );
+    if ( repoClient.Len() > 2 && repoClient != repoServer )
+        f.urls.push_back( std::string( static_cast< char const * >( repoClient ) ) + file );
     if ( f.urls.empty() )
         return false;
 
@@ -343,8 +496,20 @@ tString const & tResourceManager::BrowserPrefetchFile()
 }
 #endif
 
-tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostream& o)
+// a reason for the caller, never printed here (the caller may be a background thread)
+static void st_FetchError( tString * error, char const * reason )
 {
+    if ( error )
+        *error = reason;
+}
+
+tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostream& o, FetchOptions const & options, tString * error)
+{
+    if ( !AllowedScheme( URI ) )
+    {
+        st_FetchError( error, "only http:// and https:// addresses are allowed" );
+        return Result::ERROR_Uri;
+    }
 #ifdef __EMSCRIPTEN__
     {
         /* No blocking download in the event driven browser build: the
@@ -352,37 +517,50 @@ tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostrea
            fills the cache; a resource that still is not there fails here
            and the caller falls back like it does natively. */
         (void) o;
-        con << tOutput("$resource_fetcherror_noconnect", URI);
+        (void) options;
+        st_FetchError( error, "no direct download in the browser" );
         return Result::ERROR_Uri;
     }
 #elif defined(LIBCURL_PROTOCOL_HTTP)
     {
         tCurlLocal handle;
         if (nullptr == handle)
+        {
+            st_FetchError( error, "curl could not start" );
             return Result::ERROR_Unknown;
+        }
+
+        tCurlLocal::Sink sink = { &o, 0, options.maxBytes, false };
+        tCurlLocal::SocketCheck check = { &options, false };
 
         // Set the URL to request
         curl_easy_setopt(handle, CURLOPT_URL, URI);
-        // http and https only, for the URL and for each redirect
+        // http and https only, also after a redirect
 #if LIBCURL_VERSION_NUM >= 0x075500
         curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
         curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
 #else
-        curl_easy_setopt(handle, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
-        curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+        curl_easy_setopt(handle, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+        curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
 #endif
-        // Set the callback function to handle the response
+        // the answer goes to the stream, up to the byte limit
         curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, &tCurlLocal::write_to_ostream);
-        // the response goes to o, at most st_maxResourceBytes of it
-        tCurlLocal::Sink sink{&o, st_maxResourceBytes, false};
         curl_easy_setopt(handle, CURLOPT_WRITEDATA, &sink);
-        // a larger announced length is refused before the body comes
-        curl_easy_setopt(handle, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(st_maxResourceBytes));
+        curl_easy_setopt(handle, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)options.maxBytes);
         // activate failure on HTTP errors
         curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L);
-        // activate automatic redirection following, at most 5 redirects
-        curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
+        // redirects only if the caller allows them
+        curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, options.followRedirects ? 1L : 0L);
         curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
+        if ( options.publicAddressesOnly )
+        {
+            // every connection's address is checked; no proxy from the environment goes around the check
+            curl_easy_setopt(handle, CURLOPT_OPENSOCKETFUNCTION, &tCurlLocal::open_checked_socket);
+            curl_easy_setopt(handle, CURLOPT_OPENSOCKETDATA, &check);
+            curl_easy_setopt(handle, CURLOPT_PROXY, "");
+        }
+        // no signals: the fetch can run on a background thread
+        curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
         // activate SSL verification
         curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L);
@@ -391,27 +569,29 @@ tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostrea
         curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 10L);
         // set user agent
         curl_easy_setopt(handle, CURLOPT_USERAGENT, "Armagetron Advanced"); // using that instead of the variable progtitle so servers always know what to expect
-#ifdef DEBUG
-        // more detailed error reporting
-        char errbuf[CURL_ERROR_SIZE];
-        curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, errbuf);
-        // curl_easy_setopt(handle, CURLOPT_VERBOSE, 1L);
-#endif
         // Perform the request
         CURLcode result = curl_easy_perform(handle);
-        // Check the result
+        if ( sink.tooLarge || result == CURLE_FILESIZE_EXCEEDED )
+        {
+            st_FetchError( error, "the answer is larger than the limit" );
+            return Result::ERROR_TooLarge;
+        }
+        if ( check.refused && result != CURLE_OK )
+        {
+            st_FetchError( error, "the address is not allowed" );
+            return Result::ERROR_Refused;
+        }
+        long http_code = 0;
+        curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &http_code);
         if (result != CURLE_OK)
         {
-            long http_code = 0;
-            curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &http_code);
-            // If the request failed, print an error message
-            if (sink.tooLarge || result == CURLE_FILESIZE_EXCEEDED)
-                con << "The resource " << URI << " is larger than " << (st_maxResourceBytes >> 20) << " MiB.\n";
-            // the server's answer, in the same words as the other download paths
-            else if (http_code >= 400)
-                con << tOutput(http_code == 404 ? "$resource_fetcherror_404" : "$resource_fetcherror", static_cast<int>(http_code));
-            con << "Downloading " << URI << " failed: " << curl_easy_strerror(result) << "\n";
+            st_FetchError( error, http_code == 404 ? "file not found (404)" : curl_easy_strerror(result) );
             return Result::ERROR_Unknown;
+        }
+        if ( http_code >= 300 && http_code < 400 )
+        {
+            st_FetchError( error, "redirect not followed" );
+            return Result::ERROR_Refused;
         }
         // tCurlLocal cleans the handle up
     }
@@ -424,28 +604,29 @@ tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostrea
         ctxt = xmlNanoHTTPOpen(URI, NULL);
         if (ctxt == NULL)
         {
-            con << tOutput("$resource_fetcherror_noconnect", URI);
+            st_FetchError( error, "cannot reach the host" );
             return ERROR_Uri;
         }
 
         if ((rc = xmlNanoHTTPReturnCode(ctxt)) != 200)
         {
-            con << tOutput(rc == 404 ? "$resource_fetcherror_404" : "$resource_fetcherror", rc);
+            xmlNanoHTTPClose(ctxt);
+            st_FetchError( error, rc == 404 ? "file not found (404)" : "HTTP error" );
             return static_cast<tResourceManager::Result>(rc);
         }
 
         // xmlNanoHTTPFetchContent( ctxt, &buf, &len );
         char buf[10000];
-        size_t left = st_maxResourceBytes;
+        size_t written = 0;
         while ((len = xmlNanoHTTPRead(ctxt, buf, sizeof(buf))) > 0)
         {
-            if (static_cast<size_t>(len) > left)
+            if ( static_cast<size_t>(len) > options.maxBytes - written )
             {
                 xmlNanoHTTPClose(ctxt);
-                con << "The resource " << URI << " is larger than " << (st_maxResourceBytes >> 20) << " MiB.\n";
-                return Result::ERROR_Unknown;
+                st_FetchError( error, "the answer is larger than the limit" );
+                return Result::ERROR_TooLarge;
             }
-            left -= len;
+            written += len;
             o.write(buf, len);
         }
 
@@ -456,8 +637,19 @@ tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostrea
     return Result::ERROR_Unknown;
 #endif
 #endif
-    con << "OK\n";
     return Result::RESULT_Ok;
+}
+
+// how the game fetches what a game server names: the client only from public addresses (RESOURCE_PRIVATE_NETWORKS
+// allows private ones), the dedicated server from what its own configuration names
+static tResourceManager::FetchOptions st_ResourceFetchOptions()
+{
+    tResourceManager::FetchOptions options( tResourceManager::MaxResourceBytes );
+#ifndef DEDICATED
+    options.publicAddressesOnly = true;
+    options.allowPrivateAddresses = st_resourcePrivateNetworks;
+#endif
+    return options;
 }
 
 static int myHTTPFetch(const char* URI, const char* filename, const char* savepath)
@@ -468,12 +660,21 @@ static int myHTTPFetch(const char* URI, const char* filename, const char* savepa
     try
     {
         std::ofstream o{savepath};
-        tResourceManager::Result ret = tResourceManager::FetchURI(URI, o);
+        tString error;
+        tResourceManager::Result ret = tResourceManager::FetchURI(URI, o, st_ResourceFetchOptions(), &error);
         o.close();
         if (ret == tResourceManager::Result::RESULT_Ok)
+        {
+            con << "OK\n";
             return 0;
+        }
 
         // some error
+        con << tOutput("$resource_fetch_failed", URI, error);
+#ifndef DEDICATED
+        if ( ret == tResourceManager::Result::ERROR_Refused )
+            con << tOutput("$resource_private_refused");
+#endif
         remove(savepath);
         return ret;
     }
@@ -598,11 +799,13 @@ tString tResourceManager::locateResource(const char *uri, const char *file) {
         a_uri << uri << ';';
 
     // add repositories to uri
-    if ( resRepoServer.Len() > 2 )
-        a_uri << resRepoServer << file << ';';
+    tString const repoServer( st_SecureRepository( resRepoServer ) );
+    tString const repoClient( st_SecureRepository( resRepoClient ) );
+    if ( repoServer.Len() > 2 )
+        a_uri << repoServer << file << ';';
 
-    if ( resRepoClient.Len() > 2 && resRepoClient != resRepoServer )
-        a_uri << resRepoClient << file << ';';
+    if ( repoClient.Len() > 2 && repoClient != repoServer )
+        a_uri << repoClient << file << ';';
 
     con << tOutput( "$resource_not_cached", file );
 

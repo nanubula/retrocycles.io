@@ -172,24 +172,38 @@ void gSettingsImportCopyCockpits( tSettingsImport::Install const & install, std:
     cCockpitImportedRefresh();
 }
 
-// copies the old install's own .cfg files into var/ and its changed textures into the user data folder; never over a
-// file that is there already. What it copied goes to the undo list and the report, with the HUD files copied before.
-static void CopyFiles( tSettingsImport::Install const & install, std::ostream & report, int & copied,
-                       std::vector< std::string > const & cockpits, std::vector< std::string > kept )
+// copies the old install's own .cfg files into var/, where INCLUDE looks first (tConfiguration.cpp), and its changed
+// textures into the user data folder; never over a file that is there already, never one named as one of this game's own
+// .cfg files. What it copied goes to the undo list and the report, with the HUD files copied before.
+static void CopyFiles( tSettingsImport::Install const & install, tSettingsImport::Result const & result, std::ostream & report,
+                       int & copied, std::vector< std::string > const & cockpits, std::vector< std::string > kept )
 {
     std::ofstream list( VarPath( sg_copiedList ).c_str(), std::ios::out | std::ios::app );
-    std::vector< std::string > configs, textures;
+    std::vector< std::string > configs, textures, ours;
 
-    for ( std::string const & from : install.extraConfigs )
+    // the files where the old version's INCLUDE finds them, and those an INCLUDE names that lie elsewhere in its folders
+    std::vector< tSettingsImport::ConfigFile > files = install.extraConfigs, included;
+    std::vector< std::string > missing;
+    tSettingsImport::IncludedConfigs( install, result, included, missing );
+    files.insert( files.end(), included.begin(), included.end() );
+    std::string const varFolder = VarPath( "" );
+    for ( tSettingsImport::ConfigFile const & file : files )
     {
-        std::string const name = FileNameOf( from );
+        std::string const & name = file.name;
+        tString const stock = tDirectories::Config().GetReadPath( name.c_str() );
         std::string const to = VarPath( name.c_str() );
-        if ( Exists( to ) )
+        if ( tSettingsImport::IsStockConfigName( FileNameOf( name ) ) || stock.Len() > 1 )
+            ours.push_back( name );
+        else if ( Exists( to ) )
             kept.push_back( name );
-        else if ( Copy( from, to ) )
+        else
         {
-            list << to << "\n";
-            configs.push_back( name );
+            MakeFolders( varFolder, name );
+            if ( Copy( file.from, to ) )
+            {
+                list << to << "\n";
+                configs.push_back( name );
+            }
         }
     }
 
@@ -240,6 +254,18 @@ static void CopyFiles( tSettingsImport::Install const & install, std::ostream & 
     {
         report << "\nNot copied, this game has a file of that name already (" << kept.size() << "):\n";
         for ( std::string const & name : kept )
+            report << "  " << name << "\n";
+    }
+    if ( !ours.empty() )
+    {
+        report << "\nNot copied, the name of one of this game's own .cfg files (" << ours.size() << "):\n";
+        for ( std::string const & name : ours )
+            report << "  " << name << "\n";
+    }
+    if ( !missing.empty() )
+    {
+        report << "\nNamed by an include, but not in the old folders (" << missing.size() << "):\n";
+        for ( std::string const & name : missing )
             report << "  " << name << "\n";
     }
 }
@@ -353,7 +379,8 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
         std::ofstream out( VarPath( sg_autoexecCfg ).c_str(), std::ios::out | std::ios::app );
         out << "# imported from " << install.root << "\n";
         for ( std::string const & line : result.unsaved )
-            out << line << "\n";
+            if ( !tSettingsImport::HasControlBytes( line ) )
+                out << line << "\n";
     }
     st_SaveConfig();
 
@@ -372,7 +399,7 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
             {
                 return std::string( static_cast< char const * >( cCockpitFileName( tString( name.c_str() ) ) ) );
             } );
-        CopyFiles( install, out, copied, cockpits, cockpitsKept );
+        CopyFiles( install, result, out, copied, cockpits, cockpitsKept );
     }
 
     gSettingsImportCounts counts;

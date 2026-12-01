@@ -21,6 +21,13 @@ struct CockpitFile
     std::string name;                   //!< for example vov/mine-0.0.1.aacockpit.xml
 };
 
+//! a player's own .cfg file of an old install: where it is and its name as INCLUDE gives it (a relative path)
+struct ConfigFile
+{
+    std::string from;                   //!< the file
+    std::string name;                   //!< for example Sanity.cfg, or cams/far.cfg
+};
+
 //! one old user folder
 struct Install
 {
@@ -28,7 +35,8 @@ struct Install
     std::string file;                   //!< its settings file: the newest of var/user.cfg, config/user_3_1_utf8.cfg, user.cfg
     bool utf8 = false;                  //!< the file is UTF-8 (user_3_1_utf8.cfg), the game's text is Latin-1
     std::vector< std::string > autoexecs; //!< its autoexec.cfg files, read after the settings file
-    std::vector< std::string > extraConfigs; //!< the player's own .cfg files in var/ (camera files and the like), copied, never run
+    std::vector< ConfigFile > extraConfigs; //!< the player's own .cfg files where the old version's INCLUDE finds them (FindConfigs), copied, never run
+    std::vector< std::string > includeFolders; //!< the folders the old version's INCLUDE reads, in its order, then the user folder itself
     std::vector< std::string > textures; //!< the program folder's textures a player changes (cycle, walls, floor), Windows 0.2.8 only
     std::vector< CockpitFile > cockpits; //!< the player's own 0.4 HUD files in resource/ (FindCockpits), copied, never run
     std::string version;                //!< "0.2.8", "0.4" or the file's SAVED_IN_VERSION
@@ -92,6 +100,30 @@ std::vector< CockpitFile > FindCockpits( std::string const & resourceFolder );
 //! Sorted by name. Links to folders are not followed.
 std::vector< CockpitFile > FindUserCockpits( std::string const & folder );
 
+//! the most .cfg files the import copies, and the largest file it takes
+int const configFilesMax = 64;
+long const configBytesMax = 256 * 1024;
+
+//! a .cfg file of the old versions' or this game's own config folder, by its name (settings.cfg, default.cfg, the key templates): never copied
+bool IsStockConfigName( std::string const & name );
+
+//! a name INCLUDE can take for a file the import copies: a relative path of plain parts (no part that starts with "."),
+//! ending in .cfg
+bool IsConfigName( std::string const & name );
+
+//! the .cfg files named by INCLUDE or SINCLUDE in the text (a user.cfg line, an instant chat's "/console include x.cfg", a
+//! .cfg file), IsConfigName names only, in order, each once
+std::vector< std::string > IncludedNames( std::string const & text );
+
+//! the player's own .cfg files in the folders: the top level of each, none that IsStockConfigName, user.cfg, autoexec.cfg or
+//! user_3_1_utf8.cfg names, a name in another case once (the first folder's), none over configBytesMax
+std::vector< ConfigFile > FindConfigs( std::vector< std::string > const & folders );
+
+//! the .cfg files an INCLUDE of the old version reaches that are not in install.extraConfigs yet: named in the settings
+//! (result.saved, result.unsaved) or in a .cfg file found, and those files' own INCLUDEs; looked for in
+//! install.includeFolders. Names not found go to missing. At most configFilesMax files in all
+void IncludedConfigs( Install const & install, Result const & result, std::vector< ConfigFile > & found, std::vector< std::string > & missing );
+
 //! looks at one folder; false if it has no settings file
 bool Inspect( std::string const & root, Install & install );
 
@@ -137,8 +169,12 @@ bool KeyNumber( std::string const & name, int & keysym );
 //! the camera of that version turns to the cycle model's heading (CAMERA_FOLLOW_MODEL_TURN): 0.2.9.2 and later, 0.3, 0.4
 bool EasedCameraTurn( std::string const & version );
 
-//! UTF-8 to the game's Latin-1 (other characters become '?')
+//! UTF-8 to the game's Latin-1 (other characters, overlong forms and broken sequences become '?')
 std::string Latin1FromUtf8( std::string const & text );
+//! the next line of a config file: it ends at LF or CR, as the game's own reading of config files does
+bool NextLine( std::istream & in, std::string & line );
+//! whether text has a byte below 0x20 other than a tab
+bool HasControlBytes( std::string const & text );
 //! the game's Latin-1 to UTF-8
 std::string Utf8FromLatin1( std::string const & text );
 
@@ -147,7 +183,8 @@ std::string Utf8FromLatin1( std::string const & text );
 size_t const nameShownMax = 15;
 
 //! a player's name (Latin-1, colour codes 0xRRGGBB in it) cut so that a room keeps it as it is: at most nameShownMax
-//! characters that show, colour codes whole and not counted, no colour code or piece of one at its end
+//! characters that show, colour codes whole and not counted, no colour code at its end, and no piece of one at the end
+//! of a name that was cut
 std::string CutName( std::string const & name );
 
 //! a line of a 0.3 or 0.4 file (user_3_1_utf8.cfg) in this game's terms: the camera numbers of START_CAM_* and ALLOW_CAM_*;

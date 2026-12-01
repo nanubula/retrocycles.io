@@ -6,7 +6,7 @@
 // key in quiet caps, the value, the row's own action at its right end.
 import { useEffect, useState, type ReactNode } from "react";
 import { playedShort } from "../../platform/progression";
-import type { AccountInfo, GamePasswordInfo, LinkedIdInfo, NewGamePassword, PendingLink, PlatformUser, Progression, ProviderInfo, SessionInfo } from "../../platform/types";
+import type { AccountInfo, GamePasswordInfo, LinkedIdInfo, PendingLink, PlatformUser, Progression, ProviderInfo, SessionInfo } from "../../platform/types";
 import { XpBar } from "../Rewards";
 import { Act, Cell, Field, Lanes, RowAct, Solid, ViewHead } from "./bits";
 import { ago } from "./messages";
@@ -650,21 +650,17 @@ export function foreignAuthority(authority: string): string | null {
 
 // ---- game passwords ------------------------------------------------------
 
+// retired: the account's old ones, to revoke; none is made or shown again
 interface GamePasswordsProps {
   login: string; // "nova@retrocycles"
   passwords: GamePasswordInfo[] | null; // null: still asking
-  shown: NewGamePassword | null; // just made, or SHOW: its words on screen until the view is left
   busy: boolean;
   error: string | null;
-  labelError: string | null;
-  onCreate(label: string): void;
-  onShow(p: GamePasswordInfo): void;
   onRevoke(p: GamePasswordInfo): void;
   onBack(): void;
 }
 
-export function GamePasswords({ login, passwords, shown, busy, error, labelError, onCreate, onShow, onRevoke, onBack }: GamePasswordsProps) {
-  const [label, setLabel] = useState("");
+export function GamePasswords({ login, passwords, busy, error, onRevoke, onBack }: GamePasswordsProps) {
   return (
     <div className="pf-view" id="game-passwords">
       <ViewHead
@@ -677,11 +673,7 @@ export function GamePasswords({ login, passwords, shown, busy, error, labelError
         <dl className="pf-rows" id="game-password-list">
           {passwords.map((p) => (
             <Row key={p.id} id={"game-password-" + p.id} keyText={p.label} value={p.lastUsedAt ? t("profile.gamePasswords.used", { ago: ago(p.lastUsedAt) }) : t("profile.gamePasswords.neverUsed")} note={t("profile.gamePasswords.made", { ago: ago(p.createdAt) })}>
-              {shown?.id !== p.id && (
-                <RowAct id={"show-" + p.id} disabled={busy} onClick={() => onShow(p)}>
-                  {t("profile.gamePasswords.show")}
-                </RowAct>
-              )}
+
               <RowAct id={"revoke-" + p.id} disabled={busy} onClick={() => onRevoke(p)}>
                 {t("profile.gamePasswords.revoke")}
               </RowAct>
@@ -690,33 +682,9 @@ export function GamePasswords({ login, passwords, shown, busy, error, labelError
           {!passwords.length && <Row id="game-password-none" keyText={t("profile.gamePasswords.none")} value={null} />}
         </dl>
       )}
-      {shown ? (
-        <div className="pf-code-block" id="game-password-new" data-id={shown.id}>
-          <p className="pf-key">{shown.label}</p>
-          <p className="pf-code is-long">{shown.password}</p>
-          <p className="pf-say">
-            {tx("profile.gamePasswords.howTo", { login: <span className="pf-command">{shown.login}</span>, command: <span className="pf-command">/login {shown.login}</span> })}
-          </p>
-        </div>
-      ) : (
-        <form
-          className="pf-form"
-          id="form-game-password"
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault();
-            onCreate(label.trim());
-          }}
-        >
-          <Field id="game-password-label" label={t("profile.gamePasswords.for")} value={label} onChange={setLabel} maxLength={40} error={labelError} hint={t("profile.gamePasswords.forHint")} first />
-          <Solid id="game-password-create" submit disabled={busy}>
-            {t("profile.gamePasswords.create")}
-          </Solid>
-        </form>
-      )}
       <Cell text={error} id="form-error" />
       <Lanes>
-        <Act id="game-passwords-back" small first={!!shown} onClick={onBack}>
+        <Act id="game-passwords-back" small first onClick={onBack}>
           {t("profile.gamePasswords.back")}
         </Act>
       </Lanes>
@@ -725,27 +693,74 @@ export function GamePasswords({ login, passwords, shown, busy, error, labelError
 }
 
 // ---- Link <provider> to <handle>? ----------------------------------------------------
+// An account with a password (pending.hasPassword): LINK WITH PASSWORD keeps the account as it is; LINK WITHOUT
+// PASSWORD, under the text that says what it removes, asks once more (SURE?) and then removes the account's
+// password, its other sign-in methods and its sessions (platform/confirmLink.ts). Without a password: one act.
 
 interface ConfirmProps {
   pending: PendingLink;
   busy: boolean;
   error: string | null;
-  onConfirm(): void;
+  passwordError: string | null; // a wrong password (401): the link still waits
+  onPasswordTyped(): void;
+  onConfirm(password: string | null): void;
   onCancel(): void;
 }
 
-export function ConfirmLink({ pending, busy, error, onConfirm, onCancel }: ConfirmProps) {
+export function ConfirmLink({ pending, busy, error, passwordError, onPasswordTyped, onConfirm, onCancel }: ConfirmProps) {
+  const [password, setPassword] = useState("");
+  const [sure, setSure] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const withPassword = () => {
+    if (!password) return setMissing(true);
+    setSure(false);
+    onConfirm(password);
+  };
+  const title = tx("profile.confirm.title", { provider: pending.providerName, handle: <span className="as-written">{pending.handle}</span> });
+  if (!pending.hasPassword)
+    return (
+      <div className="pf-view" id="confirm">
+        <ViewHead title={title} say={t("profile.confirm.say", { provider: pending.providerName, email: pending.email, handle: pending.handle })} />
+        <Solid id="confirm-link" first disabled={busy} onClick={() => onConfirm(null)}>
+          {t("profile.confirm.submit")}
+        </Solid>
+        <Cell text={error} id="form-error" />
+        <Lanes>
+          <Act id="confirm-cancel" small onClick={onCancel}>
+            {t("profile.confirm.cancel")}
+          </Act>
+        </Lanes>
+      </div>
+    );
   return (
-    <div className="pf-view" id="confirm">
-      <ViewHead
-        title={tx("profile.confirm.title", { provider: pending.providerName, handle: <span className="as-written">{pending.handle}</span> })}
-        say={t("profile.confirm.say", { provider: pending.providerName, email: pending.email, handle: pending.handle })}
+    <div className="pf-view" id="confirm" data-has-password="">
+      <ViewHead title={title} say={t("profile.confirm.sayPassword", { provider: pending.providerName, email: pending.email, handle: pending.handle })} />
+      <Field
+        id="confirm-password"
+        label={t("profile.confirm.password")}
+        type="password"
+        value={password}
+        onChange={(v) => {
+          setPassword(v);
+          setMissing(false);
+          onPasswordTyped();
+        }}
+        autoComplete="current-password"
+        error={missing ? t("profile.check.enterPassword") : passwordError}
+        onEnter={withPassword}
+        first
       />
-      <Solid id="confirm-link" first disabled={busy} onClick={onConfirm}>
-        {t("profile.confirm.submit")}
+      <Solid id="confirm-link" disabled={busy} onClick={withPassword}>
+        {t("profile.confirm.submitPassword")}
       </Solid>
       <Cell text={error} id="form-error" />
+      <p className="pf-hint" id="confirm-without-say">
+        {t("profile.confirm.withoutSay", { handle: pending.handle })}
+      </p>
       <Lanes>
+        <Act id="confirm-without" small disabled={busy} describedBy="confirm-without-say" onClick={() => (sure ? onConfirm(null) : setSure(true))}>
+          {sure ? t("profile.confirm.sureWithout") : t("profile.confirm.submitWithout")}
+        </Act>
         <Act id="confirm-cancel" small onClick={onCancel}>
           {t("profile.confirm.cancel")}
         </Act>
@@ -759,7 +774,7 @@ export function ConfirmLink({ pending, busy, error, onConfirm, onCancel }: Confi
 export function Verified({ state, error, onDone }: { state: "pending" | "ok" | "failed"; error: string | null; onDone(): void }) {
   return (
     <div className="pf-view" id="verify" data-state={state}>
-      {state === "pending" && <ViewHead title={t("profile.verify.pendingTitle")} say={t("profile.verify.pendingSay")} />}
+      {state === "pending" && <ViewHead title={t("profile.verify.pendingTitle")} />}
       {state === "ok" && <ViewHead title={t("profile.verify.okTitle")} say={t("profile.verify.okSay")} />}
       {state === "failed" && <ViewHead title={t("profile.verify.failedTitle")} say={t("profile.verify.failedSay")} />}
       <Cell text={state === "failed" ? error : null} id="form-error" />

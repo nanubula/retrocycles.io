@@ -23,6 +23,7 @@ GNU General Public License for more details.
 #include "tUtf8.h"
 
 #include <algorithm>
+#include <cctype>
 #include <regex>
 
 namespace
@@ -173,6 +174,16 @@ void gChatSortChat( std::string const & line, std::string const & name, bool loc
     out.name = name;
     std::string const text = gFeedStripCodes( line );
     bool const named = !name.empty() && text.compare( 0, name.size(), name ) == 0;
+    // "* name text *": a /me line (ePlayer.cpp se_ChatMe), the whole line is the message
+    std::string const action = "* " + name + " ";
+    if ( !named && !name.empty() && text.compare( 0, action.size(), action ) == 0 )
+    {
+        out.kind = gChat_Say;
+        out.me = true;
+        out.nameRuns = gFeedRuns( gFeedRawRange( line, 2, 2 + name.size() ) );
+        out.message = gFeedRuns( gFeedRawRange( line, 0 ) );
+        return;
+    }
     if ( named )
         out.nameRuns = gFeedRuns( gFeedRawRange( line, 0, name.size() ) );
     else
@@ -230,8 +241,58 @@ gChatLine gChatOfEvent( gFeedEvent const & event )
     return line;
 }
 
+bool gChatSortDirect( std::string const & line, double at, gChatLine & out )
+{
+    static char const code[] = "0xff8cff";
+    size_t lead = 0;
+    while ( lead < line.size() && IsSpace( line[lead] ) )
+        ++lead;
+    if ( line.size() - lead < sizeof( code ) - 1 )
+        return false;
+    for ( size_t i = 0; i + 1 < sizeof( code ); ++i )
+        if ( std::tolower( static_cast< unsigned char >( line[lead + i] ) ) != code[i] )
+            return false;
+    std::string text = gFeedStripCodes( line.substr( lead ) );
+    while ( !text.empty() && IsSpace( text[text.size() - 1] ) )
+        text.erase( text.size() - 1 );
+    bool mine;
+    size_t start;
+    if ( text.compare( 0, 6, "[from " ) == 0 )
+        mine = false, start = 6;
+    else if ( text.compare( 0, 4, "[to " ) == 0 )
+        mine = true, start = 4;
+    else
+        return false;
+    size_t const close = text.find( "] ", start );
+    if ( close == std::string::npos || close == start )
+        return false;
+    // "name @ room": the room the other player is in, when it is not this one; drawn in the label, as the page does
+    std::string const label = text.substr( start, close - start );
+    size_t const where = label.find( " @ " );
+    out = gChatLine();
+    out.at = at;
+    out.kind = gChat_Whisper;
+    out.local = mine;
+    gFeedRun const run = { label, -1 };
+    if ( mine )
+    {
+        out.to = label;
+        out.toRuns.push_back( run );
+    }
+    else
+    {
+        out.name = where == std::string::npos ? label : label.substr( 0, where );
+        out.nameRuns.push_back( run );
+    }
+    gFeedRun const words = { text.substr( close + 2 ), -1 };
+    out.message.push_back( words );
+    return true;
+}
+
 bool gChatSortConsole( std::string const & line, double at, gChatLine & out, bool events )
 {
+    if ( gChatSortDirect( line, at, out ) )
+        return true;
     gFeedEvent event;
     if ( events && gFeedSort( line, at, event ) )
     {
@@ -486,6 +547,12 @@ std::vector< gChatSpan > gChatSpans( gChatLine const & line )
         break;
     }
     case gChat_Say:
+        // a /me line as it came, in its codes
+        if ( line.me )
+        {
+            AddRuns( spans, line.message, gChatSay, gChatStyle_Words, 0 );
+            break;
+        }
         // the name in its codes, white without; the rest in the chat's yellow
         AddRuns( spans, line.nameRuns, gChatInk, gChatStyle_Name, .01f );
         AddSpan( spans, ": ", gChatSay, gChatStyle_Words, 0 );

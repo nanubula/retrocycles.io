@@ -1277,8 +1277,300 @@ static void CompactOverflow()
     }
 }
 
+// the players' auths (Ev_Auths): a table read back, its limits, and the compact file keeps it
+static void Auths()
+{
+    std::vector< Auth > table( 3 );
+    table[0].player = 11;
+    table[0].auth = "alpha@forums";
+    table[1].player = 12;
+    table[1].auth = "bravo@retrocycles.io";
+    table[2].player = 13;   // none known any more
+    std::vector< uint8_t > b;
+    CHECK( WriteAuths( b, table ) );
+    // u16 count, then u16 id and a string each
+    CHECK( b.size() == 3 + 2 + ( 2 + 2 + 12 ) + ( 2 + 2 + 20 ) + ( 2 + 2 ) && b[0] == Ev_Auths && b[3] == 3 && b[4] == 0 );
+    {
+        EventReader reader( b.data(), b.size() );
+        Event v;
+        CHECK( reader.Next( v ) && v.type == Ev_Auths && v.auths.size() == 3 );
+        CHECK( v.auths.size() == 3 && v.auths[0].player == 11 && v.auths[0].auth == "alpha@forums" && v.auths[1].auth == "bravo@retrocycles.io" &&
+               v.auths[2].player == 13 && v.auths[2].auth.empty() );
+        CHECK( ToText( v ) == "AUTHS 11=alpha@forums 12=bravo@retrocycles.io 13=" );
+        // a reader reuses its event: the next table holds only its own entries
+        std::vector< uint8_t > two = b;
+        WriteAuths( two, std::vector< Auth >( 1, table[0] ) );
+        EventReader again( two.data(), two.size() );
+        CHECK( again.Next( v ) && again.Next( v ) && v.auths.size() == 1 );
+    }
+    // an auth longer than kMaxAuth is not written, nor read
+    {
+        std::vector< Auth > big( 1 );
+        big[0].player = 1;
+        big[0].auth.assign( Limits::kMaxAuth + 1, 'x' );
+        std::vector< uint8_t > n;
+        CHECK( !WriteAuths( n, big ) && n.empty() );
+        big[0].auth.resize( Limits::kMaxAuth );
+        CHECK( WriteAuths( n, big ) );
+        n.push_back( 'x' );
+        n[ 1 ] = uint8_t( n.size() - 3 );
+        n[ 2 ] = uint8_t( ( n.size() - 3 ) >> 8 );
+        n[ 3 + 2 + 2 ] = uint8_t( Limits::kMaxAuth + 1 );
+        n[ 3 + 2 + 3 ] = uint8_t( ( Limits::kMaxAuth + 1 ) >> 8 );
+        EventReader reader( n.data(), n.size() );
+        Event v;
+        CHECK( !reader.Next( v ) && reader.Bad() );
+    }
+    // a count past the frame's end is bad; bytes after the entries (a newer writer's) are not
+    {
+        std::vector< uint8_t > n = b;
+        n[3] = 4;
+        EventReader reader( n.data(), n.size() );
+        Event v;
+        CHECK( !reader.Next( v ) && reader.Bad() );
+        n = b;
+        n[3] = 2;
+        EventReader fewer( n.data(), n.size() );
+        CHECK( fewer.Next( v ) && v.auths.size() == 2 && !fewer.Next( v ) && !fewer.Bad() );
+    }
+    // in a compact file: kept in its place among the other events, and the replay reads the round
+    {
+        std::vector< Event > events;
+        Event e;
+        e.type = Ev_RoundBegin;
+        e.round.serial = 4;
+        events.push_back( e );
+        e = Event();
+        e.type = Ev_Player;
+        e.player.id = 11;
+        e.player.name = "alpha";
+        events.push_back( e );
+        e = Event();
+        e.type = Ev_Auths;
+        e.auths = table;
+        events.push_back( e );
+        e = Event();
+        e.type = Ev_Spawn;
+        e.cycle.player = 11;
+        e.cycle.dx = 1;
+        e.cycle.spawnTime = -1e20f;
+        events.push_back( e );
+        e = Event();
+        e.type = Ev_SetupDone;
+        events.push_back( e );
+        e = Event();
+        e.type = Ev_Cycle;
+        e.cycle.player = 11;
+        e.cycle.t = 1;
+        e.cycle.x = 10;
+        e.cycle.dx = 1;
+        e.cycle.distance = 10;
+        e.cycle.speed = 10;
+        events.push_back( e );
+        e = Event();
+        e.type = Ev_Auths;
+        e.auths = std::vector< Auth >( 1, table[1] );
+        events.push_back( e );
+        e = Event();
+        e.type = Ev_RoundEnd;
+        e.roundEnd.t = 2;
+        events.push_back( e );
+        std::vector< uint8_t > f;
+        CHECK( WriteCompactFile( f, events ) );
+        std::vector< Event > back;
+        FileResult const r = ReadFile( f.data(), f.size(), back );
+        CHECK( r.headerOk && !r.bad && back.size() == events.size() );
+        std::vector< int > types;
+        for ( Event const & x : back )
+            types.push_back( x.type );
+        std::vector< int > const want = { Ev_RoundBegin, Ev_Player, Ev_Auths, Ev_Spawn, Ev_SetupDone, Ev_Cycle, Ev_Auths, Ev_RoundEnd };
+        CHECK( types == want );
+        CHECK( back.size() > 6 && back[2].auths.size() == 3 && back[6].auths.size() == 1 && back[6].auths[0].auth == "bravo@retrocycles.io" );
+        gReplay::Round round;
+        std::string error;
+        CHECK( gReplay::ReadRound( f.data(), f.size(), round, error ) );
+    }
+}
+
+// a player's own view (Ev_View): every kind both ways, a kind of a newer writer, and the compact writer with it
+static View ViewOf( int kind, float t )
+{
+    View v;
+    v.player = 6;
+    v.t = t;
+    v.kind = uint8_t( kind );
+    v.key = ViewKey_GlanceLeft;
+    v.down = 1;
+    v.eventClock = 1;
+    v.mode = 4;
+    v.setting = ViewSetting_GlanceMode;
+    v.value = 2;
+    v.x = 101.5f;
+    v.y = -20.25f;
+    v.z = 3;
+    v.yaw = 1.25f;
+    v.pitch = -.2f;
+    v.fov = 90;
+    return v;
+}
+
+static void Views()
+{
+    std::vector< uint8_t > raw;
+    for ( int kind = ViewKind_Key; kind <= ViewKind_Pose; ++kind )
+        CHECK( Write( raw, ViewOf( kind, 1 + kind ) ) );
+    View up = ViewOf( ViewKind_Key, 5 );
+    up.down = 0;
+    up.eventClock = 0;
+    CHECK( Write( raw, up ) );
+    // a newer writer's kind with more bytes after it
+    std::vector< uint8_t > newer;
+    CHECK( Write( newer, ViewOf( 9, 6 ) ) );
+    newer.push_back( 0xab );
+    newer[1] = uint8_t( newer.size() - 3 );
+    raw.insert( raw.end(), newer.begin(), newer.end() );
+
+    EventReader reader( raw.data(), raw.size() );
+    std::vector< Event > got;
+    Event e;
+    while ( reader.Next( e ) )
+    {
+        got.push_back( e );
+        e = Event();
+    }
+    CHECK( !reader.Bad() && reader.Consumed() == raw.size() );
+    CHECK( got.size() == 6 );
+    if ( got.size() == 6 )
+    {
+        CHECK( got[0].type == Ev_View && got[0].view.kind == ViewKind_Key && got[0].view.key == ViewKey_GlanceLeft && got[0].view.down == 1 &&
+               got[0].view.eventClock == 1 && got[0].view.player == 6 && got[0].view.t == 1 );
+        CHECK( got[1].view.kind == ViewKind_Mode && got[1].view.mode == 4 );
+        CHECK( got[2].view.kind == ViewKind_Setting && got[2].view.setting == ViewSetting_GlanceMode && got[2].view.value == 2 );
+        CHECK( got[3].view.kind == ViewKind_Pose && got[3].view.x == 101.5f && got[3].view.y == -20.25f && got[3].view.z == 3 &&
+               got[3].view.yaw == 1.25f && got[3].view.pitch == -.2f && got[3].view.fov == 90 );
+        CHECK( got[4].view.down == 0 && got[4].view.eventClock == 0 );
+        CHECK( got[5].view.kind == 9 && got[5].view.t == 6 );
+        float t = 0;
+        CHECK( EventTime( got[3], t ) && t == 4 );
+        CHECK( ToText( got[3] ).compare( 0, 4, "VIEW" ) == 0 );
+    }
+
+    // bad numbers in a pose: the event is bad input
+    std::vector< uint8_t > bad;
+    View nan = ViewOf( ViewKind_Pose, 1 );
+    nan.fov = std::numeric_limits< float >::quiet_NaN();
+    CHECK( Write( bad, nan ) );
+    EventReader badReader( bad.data(), bad.size() );
+    CHECK( !badReader.Next( e ) && badReader.Bad() );
+    // a short pose
+    bad.clear();
+    CHECK( Write( bad, ViewOf( ViewKind_Pose, 1 ) ) );
+    bad.resize( bad.size() - 2 );
+    bad[1] = uint8_t( bad.size() - 3 );
+    EventReader shortReader( bad.data(), bad.size() );
+    CHECK( !shortReader.Next( e ) && shortReader.Bad() );
+
+    // the compact writer takes a round with views (it never fails on them), and gives them back
+    std::vector< Event > round;
+    Event begin;
+    begin.type = Ev_RoundBegin;
+    begin.round.serial = 8;
+    begin.round.map = "a/b.xml";
+    round.push_back( begin );
+    Event done;
+    done.type = Ev_SetupDone;
+    round.push_back( done );
+    for ( size_t i = 0; i + 1 < got.size(); ++i )
+        round.push_back( got[i] );
+    Event end;
+    end.type = Ev_RoundEnd;
+    end.roundEnd.t = 9;
+    round.push_back( end );
+    std::vector< uint8_t > file;
+    CHECK( WriteCompactFile( file, round ) );
+    std::vector< Event > back;
+    FileResult const result = ReadFile( file.data(), file.size(), back );
+    CHECK( result.headerOk && !result.bad && !result.truncated );
+    size_t views = 0;
+    for ( Event const & b : back )
+        if ( b.type == Ev_View )
+        {
+            ++views;
+            if ( b.view.kind == ViewKind_Pose )
+                CHECK( b.view.x == 101.5f && b.view.fov == 90 );
+        }
+    CHECK( views == got.size() - 1 );
+    // the newer kind too: the writer keeps what it knows of it
+    round.insert( round.end() - 1, got.back() );
+    file.clear();
+    CHECK( WriteCompactFile( file, round ) );
+}
+
+// Ev_PingCharity: both ways, a bad "of", and never in a compact file
+static void PingCharities()
+{
+    std::vector< uint8_t > raw;
+    PingCharity player;
+    player.of = 0;
+    player.player = 12;
+    player.t = 3.5f;
+    player.value = 150;
+    CHECK( Write( raw, player ) );
+    PingCharity room;
+    room.of = 1;
+    room.t = 4;
+    room.value = 70;
+    CHECK( Write( raw, room ) );
+    EventReader reader( raw.data(), raw.size() );
+    Event e;
+    CHECK( reader.Next( e ) && e.type == Ev_PingCharity && e.pingCharity.of == 0 && e.pingCharity.player == 12 && e.pingCharity.t == 3.5f &&
+           e.pingCharity.value == 150 );
+    float t = 0;
+    CHECK( EventTime( e, t ) && t == 3.5f );
+    CHECK( ToText( e ).compare( 0, 12, "PING_CHARITY" ) == 0 );
+    e = Event();
+    CHECK( reader.Next( e ) && e.pingCharity.of == 1 && e.pingCharity.value == 70 );
+    CHECK( !reader.Next( e ) && !reader.Bad() );
+
+    std::vector< uint8_t > bad;
+    PingCharity odd = player;
+    odd.of = 2;
+    CHECK( Write( bad, odd ) );
+    EventReader badReader( bad.data(), bad.size() );
+    CHECK( !badReader.Next( e ) && badReader.Bad() );
+
+    // the compact writer leaves it out (it is for the full record only)
+    std::vector< Event > round;
+    Event begin;
+    begin.type = Ev_RoundBegin;
+    begin.round.serial = 3;
+    round.push_back( begin );
+    Event done;
+    done.type = Ev_SetupDone;
+    round.push_back( done );
+    Event charity;
+    charity.type = Ev_PingCharity;
+    charity.pingCharity = player;
+    round.push_back( charity );
+    Event end;
+    end.type = Ev_RoundEnd;
+    end.roundEnd.t = 9;
+    round.push_back( end );
+    std::vector< uint8_t > file;
+    CHECK( WriteCompactFile( file, round ) );
+    std::vector< Event > back;
+    CHECK( ReadFile( file.data(), file.size(), back ).headerOk );
+    bool any = false;
+    for ( Event const & b : back )
+        any = any || b.type == Ev_PingCharity;
+    CHECK( !any && back.size() >= 3 );
+}
+
 int main()
 {
+    Views();
+    PingCharities();
+    Auths();
     ArenaSize();
     RoundTrip();
     BadInput();

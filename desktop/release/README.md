@@ -170,7 +170,7 @@ Every one is logged in `update.log` and changes nothing but the floor (`highest`
     https://github.com/nanubula/retrocycles.io/releases/download/desktop-channels/stable.json  (+ .minisig)
     https://github.com/nanubula/retrocycles.io/releases/download/desktop-channels/test.json    (+ .minisig)
 
-`desktop-channels` is one permanent pre-release, made by the workflow. It is compiled in (`sg_channelsUrl`), so the repo name is part of every client. `RETROCYCLES_UPDATE_URL` overrides it for tests. It needs the same signature.
+`desktop-channels` is one permanent pre-release, made by the workflow. It is compiled in (`sg_channelsUrl`), so the repo name is part of every client. `RETROCYCLES_UPDATE_URL` overrides it in a test build (`TEST_BUILD=1`); a release ignores it. It needs the same signature.
 Packages are on the release `desktop.N` of the same repo. All desktop releases are `--latest=false`, because the server updater reads `releases/latest` of this repo.
 
 A client that reads between the two uploads of a channel file refuses and tries again at its next check. The signature goes first, so this ends in a refusal and never in a wrong acceptance.
@@ -197,14 +197,47 @@ crash reports, the rooms and the platform keep `desktop.N`.
 
 1. Tag the release on the public repo: `bash desktop/release/version.sh tag 0.9.0`, then push the tag `desktop.N` that it makes. It refuses a version that is not above the last one. `desktop-release.yml` builds, signs and publishes a pre-release, and `test.json` names it.
 2. Play it on the test channel.
-3. Run `desktop-channels.yml` by hand with `promote`. It checks the signature of `test.json` with `update-keys.txt` (`verify_manifest.sh`), copies the test manifest to `stable.json` with `channel: stable` and new dates, signs it, and makes the release a full release, still not "latest". The files are the same bytes, so a promotion rebuilds nothing.
+3. Run `desktop-channels.yml` by hand with `promote`. It checks the signature of `test.json` with `update-keys.txt` (`verify_manifest.sh`) and
+   the channel checks below, writes the release that it promotes to the log (`PROMOTE desktop.N`), copies the test manifest to `stable.json`
+   with `channel: stable` and new dates, signs it, and makes the release a full release, still not "latest". The release also gets the file
+   `manifest-stable.json`. The files are the same bytes, so a promotion rebuilds nothing.
+   With no `release` input it promotes the release that `test.json` names, and that must be the newest release on test. To promote another
+   release (for example the one before a bad test release), give `release: desktop.N`: the workflow then takes the `manifest-test.json` file
+   of that release. Either way the release must not be lower than the release that is on stable now.
 
 A player who downloads a test pre-release starts on the stable channel until they choose test. A channel behind the release that runs is no fault: the player stays until that channel passes it.
 
 `desktop-channels.yml` also runs each Monday and renews the dates: a manifest expires after 30 days, so a stale mirror cannot hide newer releases.
-It renews `test.json` and `stable.json` only, and only after each one verifies with `update-keys.txt`. Any other file on the release is ignored. A
-manifest that does not verify, or has no `.minisig`, stops the job before anything is signed: the workflow never signs what it did not sign before.
+It renews `test.json` and `stable.json` only, and only after each one verifies with `update-keys.txt` and passes the channel checks. Any other
+file on the release is ignored. A manifest that does not verify, or has no `.minisig`, stops the job before anything is signed: the workflow
+never signs what it did not sign before.
 Before the first release, and before the first promotion, the missing files are skipped. **If this stops for 30 days every client refuses with "stale manifest" and keeps playing, but gets no updates.** The workflow's schedule needs to be on the default branch.
+To sign a manifest again after it expired, run `desktop-channels.yml` by hand with `renew` and `allow_expired`. That run waits for the
+reviewer of `desktop-release`.
+
+## Channel checks
+
+A valid signature only says that the workflow signed a manifest once. Every manifest that was ever signed is public, so before
+`promote` or `renew` signs a channel file again, `check_channel.sh` compares it with the repository's own releases (through `gh`). It
+refuses a channel file that:
+
+1. is not a manifest of this product for this channel;
+2. has expired (a manual `renew` with `allow_expired` admits it);
+3. names a release that is lower than the newest release on the channel. On `test` that is the highest `desktop.N` release that is not a
+   draft: each release goes to test first. On `stable` it is the highest full release, or the highest release with the file
+   `manifest-stable.json`;
+4. names a release that is not in the list;
+5. is not the manifest of its own release: apart from `issued`, `expires` and `channel` it must be the same as the file
+   `manifest-<channel>.json` of the release that it names (for `stable` without that file: `manifest-test.json`, where `promote` started).
+
+`desktop-release.yml` does check 3 before it builds and again before it publishes anything: a run on a tag that is lower than the
+newest release on its channel stops, and that channel does not change. A data-only rebuild of an older version, while the test channel
+already has a newer release, therefore stops on the tag's own run. To put it on stable, run `desktop-release.yml` by hand on the tag with
+channel `stable` (or promote it with `release: desktop.N` if it is on a release already).
+
+The checks get their list from the releases, so whoever can edit the repository's releases can still make a check refuse (the channel
+then expires and clients keep their release), but cannot make the workflow sign a release that is older than the newest on the channel,
+unless that person also removes the newer releases. `test_verify_manifest.sh` tests the checks with throwaway keys and a list of releases from files.
 
 ## Tournament-day release (data-only rebuild)
 
@@ -249,6 +282,28 @@ key) stops every promotion and renewal, and then the manifests expire. To recove
 
 This key is separate from the server release key. The workflow checks each signature with `update-keys.txt` before it publishes.
 
+## Code signatures
+
+The minisign signature of the manifest is what the updater trusts. Authenticode (Windows) and Developer ID with notarization (macOS)
+are only for the first download: without them SmartScreen warns and Gatekeeper refuses the download. Today the project has neither
+certificate, so the releases are not signed with them.
+
+The repository variable `DESKTOP_SIGNING` (Settings, Secrets and variables, Actions, Variables) states which of these signatures a
+release must have:
+
+| Value | Then |
+|---|---|
+| not set, or `none` | each signing step without its secrets logs `AUTHENTICODE SKIPPED`, `DEVELOPER ID SKIPPED` or `NOTARIZATION SKIPPED` and the release goes on |
+| `authenticode` | the Windows job stops if the Azure secrets are missing or give no token |
+| `developer-id` | the macOS job stops if the certificate, the identity or the notary key is missing: no ad hoc signature, no release without notarization |
+| `authenticode developer-id` | both (a comma also separates the words) |
+
+Another word stops the release at its first job. Set the variable when the certificate secrets are in the `desktop-release`
+environment, so that a later loss of a secret stops the release and does not publish an unsigned one. To publish one release
+without them, run `desktop-release.yml` by hand with `allow_unsigned`: the first job then logs a warning. A tag push has no such input.
+`sign_windows.sh` reads `REQUIRE_AUTHENTICODE=1`, `sign_mac.sh` and `notarize_mac.sh` read `REQUIRE_DEVELOPER_ID=1`: the workflow sets
+them from the variable.
+
 ## Environments
 
 The signing secrets are in two GitHub environments, not in the repository's secrets. A workflow can read an environment's secrets only in a job
@@ -256,12 +311,12 @@ that names the environment, and only on a branch or tag that the environment adm
 
 | Environment | Jobs | Secrets | Rules |
 |---|---|---|---|
-| `desktop-release` | `desktop-release.yml`: windows, linux, macos, release. `desktop-channels.yml` with `promote` | `DESKTOP_MINISIGN_KEY`, `DESKTOP_L2_RELEASE_KEY`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE`, `MAC_CERT_P12`, `MAC_CERT_PASSWORD`, `MAC_SIGN_IDENTITY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID`, `NOTARY_KEY`, `DESKTOP_INTEGRITY_URL`, `DESKTOP_INTEGRITY_ADMIN_KEY` | a required reviewer; tags `desktop.*` and the default branch |
-| `desktop-channels` | `desktop-channels.yml` with `renew`, and the Monday run | `DESKTOP_MINISIGN_KEY` only | no reviewer; the default branch only |
+| `desktop-release` | `desktop-release.yml`: windows, linux, macos, release. `desktop-channels.yml` with `promote`, or with `renew` and `allow_expired` | `DESKTOP_MINISIGN_KEY`, `DESKTOP_L2_RELEASE_KEY`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE`, `MAC_CERT_P12`, `MAC_CERT_PASSWORD`, `MAC_SIGN_IDENTITY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID`, `NOTARY_KEY`, `DESKTOP_INTEGRITY_URL`, `DESKTOP_INTEGRITY_ADMIN_KEY` | a required reviewer; tags `desktop.*` and the default branch |
+| `desktop-channels` | `desktop-channels.yml` with `renew` (no `allow_expired`), and the Monday run | `DESKTOP_MINISIGN_KEY` only | no reviewer; the default branch only |
 
 The Monday renewal runs with nobody there, and a reviewer would hold it until the manifests expire. So it has an environment of its own with
 no reviewer, which only the default branch reaches, and only the one key that it needs. It signs only files that already verify with
-`update-keys.txt`. Whoever can change the default branch can still reach that key, so protect the default branch.
+`update-keys.txt` and pass the channel checks. Whoever can change the default branch can still reach that key, so protect the default branch.
 
 A release asks the reviewer twice: once for the three package jobs (they wait together, one approval), then for the release job.
 
@@ -290,12 +345,13 @@ the commit of the new version's tag (`git ls-remote --tags https://github.com/ac
 | `deps.sh` | the versions, sums and configure options of libcurl, libxml2 and FreeType (and its font drivers), for both builds |
 | `make_package.py` | `stage` the layout, `pack` the zip, tarball and sidecar json. The portable zip is also the update package: the client takes only what is under `app/`. |
 | `package_release.sh` | all of one system's packages for one release |
-| `installer.nsi` | the per-user installer. Both packages install as "Retrocycles" into one folder, so one replaces the other; an older "Retrocycles Classic" install (its shortcut, Apps & Features entry and files) is removed. `/NOSHELL` and `/DATADIR=` are for tests. Uninstall removes what install and the updater added, and keeps player data unless `/REMOVEDATA` or the player says yes. The OS password store is not cleared. |
+| `installer.nsi` | the per-user installer. Both packages install as "Retrocycles" into one folder, so one replaces the other; an older "Retrocycles Classic" install (its shortcut, Apps & Features entry and files) is removed. It asks for no folder: it installs into `%LOCALAPPDATA%\Programs\Retrocycles`, or into the folder of the install that is there already, so that no other user of the computer can change the files that the launcher starts. `/D=<folder>` installs elsewhere. `/NOSHELL` and `/DATADIR=` are for tests. Uninstall removes what install and the updater added, and keeps player data unless `/REMOVEDATA` or the player says yes. Removing the data also removes our entries in the Windows Credential Manager: `Retrocycles device session` and every `Retrocycles classic login/*` (by that prefix), nothing else; `/CREDTEST=rc-test-<n>` uses a test's names instead. macOS and Linux have no uninstaller (the app is deleted by hand): there the sign-in and the kept logins stay in the keychain or the Secret Service until the player signs out or uses Delete Passwords. |
 | `build_appimage.sh`, `AppRun` | an AppImage: copies `app/` to the player's folder on first run, then it is a normal install with the same updates |
 | `make_manifest.py` | `new`, `promote`, `renew` |
 | `sign_manifest.sh` | minisign, then a check against `update-keys.txt` |
 | `verify_manifest.sh` | the check of a channel file and its `.minisig` against `update-keys.txt`, before `promote` and `renew` sign it again. `test_verify_manifest.sh` tests it with throwaway keys |
-| `sign_windows.sh` | Authenticode through jsign; without secrets it logs `AUTHENTICODE SKIPPED` and goes on |
+| `check_channel.sh`, `check_channel.py` | the channel checks against the repository's releases ("Channel checks"); `test_verify_manifest.sh` tests them |
+| `sign_windows.sh` | Authenticode through jsign; without secrets it logs `AUTHENTICODE SKIPPED` and goes on, or stops if `DESKTOP_SIGNING` requires Authenticode ("Code signatures") |
 | `symbolize.sh` | a crash report into functions and lines, with the release's kept binary ("Crash reports") |
 | `l2_release_key.sh` | client integrity: the release's key as data, from `DESKTOP_L2_RELEASE_KEY`; without the secret it logs `L2 RELEASE KEY SKIPPED` |
 | `record_image.sh` | client integrity: the code image of a package for the servers |
@@ -340,6 +396,7 @@ publishes its own sums, the pinned sum agrees with them. Where it does not, the 
 | ANGLE's LICENSE | `build_deps_mac.sh` | first download, from one commit |
 | appimagetool 1.9.1, type2-runtime 20251108 | `build_appimage.sh` | the digests of the GitHub release assets |
 | jsign 7.6 | `desktop-release.yml` | the digest of the GitHub release asset; the same bytes as on Maven Central |
+| ubuntu:22.04, the base of aa-build | `web/docker/build.Dockerfile` | the digest of the image index on Docker Hub (the Dockerfile says how to move it) |
 
 A new version needs its new sum in the script, from the same source. `build_client_win.sh` and `build_client_linux.sh` (with a volume at `/out`) rebuild a library when its version changes.
 
@@ -358,4 +415,4 @@ Limits: the NSIS uninstaller is written at install time, so it is not Authentico
   Windows: the swap, the check of the staged files, the rollback, the commit after the game changed the state, the wait for the game
   that quits, and a start after a crash at each step of a swap and of a rollback (a test build, `-DGUPD_LAUNCHER_TEST`, stops at the
   step that `RETROCYCLES_LAUNCHER_CRASH` names). How to build both: the script's head.
-- For a test of the whole flow, build the client with `UPDATE_KEYS_FILE` pointing at a throwaway key list, serve the channel files from a local HTTP server (`RETROCYCLES_UPDATE_URL`, http on 127.0.0.1 only) and use scratch folders. Keys stay out of the repo.
+- For a test of the whole flow, build a test client (`TEST_BUILD=1`) with `UPDATE_KEYS_FILE` pointing at a throwaway key list, serve the channel files from a local HTTP server (`RETROCYCLES_UPDATE_URL`, http on 127.0.0.1 only) and use scratch folders. Keys stay out of the repo.

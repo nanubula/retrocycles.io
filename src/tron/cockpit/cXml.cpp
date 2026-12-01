@@ -67,9 +67,11 @@ void cXmlNode::GetProp(char const *name, int &value) const {
     value = std::atoi(static_cast<char const *>(GetProp(name)));
 }
 
+// a value that is no finite number leaves the default
 void cXmlNode::GetProp(char const *name, float &value) const {
     if (!HasProp(name)) return;
-    value = static_cast<float>(std::atof(static_cast<char const *>(GetProp(name))));
+    float const read = static_cast<float>(std::atof(static_cast<char const *>(GetProp(name))));
+    if (std::isfinite(read)) value = read;
 }
 
 cXmlNode cXmlNode::GetFirstChild() const {

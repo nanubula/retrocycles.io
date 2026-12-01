@@ -855,6 +855,11 @@ const tString& tDirectories::UserData()
     return st_UserDataDir;
 }
 
+const tString& tDirectories::DataDir()
+{
+    return st_DataDir;
+}
+
 // set location of config directory
 void tDirectories::SetConfig( const tString& dir )
 {

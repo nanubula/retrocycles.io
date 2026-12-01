@@ -83,9 +83,22 @@ interface Candidate {
 // distance at most (WIDE_ZOOM); with a zone, sumoSpec.
 export const WIDE_ZOOM: [number, number] = [0.3, 45];
 
-// the team sumo and sumobar modes (the pickup rooms' tst and sbt)
+// the team sumo and sumobar modes (the pickup rooms' tst and sbt), and every other sumo: a device's session says "sumo"
+// (localGamesModel.ts modeOf, from its map), a server named so. Not the 1v1 rooms ("private-sumo": a duel, no zone)
 export function isSumo(mode: string | null | undefined): boolean {
-  return /^(qp-|pickup-)?(tst|sbt)$|team.?sumo|sumobar/i.test((mode ?? "").trim());
+  const m = (mode ?? "").trim();
+  return !/^private/i.test(m) && /^(qp-|pickup-)?(tst|sbt)$|sumo/i.test(m);
+}
+
+// what kind of game a replay is: by its mode, else (no mode known: a device's session on a map that does not say it)
+// by its server's name ("Chicago Sumobar"). Sumo and fortress open on the auto camera, every other game on FOLLOW
+export type GameKind = "sumo" | "fortress" | "other";
+export function gameKind(mode: string | null | undefined, name?: string | null): GameKind {
+  const m = (mode ?? "").trim();
+  const by = m || (name ?? "");
+  if (isSumo(by)) return "sumo";
+  if (/fort/i.test(by)) return "fortress";
+  return "other";
 }
 export function wideSpec(f: Pick<RoundFacts, "bounds" | "sumo"> & { zones?: ZoneFact[]; length?: number }): ShotSpec {
   const b = f.bounds;

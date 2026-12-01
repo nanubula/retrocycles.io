@@ -126,7 +126,8 @@ tConsole & rConsole::DoPrint(const tString &s){
             if (*c=='\n'){
                 // a line something else shows (the game feed) is left out at rest
                 bool const lineQuiet = s_quietLine && (*s_quietLine)(lines[currentIn]);
-                char const flags = (lineQuiet ? quietLine : 0) | (s_printingChat ? chatLine : 0);
+                bool const lineChat = s_printingChat || (s_chatLine && (*s_chatLine)(lines[currentIn]));
+                char const flags = (lineQuiet ? quietLine : 0) | (lineChat ? chatLine : 0);
                 if (flags || (currentIn < int(quiet.size()) && quiet[currentIn]))
                 {
                     if (int(quiet.size()) <= currentIn)
@@ -178,6 +179,7 @@ bool (*rConsole::s_quietLine)(tString const & line) = NULL;
 bool (*rConsole::s_chatHidden)() = NULL;
 bool (*rConsole::s_linesHidden)() = NULL;
 bool rConsole::s_printingChat = false;
+bool (*rConsole::s_chatLine)(tString const & line) = NULL;
 
 bool rConsole::Quiet(int i) const
 {

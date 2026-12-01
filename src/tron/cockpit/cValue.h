@@ -82,8 +82,9 @@ public:
     //! a plain value compares by its type; an expression (a sum, a comparison) compares false
     virtual bool Compare(Op op, Base const &other) const { return false; }
 
-    void SetPrecision(int precision) { m_precision = precision; }
-    void SetMinsize(int minsize) { m_minsize = minsize; }
+    // HUD files give these: digits after the point 0..9, width 0..64 characters
+    void SetPrecision(int precision) { m_precision = precision < 0 ? 0 : precision > 9 ? 9 : precision; }
+    void SetMinsize(int minsize) { m_minsize = minsize < 0 ? 0 : minsize > 64 ? 64 : minsize; }
     void SetFill(char fill) { m_fill = fill; }
 };
 

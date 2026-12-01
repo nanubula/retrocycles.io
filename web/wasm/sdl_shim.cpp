@@ -561,6 +561,7 @@ EM_BOOL OnKey(int type, EmscriptenKeyboardEvent const* e, void*)
     event.key.keysym.sym = sym;
     event.key.keysym.mod = Modifiers(e);
     event.key.keysym.unicode = down ? UnicodeFromKey(e->key, sym) : 0;
+    event.key.time = e->timestamp;
     Push(event);
     if (down && s_inputCallback)
         s_inputCallback();
@@ -597,6 +598,7 @@ EM_BOOL OnMouseButton(int type, EmscriptenMouseEvent const* e, void*)
     event.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
     event.button.button = button;
     event.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+    event.button.time = e->timestamp;
     event.button.x = static_cast<Uint16>(e->targetX < 0 ? 0 : e->targetX);
     event.button.y = static_cast<Uint16>(e->targetY < 0 ? 0 : e->targetY);
     Push(event);
@@ -818,6 +820,11 @@ void SDL_Delay(Uint32)
 Uint32 SDL_GetTicks(void)
 {
     return static_cast<Uint32>(emscripten_get_now());
+}
+
+double SDL_ShimNow(void)
+{
+    return emscripten_get_now();
 }
 
 // --- surfaces ----------------------------------------------------------------

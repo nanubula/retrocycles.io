@@ -7,7 +7,7 @@
 // An invite link (?join=<room>) asks for a seat in that one room: full, the page asks again
 // the same way; closed (404), it gives up at once.
 import type { ServerEntry } from "../aa/types";
-import { PlatformError, acceptDuel, cancelDuel, createDuel, getLive, getRegions, getServers, goDuel, joinMatch, joinPrivateRoom, quickPlay, releaseSeat, watchMatch } from "./client";
+import { PlatformError, acceptDuel, cancelDuel, createDuel, getCommunityServers, getLive, getRegions, getServers, goDuel, joinMatch, joinPrivateRoom, quickPlay, releaseSeat, watchMatch } from "./client";
 import type { RoomPick } from "./tournamentTypes";
 import { duelName, duelRoomText, duelSub, duelsNow, msOf, nudgeDuels, onDuels, watchDuels } from "./duels";
 import { platformSession, platformState, sessionUser } from "./session";
@@ -21,6 +21,10 @@ import { t } from "../i18n";
 import { isDesktop } from "../aa/host/interface";
 import { watchRefusal } from "./watch";
 import { alertArrival } from "../alerts";
+import { pageRoot } from "../links";
+import { pageLinkBase } from "./desktopLinks";
+import { duelUrlOf, inviteUrlOf } from "./desktopLinksModel";
+import { fetchCommunityList, type CommunityServer } from "./communityList";
 
 // how long the page keeps asking while every room is full, and the pause bounds
 export const FIND_TIMEOUT_MS = 60000;
@@ -736,12 +740,9 @@ export async function privateRoomTicket(server: ServerEntry): Promise<string | n
   return answer.ticket;
 }
 
-// a duel's link: the page with ?duel=<code>
+// a duel's link: the page with ?duel=<code> (the site's on the desktop client, desktopLinks.ts pageLinkBase)
 export function privateRoomLink(code: string): string {
-  const url = new URL(location.pathname, location.origin);
-  url.searchParams.set("duel", code);
-  url.searchParams.set("c", "invite");
-  return url.toString();
+  return duelUrlOf(pageLinkBase(location.origin, pageRoot()), code);
 }
 
 // a duel link's code, read once and removed from the address bar like ?join=
@@ -771,16 +772,12 @@ export async function giveBackSeat(reservationId: string, failed = false): Promi
 
 // the address that brings a friend into this room: the page itself with ?join=<server id>, or
 // for a Direct Connect room (on no list, so no code finds it) ?connect=<its address>, which
-// opens Direct Connect with that address (platform/direct.ts readConnectLink)
+// opens Direct Connect with that address (platform/direct.ts readConnectLink). The site's address on the desktop client
+// (its webview's own means nothing to a friend; desktopLinks.ts pageLinkBase). It carries the campaign of the page_view
+// it brings (an invited player's source: invite), and the sender's invite code (session.ts myInviteCode), so the visit
+// counts for them
 export function inviteLink(serverId: string, inviteCode: string | null = null, directAddress: string | null = null): string {
-  const url = new URL(location.pathname, location.origin);
-  if (directAddress) url.searchParams.set("connect", directAddress);
-  else url.searchParams.set("join", serverId);
-  // the campaign of the page_view it brings (an invited player's source: invite), and the
-  // sender's invite code (session.ts myInviteCode), so the visit counts for them
-  url.searchParams.set("c", "invite");
-  if (inviteCode) url.searchParams.set("l", inviteCode);
-  return url.toString();
+  return inviteUrlOf(pageLinkBase(location.origin, pageRoot()), serverId, inviteCode, directAddress);
 }
 
 // an invite link's room, read once and removed from the address bar (a reload or a later
@@ -811,6 +808,16 @@ export async function platformServers(): Promise<ServerEntry[] | null> {
   } catch {
     return null;
   }
+}
+
+// the platform's copy of the masters' list for the desktop client's classic list (communityList.ts): null in community
+// mode, or when it does not come within COMMUNITY_LIST_WAIT_MS (the session's start counted), fails, is empty or too old
+export function communityServers(): Promise<CommunityServer[] | null> {
+  return fetchCommunityList(async (signal) => {
+    const state = await platformSession();
+    if (state.mode !== "platform") return null;
+    return getCommunityServers(state.apiUrl, signal);
+  });
 }
 
 // how many play now: the whole count and each Quick Play mode's, each null below the platform's

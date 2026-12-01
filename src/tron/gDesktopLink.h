@@ -18,7 +18,11 @@ GNU General Public License for more details.
 #define ArmageTron_GDESKTOPLINK_H
 
 /* The desktop client's links: retrocycles://clip/<token>, retrocycles://replay/<token>, retrocycles://pickup/<match> and
-   the Tournaments paths (retrocycles://tournaments[/team|/teams][/<slug>]). The system hands one to the launcher (desktop/launcher/launcher.c),
+   the Tournaments paths (retrocycles://tournaments[/team|/teams][/<slug>]), and the invites: retrocycles://join/<server id>
+   and retrocycles://connect/<host:port>, each with /<invite code> after it if the sender has one. A server id is the
+   platform's (A-Z a-z 0-9, then also . _ -, at most 64); host:port is a name, an IPv4 address or an IPv6 address in
+   brackets, and a port; an invite code is a-z 0-9 _ -, at most 32. A connect link only fills Direct Connect's address on
+   the page, it never joins. The system hands one to the launcher (desktop/launcher/launcher.c),
    which gives the page's path to the running game (gDesktopLinkWin32.cpp) or starts the game with --open <path>; the
    page goes there (web/page/src/desktopRoute.ts). A link is input from anywhere: only these routes pass, with tokens of
    A-Z a-z 0-9 _ - and their lengths, no query, no fragment, no other character. Plain C: the launcher has no C++. */

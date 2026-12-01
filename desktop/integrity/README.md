@@ -137,9 +137,11 @@ key over the room's id, the connection's session and the report's number, so it 
 a connection with a good signed hello that asks for reports, and forgets the counts when the connection ends. Nothing goes to a file.
 
 Where the origin comes from: on Windows, `GetCurrentInputMessageSource` while the game takes each keyboard message from its own window's queue
-(`src/render/rKeyOrigin.cpp`). This is no keyboard hook and no raw input: it sees only the messages that come to the game's window. SDL3 has no
-such mark of its own. Linux and macOS give no mark: their reports say "unknown" for every press, with `system` 0. A keyboard device id would need
-raw input (SDL's raw keyboard mode, or a registration of the game's own), and the client does not do that now.
+(`src/render/rKeyOrigin.cpp`). This is no keyboard hook: it sees only the messages that come to the game's window. SDL3 has no such mark of its
+own. The key events come from SDL's raw keyboard (raw input for the foreground only, for exact key times; setting `RAW_KEYBOARD`), and each is
+paired with the waiting message of the same key and direction (`src/render/rKeyOriginPairs`); an event with no message is "unknown". Linux and
+macOS give no mark: their reports say "unknown" for every press, with `system` 0. The client does not use the keyboard device id that raw
+input gives.
 
 What it can tell: a program that sends keys with `SendInput` or a like call, the usual way of simple key bots and of macro tools. What it cannot
 tell: a driver, a hardware device or a second computer that types like a keyboard. Remote desktop, on-screen keyboards and key remapping tools

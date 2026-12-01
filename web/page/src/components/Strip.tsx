@@ -144,8 +144,10 @@ export const Strip = forwardRef<HTMLElement, StripProps>(function Strip({ focuse
         run();
       }
     };
-    // the focus moved to row focusedRef.current
+    // the focus moved to row focusedRef.current. The rows are measured again first: a line added
+    // or taken out in the same render (setPrivateRooms) has moved them before any observer says so
     moveRef.current = () => {
+      loopsRef.current = loopsOf(menu, nav, unit());
       const l = loop();
       if (!l) return;
       if (!shown || still) {
@@ -166,8 +168,22 @@ export const Strip = forwardRef<HTMLElement, StripProps>(function Strip({ focuse
       if (l && JSON.stringify(loopsRef.current) !== was) wall.rest(l);
       paint();
     };
+    // the menu's box alone is not enough: with more lines than the height has room for, the strip
+    // stays at its max-height and a line taken out (Challenge a Friend after the platform's
+    // answer) or added makes the others taller or shorter inside the same box. So each row is
+    // watched too, and the list of rows
     const watch = new ResizeObserver(relayout);
-    watch.observe(menu);
+    const observeRows = () => {
+      watch.disconnect();
+      watch.observe(menu);
+      for (const row of Array.from(nav.children)) watch.observe(row);
+    };
+    observeRows();
+    const rows = new MutationObserver(() => {
+      observeRows();
+      relayout();
+    });
+    rows.observe(nav, { childList: true });
     window.addEventListener("resize", relayout);
     // the menu shows and hides by the body's classes (and its fades end later: a class
     // change is checked again once they are over)
@@ -184,6 +200,7 @@ export const Strip = forwardRef<HTMLElement, StripProps>(function Strip({ focuse
       cancelAnimationFrame(frame);
       clearTimeout(late);
       watch.disconnect();
+      rows.disconnect();
       classes.disconnect();
       window.removeEventListener("resize", relayout);
       wallRef.current = null;

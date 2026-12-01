@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../../../../i18n";
 import { Glyph } from "./parts";
 import { VideoLine, secondsWord, type VideoLineProps } from "./ClipPanel";
+import { clipCopied } from "../../../../platform/shareEvents";
 
 export function ClipTitle({ title, by }: { title: string; by: string | null }) {
   return (
@@ -35,8 +36,8 @@ export function ClipCopy({ link }: { link: string }) {
         className="rp-clip-open rp-clip-copy"
         aria-live="polite"
         aria-label={said === "copied" ? t("clip.copied") : t("clip.copy")}
-        title={t("clip.copy")}
-        onClick={() => void navigator.clipboard.writeText(link).then(() => setSaid("copied"), () => setSaid("field"))}
+        data-tip={t("clip.copy")}
+        onClick={() => void navigator.clipboard.writeText(link).then(() => (setSaid("copied"), clipCopied()), () => setSaid("field"))}
       >
         <Glyph name={said === "copied" ? "check" : "share"} />
         {/* both words in one place: the button keeps its width as they change */}
@@ -62,7 +63,7 @@ export function ClipVideo({ onClose, ...line }: VideoLineProps & { onClose(): vo
       <header className="rp-clip-head">
         <h2 className="rp-clip-h">{t("clip.v.head")}</h2>
         <span className="rp-clip-len">{secondsWord(line.seconds)}</span>
-        <button type="button" className="rp-icon-btn is-small rp-clip-x" onClick={onClose} disabled={busy} aria-label={t("clip.v.close")} title={t("clip.v.close") + "  Esc"}>
+        <button type="button" className="rp-icon-btn is-small rp-clip-x" onClick={onClose} disabled={busy} aria-label={t("clip.v.close")} data-tip={t("clip.v.close") + "  Esc"}>
           <Glyph name="close" />
         </button>
       </header>

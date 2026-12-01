@@ -8,7 +8,7 @@
 //   waiting   my challenge is out: "waiting for <name> to accept", CANCEL
 //   note      how a duel ended (declined, no answer, a failure), a few seconds
 //   moving    accepted: both pages are on their way to the duel room
-//   arrived   my invite link (Challenge a Friend) was opened while I play: "Your opponent has arrived!",
+//   arrived   my invite link (Challenge a Friend) was opened while I play: "Your opponent is here.",
 //             GO TO 1V1 as the solid act, NOT NOW lined, the seconds left to answer
 //   invite    my invite link is open while I play: the time it stays open, COPY LINK, CANCEL
 // On the home screen (home: a friend's challenge, or mine to a friend, from the Friends panel) the

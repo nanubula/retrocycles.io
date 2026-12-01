@@ -9,8 +9,10 @@
 //   Where the platform says consent is needed (config googleAnalytics.consentRequired: the EEA,
 //   the UK, Switzerland, or a country it cannot tell), nothing is sent until the cookie banner's
 //   Accept (googleTag.ts): the events wait in the queue meanwhile, Decline drops them. The X
-//   embed and Discord never show the banner, so there such visitors send nothing.
-//   There is no switch in the Profile to turn usage statistics off yet.
+//   embed and Discord never show the banner, so there such visitors send nothing. The desktop
+//   client asks the same question without Google (googleTag.ts desktopAsks).
+//   Settings' USAGE STATISTICS switch (PLAYER tab) is the same stored choice: off, nothing is sent,
+//   as with Global Privacy Control (usageOn).
 // - The page session id is random per page load and lives only in this module's memory (no
 //   storage, no cookie). The user is the platform's session cookie, never named in the body.
 // - An automated browser (navigator.webdriver: Playwright, Selenium, headless checks) sends
@@ -21,9 +23,12 @@
 //   it; `<html data-analytics>` says pending/on/debug/off.
 import type { SaveTrigger } from "./savePrompt";
 import { platformSession, platformState, setPageLoad } from "./session";
+import { bearerHeaders, hasBearer } from "./client";
 import { DISCORD, EMBED, publicPath } from "../links";
-import { cookieChoice, gaEvent, onCookieChoice } from "../googleTag";
-import { type ErrorWhere, whereOfFile, whereOfStack } from "./errorWhere";
+import { cookieChoice, gaEvent, onCookieChoice, type CookieChoice } from "../googleTag";
+import { type ErrorWhere, browserNotice, whereOfFile, whereOfStack } from "./errorWhere";
+import { isDesktop, onHostUpdate } from "../aa/host/interface";
+import { releaseNumber } from "../desktopVersion";
 
 export type EventName =
   | "page_view"
@@ -45,6 +50,10 @@ export type EventName =
   | "move_offer"
   | "room_joined"
   | "link_copied"
+  | "clip_saved"
+  | "clip_shared"
+  | "replay_watched"
+  | "tournament_signup"
   | "full_game_opened"
   | "client_error";
 
@@ -133,15 +142,17 @@ export function flush(leaving: boolean) {
     const url = platform.apiUrl + "/v1/events";
     try {
       // text/plain: a CORS "simple" request (no preflight) that a beacon can send too; the
-      // platform checks the Origin instead of a CSRF header (the contract)
-      if (leaving && typeof navigator.sendBeacon === "function" && navigator.sendBeacon(url, body)) continue;
+      // platform checks the Origin instead of a CSRF header (the contract). A bearer session (the
+      // desktop client's page, a Discord Activity) has no cookie of ours: its events name the user
+      // only with the Authorization header, which a beacon cannot send (keepalive fetch instead)
+      if (leaving && !hasBearer() && typeof navigator.sendBeacon === "function" && navigator.sendBeacon(url, body)) continue;
       void fetch(url, {
         method: "POST",
         body,
         credentials: "include",
         keepalive: true,
         cache: "no-store",
-        headers: { "Content-Type": "text/plain;charset=UTF-8" }
+        headers: { "Content-Type": "text/plain;charset=UTF-8", ...bearerHeaders() }
       }).catch(() => {});
     } catch {
       // dropped: analytics never cost the player anything
@@ -175,17 +186,18 @@ function browserFamily(): "chrome" | "firefox" | "safari" | "edge" | "other" {
 
 // the campaign code of `?c=`, else of `?ref=` (the tag a directory's own link carries), when it is one
 // (the contract's pattern), else nothing
-function campaign(): string | undefined {
-  const query = new URLSearchParams(location.search);
+export function campaign(search = location.search): string | undefined {
+  const query = new URLSearchParams(search);
   const c = query.get("c") ?? query.get("ref");
   const code = c ? c.trim().toLowerCase() : "";
   return /^[a-z0-9_-]{1,32}$/.test(code) ? code : undefined;
 }
 
 // the link id of `?l=` beside a campaign code (a creator's link forwards with both), else nothing
-function link(): string | undefined {
-  const l = (new URLSearchParams(location.search).get("l") ?? "").trim().toLowerCase();
-  return campaign() && /^[a-z0-9_-]{1,32}$/.test(l) ? l : undefined;
+// (a clip's link: c=clip and the clip's number, desktopLinksModel.ts clipUrlOf)
+export function link(search = location.search): string | undefined {
+  const l = (new URLSearchParams(search).get("l") ?? "").trim().toLowerCase();
+  return campaign(search) && /^[a-z0-9_-]{1,32}$/.test(l) ? l : undefined;
 }
 
 // the link's utm_source / utm_medium / utm_campaign (a post, an ad, a newsletter) and utm_content /
@@ -243,6 +255,18 @@ export function countMatch() {
 
 export function countRound() {
   rounds++;
+}
+
+// whether hiding the page ends the session (session_end, the game's play_stats): always in a browser (a hidden tab may
+// never come back); not in the desktop client while a game runs, since it hides its page in every game and the player
+// plays on. The desktop client's real end is the page's pagehide
+export function hideEndsSession(desktop: boolean, playing: boolean): boolean {
+  return !desktop || !playing;
+}
+
+// a game of this page runs: a network game (play_stats) or the screen in a game (App.tsx's names, Training too)
+function playingNow(): boolean {
+  return game !== null || screen === "local_game" || screen.startsWith("game");
 }
 
 function sessionEnd() {
@@ -316,6 +340,7 @@ function onPress(e: Event) {
 // every few seconds while it runs, and ends it at `disconnected` (a leave, a lost
 // connection). Hiding the page ends it too (the last batch may be the page's last word); a
 // game still running when the page shows again goes on as a new part of the same attempt.
+// Not in the desktop client, which hides its page in every game (hideEndsSession).
 
 const MAX_PING_SAMPLES = 3600;
 
@@ -388,7 +413,7 @@ export function watchErrors(canvas: HTMLCanvasElement | null) {
   canvas?.addEventListener("webglcontextlost", () => clientError("webgl_lost"));
   // only the page's own scripts: an extension's or a Google tag's errors are not ours
   window.addEventListener("error", (e) => {
-    if (e.target !== window) return;
+    if (e.target !== window || browserNotice(e.message)) return;
     const where = whereOfFile(e.filename, location.origin);
     if (where) clientError("script", where);
   });
@@ -414,13 +439,17 @@ export function startAnalytics() {
   debug = asked === "debug";
   const gpc = (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true;
   // embed: the page in a social post's frame (links.ts), so the platform can tell the X embed from the page itself
-  const view: Props = { campaign: campaign(), link: link(), referrer: referrer(), ...utm(), path: landingPath(), device: deviceClass(), browser: browserFamily(), ...(DISCORD ? { discord: true } : EMBED ? { embed: true } : {}) };
+  // desktop: the page inside the desktop client (its webview), so the platform does not count it as a browser's visit
+  const desktop = isDesktop();
+  const view: Props = { campaign: campaign(), link: link(), referrer: referrer(), ...utm(), path: landingPath(), device: deviceClass(), browser: browserFamily(), ...(DISCORD ? { discord: true } : EMBED ? { embed: true } : {}), ...(desktop ? { desktop: true } : {}) };
   // the platform's copy of this load: its first call carries the page session and the
   // page_view, so a load whose events never arrive (a blocker, Global Privacy Control, the cookie
   // question not accepted) still counts. Not for test runs, nor in debug (logged instead)
   const automatedRun = automated();
   if (debug) console.info("analytics: page load " + JSON.stringify({ page, view: clean(view), gpc }));
-  else if (!automatedRun) setPageLoad({ page, view: JSON.stringify(clean(view)), gpc });
+  // not in the desktop client: whether it is an official build is known only later (officialBuild), and its page_view
+  // event counts the load
+  else if (!automatedRun && !desktop) setPageLoad({ page, view: JSON.stringify(clean(view)), gpc });
   if (gpc || (automatedRun && !debug)) {
     setMode("off");
     return;
@@ -429,10 +458,13 @@ export function startAnalytics() {
   track("page_view", view);
 
   // hidden: the last batch goes now (a phone may never come back to the tab); the
-  // session's numbers so far go with it, again at every hide (the platform keeps the last)
+  // session's numbers so far go with it, again at every hide (the platform keeps the last).
+  // The desktop client hides its page in every game: that hide only sends what is queued (hideEndsSession)
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") sessionEnd();
-    else {
+    if (document.visibilityState === "hidden") {
+      if (hideEndsSession(desktop, playingNow())) sessionEnd();
+      else flush(true);
+    } else {
       endSent = false;
       resumeGame();
     }
@@ -441,34 +473,60 @@ export function startAnalytics() {
   // capture: before the control's own handler, which may note something more exact
   document.addEventListener("click", onPress, true);
 
-  platformSession().then((state) => {
-    const on = state.mode === "platform" && state.config.features.analytics === true;
+  Promise.all([platformSession(), officialBuild()]).then(([state, official]) => {
+    const on = official && state.mode === "platform" && state.config.features.analytics === true;
     if (!on) {
       queue = [];
       setMode("off");
       return;
     }
     const required = state.config.googleAnalytics?.consentRequired === true;
-    const choice = cookieChoice();
-    if (required && choice !== "granted") {
-      if (choice === "denied") queue = [];
-      setMode(choice === "denied" ? "off" : "pending");
-    } else {
-      setMode(debug ? "debug" : "on");
-      schedule();
-    }
-    if (required) {
-      onCookieChoice((next) => {
-        if (next === "granted") {
-          setMode(debug ? "debug" : "on");
-          schedule();
-        } else {
-          queue = [];
-          setMode("off");
-        }
-      });
-    }
+    // the banner's answer and Settings' USAGE STATISTICS switch are one choice (usageOn)
+    const apply = (choice: CookieChoice | null) => {
+      if (usageOn(required, choice)) {
+        setMode(debug ? "debug" : "on");
+        schedule();
+      } else if (choice === null) setMode("pending");
+      else {
+        queue = [];
+        setMode("off");
+      }
+    };
+    apply(cookieChoice());
+    onCookieChoice(apply);
   });
+}
+
+// Official builds only: a desktop client built from source or by a fork sends no usage events. An official release is
+// installed from a release package, which the updater manages (release.txt beside the game, src/tron/gDesktopUpdate.cpp
+// gDesktopUpdateStart; the same test makes the game send crash reports only from a release): its status says managed and
+// a release desktop.N. A browser's page sends to the platform it was set up with, which takes events only from its own
+// origins (the contract), so a copy of the page elsewhere sends nothing to ours.
+export function officialDesktop(status: { managed?: boolean; release?: string } | null): boolean {
+  return !!status && status.managed === true && releaseNumber(status.release ?? "") !== null;
+}
+
+// the desktop game says its update status once the page is up (interface.ts onHostUpdate); the events wait for it. A build
+// without the updater never says it (gBrowserDesktop.cpp UpdateStatusFrame): its events wait in memory and never go
+function officialBuild(): Promise<boolean> {
+  if (!isDesktop()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let off: (() => void) | null = null;
+    let done = false;
+    off = onHostUpdate((status) => {
+      if (done) return;
+      done = true;
+      resolve(officialDesktop(status));
+      window.setTimeout(() => off?.(), 0);
+    });
+  });
+}
+
+// whether usage events go out, by the stored choice (googleTag.ts cookieChoice: the cookie banner's Accept or Decline, and
+// Settings' USAGE STATISTICS switch, which sets the same choice). Where consent is needed only after Accept (or the switch
+// turned on); elsewhere unless the switch is off (a Decline). Global Privacy Control is off before this
+export function usageOn(required: boolean, stored: CookieChoice | null): boolean {
+  return required ? stored === "granted" : stored !== "denied";
 }
 
 // ---- connect attempts: connect_stage / quickplay_result ------------------------------------

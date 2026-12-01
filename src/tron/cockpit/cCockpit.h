@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace cWidget {
@@ -65,6 +66,12 @@ std::vector<tString> const &cCockpitImportedFileNames();
 void cCockpitImportedRefresh();
 //! the file's title for a menu
 tString cCockpitFileTitle(tString const &name);
+//! COCKPIT_FILE's value as a config line has it: the whole rest of the line, trimmed; in quotes (" or '), without them
+//! and with \" \' \\ as the characters (as the page writes it, settings/hudChoice.ts cockpitFileText)
+tString cCockpitFileFromLine(std::string const &line);
+//! the value as COCKPIT_FILE writes it: as it is, or in quotes with " and \ escaped when it has a blank, a quote or a
+//! backslash, so that cCockpitFileFromLine reads the same name back
+std::string cCockpitFileLine(tString const &name);
 //! the file COCKPIT_FILE names now, and setting it (through cCockpitFileName)
 tString const &cCockpitCurrentFile();
 void cCockpitSetFile(tString const &name);

@@ -31,3 +31,11 @@ export function whereOfStack(stack: string | undefined | null, origin: string): 
   }
   return null;
 }
+
+/** The browser's own notices that come as error events but are no error of ours: "ResizeObserver loop completed with
+ *  undelivered notifications" (and the older "loop limit exceeded"). No script is behind it: Chromium gives the document's
+ *  address as its file, so it counted as `other`; the desktop client's webview, which the game resizes, hides and shows,
+ *  raised it in many sessions. The message is read here only, never sent. */
+export function browserNotice(message: string | undefined | null): boolean {
+  return /^(Uncaught )?ResizeObserver loop/.test(message ?? "");
+}

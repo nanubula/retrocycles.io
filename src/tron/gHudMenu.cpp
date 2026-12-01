@@ -32,6 +32,7 @@ GNU General Public License for more details.
 #include "gHudDraw.h"
 #include "gBrowser.h"
 #include "ePlayer.h"
+#include "eTeam.h"
 #include "nNetwork.h"
 #include "rDisplayList.h"
 #include "rRender.h"
@@ -48,6 +49,7 @@ GNU General Public License for more details.
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
 
 namespace
 {
@@ -95,6 +97,8 @@ gMenuWords Words( gDesktopMenu const & page )
     words.you = Word( page, "you", "$hud_modern_scores_you" );
     words.bot = Word( page, "bot", "$hud_modern_scores_bot" );
     words.esc = Word( page, "esc", "$hud_modern_menu_esc" );
+    words.yours = Word( page, "yours", "$hud_modern_menu_your_team" );
+    words.noTeam = Word( page, "noTeam", "$hud_modern_menu_no_team" );
     return words;
 }
 
@@ -121,6 +125,18 @@ void Read( gMenuState & state )
         entry.score = p->Score();
         entry.local = p->Owner() == sn_myNetID && p->IsHuman();
         entry.bot = !p->IsHuman();
+        // the team: its place in the game's list (the page's order), its name, colour and score
+        eTeam * team = p->CurrentTeam();
+        for ( int t = 0; team && t < eTeam::teams.Len(); ++t )
+            if ( eTeam::teams(t) == team )
+            {
+                entry.team = t;
+                entry.teamName = gScoreStripColours( std::string( static_cast< char const * >( team->Name() ) ) ); // Latin-1, as the names
+                entry.tr = team->R();
+                entry.tg = team->G();
+                entry.tb = team->B();
+                entry.teamScore = team->Score();
+            }
         state.players.push_back( entry );
     }
 }
@@ -295,6 +311,12 @@ public:
             sg_menu.selected = gMenuMove( sg_menu.selected, count, ( e.key.keysym.mod & KMOD_SHIFT ) != 0 );
             sg_menu.follow = sg_menu.changed = true;
             return true;
+        case SDLK_LEFT:
+        case SDLK_RIGHT:
+            // the next column or panel that way (the room's columns, the lanes)
+            sg_menu.selected = gMenuAcross( sg_menu.layout, sg_menu.selected, sym == SDLK_LEFT );
+            sg_menu.follow = sg_menu.changed = true;
+            return true;
         case SDLK_RETURN:
         case SDLK_KP_ENTER:
         case SDLK_SPACE:
@@ -322,12 +344,38 @@ public:
 private:
     //! the page's pointer: hovering a lane focuses it, a click acts (a player's row: their card), a click on the way out
     //! or off the menu resumes, the wheel scrolls the players' list under it. All in the window's pixels, as drawn
+    //! a point of the window's pixels (as the events give it) in the layout's, which has the size the game draws in:
+    //! the same but where the window and the drawing differ in size (in a full screen, the window can have the display's
+    //! size while the game draws at another)
+    static void Point( int ex, int ey, REAL & x, REAL & y )
+    {
+        x = REAL( ex );
+        y = REAL( ey );
+        int w = 0, h = 0;
+        if ( sr_window )
+            SDL_GL_GetDrawableSize( sr_window, &w, &h );
+        if ( w <= 0 || h <= 0 || sg_menu.width <= 0 || sg_menu.height <= 0 )
+            return;
+        if ( w == sg_menu.width && h == sg_menu.height )
+            return;
+        static bool told = false;
+        if ( !told )
+        {
+            told = true;
+            std::cerr << "Esc menu: the window is " << w << "x" << h << " pixels, the game draws at " << sg_menu.width << "x" << sg_menu.height << "; the pointer is scaled\n";
+        }
+        x = x * sg_menu.width / w;
+        y = y * sg_menu.height / h;
+    }
+
     void Mouse( SDL_Event const & e )
     {
         gMenuLayout const & layout = sg_menu.layout;
         if ( e.type == SDL_MOUSEMOTION )
         {
-            int const hit = gMenuHitAt( layout, REAL( e.motion.x ), REAL( e.motion.y ) );
+            REAL mx, my;
+            Point( e.motion.x, e.motion.y, mx, my );
+            int const hit = gMenuHitAt( layout, mx, my );
             if ( hit >= 0 && hit != sg_menu.selected && hit < int( sg_menu.lanes.size() ) )
             {
                 sg_menu.selected = hit;
@@ -336,7 +384,8 @@ private:
             }
             return;
         }
-        REAL const x = REAL( e.button.x ), y = REAL( e.button.y );
+        REAL x, y;
+        Point( e.button.x, e.button.y, x, y );
         int const button = e.button.button;
         // the wheel: SDL 1.2's buttons 4 (up) and 5 (down), each notch a press and a release
         if ( button == 4 || button == 5 )

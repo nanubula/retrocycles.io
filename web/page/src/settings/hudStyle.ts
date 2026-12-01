@@ -18,6 +18,10 @@
 //
 // And MODERN's kill feed (GameFeed.tsx): on by default; off (`rc.killFeed`: "off", or nothing for on), its events show
 // in the chat at rest, as they do with CLASSIC.
+//
+// And CLASSIC's kill feed, the same feed over the game's own HUD: off by default, so CLASSIC stays
+// as it was (`rc.killFeedClassic`: "1" while it is on). The page draws it in the browser (GameFeed.tsx), the game on the
+// desktop client (HUD_KILL_FEED_CLASSIC, src/tron/gHudFeed.cpp); below the classic clock and frame rate at the top right.
 import { useSyncExternalStore } from "react";
 import type { Aa } from "../aa/types";
 import { isDesktop } from "../aa/host/interface";
@@ -29,6 +33,7 @@ const FPS_KEY = "rc.showFps";
 const GLOW_KEY = "rc.rubberGlow";
 const ALIVE_KEY = "rc.aliveCount";
 const FEED_KEY = "rc.killFeed";
+const CLASSIC_FEED_KEY = "rc.killFeedClassic";
 
 // CLASSIC's readouts, set once when it is picked; the HUD tab's switches change them from there
 export const CLASSIC_HUD_VALUES: Record<string, string> = {
@@ -89,16 +94,19 @@ export function followInterfaceHud(aa: Aa): void {
     if (style === "classic" ? now !== "0" : now === "0") aa.setConfig("INTERFACE_HUD", style === "classic" ? "0" : "2");
   });
   window.setInterval(pull, 500);
-  // the game draws the glow, the alive count and the kill feed then: it follows the page's switches
+  // the game draws the glow, the alive count and the kill feed then (and CLASSIC's kill feed): it follows the page's
+  // switches
   const tell = () => {
     aa.setConfig("HUD_RUBBER_GLOW", glow ? "1" : "0");
     aa.setConfig("HUD_ALIVE_COUNT", aliveShown ? "1" : "0");
     aa.setConfig("HUD_KILL_FEED", feedShown ? "1" : "0");
+    aa.setConfig("HUD_KILL_FEED_CLASSIC", classicFeedShown ? "1" : "0");
   };
   tell();
   glowListeners.add(tell);
   aliveListeners.add(tell);
   feedListeners.add(tell);
+  classicFeedListeners.add(tell);
 }
 
 export function useHudStyle(): HudStyle {
@@ -191,6 +199,39 @@ export function useKillFeed(): boolean {
     killFeed,
     killFeed
   );
+}
+
+// ---- CLASSIC's kill feed -----------------------------------------------------------------------
+
+let classicFeedShown = read(CLASSIC_FEED_KEY) === "1";
+const classicFeedListeners = new Set<() => void>();
+
+export function classicKillFeed(): boolean {
+  return classicFeedShown;
+}
+
+export function setClassicKillFeed(on: boolean): void {
+  if (on === classicFeedShown) return;
+  classicFeedShown = on;
+  write(CLASSIC_FEED_KEY, on ? "1" : null);
+  for (const fn of classicFeedListeners) fn();
+}
+
+export function useClassicKillFeed(): boolean {
+  return useSyncExternalStore(
+    (fn) => {
+      classicFeedListeners.add(fn);
+      return () => classicFeedListeners.delete(fn);
+    },
+    classicKillFeed,
+    classicKillFeed
+  );
+}
+
+// the desktop client's game draws the feed with this INTERFACE_HUD: MODERN (2) while `modernOn`, its classic HUD (0)
+// while `classicOn`; with the page's meters (1) the page draws it (compact.ts gameDrawsFeed)
+export function gameFeedFor(interfaceHud: string | undefined, modernOn: boolean, classicOn: boolean): boolean {
+  return interfaceHud === "2" ? modernOn : interfaceHud === "0" ? classicOn : false;
 }
 
 // ---- the frame rate counter ------------------------------------------------------------------

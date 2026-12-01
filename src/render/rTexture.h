@@ -126,6 +126,10 @@ public:
 
     bool Loaded(){ return textureModeLast_ >= 0; }  //!< returns whether the texture is currently loaded
 
+    //! the texture loads also with its group's TEXTURE_MODE off (-1), then with trilinear filters: art of this game
+    //! (name tags, the stadium) that has no plain look to fall back to
+    void LoadAlways(){ always_ = true; }
+
     //! when set, this flag inhibits storage of the alpha channel (for compatibility with some cards)
     static bool storageHack_;
 
@@ -150,6 +154,7 @@ private:
     GLuint tint_;           //!< the OpenGL id of this texture
     bool repx_,repy_;       //!< flags indicating whether the texture repeats in x and y direction
     bool storeAlpha_;       //!< flag indicating whether the alpha value should be stored
+    bool always_;           //!< flag indicating whether the texture loads with its group off too (LoadAlways)
 };
 
 // ******************************************************************************************

@@ -2137,10 +2137,15 @@ void SceneRender()
 //! the scene ignores the keyboard; drop what the shim queued for the game
 void SceneDrainInput()
 {
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+    // the desktop client: the page loop reads the window's events after the scene (gBrowserDesktop.cpp), and a key the
+    // window got while the keys are the page's goes on to the page
+#else
     SDL_Event event;
     while ( SDL_PollEvent( &event ) )
     {
     }
+#endif
 }
 
 // the player's values back (scene end, and around a config save: the
@@ -2286,6 +2291,11 @@ void SceneFitStadium()
                  + ", margin " + std::to_string( (int)margin ) + ")" );
 }
 
+// the saved settings SceneOverrideLook and SceneApplyLook change (held for user.cfg while the scene runs)
+char const * const sg_sceneHeldNames[] = { "TEXT_OUT", "SHOW_HUD", "SHOW_FPS", "SHOW_TIME", "UPPER_SKY", "LOWER_SKY",
+                                           "FLOOR_DETAIL", "FLOOR_REFLECT", "FLOOR_REFLECT_SPREAD", "EXPLOSION_RAY_LENGTH",
+                                           0 };
+
 bool SceneSetup()
 {
     gScene & scene = sg_scene;
@@ -2308,6 +2318,10 @@ bool SceneSetup()
     scene.savedArenaSize = gArena::GetSizeMultiplier();
     scene.savedRenderRim = eWallRim::GetRenderRim();
     scene.savedFloorDetail = sr_floorDetail;
+    // user.cfg keeps the player's values while the scene runs: a save or a quit then (the window's close button,
+    // Shift+Esc) wrote the backdrop's switches (no HUD, no sky) into it
+    for ( char const * const * name = sg_sceneHeldNames; *name; ++name )
+        tConfItemBase::Hold( tString( *name ), tConfItemBase::Hold_Scene );
 
     // a backdrop: no console lines, no HUD, no scores, no sky. The floor is
     // the game's own, its detail and the rim wall per SCENE_FLOOR_DETAIL and
@@ -2335,6 +2349,8 @@ bool SceneSetup()
         sg_BrowserSceneGridExit( scene.grid );
         scene.grid = NULL;
         se_KillGameTimer();
+        SceneRestoreLook(); // SceneOverrideLook ran already: the player's values back before the hold ends
+        tConfItemBase::ReleaseAll( tConfItemBase::Hold_Scene );
         return false;
     }
 
@@ -2400,6 +2416,7 @@ void SceneTeardown()
     se_KillGameTimer();
 
     SceneRestoreLook();
+    tConfItemBase::ReleaseAll( tConfItemBase::Hold_Scene );
 
     scene.running = false;
     scene.state = 0;

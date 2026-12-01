@@ -33,7 +33,8 @@ No library of WebKit ships with the game.
   (no user namespaces, Ubuntu 24.04's AppArmor rule for programs without a profile, a container without the
   capabilities, root without `CAP_SYS_ADMIN`, no bubblewrap, or no `xdg-dbus-proxy` with a session bus), the page runs
   without the sandbox and the log says so once, with bubblewrap's words:
-  `page host: WebKit's sandbox cannot run on this system (bwrap: ...): the page runs without it`. Nothing is kept: when
+  `page host: WebKit's sandbox cannot run on this system (bwrap: ...): the page runs without it`. The page shows no
+  notice of it: the bridge has no message for the host's state, so that log line is the only sign. Nothing is kept: when
   the system allows it again, the sandbox is back at the next start. In Flatpak and Snap WebKit does not use
   bubblewrap, and the helper does not try it.
 - The helper dies (killed, a crash, its web process ends): the game sees `gPageHost_Ended`, logs `page stopped`, and
@@ -50,10 +51,14 @@ No library of WebKit ships with the game.
 `build.sh <source root> <out>` (in `aa-sdl3`, which has `libwebkit2gtk-4.1-dev`); `desktop/release/build_client_linux.sh`
 calls it and copies `/page` to `data/page`. `make_package.py` marks the helper executable in both packages.
 
+The helper serves the page's HTML with the policy of `content-security-policy.txt` (`desktop/win/build_page.sh`) as a
+`Content-Security-Policy` header when the player's WebKitGTK is 2.36 or later; the page has it as a `<meta>` in any case.
+
 ## Environment variables
 
-`RC_PAGE_HOST_VERBOSE=1` shows the helper's own output (with the sandbox check's time and exit code), `RC_PAGE_HOST`
-names another helper, and `RC_PAGE_HOST_NO_SANDBOX=1` starts it without the sandbox.
+`RC_PAGE_HOST_VERBOSE=1` shows the helper's own output (with the sandbox check's time and exit code). In a test build
+(`TEST_BUILD=1`) only, `RC_PAGE_HOST` names another helper and `RC_PAGE_HOST_NO_SANDBOX=1` starts it without the sandbox;
+a release ignores both.
 
 ## Not done
 

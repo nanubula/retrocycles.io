@@ -237,8 +237,17 @@ static void se_LoginStoreSave( tString const & username, tString const & methodC
 static bool se_LoginStoreLoad( tString const & username, tString const & methodCongested, nKrawall::nScrambledPassword & scrambled )
 {
     std::string secret;
-    if ( !tCredentialStore::Load( se_LoginStoreKey( username, methodCongested ), secret ) )
+    std::string const key = se_LoginStoreKey( username, methodCongested );
+    if ( !tCredentialStore::Load( key, secret ) )
         return false;
+    // the store is the OS user's, not this install's: an entry another install (or a test folder) saved is found too, so it
+    // goes into this install's list, and Delete Passwords removes it
+    std::vector< std::string > const keys = se_LoginStoreKeys();
+    if ( std::find( keys.begin(), keys.end(), key ) == keys.end() )
+    {
+        std::ofstream out( static_cast< char const * >( tDirectories::Var().GetWritePath( se_loginStoreIndex ) ), std::ios::out | std::ios::app );
+        out << key << "\n";
+    }
     std::istringstream hex( secret );
     nKrawall::ReadScrambledPassword( hex, scrambled );
     return true;
@@ -523,6 +532,9 @@ public:
     }
     virtual ~eMenuItemPassword(){}
 
+    // a password never goes to the clipboard
+    virtual bool Copyable() const { return false; }
+
     virtual void Render(REAL x,REAL y,REAL alpha=1,bool selected=0)
     {
         tString* pwback = content;
@@ -605,7 +617,14 @@ static void PasswordCallback( nKrawall::nPasswordRequest const & request,
     tString methodCongested = request.method + '|' + request.prefix + '|' + request.suffix;
 
     PasswordStorage *storage = NULL;
-    for (i = S_passwords.Len()-1; i>=0; i--)
+    // With a page, the page answers every request (communityLogin.ts): the run's kept answers and user.cfg's PASSWORD
+    // lines are keyed by the name and the method only, not the authority, so name@forums and the account's
+    // name@retrocycles.io share one (both md5, no prefix or suffix), and a spent one-time password would be sent again
+    bool keptHere = true;
+#ifdef AA_PAGE_HOST
+    keptHere = !se_browserAuthHook;
+#endif
+    for (i = S_passwords.Len()-1; keptHere && i>=0; i--)
     {
         PasswordStorage & candidate = S_passwords(i);
         if (answer.username == candidate.username &&
@@ -4353,7 +4372,7 @@ public:
         se_testChatCursor = -1;
 #endif
 #ifdef AA_PAGE_HOST
-        drawn_ = se_typedLineHook && (*se_typedLineHook)( content, &cursorPos, false );
+        drawn_ = se_typedLineHook && (*se_typedLineHook)( content, &cursorPos, &selectFrom_, false );
 #endif
     }
 
@@ -4361,7 +4380,7 @@ public:
     virtual ~eMenuItemChat(){
 #ifdef AA_PAGE_HOST
         if ( drawn_ && se_typedLineHook )
-            (*se_typedLineHook)( NULL, NULL, false );
+            (*se_typedLineHook)( NULL, NULL, NULL, false );
 #endif
     }
 
@@ -4388,14 +4407,35 @@ public:
     virtual bool Event(SDL_Event &e){
 #ifndef DEDICATED
 #if defined( AA_PAGE_HOST ) && SDL_VERSION_ATLEAST(3,0,0)
-        // text the line cannot show (rSDL.h sr_TextInput): the page's chat line goes on with it
-        if ( e.type == SDL_EVENT_TEXT_INPUT && se_chatHandoverHook
-             && (*se_chatHandoverHook)( *content, cursorPos, std::string( sr_TextOf( e ) ) ) )
+        // text the line cannot show (rSDL.h sr_TextInput), typed or pasted: the page's chat line goes on with it, in place
+        // of the selection
+        std::string wide;
+        if ( e.type == SDL_EVENT_TEXT_INPUT )
+            wide = sr_TextOf( e );
+        else if ( IsPasteKey( e ) && se_chatHandoverHook )
         {
-            *content = "";
-            cursorPos = 0;
-            MyMenu()->Exit();
-            return true;
+            // one line, as uMenuItemString pastes it
+            for ( char const ch : su_clipboardRead() )
+                if ( ch != 13 )
+                    wide += ( ch == 10 || ch == 9 ) ? ' ' : ch;
+            if ( !tUtf8HasWide( wide ) )
+                wide.clear();
+        }
+        if ( !wide.empty() && se_chatHandoverHook )
+        {
+            tString const before = *content;
+            int const cursorBefore = cursorPos, selectBefore = selectFrom_;
+            DeleteSelection();
+            if ( (*se_chatHandoverHook)( *content, cursorPos, wide ) )
+            {
+                *content = "";
+                cursorPos = 0;
+                MyMenu()->Exit();
+                return true;
+            }
+            *content = before;
+            cursorPos = cursorBefore;
+            selectFrom_ = selectBefore;
         }
 #endif
         if (e.type==SDL_KEYDOWN &&
@@ -4436,6 +4476,8 @@ public:
                 }
                 catch ( eChatInsertionCommand & insertion )
                 {
+                    // in place of the selection, as typed text
+                    DeleteSelection();
                     if ( content->Len() + insertion.insertion_.Len() <= maxLength_ )
                     {
                         *content = content->SubStr( 0, cursorPos ) + insertion.insertion_ + content->SubStr( cursorPos );
@@ -4528,7 +4570,7 @@ static void do_chat(){
 
         se_chatter=se_chatterPlanned;
         se_chatterPlanned=NULL;
-        se_ChatState( ePlayerNetID::ChatFlags_Chat, true);
+        eTypedLine line( ePlayerNetID::ChatFlags_Chat );
 
         sr_con.SetHeight(15,false);
         se_SetShowScoresAuto(false);
@@ -4540,7 +4582,7 @@ static void do_chat(){
         chat_menu.SetTop(-.7);
         chat_menu.Enter();
 
-        se_ChatState( ePlayerNetID::ChatFlags_Chat, false );
+        line.Close();
 
         sr_con.SetHeight(7,false);
         se_SetShowScoresAuto(true);
@@ -6366,6 +6408,26 @@ static void se_CutString( tString & string, int maxLen )
     se_CutString( reinterpret_cast< tColoredString & >( string ), maxLen );
 }
 
+void se_CutRemoteName( tString & name, bool fromServer )
+{
+    if ( !fromServer )
+    {
+        se_CutString( name, 16 );
+        return;
+    }
+
+    // a sty+ct server cuts the name without its colors (as here: a longer name becomes the plain name, cut), so its
+    // codes can make the name longer than 16 bytes. Its chat lines carry the whole name, and the chat finds the sender
+    // in them by this name (gHudChatSort.cpp, sort.ts): cut at 16 bytes it was "42" in "42NakedAnts: XD", shown as
+    // "42: NakedAnts: XD"
+    tString plain = tColoredString::RemoveColors( name );
+    if ( plain.Len() > 16 )
+    {
+        se_CutString( plain, 16 );
+        name = plain;
+    }
+}
+
 static bool se_bugColorOverflow=true;
 tSettingItem< bool > se_bugColorOverflowColor( "BUG_COLOR_OVERFLOW", se_bugColorOverflow );
 void Clamp( unsigned short & colorComponent )
@@ -6582,7 +6644,7 @@ void ePlayerNetID::ReadSync(nMessage &m){
         // filter
         se_OptionalNameFilters( remoteName, Owner() );
 
-        se_CutString( remoteName, 16 );
+        se_CutRemoteName( remoteName, sn_GetNetState() == nCLIENT );
     }
 
     // directly apply name changes sent from the server, they are safe.

@@ -77,6 +77,7 @@ export interface RoundFacts {
   plays?: boolean; // tronstats read the round (the pack has its events): its centers are all there were
   teamColours?: Map<number, string>; // each record team's colour in the game, by its id
   sumo?: boolean; // a sumo mode (team sumo, sumobar): the auto camera's slow orbit closing in (director.ts)
+  auths?: { name: string; auth: string }[]; // the players the recording pairs with a public login (a device's recording)
 }
 
 // the match's two sides; a saved team without a colour of its own takes its colour in the game
@@ -116,6 +117,7 @@ export function sideMap(packSides: PackSide[] | undefined, teams: { id: number; 
 // a round's facts from replayInfo
 export function factsOfInfo(info: RoundInfo, sides: Map<number, Side>): RoundFacts {
   const players = new Map(info.players.map((p) => [p.id, p]));
+  const auths = info.players.flatMap((p) => (typeof p.auth === "string" && p.auth ? [{ name: p.name, auth: p.auth }] : []));
   const who = (id: number | null): Who | null => {
     if (id === null || id === undefined) return null;
     const p = players.get(id);
@@ -166,7 +168,8 @@ export function factsOfInfo(info: RoundInfo, sides: Map<number, Side>): RoundFac
     zones,
     bounds: info.bounds,
     paths,
-    sides: playerSides
+    sides: playerSides,
+    ...(auths.length ? { auths } : {})
   };
 }
 
@@ -248,15 +251,16 @@ export function withConsole(facts: ReplayEvent[], chat: ReplayEvent[], winner: S
 // ---- the series ---------------------------------------------------------------------------------
 
 export interface SeriesView {
-  need: number; // games to win the match (bo3: 2)
+  need: number; // games to win the match (bo3: 2); a match of a set number of games (two): that number
   wins: Record<Side, number>; // games won before the one that plays (and that one once its end shows)
   game: number | null; // the game of the match that plays
 }
 
 // the games won so far: each game of the match before the one that plays, by its last round's
-// scores; the one that plays once its deciding round is at its end
+// scores; the one that plays once its deciding round is at its end. Two-game matches (an even bestOf) have no
+// games to win: each side can win every game, so the pips are the match's games
 export function seriesOf(bestOf: number, reel: ReelItem[], facts: Map<number, RoundFacts>, cur: number | null, rs: ReplayState | null): SeriesView {
-  const need = Math.max(1, Math.ceil(Math.max(1, bestOf) / 2));
+  const need = bestOf > 1 && bestOf % 2 === 0 ? bestOf : Math.max(1, Math.ceil(Math.max(1, bestOf) / 2));
   const wins: Record<Side, number> = { a: 0, b: 0 };
   const item = cur !== null ? reel[cur] : null;
   const game = item?.role === "match" ? item.matchGame ?? null : null;

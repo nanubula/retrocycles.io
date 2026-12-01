@@ -1,7 +1,9 @@
 // The clip settings: page settings of this device in localStorage, as the
 // recording's (localGames.ts): the clip key (rc.clipKey, clipKey.ts), the seconds before the key a clip keeps in a game
 // (rc.clipBefore) and the video's resolution and size limit (rc.clipRes, rc.clipLimit; the BEST or SMALL of rc.clipVideo
-// before them reads as 1440p under 100 MB or 720p under 10 MB). Each is absent while it has its default.
+// before them reads as 1440p under 100 MB or 720p under 10 MB), and "Use my own camera" (rc.replayOwnCam: replays
+// that follow a cycle show it with this player's camera settings, and a FOLLOW clip they make keeps a copy). Each is
+// absent while it has its default.
 import { useSyncExternalStore } from "react";
 import { CLIP_KEY_DEFAULT, comboText, parseCombo } from "./clipKey";
 import { VIDEO_DEFAULT, isVideoLimit, isVideoRes, legacyVideo, type VideoChoice } from "./clipsModel";
@@ -11,6 +13,7 @@ export const BEFORE_KEY = "rc.clipBefore";
 export const RES_KEY = "rc.clipRes";
 export const LIMIT_KEY = "rc.clipLimit";
 const OLD_SIZE_KEY = "rc.clipVideo";
+export const OWN_CAM_KEY = "rc.replayOwnCam";
 
 export const BEFORE_DEFAULT = 20;
 export const BEFORE_MIN = 5;
@@ -73,19 +76,34 @@ export function setClipVideo(c: VideoChoice) {
   writeKey(LIMIT_KEY, c.limit === VIDEO_DEFAULT.limit ? null : c.limit);
 }
 
+export function ownCamera(): boolean {
+  return readKey(OWN_CAM_KEY) === "1";
+}
+
+export function setOwnCamera(on: boolean) {
+  writeKey(OWN_CAM_KEY, on ? "1" : null);
+}
+
 export interface ClipPrefs {
   key: string;
   before: number;
   video: VideoChoice;
+  ownCam: boolean;
 }
 
-// the three settings, read again when one changes (this page; another tab's change on its next read)
+// fn on each change of a setting on this page
+export function onClipPrefs(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+// the settings, read again when one changes (this page; another tab's change on its next read)
 export function useClipPrefs(): ClipPrefs {
   useSyncExternalStore(
     (fn) => {
       listeners.add(fn);
       const storage = (e: StorageEvent) => {
-        if (e.key === CLIP_KEY_KEY || e.key === BEFORE_KEY || e.key === RES_KEY || e.key === LIMIT_KEY || e.key === OLD_SIZE_KEY) {
+        if (e.key === CLIP_KEY_KEY || e.key === BEFORE_KEY || e.key === RES_KEY || e.key === LIMIT_KEY || e.key === OLD_SIZE_KEY || e.key === OWN_CAM_KEY) {
           version++;
           fn();
         }
@@ -98,5 +116,5 @@ export function useClipPrefs(): ClipPrefs {
     },
     () => version
   );
-  return { key: clipKey(), before: clipBefore(), video: clipVideo() };
+  return { key: clipKey(), before: clipBefore(), video: clipVideo(), ownCam: ownCamera() };
 }

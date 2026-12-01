@@ -17,10 +17,10 @@ function signedInApi(): string | null {
   return p.mode === "platform" && p.user && !p.user.isGuest ? p.apiUrl : null;
 }
 
-async function send(apiUrl: string, e: RecordRoundEvent, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
+async function send(apiUrl: string, e: RecordRoundEvent, bytes: Uint8Array<ArrayBuffer>, view: Uint8Array<ArrayBuffer> | null): Promise<void> {
   for (let tries = 0; tries < 2; tries++) {
     try {
-      await postSavedRound(apiUrl, savedMeta(e, Date.now()), bytes);
+      await postSavedRound(apiUrl, savedMeta(e, Date.now()), bytes, view);
       return;
     } catch (err) {
       if (err instanceof PlatformError && err.status === 404) off = true;
@@ -31,11 +31,11 @@ async function send(apiUrl: string, e: RecordRoundEvent, bytes: Uint8Array<Array
 }
 
 // a recorded round, as the device keeps it (localGames.ts keepRound)
-export function saveRound(e: RecordRoundEvent, bytes: Uint8Array<ArrayBuffer>): void {
+export function saveRound(e: RecordRoundEvent, bytes: Uint8Array<ArrayBuffer>, view: Uint8Array<ArrayBuffer> | null = null): void {
   if (off) return;
   const apiUrl = signedInApi();
   if (!apiUrl) return;
   chain = chain
-    .then(() => (off ? undefined : send(apiUrl, e, bytes)))
+    .then(() => (off ? undefined : send(apiUrl, e, bytes, view)))
     .catch((err) => console.info("saved games: round not sent: " + String(err instanceof Error ? err.message : err)));
 }

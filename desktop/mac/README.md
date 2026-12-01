@@ -106,7 +106,8 @@ What the maintainer adds to the secrets of the environment `desktop-release` (de
 | `MAC_SIGN_IDENTITY` | `Developer ID Application: <name> (<team id>)` |
 | `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID`, `NOTARY_KEY` | an App Store Connect API key (Developer role) and the `.p8` text |
 
-Without them the job still builds, and logs `DEVELOPER ID SKIPPED` and `NOTARIZATION SKIPPED`.
+Without them the job still builds, and logs `DEVELOPER ID SKIPPED` and `NOTARIZATION SKIPPED`, unless the repository variable
+`DESKTOP_SIGNING` requires `developer-id`: then the job stops (`desktop/release/README.md`, "Code signatures").
 
 ## Tests on the runner
 

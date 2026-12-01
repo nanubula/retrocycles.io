@@ -93,7 +93,11 @@ libsecret if the system has it, else no saving. An entry holds the scrambled pas
 `desktop/win/build_page.sh <folder>` builds the page folder (the same `web/page` build as the browser's, `aa_api.js`,
 `servers.json`, no wasm, no CJK font slices: see "CJK fonts" below). `build_client_win.sh` copies a folder mounted at `/page`
 to `data/page`. The WebView2 loader is compiled into the exe (`webview2_loader/README.md`), so no loader DLL ships, and a
-`WebView2Loader.dll` beside the exe does nothing. In a test build `DESKTOP_PAGE_FOLDER` loads another folder. With no `platform.json` in the
+`WebView2Loader.dll` beside the exe does nothing. A release loads only `data/page` of the install (`--datadir`), never a page in the user
+folder; in a test build `DESKTOP_PAGE_FOLDER` loads another folder. Every HTML file of the folder gets the page's
+Content-Security-Policy as a `<meta>` (scripts and styles of the folder only, fonts also from the site, connections to the
+platform, the site, any https host and wss), and `content-security-policy.txt` holds it for the macOS and Linux hosts, which
+also send it as a header. With no `platform.json` in the
 folder the page runs in community mode, with `servers.json`. `platform.json` has `apiUrl` and `siteUrl` (the site that the
 sign-in opens in the player's browser).
 
@@ -239,9 +243,14 @@ opens there (`web/page/src/platform/desktopLinks.ts`), and the links the desktop
 the site's.
 
 `retrocycles://clip/<token>`, `retrocycles://replay/<token>` and `retrocycles://tournaments...` open the same paths from
-other programs (the site's clip and share pages have the link). The installer registers the scheme for the player only
+other programs (the site's clip and share pages have the link). The invites: `retrocycles://join/<server id>` joins that
+room as the site's `?join=` does, `retrocycles://connect/<host:port>` fills Direct Connect's address and shows its warning
+as `?connect=` does (it never joins); each takes `/<invite code>` after it. The site offers them when an invite link is
+opened in a desktop computer's browser (`web/page/src/components/AppChoice.tsx`). The game gives an invite to the page
+during a game too, and the page asks before it leaves that game. The installer registers the scheme for the player only
 (`HKCU\Software\Classes\retrocycles`, pointing at the launcher; the uninstaller removes it while it still points there).
-The launcher checks the link (`src/tron/gDesktopLink.c`: only these routes, tokens of `A-Z a-z 0-9 _ -`, nothing else) and
+The launcher checks the link (`src/tron/gDesktopLink.c`: only these routes, tokens of `A-Z a-z 0-9 _ -`, a server id as
+the platform's gateway routes one, a host name, an IPv4 or a bracketed IPv6 address and a port, nothing else) and
 refuses anything else without starting the game. A game that runs takes the page's path from it (`WM_COPYDATA` to the
 message window `RetrocyclesLinks`, `src/tron/gDesktopLinkWin32.cpp`) and comes forward; else the launcher starts the game
 with `--open <path>`. The page goes to the path once it is ready and no game runs. Linux: the AppImage's desktop entry has
@@ -280,6 +289,16 @@ go through the compositor (about 7 ms to the screen), with the window one row ta
 (`gPageHostWin32.cpp`, `sg_Overhang`). The hidden webview does not get the new size when the window changes back: WebView2's
 `put_Bounds` makes a hidden document visible again (`visibilitychange` "visible" with `IsVisible` false). It gets the size
 when it shows (`gPageHostResize`).
+
+Capture programs see these changes (measured: Windows Graphics Capture
+and PrintWindow of the window, ffmpeg `ddagrab`, PresentMon). A new window size starts a window capture's picture again
+(Discord, OBS window capture, Windows Graphics Capture: their stream stops for a moment), and each change between the
+flip and the compositor takes the picture from a capture of the whole screen (Desktop Duplication: OBS display capture,
+Discord screen share) for about half a second. It happens when the page shows or hides over a fullscreen game, and at
+each change between fullscreen and a window. Nothing else stops the flip: another window over the game (a pixel, a
+square of 64, topmost or owned, layered or not), or the window one row higher with its size kept, all still flip.
+Keeping the extra row all the time stops the changes, but every frame then goes through the compositor: about 15 ms
+from the present to the screen against 0.7 ms (360 Hz display), which is too much for play.
 
 Fullscreen's display and refresh rate have 0.4's names (Settings, GRAPHICS, display; `src/render/rSDL3.cpp`).
 `ARMAGETRON_DISPLAY_INDEX` is a place in SDL's list of displays: 0 (the default) is the display the window is on, or at a

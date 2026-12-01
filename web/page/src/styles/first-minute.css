@@ -240,42 +240,48 @@ body.is-stage:has(#stage.is-connect) { --scene-a: 0; }
 /* the game dims behind it and goes on */
 body.is-game.is-menu-game { --scene-a: 0.45; }
 
+/* the menu's box: the window less 40u all round. Its row of panels starts at 26.5vh (the comp's place) and climbs
+   towards the top as it grows (the space over it gives way first), so a tall room never pushes the lanes off the screen.
+   The box takes no press: a press beside the panels is off the menu (App.tsx resumes) */
 .gm {
   position: absolute;
-  left: calc(40 * var(--u));
-  top: 26.5vh;
+  inset: calc(40 * var(--u));
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.gm::before { content: ""; flex: 0 1000 calc(26.5vh - 40 * var(--u)); }
+
+.gm[hidden] { display: none; }
+
+.gm-row {
+  flex: 0 1 auto;
   display: flex;
   align-items: flex-start;
   gap: calc(8 * var(--u));
-  max-width: calc(100vw - 80 * var(--u));
+  min-height: 0;
 }
-
-.gm[hidden] { display: none; }
+.gm-row > * { pointer-events: auto; max-height: 100%; }
 
 /* in the menu over a game a pointer that moves gives a lane the focus (GameMenu.tsx hover), as the game-drawn menu
    does; one that only rests where the menu opened (often on LEAVE THE GAME) leaves it at rest, so only the focused
    lane is bright */
 .gm .lane:hover:not(:focus) { color: var(--ink-rest); font-weight: 400; }
 
+/* the menu's lanes a step smaller than the home menu's, so seven of them and a challenge fit at 720 px */
+.gm .lane { height: calc(64 * var(--u)); padding-left: calc(30 * var(--u)); font-size: calc(32 * var(--u)); }
+.gm .lane-small { height: calc(48 * var(--u)); font-size: calc(22 * var(--u)); }
+
 /* its way out (SheetClose, the sheets' close cell): after the panels, at their top; a press
    off the menu that would lose a typed report note flashes it instead (App.tsx) */
-.gm > .sheet-x { order: 99; margin: 0; }
-.gm[data-nudge] > .sheet-x { border-color: var(--ink); background: rgba(14, 18, 25, 0.98); color: var(--ink); transition-duration: 60ms; }
-.gm[data-nudge] > .sheet-x .sheet-x-key { color: var(--ink-rest); }
+.gm-row > .sheet-x { order: 99; margin: 0; }
+.gm[data-nudge] .sheet-x { border-color: var(--ink); background: rgba(14, 18, 25, 0.98); color: var(--ink); transition-duration: 60ms; }
+.gm[data-nudge] .sheet-x .sheet-x-key { color: var(--ink-rest); }
 
 .gm-actions {
   flex: none;
-  width: calc(388 * var(--u));
-  padding: calc(26 * var(--u)) calc(28 * var(--u)) calc(12 * var(--u)) calc(32 * var(--u));
-}
-
-.gm-players {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  width: calc(441 * var(--u));
-  max-height: calc(68vh);
-  padding: calc(26 * var(--u)) calc(30 * var(--u)) calc(30 * var(--u));
+  width: calc(340 * var(--u));
+  padding: calc(20 * var(--u)) calc(22 * var(--u)) calc(10 * var(--u));
 }
 
 .gm-head {
@@ -283,18 +289,19 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
   align-items: baseline;
   justify-content: space-between;
   gap: calc(16 * var(--u));
-  padding-bottom: calc(14 * var(--u));
+  padding-bottom: calc(12 * var(--u));
   border-bottom: 1px solid var(--hairline);
 }
 
 .gm-head-title {
   margin: 0;
-  font-size: calc(32 * var(--u));
+  font-size: calc(26 * var(--u));
   font-weight: 400;
   line-height: 1;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--ink-rest);
+  white-space: nowrap;
 }
 
 .gm-head-room {
@@ -303,12 +310,128 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(18 * var(--u));
+  font-size: calc(16 * var(--u));
   line-height: 1;
   color: var(--ink-quiet);
 }
 
-/* the players: swatch | name | you/bot | score; a long room scrolls inside the panel */
+/* ---- the room panel (MenuRoom.tsx): the players by team, in columns of 300u (menuRoom.ts chooses how many) ---- */
+.gm-room {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  padding: calc(22 * var(--u)) calc(24 * var(--u)) calc(20 * var(--u));
+}
+
+.rm-say {
+  margin: calc(12 * var(--u)) 0 calc(2 * var(--u));
+  font-family: var(--font-ui);
+  font-size: calc(16 * var(--u));
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.rm-cols {
+  display: grid;
+  grid-template-columns: repeat(var(--rm-cols, 1), calc(300 * var(--u)));
+  column-gap: calc(22 * var(--u));
+  align-items: start;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cell-line) transparent;
+}
+
+.rm-col { margin: 0; padding: 0; list-style: none; }
+.rm-col > .rm-head:first-child { margin-top: 0; }
+
+/* a team's head: swatch, name, count | YOUR TEAM or JOIN | the team's score; 36u and 8u over it */
+.rm-head {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  height: calc(36 * var(--u));
+  margin-top: calc(8 * var(--u));
+  padding: 0 calc(6 * var(--u)) 0 calc(8 * var(--u));
+  border-bottom: 1px solid var(--hairline);
+  font-size: calc(17 * var(--u));
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-rest);
+  white-space: nowrap;
+}
+.rm-swatch { flex: none; width: calc(14 * var(--u)); height: calc(14 * var(--u)); }
+.rm-swatch.is-empty { box-sizing: border-box; border: 1px solid var(--ink-quiet); }
+.rm-team { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rm-n { flex: none; margin-right: auto; font-weight: 400; letter-spacing: 0.02em; color: var(--ink-quiet); font-variant-numeric: tabular-nums; }
+.rm-state { flex: none; font-size: calc(13 * var(--u)); letter-spacing: 0.1em; color: var(--ink); }
+.rm-score { flex: none; width: calc(40 * var(--u)); text-align: right; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+
+/* the player's own team: its head in ink, its rows on a lifted ground */
+.rm-head.is-own { color: var(--ink); border-bottom-color: var(--cell-line); }
+.rm-head.is-own,
+.rm-li.is-own { background: rgba(242, 244, 247, 0.05); }
+.rm-head.is-none { color: var(--ink-quiet); }
+
+/* JOIN: a small outlined cell; the focused or hovered one solid ink, black words (the panel's one strong thing) */
+.rm-join {
+  flex: none;
+  height: calc(26 * var(--u));
+  padding: 0 calc(12 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: none;
+  cursor: pointer;
+  font-family: var(--font-label);
+  font-size: calc(14 * var(--u));
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink);
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.rm-join:focus { outline: none; }
+.rm-join:hover,
+.rm-join:focus { border-color: var(--ink); background: var(--ink); color: #05070a; }
+.rm-join.is-chosen { border-color: var(--ink); cursor: default; }
+
+/* a player's row: swatch, name, YOU or BOT, score; the name under its team's name, no hairline between rows */
+.lane.rm-row,
+div.rm-row {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  height: calc(32 * var(--u));
+  padding: 0 calc(6 * var(--u)) 0 calc(12 * var(--u));
+  font-size: calc(19 * var(--u));
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: var(--ink);
+  line-height: 1;
+  white-space: nowrap;
+}
+div.rm-row { font-family: var(--font-label); }
+.gm .lane.rm-row { height: calc(32 * var(--u)); padding-left: calc(12 * var(--u)); font-size: calc(19 * var(--u)); }
+.lane.rm-row::after { display: none; }
+.lane.rm-row:focus { font-weight: 600; }
+.rm-dot { flex: none; width: calc(10 * var(--u)); height: calc(10 * var(--u)); }
+.rm-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rm-mark { flex: none; margin-right: auto; font-size: calc(13 * var(--u)); font-weight: 400; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-quiet); }
+.rm-pscore { flex: none; width: calc(40 * var(--u)); text-align: right; font-variant-numeric: tabular-nums; }
+.rm-row[data-local] .rm-name { font-weight: 600; }
+
+.gm .lane.rm-new { margin-top: calc(8 * var(--u)); }
+.gm .lane.rm-new::after { display: none; }
+.gm-say.rm-answer { margin: calc(8 * var(--u)) 0 0; max-width: none; }
+.rm-foot { margin-top: calc(10 * var(--u)); border-top: 1px solid var(--hairline); }
+.rm-foot .lane:last-child::after { display: none; }
+
+/* the friends view's rows (a friend is a player row): swatch | name | where */
 .players {
   margin: 0;
   padding: 0;
@@ -329,6 +452,7 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
   text-transform: none;
   color: var(--ink);
 }
+.gm .lane.prow { height: calc(52 * var(--u)); padding-left: calc(4 * var(--u)); font-size: calc(24 * var(--u)); }
 
 .lane.prow:focus,
 .lane.prow:hover { font-weight: 600; }
@@ -446,35 +570,50 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
 .gm .cell { font-family: var(--font-label); font-size: calc(17 * var(--u)); text-transform: none; background: var(--failed); }
 
 @media (max-width: 760px) {
-  .gm { left: 4%; right: 4%; top: 14vh; flex-direction: column; max-width: none; }
-  /* in a column the way out stands above the panels, at the right */
-  .gm > .sheet-x { order: -1; align-self: flex-end; }
+  /* a phone: one column from near the top, the way out above the panels at the right; the room takes what the
+     actions leave and scrolls inside itself */
+  .gm { inset: 4vh 4%; }
+  .gm::before { display: none; }
+  .gm-row { flex-direction: column; align-items: stretch; }
+  .gm-row > .sheet-x { order: -1; align-self: flex-end; }
   .gm-actions,
-  .gm-players,
+  .gm-room,
   .gm-card { width: auto; }
-  .gm-actions { padding-top: 40px; }
-  .gm-players { max-height: 40vh; }
-  .lane { height: 56px; font-size: 26px; }
-  .lane.prow { height: 46px; font-size: 18px; }
-}
-
-/* a short view (a phone on its side, the embed): the menu starts near the top and its lanes
-   follow the height, so the last lane and the players stay on screen; the players scroll */
-@media (max-height: 540px) {
-  .gm { top: 4vh; max-height: 92vh; }
-  .gm .lane { height: clamp(38px, 10.5vh, 56px); font-size: 22px; }
-  .gm .lane.prow { height: 36px; font-size: 17px; }
-  .gm-actions { padding-top: 10px; padding-bottom: 6px; }
-  .gm-players { max-height: 92vh; padding-top: 12px; }
-}
-
-/* a narrow and short window (the desktop client at 640x480): one column that ends above the window's bottom edge;
-   the players take what the actions leave and scroll inside it */
-@media (max-width: 760px) and (max-height: 540px) {
-  .gm { bottom: 4vh; }
-  .gm-players { flex: 0 1 auto; min-height: 0; max-height: none; }
+  .gm-actions { flex: none; padding-top: 12px; padding-bottom: 6px; }
+  .gm-room { flex: 0 1 auto; min-height: 0; padding: 14px 14px 12px; }
   .gm-card { flex: 0 1 auto; min-height: 0; max-height: none; }
-  .gm .players { min-height: 0; }
+  .gm .lane { height: 48px; padding-left: 22px; font-size: 22px; }
+  .gm .lane-small { height: 44px; font-size: 17px; }
+  .gm-head-title { font-size: 18px; }
+  .gm-head-room { font-size: 13px; }
+  .rm-say { font-size: 15px; }
+  .rm-cols { grid-template-columns: minmax(0, 1fr); }
+  .rm-head { height: 44px; margin-top: 6px; font-size: 14px; gap: 10px; }
+  .rm-swatch { width: 14px; height: 14px; }
+  .rm-state { font-size: 11px; }
+  .rm-join { height: 34px; padding: 0 14px; font-size: 13px; }
+  .rm-score, .rm-pscore { width: 36px; }
+  .gm .lane.rm-row, div.rm-row { height: 40px; padding-left: 12px; font-size: 16px; gap: 10px; }
+  .rm-dot { width: 10px; height: 10px; }
+  .rm-mark { font-size: 11px; }
+  .gm .lane.prow { height: 46px; font-size: 18px; }
+}
+
+/* a short view (a phone on its side, the embed, a small window): the lanes follow the height */
+@media (max-height: 540px) {
+  .gm { inset: 3vh 4%; }
+  .gm .lane { height: clamp(34px, 9.5vh, 48px); font-size: 20px; }
+  .gm .lane-small { height: 36px; font-size: 16px; }
+  .gm-actions { padding-top: 8px; padding-bottom: 4px; }
+  .gm .lane.rm-row, div.rm-row { height: 30px; font-size: 15px; }
+  .rm-head { height: 32px; margin-top: 4px; font-size: 13px; }
+  .rm-join { height: 26px; }
+  .gm-room { padding-top: 10px; }
+  .gm .lane.prow { height: 36px; font-size: 17px; }
+}
+/* wide and short (a phone on its side): the panels side by side again */
+@media (min-width: 761px) and (max-height: 540px) {
+  .gm { inset: 3vh calc(40 * var(--u)); }
 }
 
 /* ---- the match summary (Rewards.tsx) ---------------------------------------
@@ -912,6 +1051,41 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
 .rewards-duel-home .duel { position: relative; top: auto; right: auto; }
 /* over the connecting screen (the stage, z 3, above the home frame): its own layer at the same corner */
 .rewards-duel-home.is-over-stage { position: fixed; z-index: 4; }
+
+/* an invite link opened in a desktop computer's browser (AppChoice.tsx): the home duel panel, a step wider for its two
+   long acts; OPEN IN THE APP is a link in the act's shape; under a hairline the two quiet acts, as the Esc menu's duel
+   line has them (16u 0.1em ink-quiet caps in a 44px hit area, ink on hover or focus) */
+.duel.app-choice { width: calc(520 * var(--u)); }
+.app-choice a.duel-act { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.app-choice .duel-act { flex-basis: auto; }
+.app-choice-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 calc(28 * var(--u));
+  margin: calc(18 * var(--u)) 0 0;
+  padding-top: calc(4 * var(--u));
+  border-top: 1px solid var(--hairline);
+}
+.app-choice-quiet {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: var(--font-label);
+  font-size: calc(16 * var(--u));
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--ink-quiet);
+  transition: color 140ms ease-out;
+}
+.app-choice-quiet:hover,
+.app-choice-quiet:focus-visible { color: var(--ink); outline: none; }
 
 /* a Discord Activity's touch cells stand down the right edge from 20 %: beside them */
 body.is-discord .duel { right: calc(max(10px, var(--discord-safe-area-inset-right, env(safe-area-inset-right))) + 54px); }
@@ -1443,23 +1617,10 @@ body.is-discord .duel { right: calc(max(10px, var(--discord-safe-area-inset-righ
   .team-step-act { height: 46px; font-size: 15px; }
 }
 
-/* in the in-game menu: lanes, the swatch where a lane's mark sits */
-.lane.team-lane { text-transform: none; }
-.lane.team-lane .team-swatch { width: calc(22 * var(--u)); height: calc(22 * var(--u)); }
-.lane.team-lane .team-n { font-size: 0.6em; letter-spacing: 0.06em; }
-/* the menu's rows: the pressed team and the player's own say so at their end (JOINING, NEXT ROUND, YOUR TEAM) */
-.lane.team-lane .team-lane-state { flex: none; font-size: 0.45em; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink); }
-.lane.team-lane .team-lane-state.is-join { color: var(--ink-rest); font-weight: 500; }
-.lane.team-lane:hover .team-lane-state.is-join, .lane.team-lane:focus-visible .team-lane-state.is-join { color: var(--ink); }
-.lane.team-lane.is-own { cursor: default; }
-.lane.team-lane.is-own .team-lane-state { color: var(--ink-quiet); font-weight: 500; }
+/* the server's answer to a JOIN in the menu's room panel (MenuRoom.tsx) */
 .gm-teams-answer { min-height: 1.45em; color: var(--ink); }
 .gm-teams-answer:empty { min-height: 0; margin-top: 0; margin-bottom: 0; }
 .gm-teams-answer.is-failed { color: var(--failed); }
-/* the in-game menu's team block: a lane that is wider than the menu (a long team name, a long translation) goes
-   to a second line in its own height, not under the players beside the menu */
-#menu-teams .lane { white-space: normal; line-height: 1.05; text-wrap: balance; }
-#menu-teams .lane .team-name { min-width: 0; overflow-wrap: anywhere; }
 /* the room's demand for a newer release: its text over its two buttons, so neither is squeezed or cut */
 #update-too-old {
   flex-wrap: wrap;

@@ -118,8 +118,10 @@ body.is-compact .keygroup { gap: 8px; }
 body.is-compact .keygroup-words { font-size: 13px; }
 
 /* the Esc menu: the actions alone (GameMenu.tsx leaves the players out here), centred in the frame */
-body.is-embed .gm { left: 50%; right: auto; top: 50%; width: min(320px, 86vw); transform: translate(-50%, -50%); flex-direction: column; align-items: stretch; }
-body.is-embed .gm > .sheet-x { order: -1; align-self: flex-end; }
+body.is-embed .gm { inset: auto; left: 50%; top: 50%; display: block; width: min(320px, 86vw); transform: translate(-50%, -50%); }
+body.is-embed .gm::before { display: none; }
+body.is-embed .gm-row { flex-direction: column; align-items: stretch; max-height: 92vh; }
+body.is-embed .gm-row > .sheet-x { order: -1; align-self: flex-end; }
 body.is-embed .gm-actions { width: 100%; padding-top: 14px; }
 body.is-embed .gm .lane { height: 50px; font-size: 24px; }
 

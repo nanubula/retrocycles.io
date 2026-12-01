@@ -37,6 +37,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <iosfwd>
 #include <memory>
+#include <string>
+#include <vector>
+#include "nMasterFetch.h"
 
 class nSocket;
 class nAddress;
@@ -214,6 +217,11 @@ public:
         REAL rubberHitWallRatio_;  //!< characteristic rubber number: maximum ratio of time spent sitting on walls to total time
         REAL wallsLength_;         //!< length of walls (divided by speed, so it's in seconds)
 
+        // sent after the fields above behind ExtensionMarker, so stock clients read the digest as before and ignore it
+        REAL rubber_;              //!< CYCLE_RUBBER itself, as players name it; -1: the server did not send it
+
+        static unsigned short const ExtensionMarker = 0x7263; //!< "rc": the extension fields follow
+
         SettingsDigest();
     };
 
@@ -280,6 +288,30 @@ public:
     static bool GetFromMasterBegin(nServerInfoBase *masterInfo=NULL, char const * fileSuffix = NULL );
     static bool GetFromMasterStep();
     static void GetFromMasterEnd();
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+    // the desktop client: the same with no wait in the frame at all (nMasterFetch.h). Start loads the saved list and begins
+    // with a master (false: none known); Poll goes on a step a frame. After Result_Listed, GetFromMasterEnd keeps the list;
+    // after any other end, or to cut it short, GetFromMasterStop goes back to standalone and keeps the saved list as it is
+    static bool GetFromMasterStart( char const * fileSuffix = NULL );
+    static nMasterFetchPlan::Result GetFromMasterPoll();
+    static void GetFromMasterStop();
+    //! a host name's IPv4 address as text, empty for none, called on a worker thread; NULL: the lookup waits in the frame
+    typedef std::string ( *LookUpFunction )( std::string const & host );
+    static LookUpFunction masterLookUp;
+
+    //! a server as a list from elsewhere names it (SetFromList): where the master lists it, and what it said last
+    struct ListedServer
+    {
+        tString connectionName;
+        unsigned int port = 0;
+        tString name, release;
+        int users = 0, maxUsers = 0;
+    };
+    //! takes a list from elsewhere (the platform's copy of the masters' list) as a master's list (GetFromMasterEnd): servers
+    //! not in it go, a known one keeps its ping, and what the list says stands until the server answers the poll (a server
+    //! that answered keeps what it said). Saved like the master's list
+    static void SetFromList( std::vector< ListedServer > const & list, char const * fileSuffix = NULL );
+#endif
 
     static void TellMasterAboutMe(nServerInfoBase *masterInfo=NULL);  // dedicated server: tell master server about my existence
 
@@ -333,6 +365,7 @@ public:
     const tString& Options()			const	{ return options_;  }
     const tString& Release()			const	{ return release_;  }
     const tString& Url()				const	{ return url_;  }
+    const SettingsDigest& Settings()	const	{ return settings_; }
 
     REAL           Score()            const	{return score;}
 

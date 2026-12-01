@@ -36,7 +36,8 @@ export interface PlatformFeatures {
   moveOffers?: boolean; // GET /v1/me may carry moveOffer, a closer server (absent: off)
   linking?: boolean; // Linked IDs: /v1/me/linked-ids (the page links with the password; absent: off)
   linkByPassword?: boolean; // with linking: link an old id with its password on the page
-  gamePasswords?: boolean; // the platform's armathentication authority and /v1/me/game-passwords (absent: off)
+  gamePasswords?: boolean; // the platform's armathentication authority and /v1/me/game-passwords: list and revoke (absent: off)
+  gamePasswordLogins?: boolean; // stored game passwords still log in, and new ones can be made (absent: off; the page makes none)
   friends?: boolean; // friends, requests, blocks and a room's players
   mutes?: boolean; // mutes kept by the platform, in every room
   privateRooms?: boolean; // private 1v1 sumo duels: a link, or a challenge in a room; /v1/duels
@@ -148,6 +149,7 @@ export interface AccountInfo extends PlatformUser {
   createdAt: number;
   newsEmails?: boolean; // asked for news emails (opt-in); absent from an older platform
   newsEmailsAsk?: boolean; // never answered the news emails question: the home asks once
+  showViewInReplays?: boolean; // "Show my view in replays"; absent from an older platform
 }
 
 // GET /v1/me/sessions, most recently used first
@@ -275,14 +277,7 @@ export interface GamePasswordInfo {
   lastUsedAt: number | null;
 }
 
-// POST /v1/me/game-passwords, POST /v1/me/game-passwords/{id}/reveal: shown, never kept by the page
-export interface NewGamePassword {
-  id: string;
-  label: string;
-  createdAt: number;
-  password: string; // four words, spaced; typed with spaces, dashes or nothing between, any of the usual cases
-  login: string; // "nova@retrocycles": what the desktop game logs in as
-}
+
 
 // POST /v1/auth/community-otp: a one-time password (2 minutes, once) for a community server's login request
 export interface CommunityOtp {
@@ -297,6 +292,7 @@ export interface PendingLink {
   providerName: string;
   handle: string;
   email: string;
+  hasPassword?: boolean; // the account has a password: confirm with it to keep the account as it is (absent: no)
 }
 
 // the popup's result (postMessage from the platform, or BroadcastChannel from the relay page)

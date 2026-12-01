@@ -21,6 +21,7 @@ GNU General Public License for more details.
 #ifndef DEDICATED
 
 #include "gReplayRound.h"
+#include "gReplayView.h"
 #include "gArenaNames.h"
 
 #include "eAdvWall.h"
@@ -101,7 +102,9 @@ public:
 
 // files for the checks of the test runs; never saved
 tString s_checkFile;
+#if !defined(AA_SDL3) || defined(AA_DESKTOP_TEST_BUILD)
 tSettingItem< tString > s_checkFileConf( "REPLAY_CHECK_FILE", s_checkFile );
+#endif
 FILE * s_check = 0;
 
 // how far a fast forward simulates in one step
@@ -709,11 +712,14 @@ void HoldBeforeDeath( float t )
     }
 }
 
+bool s_ownSync = true;           // the player's view (OwnStep): the camera is not yet at the view's state of the shown time
+void OwnStep( float t, REAL step );
+
 //! the world and its events up to game time `to`, in steps, drawing nothing
 void Advance( gGame * game, float to )
 {
     REAL const step = s_stepSeconds > .001f ? s_stepSeconds : .001f;
-    float t = s_simulated;
+    float t = s_simulated, before = t;
     while ( t < to )
     {
         t += step;
@@ -721,6 +727,8 @@ void Advance( gGame * game, float to )
             t = to;
         ApplyDue( t );
         Interpolate( t );
+        OwnStep( t, REAL( t - before ) );
+        before = t;
         game->Timestep( t, false );
         HoldBeforeDeath( t );
     }
@@ -952,6 +960,7 @@ void RestoreCamera()
     }
     if ( s_cameraMode >= 0 )
         SetCameraMode( s_cameraMode );
+    s_ownSync = true;
     // a seek: a new camera starts far off and flies in, and while the timeline is dragged it gets no time to. The free
     // camera stays where it was; the follow camera starts again behind its cycle (it keeps its offset from wherever
     // it was when its cycle changed); the others settle on what they watch at once (a second of their smoothing).
@@ -1184,9 +1193,104 @@ void PlaceCamera( eCamera * cam, V3 const & eye, V3 const & look, REAL fov )
     cam->SetPose( p );
 }
 
+// *** the player's view: the game's own camera on the player's cycle, with the player's camera settings,
+// view mode and camera keys as the round's view file has them (gReplayView.h). The page gives the view files it may
+// show (LoadViews); the files of the last rounds stay, by their serial
+
+std::map< uint32_t, gReplayView::Views > s_viewFiles;
+int s_own = -1;                  // the player whose view is shown; -1: none
+float s_ownAt = 0;               // the game time up to which the view's events are applied
+
+gReplayView::Track const * OwnTrack( int player )
+{
+    auto const it = s_viewFiles.find( s_current.begin.serial );
+    return it == s_viewFiles.end() ? nullptr : it->second.Of( player );
+}
+
+//! the camera mode a view's mode stands for: the free camera has no recorded moves, so it is the player's start camera
+//! (or the custom one)
+int OwnMode( int mode, gReplayView::State const & state )
+{
+    if ( mode >= 0 && mode < CAMERA_COUNT && mode != CAMERA_FREE )
+        return mode;
+    int const start = state.have[ gRecord::ViewSetting_StartCamera ] ? int( state.settings[ gRecord::ViewSetting_StartCamera ] ) : -1;
+    return start >= 0 && start < CAMERA_COUNT && start != CAMERA_FREE ? start : int( CAMERA_CUSTOM );
+}
+
+//! the player's view ends: the viewer's own settings back
+void OwnOff()
+{
+    if ( s_own < 0 && !eCamera::ReplayOwnOn() )
+        return;
+    s_own = -1;
+    if ( eCamera * cam = ViewerCamera() )
+        cam->ReplayKeysUp();
+    eCamera::ReplayOwnOff();
+}
+
+//! the view's state at time t at once (a start, a seek, a new round): settings, mode, the keys held
+void OwnSync( eCamera * cam, gReplayView::Track const & track, float t )
+{
+    gReplayView::State const state = gReplayView::StateAt( track, t );
+    eCamera::ReplayOwnSettings( state.settings, state.have );
+    cam->ReplayKeysUp();
+    SetCameraMode( OwnMode( state.mode, state ) );
+    for ( int key = 0; key < gRecord::ViewKey_Count; ++key )
+        if ( key != gRecord::ViewKey_SwitchView && ( state.held & ( 1u << key ) ) )
+            cam->ReplayKey( key, true );
+    s_ownAt = t;
+    s_ownSync = false;
+}
+
+//! a game step to time t: the view's keys, modes and settings due by then, then the held keys for the step
+void OwnStep( float t, REAL step )
+{
+    if ( s_own < 0 )
+        return;
+    eCamera * cam = ViewerCamera();
+    gReplayView::Track const * track = OwnTrack( s_own );
+    if ( !cam || !track )
+    {
+        // a round without the player's view: the player is followed as by the game camera
+        if ( eCamera::ReplayOwnOn() )
+        {
+            if ( cam )
+                cam->ReplayKeysUp();
+            eCamera::ReplayOwnOff();
+        }
+        s_ownSync = true;
+        return;
+    }
+    if ( s_ownSync || t < s_ownAt )
+    {
+        OwnSync( cam, *track, t );
+        return;
+    }
+    static std::vector< gRecord::View > due;
+    gReplayView::Between( *track, s_ownAt, t, due );
+    bool settings = false;
+    for ( gRecord::View const & v : due )
+    {
+        if ( v.kind == gRecord::ViewKind_Key && v.key != gRecord::ViewKey_SwitchView )
+            cam->ReplayKey( v.key, v.down != 0 );
+        else if ( v.kind == gRecord::ViewKind_Mode )
+            SetCameraMode( OwnMode( v.mode, gReplayView::StateAt( *track, v.t ) ) );
+        else if ( v.kind == gRecord::ViewKind_Setting )
+            settings = true;
+    }
+    if ( settings )
+    {
+        gReplayView::State const state = gReplayView::StateAt( *track, t );
+        eCamera::ReplayOwnSettings( state.settings, state.have );
+    }
+    cam->ReplayHeldKeys( step );
+    s_ownAt = t;
+}
+
 //! back to the game's own cameras, in the mode they had
 void ViewOff()
 {
+    OwnOff();
     if ( s_view == View_Game )
         return;
     s_view = View_Game;
@@ -1997,7 +2101,9 @@ void ApplyView( REAL dt, REAL played )
         break;
     }
     s_viewSnap = false;
-    REAL fov = s_viewFov > 0 ? s_viewFov : s_viewSavedFov > 0 ? s_viewSavedFov : s_shownFov;
+    // without its own field of view the replay's stock one: the viewer's own camera (REPLAY_CAMERA_VIEW) is for the
+    // game's cameras on a cycle, not for the scripted views
+    REAL fov = s_viewFov > 0 ? s_viewFov : eCamera::ReplayStockFov();
 
     // the glide: eye and look point each on a line, eased in and out. Not between views that look ways more than 60
     // degrees apart: a cut (the eye would go through the scene and the view swing round)
@@ -2381,18 +2487,31 @@ std::string LabelName( ePlayerNetID const * player )
 //! REPLAY_NAME_AVOID's rectangles in pixels from the picture's bottom left: x0, y0, x1, y1 each
 std::vector< REAL > AvoidRects( REAL W, REAL H )
 {
-    std::vector< REAL > out;
-    std::stringstream list( static_cast< char const * >( s_nameAvoid ) );
-    std::string item;
-    while ( std::getline( list, item, ';' ) )
+    // the rectangles as the setting gives them, read again only when it changed
+    static std::string parsedFrom;
+    static std::vector< double > rects;
+    char const * const value = static_cast< char const * >( s_nameAvoid );
+    if ( parsedFrom != value )
     {
-        double x0, y0, x1, y1;
-        if ( std::sscanf( item.c_str(), " %lf , %lf , %lf , %lf", &x0, &y0, &x1, &y1 ) != 4 || x1 <= x0 || y1 <= y0 )
-            continue;
-        out.push_back( REAL( x0 * W ) );
-        out.push_back( REAL( ( 1 - y1 ) * H ) );
-        out.push_back( REAL( x1 * W ) );
-        out.push_back( REAL( ( 1 - y0 ) * H ) );
+        parsedFrom = value;
+        rects.clear();
+        std::stringstream list( parsedFrom );
+        std::string item;
+        while ( std::getline( list, item, ';' ) )
+        {
+            double x0, y0, x1, y1;
+            if ( std::sscanf( item.c_str(), " %lf , %lf , %lf , %lf", &x0, &y0, &x1, &y1 ) != 4 || x1 <= x0 || y1 <= y0 )
+                continue;
+            rects.insert( rects.end(), { x0, y0, x1, y1 } );
+        }
+    }
+    std::vector< REAL > out;
+    for ( size_t i = 0; i + 3 < rects.size(); i += 4 )
+    {
+        out.push_back( REAL( rects[i] * W ) );
+        out.push_back( REAL( ( 1 - rects[i + 3] ) * H ) );
+        out.push_back( REAL( rects[i + 2] * W ) );
+        out.push_back( REAL( ( 1 - rects[i + 1] ) * H ) );
     }
     return out;
 }
@@ -2707,10 +2826,12 @@ bool gReplay::ShownName( std::string const & recorded, std::string & shown )
 {
     static std::string parsedFrom;
     static std::map< std::string, std::string > names;
-    std::string const config( static_cast< char const * >( s_playerNames ) );
-    if ( config != parsedFrom )
+    // read again only when the value changed (each label of each frame asks)
+    char const * const value = static_cast< char const * >( s_playerNames );
+    if ( parsedFrom != value )
     {
-        parsedFrom = config;
+        parsedFrom = value;
+        std::string const & config = parsedFrom;
         names.clear();
         size_t from = 0;
         while ( from < config.size() )
@@ -2865,6 +2986,8 @@ bool gReplay::Camera( std::string const & what )
 
 void gReplay::Close()
 {
+    OwnOff();
+    s_viewFiles.clear();
     s_startWanted = false;
     s_haveNext = false;
     if ( s_on )
@@ -2876,6 +2999,26 @@ void gReplay::Close()
         s_haveCurrent = false;
 }
 
+bool gReplay::LoadViews( uint8_t const * data, size_t size, std::string & error )
+{
+    gReplayView::Views views;
+    if ( !views.Load( data, size, error ) )
+        return false;
+    // the views of a few rounds stay: a pack's rounds come one after another
+    if ( s_viewFiles.size() >= 16 && !s_viewFiles.count( views.Serial() ) )
+        s_viewFiles.erase( s_viewFiles.begin() );
+    uint32_t const serial = views.Serial();
+    s_viewFiles[ serial ] = std::move( views );
+    if ( s_own >= 0 && serial == s_current.begin.serial )
+        s_ownSync = true;
+    return true;
+}
+
+int gReplay::OwnView()
+{
+    return s_own;
+}
+
 bool gReplay::View( std::string const & spec )
 {
     std::map< std::string, std::vector< double > > numbers;
@@ -2885,6 +3028,22 @@ bool gReplay::View( std::string const & spec )
     auto const name = strings.find( "mode" );
     if ( name == strings.end() )
         return false;
+    // the player's view: the game camera on the player's cycle, as the player had it (only with the player's views)
+    if ( name->second == "player" )
+    {
+        auto const it = numbers.find( "player" );
+        if ( it == numbers.end() || it->second.size() != 1 || it->second[0] < 0 || it->second[0] > 65535 )
+            return false;
+        int const id = int( it->second[0] );
+        if ( !OwnTrack( id ) || !Follow( id ) )
+            return false;
+        s_own = id;
+        s_ownSync = true;
+        // at once, also while paused
+        if ( eCamera * cam = ViewerCamera() )
+            OwnSync( cam, *OwnTrack( id ), float( s_clock ) );
+        return true;
+    }
     int view = -1;
     for ( int i = 0; i < View_Count; ++i )
         if ( name->second == s_viewNames[i] )
@@ -2952,6 +3111,9 @@ bool gReplay::View( std::string const & spec )
         s_viewStarted = false;
     }
     s_view = view;
+    // a glance held on the game camera ends with it: the scripted view looks where it was told
+    if ( eCamera * cam = ViewerCamera() )
+        cam->StopGlance();
     s_viewFov = number( "fov", v ) ? Clamp( v, 10, 150 ) : -1;
     s_blendLength = number( "blend", v ) ? Clamp( v, 0, 30 ) : .8f;
     s_blendPending = true;
@@ -2994,7 +3156,7 @@ bool gReplay::View( std::string const & spec )
                         s_orbitWatch.push_back( uint16_t( id ) );
         }
         s_orbitClocked = number( "spinAt", v ) && s_orbitWatch.empty();
-        s_orbitSpinAt = s_orbitClocked ? REAL( v ) : 0;
+        s_orbitSpinAt = s_orbitClocked ? Clamp( v, -86400, 86400 ) : 0;
         s_orbitBase = number( "base", v ) ? Clamp( v, 1, 500 ) : 0;
         s_orbitReach = number( "reach", v ) ? Clamp( v, 1, 2000 ) : 3.2f * ( s_orbitBase > 0 ? s_orbitBase : s_orbitRadius * .4f );
         s_frameHave = false;
@@ -3138,6 +3300,17 @@ void gReplay::Fly( bool hasMove, double forward, double right, double up, double
         s_flyAddPitch += Clamp( pitch, -10, 10 );
 }
 
+bool gReplay::Glance( int key, bool down )
+{
+    eCamera * cam = ViewerCamera();
+    if ( !s_on || !cam || key < 0 || key > 3 )
+        return false;
+    // a scripted view (orbit, fly, a fixed spot, the auto camera's wide shots) has no cycle to look from
+    if ( down && ( s_view != View_Game || cam->ModeNumber() == CAMERA_FREE || Followed() < 0 ) )
+        return false;
+    return cam->GlanceKey( key, down );
+}
+
 namespace
 {
 //! a game colour (0..15) as 0..255
@@ -3176,6 +3349,7 @@ std::string gReplay::InfoJson( uint8_t const * data, size_t size )
     };
     std::map< uint16_t, TeamInfo > teams;
     std::map< uint16_t, Player > players;
+    std::map< uint16_t, std::string > auths;   // each player's last public auth (Ev_Auths)
     std::vector< ZoneInfo > zones;
     std::map< uint16_t, size_t > zoneAt;   // the zones there now, by id
     std::map< uint16_t, std::pair< eCoord, int > > starts;  // each team's spawns of the setup
@@ -3214,6 +3388,16 @@ std::string gReplay::InfoJson( uint8_t const * data, size_t size )
         }
         case Ev_Player:
             players[ e.player.id ] = e.player;
+            break;
+        case Ev_PlayerGone:
+            auths.erase( e.id );
+            break;
+        case Ev_Auths:
+            for ( Auth const & a : e.auths )
+                if ( a.auth.empty() )
+                    auths.erase( a.player );
+                else
+                    auths[ a.player ] = a.auth;
             break;
         case Ev_Spawn:
         {
@@ -3320,6 +3504,8 @@ std::string gReplay::InfoJson( uint8_t const * data, size_t size )
         Player const & last = p.second;
         list += "{\"id\":" + std::to_string( p.first ) + ",\"name\":" + JsonString( std::string( static_cast< char const * >( GameText( last.name ) ) ) );
         list += ",\"team\":" + ( last.team ? std::to_string( last.team ) : std::string( "null" ) );
+        auto const auth = auths.find( p.first );
+        list += ",\"auth\":" + ( auth != auths.end() ? JsonString( auth->second ) : std::string( "null" ) );
         list += ",\"color\":" + Colour255( last.r, last.g, last.b ) + "}";
     }
     json += ",\"players\":" + list + "]";
@@ -3604,6 +3790,23 @@ std::string gReplay::StateJson()
     json += ",\"start\":" + Num( start );
     json += ",\"length\":" + Num( EndTime() - start );
     json += ",\"playing\":" + std::string( s_playing ? "true" : "false" );
+    {
+        auto const views = s_viewFiles.find( s_current.begin.serial );
+        json += ",\"views\":[";
+        if ( views != s_viewFiles.end() )
+        {
+            bool first = true;
+            for ( int id : views->second.Players() )
+            {
+                json += ( first ? "" : "," ) + std::to_string( id );
+                first = false;
+            }
+        }
+        json += "]";
+        json += ",\"ownView\":" + std::to_string( s_own );
+        gReplayView::Track const * track = s_own >= 0 ? OwnTrack( s_own ) : nullptr;
+        json += ",\"glance\":" + std::to_string( track ? gReplayView::GlanceAt( *track, shown ) : -1 );
+    }
     json += ",\"speed\":" + Num( s_speed );
     json += ",\"loading\":" + std::string( s_roundLive ? "false" : "true" );
     json += ",\"atEnd\":" + std::string( s_roundLive && shown >= EndTime() && s_queue.Empty() ? "true" : "false" );
@@ -3640,6 +3843,16 @@ std::string gReplay::StateJson()
     }
     else
         json += ",\"look\":null";
+    // the game camera's last picture as drawn, with its glance: [x, y, z, yaw, pitch, fov] (a pose of the player's own
+    // view has the same numbers)
+    float drawn[ 6 ];
+    if ( s_view == View_Game && cam && cam->Drawn( drawn ) )
+    {
+        json += ",\"drawn\":[";
+        for ( int i = 0; i < 6; ++i )
+            json += ( i ? "," : "" ) + Num( drawn[ i ] );
+        json += "]";
+    }
     int alive = 0;
     std::string players = "[";
     for ( auto const & p : s_players )
@@ -3710,6 +3923,7 @@ void gReplay::GameStarted()
 
 void gReplay::GameEnded()
 {
+    OwnOff();
     ClearWorld();
     for ( auto & p : s_players )
         if ( p.second )
@@ -3753,6 +3967,8 @@ void gReplay::BeginRound()
     }
     s_nextWanted = false;
     s_roundLive = false;
+    // the player's view goes on in the next round from its state there (if it has the player's views)
+    s_ownSync = true;
     // each round's settings stand alone
     nConfItemBase::s_RevertToDefaults();
     // the round's map, also for a record whose settings do not name it

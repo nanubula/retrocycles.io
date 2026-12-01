@@ -15,7 +15,7 @@ struct Role
 {
     char const * key;
     TextFacts::Kind kind;
-    int killer, victim, winner, points;
+    int killer, victim, winner, points, auth;   // auth: 0 when left out
 };
 
 Role const s_roles[] = {
@@ -32,6 +32,9 @@ Role const s_roles[] = {
     { "player_win_conquest", TextFacts::Kind_Winner, 0, 0, 1, 2 },
     // the centre line "Winner: <team>": the name comes after the template's text
     { "gamestate_winner_winner", TextFacts::Kind_Winner, 0, 0, 1, 0 },
+    // "\3\1 has been logged in as \2.": the order of an administrator (\3, mostly empty) is cut off the front
+    { "login_message", TextFacts::Kind_Login, 0, 1, 0, 0, 2 },
+    { "login_message_special", TextFacts::Kind_Login, 0, 1, 0, 0, 2 },
 };
 
 bool IsHex( char c )
@@ -168,12 +171,20 @@ void TextMatcher::AddLanguage( std::string const & fileText )
         text = Trim( StripColors( text ) );
         if ( !std::strcmp( role->key, "gamestate_winner_winner" ) )
             text += "\\1";
+        if ( role->kind == TextFacts::Kind_Login )
+        {
+            // the order's parameter (\3 or \4) first: a login an administrator ordered is not read
+            if ( text.size() < 2 || text[0] != '\\' || ( text[1] != '3' && text[1] != '4' ) )
+                continue;
+            text = text.substr( 2 );
+        }
         Template t;
         t.kind = role->kind;
         t.killer = role->killer;
         t.victim = role->victim;
         t.winner = role->winner;
         t.points = role->points;
+        t.auth = role->auth;
         std::string lit;
         for ( size_t i = 0; i < text.size(); ++i )
         {
@@ -243,12 +254,18 @@ bool TextMatcher::Match( std::string const & rawLine, std::vector< std::string >
                 if ( !Known( f.winner, teams ) && !Known( f.winner, players ) )
                     continue;
             }
+            if ( t.auth )
+            {
+                f.auth = param( t.auth );
+                if ( f.auth.empty() || std::any_of( f.auth.begin(), f.auth.end(), []( char c ) { return std::isspace( static_cast< unsigned char >( c ) ) != 0; } ) )
+                    continue;
+            }
             if ( !found )
             {
                 facts = f;
                 found = true;
             }
-            else if ( facts.kind != f.kind || facts.killer != f.killer || facts.victim != f.victim || facts.winner != f.winner )
+            else if ( facts.kind != f.kind || facts.killer != f.killer || facts.victim != f.victim || facts.winner != f.winner || facts.auth != f.auth )
                 conflict = true;
         }
     }

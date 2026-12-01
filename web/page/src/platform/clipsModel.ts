@@ -9,14 +9,20 @@
 //   record id, and its name for a round where the id is not known), AUTO (the viewer's auto camera) or FREE, saved
 //   as "spot" (a view the player flew the free camera to: the eye, the point it looks at, the field of view).
 //   ARENA, ORBIT and WIDE (clips saved before) play as AUTO.
+// - A FOLLOW made with "Use my own camera" on (Settings, REPLAYS) keeps a copy of its maker's camera settings as its
+//   `view` (ClipView): the camera mode, the field of view, the custom and glance values. Every viewer plays the clip
+//   with it, whatever their own setting is; without one it is the replay's stock camera. Older pages drop the view and
+//   play a plain FOLLOW.
 
 export const CLIP_MIN = 1;
 export const CLIP_MAX = 60;
 export const TITLE_MAX = 80;
 export const DEVICE_ROUND_MAX = 2 * 1024 * 1024; // a device round's upload (.rcgr)
 
-export type ClipCam = "follow" | "auto" | "spot";
-export const CLIP_CAMS: readonly ClipCam[] = ["follow", "auto", "spot"];
+// view: a player's own view, the game camera as that player had it; only where the viewer may load it, else
+// played as FOLLOW on the same player
+export type ClipCam = "follow" | "auto" | "spot" | "view";
+export const CLIP_CAMS: readonly ClipCam[] = ["follow", "view", "auto", "spot"];
 export const NAME_MAX = 64;
 const PLACE_MAX = 100000; // grid units: the engine's own limit on a place
 
@@ -24,12 +30,61 @@ export type Point = [number, number, number];
 
 export interface ClipCamera {
   cam: ClipCam;
-  player?: number; // FOLLOW: a record id
-  name?: string; // FOLLOW: the player's name (the round's player of that name where the id is not known: a tronstats clip's focus)
+  player?: number; // FOLLOW, VIEW: a record id
+  name?: string; // FOLLOW, VIEW: the player's name (the round's player of that name where the id is not known: a tronstats clip's focus)
   eye?: Point; // SPOT: where the camera stands
   target?: Point; // SPOT: the point it looks at
   fov?: number; // SPOT: degrees
+  view?: ClipView; // FOLLOW: its maker's own camera settings
 }
+
+// the game's cameras that follow a cycle, by the names replayCamera takes
+export type ViewMode = "custom" | "inside" | "follow" | "smart" | "server" | "smartin";
+export const VIEW_MODES: readonly ViewMode[] = ["custom", "inside", "follow", "smart", "server", "smartin"];
+
+// a player's own camera settings, as a clip keeps them (the Camera settings tab's rows: START_CAM_1, START_FOV_1, the
+// CAMERA_CUSTOM_* and CAMERA_GLANCE_* rows, CAMERA_IN_TURN_SPEED). The pitches are the game's slopes (a tilt of
+// 30 degrees down is -0.577). The glances are the glance camera's place, not glances made in the match
+export interface ClipView {
+  mode: ViewMode;
+  fov: number;
+  back: number;
+  rise: number;
+  backSpeed: number;
+  riseSpeed: number;
+  pitch: number;
+  turn: number;
+  turn180: number;
+  zoom: number;
+  gBack: number;
+  gRise: number;
+  gBackSpeed: number;
+  gRiseSpeed: number;
+  gPitch: number;
+  inTurn: number;
+}
+
+type ViewNumber = Exclude<keyof ClipView, "mode">;
+
+// each value's game setting and range (the platform takes the same ranges: ClipEndpoints.cs). A value outside its range
+// is set to the nearest end when a player's settings are read; the platform refuses a view with one
+export const VIEW_FIELDS: ReadonlyArray<{ key: ViewNumber; setting: string; engine: string; min: number; max: number }> = [
+  { key: "fov", setting: "START_FOV_1", engine: "fov", min: 30, max: 160 },
+  { key: "back", setting: "CAMERA_CUSTOM_BACK", engine: "back", min: 0, max: 100 },
+  { key: "rise", setting: "CAMERA_CUSTOM_RISE", engine: "rise", min: 0, max: 100 },
+  { key: "backSpeed", setting: "CAMERA_CUSTOM_BACK_FROMSPEED", engine: "back_speed", min: 0, max: 3 },
+  { key: "riseSpeed", setting: "CAMERA_CUSTOM_RISE_FROMSPEED", engine: "rise_speed", min: 0, max: 3 },
+  { key: "pitch", setting: "CAMERA_CUSTOM_PITCH", engine: "pitch", min: -60, max: 60 },
+  { key: "turn", setting: "CAMERA_CUSTOM_TURN_SPEED", engine: "turn", min: 0, max: 100 },
+  { key: "turn180", setting: "CAMERA_CUSTOM_TURN_SPEED_180", engine: "turn_180", min: 0, max: 20 },
+  { key: "zoom", setting: "CAMERA_CUSTOM_ZOOM", engine: "zoom", min: 0, max: 5 },
+  { key: "gBack", setting: "CAMERA_GLANCE_BACK", engine: "glance_back", min: 0, max: 100 },
+  { key: "gRise", setting: "CAMERA_GLANCE_RISE", engine: "glance_rise", min: 0, max: 100 },
+  { key: "gBackSpeed", setting: "CAMERA_GLANCE_BACK_FROMSPEED", engine: "glance_back_speed", min: 0, max: 3 },
+  { key: "gRiseSpeed", setting: "CAMERA_GLANCE_RISE_FROMSPEED", engine: "glance_rise_speed", min: 0, max: 3 },
+  { key: "gPitch", setting: "CAMERA_GLANCE_PITCH", engine: "glance_pitch", min: -60, max: 60 },
+  { key: "inTurn", setting: "CAMERA_IN_TURN_SPEED", engine: "in_turn", min: 0, max: 200 }
+];
 
 export type ClipKind = "room" | "pickup" | "device" | "tournament";
 
@@ -38,7 +93,9 @@ export type ClipOrigin =
   | { kind: "room"; roundId: number }
   | { kind: "pickup"; matchId: string; round: number }
   | { kind: "tournament"; file: string } // the round's fileUrl (tournamentOrigin)
-  | { kind: "device"; mode: string | null; server: string; startedAt: number; bytes: () => Promise<ArrayBuffer | null> };
+  // recordId: the player's own record id in the round; view: the round's view file on this device, uploaded
+  // with the clip (the platform keeps the player's own view only while their setting is on)
+  | { kind: "device"; mode: string | null; server: string; startedAt: number; bytes: () => Promise<ArrayBuffer | null>; recordId?: number | null; view?: () => Promise<ArrayBuffer | null> };
 
 export interface ClipWindow {
   from: number;
@@ -78,6 +135,7 @@ export interface MyClip {
 
 // GET /v1/clips/by-token/{token}: a clip as anyone with the link sees it
 export interface ClipInfo {
+  id: string | null; // the clip's number (its link's campaign, clips.ts clipLink); null: a platform that does not say it
   title: string;
   kind: ClipKind;
   from: number;
@@ -94,6 +152,8 @@ export interface ClipInfo {
   // the clip's pack is its window only, and the whole round is still there (GET .../round) or gone. null: an older
   // platform, whose clip pack is the whole round
   rest: boolean | null;
+  // the record ids whose own view this viewer may load (GET .../views): the clip's player's, or none
+  views: number[];
 }
 
 // GET /v1/me/tronstats-clips
@@ -195,14 +255,60 @@ const OLD_CAMS: Record<string, ClipCam> = { arena: "auto", orbit: "auto", wide: 
 const pointOf = (v: unknown): Point | null =>
   Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= PLACE_MAX) ? [v[0], v[1], v[2]] : null;
 
+// a saved view as the platform keeps it: every value there and in its range, else none (a plain FOLLOW)
+export function readView(v: unknown): ClipView | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.mode !== "string" || !(VIEW_MODES as readonly string[]).includes(o.mode)) return null;
+  const out = { mode: o.mode as ViewMode } as ClipView;
+  for (const f of VIEW_FIELDS) {
+    const x = o[f.key];
+    if (typeof x !== "number" || !Number.isFinite(x) || x < f.min || x > f.max) return null;
+    out[f.key] = x;
+  }
+  return out;
+}
+
+// START_CAM_1's number as a camera that follows a cycle (eCamera.h eCamMode; the free camera follows none: custom)
+const START_MODES: Record<string, ViewMode> = { "0": "inside", "1": "custom", "3": "follow", "4": "smart", "5": "server", "6": "smartin" };
+
+// a player's own camera settings as a view (get: a game setting's value, null when the client has none); the values
+// to three places, each moved into its range
+export function viewOfSettings(get: (name: string) => string | null): ClipView {
+  const out = { mode: START_MODES[(get("START_CAM_1") ?? "").trim()] ?? "custom" } as ClipView;
+  for (const f of VIEW_FIELDS) {
+    const raw = get(f.setting);
+    const n = raw === null || raw.trim() === "" ? NaN : Number(raw);
+    const x = Number.isFinite(n) ? n : f.key === "fov" ? 90 : f.min;
+    out[f.key] = Math.round(Math.max(f.min, Math.min(f.max, x)) * 1000) / 1000 + 0;
+  }
+  return out;
+}
+
+// REPLAY_CAMERA_VIEW's value (eCamera.cpp): "<key>=<number>" entries split by ";"; "" for the replay's stock camera
+export function viewSetting(v: ClipView | null | undefined): string {
+  if (!v) return "";
+  return VIEW_FIELDS.map((f) => f.engine + "=" + v[f.key]).join(";");
+}
+
 // a camera from its parts, as the platform keeps it: a SPOT without its eye and target is AUTO, a name is cut to NAME_MAX
-export function clipCameraOf(cam: string, o: { player?: number | null; name?: string | null; eye?: unknown; target?: unknown; fov?: number | null } = {}): ClipCamera {
+export function clipCameraOf(cam: string, o: { player?: number | null; name?: string | null; eye?: unknown; target?: unknown; fov?: number | null; view?: unknown } = {}): ClipCamera {
   const c: ClipCam = (CLIP_CAMS as readonly string[]).includes(cam) ? (cam as ClipCam) : OLD_CAMS[cam] ?? "auto";
+  if (c === "view") {
+    // VIEW: its player only; the player's own camera comes from the view file, not a saved copy
+    const out: ClipCamera = { cam: "view" };
+    if (o.player !== null && o.player !== undefined && Number.isInteger(o.player) && o.player >= 0 && o.player <= 65535) out.player = o.player;
+    const name = typeof o.name === "string" ? o.name.trim().slice(0, NAME_MAX) : "";
+    if (name) out.name = name;
+    return out;
+  }
   if (c === "follow") {
     const out: ClipCamera = { cam: "follow" };
     if (o.player !== null && o.player !== undefined && Number.isInteger(o.player) && o.player >= 0 && o.player <= 65535) out.player = o.player;
     const name = typeof o.name === "string" ? o.name.trim().slice(0, NAME_MAX) : "";
     if (name) out.name = name;
+    const view = readView(o.view);
+    if (view) out.view = view;
     return out;
   }
   if (c === "spot") {
@@ -233,7 +339,8 @@ export function clipBody(origin: ClipOrigin, w: ClipWindow, camera: ClipCamera, 
   if (origin.kind === "room") return { room: { roundId: origin.roundId }, ...base };
   if (origin.kind === "pickup") return { pickup: { matchId: matchIdValue(origin.matchId), round: origin.round }, ...base };
   if (origin.kind === "tournament") return { tournament: { file: origin.file }, ...base };
-  return { device: { mode: origin.mode, server: origin.server, startedAt: origin.startedAt }, ...base };
+  const recordId = origin.recordId !== null && origin.recordId !== undefined && origin.recordId >= 0 ? { recordId: origin.recordId } : {};
+  return { device: { mode: origin.mode, server: origin.server, startedAt: origin.startedAt, ...recordId }, ...base };
 }
 
 // a tournament replay's round as POST /v1/clips takes it: its fileUrl (/tournament-replays/<folder>/<name>/<file>; a live
@@ -253,7 +360,7 @@ const kindOf = (v: unknown): ClipKind | null => (v === "room" || v === "pickup" 
 
 export function readCamera(v: unknown): ClipCamera {
   const o = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
-  return clipCameraOf(str(o.cam) ?? "auto", { player: num(o.player), name: str(o.name), eye: o.eye, target: o.target, fov: num(o.fov) });
+  return clipCameraOf(str(o.cam) ?? "auto", { player: num(o.player), name: str(o.name), eye: o.eye, target: o.target, fov: num(o.fov), view: o.view });
 }
 
 // from and to as a window, or null when they are not one
@@ -328,6 +435,7 @@ export function readClipInfo(v: unknown): ClipInfo | null {
     else if (roundId !== null) round = { roundId };
   }
   return {
+    id: idOf(o.id),
     title: str(o.title) ?? "",
     kind: kindOf(o.kind) ?? (round && "pickup" in round ? "pickup" : "room"),
     ...w,
@@ -340,7 +448,8 @@ export function readClipInfo(v: unknown): ClipInfo | null {
     pack: idOf(o.pack),
     round,
     match: readClipMatch(o.match),
-    rest: typeof o.rest === "boolean" ? o.rest : null
+    rest: typeof o.rest === "boolean" ? o.rest : null,
+    views: Array.isArray(o.views) ? o.views.filter((x): x is number => Number.isInteger(x) && x >= 0) : []
   };
 }
 
@@ -397,6 +506,7 @@ export interface ClipDraft {
   server: string; // its name
   address: string; // the signalling URL
   self: string | null; // the player's name then (colour codes taken out): FOLLOW's first choice
+  follow?: string | null; // the name of the player the camera followed then, a spectator's or a dead player's: before self
   round?: number | null; // this device's recording of the round: its unixTime (else the round is found by the press)
 }
 
@@ -413,7 +523,7 @@ export function readDrafts(v: unknown, now: number): ClipDraft[] {
     const seconds = num(o.seconds);
     if (!id || at === null || gameTime === null || seconds === null || seconds <= 0) continue;
     if (at > now + 60_000 || now - at > DRAFT_DAYS * 86_400_000) continue;
-    out.push({ id, at, gameTime, seconds, kind: o.kind === "device" ? "device" : "room", serverId: str(o.serverId), server: str(o.server) ?? "", address: str(o.address) ?? "", self: str(o.self), ...(num(o.round) !== null ? { round: num(o.round) } : {}) });
+    out.push({ id, at, gameTime, seconds, kind: o.kind === "device" ? "device" : "room", serverId: str(o.serverId), server: str(o.server) ?? "", address: str(o.address) ?? "", self: str(o.self), ...(str(o.follow) ? { follow: str(o.follow) } : {}), ...(num(o.round) !== null ? { round: num(o.round) } : {}) });
   }
   return out.sort((p, q) => q.at - p.at).slice(0, DRAFT_MAX);
 }
@@ -432,16 +542,28 @@ export function roundAtPress(rounds: readonly { startedAt: number; endedAt: numb
   return exact >= 0 ? exact : pick(1000, 3000);
 }
 
+// who a press is of (App.tsx, the draft): the local player, and the player the camera followed then when that was
+// another (getState().watching: a spectator's, or a dead player's), whom the clip FOLLOWs first; the game's names
+export function pressNames(players: readonly { id: number; name: string; local: boolean }[], watching: number | null | undefined): { self: string | null; follow: string | null } {
+  const me = players.find((p) => p.local);
+  const watched = watching === null || watching === undefined ? undefined : players.find((p) => p.id === watching && !p.local);
+  return { self: me ? me.name : null, follow: watched ? watched.name : null };
+}
+
 // what the clip key says in a game (components/ClipNote.tsx). gt: the game time; since: the game time from which the game
 // is recorded (the round's start where our rooms record it), null: it is not recorded now
 export type ClipSay =
   | { kind: "kept"; seconds: number; short: "round" | "recording" | null; last?: boolean } // short: fewer than asked, the round or the recording is younger; last: the end of the round before
-  | { kind: "wait" } // recorded, but no round runs
+  | { kind: "wait"; why?: NotRecording } // recorded, but no round is now; why: the game says why (absent: it does not, or the round is too new)
   | { kind: "off" } // not recorded: the key again turns the recording on
-  | { kind: "on" }; // turned on
+  | { kind: "on" } // turned on
+  | { kind: "local" }; // a game on this computer (Training): the client records network games only
 
-export function clipSay(gt: number | null, recorded: boolean, since: number | null, seconds: number): ClipSay {
+export type NotRecording = "off" | "between" | "dropped"; // getState().recordWhy
+
+export function clipSay(gt: number | null, recorded: boolean, since: number | null, seconds: number, why?: NotRecording | null): ClipSay {
   if (!recorded) return { kind: "off" };
+  if (since === null && why) return { kind: "wait", why };
   if (gt === null || since === null || gt - Math.max(0, since) < CLIP_MIN) return { kind: "wait" };
   // from the round's GO: the countdown is recorded too, but is no part of the round to the player
   const have = gt - Math.max(0, since);

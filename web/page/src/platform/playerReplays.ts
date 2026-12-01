@@ -166,6 +166,23 @@ const live: Omit<ServerGames, "status" | "sessions" | "shares"> = {
   }
 };
 
+// a round's view file of a loaded pack: only for a round whose info names views this viewer may load
+// (rounds[].views); with token, through the share link. null: none, or the platform said no
+export function roundViews(pack: Promise<ReplayPack>, token?: string) {
+  return async (fileUrl: string): Promise<ArrayBuffer | null> => {
+    const url = apiUrl();
+    const p = await pack.catch(() => null);
+    const file = fileUrl.slice(fileUrl.lastIndexOf("/") + 1);
+    const r = p?.played?.find((x) => x.file === file);
+    if (!url || !r || !r.id || !r.views?.length) return null;
+    try {
+      return await (token ? api.getSharedRoundViews(url, token, r.id) : api.getRoundViews(url, r.id));
+    } catch {
+      return null;
+    }
+  };
+}
+
 // a share link's pack, with no list and no sign-in (the share view)
 export function loadShared(token: string): Promise<ReplayPack> {
   return live.load({ token });
@@ -203,9 +220,12 @@ export function useSessionDetails(games: ServerGames, want: ServerSession[]): Se
     for (const s of want) {
       if (asked.current.get(s.id) === s.rounds) continue;
       asked.current.set(s.id, s.rounds);
+      // an answer to an older ask (the session grew meanwhile) changes nothing: the newer one comes
+      const current = () => asked.current.get(s.id) === s.rounds;
       read(s.id).then(
-        (v) => setGot((x) => new Map(x).set(s.id, v)),
+        (v) => current() && setGot((x) => new Map(x).set(s.id, v)),
         () => {
+          if (!current()) return;
           asked.current.delete(s.id);
           setGot((x) => new Map(x).set(s.id, "failed"));
         }

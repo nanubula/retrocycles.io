@@ -98,6 +98,11 @@ export function playoffTeams(stage: Stage, matches: Match[] = stage.matches): st
   return (stage.tieBreak?.teamIds ?? []).filter((id) => notes.get(id) === "playoff");
 }
 
+/** A match of a set number of games (an even bestOf: Fort4all's two games), not a best of: "2 games to 100". */
+export function isGamesMatch(m: Pick<Match, "bestOf">): boolean {
+  return m.bestOf > 1 && m.bestOf % 2 === 0;
+}
+
 /** A bye: a walkover with one team only. Nothing was played and nothing will be. */
 export function isBye(m: Match): boolean {
   return m.state === "walkover" && (!m.a || !m.b);
@@ -112,20 +117,30 @@ export function closedUnplayed(m: Match): boolean {
 
 // a round robin row's mark: "in" once the team has its place for sure (the
 // stage is done, or not enough teams can still reach its wins), "now" while it only stands in a
-// qualifying place, null otherwise. Level wins count as a threat (the tie rule may go either way)
+// qualifying place, null otherwise. Level wins count as a threat (the tie rule may go either way).
+// With two-game matches (an even bestOf, or standings with `drawn`) `won` counts games, so an open
+// match is worth the games it has still to play, not one win
 export type PlaceMark = "in" | "now" | null;
 
 const OPEN_STATES = new Set(["scheduled", "ready", "live"]);
+
+// the wins a team can still add from an open match
+function winsLeft(m: Match, gamesCount: boolean): number {
+  if (!gamesCount && m.bestOf % 2 !== 0) return 1;
+  const done = m.games.filter((g) => g.state === "done").length;
+  return Math.max(0, Math.max(1, m.bestOf) - done);
+}
 
 export function placeMarks(stage: Stage): Map<string, PlaceMark> {
   const rows = stage.standings ?? [];
   const marks = new Map<string, PlaceMark>();
   if (!rows.some((r) => r.played > 0)) return marks;
   const places = rows.filter((r) => r.qualifies).length;
+  const gamesCount = rows.some((r) => r.drawn != null);
   const left = new Map<string, number>();
   for (const m of stage.matches)
     if (OPEN_STATES.has(m.state))
-      for (const id of [m.a?.id, m.b?.id]) if (id) left.set(id, (left.get(id) ?? 0) + 1);
+      for (const id of [m.a?.id, m.b?.id]) if (id) left.set(id, (left.get(id) ?? 0) + winsLeft(m, gamesCount));
   const done = stage.state === "done" || left.size === 0;
   for (const r of rows) {
     if (!r.qualifies) continue;

@@ -408,11 +408,16 @@ struct ProbeSize
 };
 
 // Probe's encoders are opened on a thread of their own: each takes up to a second, and the Settings sheet asks as it
-// opens, also in a game. The thread's answers wait in s_probeFound until the frame (ProbeFrame) takes them
-std::mutex s_probeMutex;
-bool s_probeRunning = false;               //!< a thread asks the encoders
-bool s_probeDone = false;                  //!< and has finished: its answers are in s_probeFound
-std::map< std::string, bool > s_probeFound;
+// opens, also in a game. The thread's answers wait in found until the frame (ProbeFrame) takes them. The thread is
+// detached and can still run when the game quits: what it uses is never destroyed
+struct ProbeShared
+{
+    std::mutex mutex;
+    bool running = false;                  //!< a thread asks the encoders
+    bool done = false;                     //!< and has finished: its answers are in found
+    std::map< std::string, bool > found;
+};
+ProbeShared & s_probe = *new ProbeShared;
 std::string s_probeAsked;                  //!< the sizes the page asked for last, answered when all are known
 
 std::string ProbeKey( int w, int h, int bitrate, bool hardwareOnly )
@@ -425,23 +430,23 @@ void ProbeRun( std::vector< ProbeSize > sizes )
     std::map< std::string, bool > found;
     for ( ProbeSize const & s : sizes )
         found[ s.key ] = gVideoEncoderCan( s.w, s.h, 60, s.bitrate, s.hardwareOnly );
-    std::lock_guard< std::mutex > lock( s_probeMutex );
-    s_probeFound = found;
-    s_probeDone = true;
+    std::lock_guard< std::mutex > lock( s_probe.mutex );
+    s_probe.found = found;
+    s_probe.done = true;
 }
 
 // the thread's answers into s_can, then the page's last question again: answered now, or a thread for what is new
 void ProbeFrame()
 {
     {
-        std::lock_guard< std::mutex > lock( s_probeMutex );
-        if ( !s_probeDone )
+        std::lock_guard< std::mutex > lock( s_probe.mutex );
+        if ( !s_probe.done )
             return;
-        for ( auto const & found : s_probeFound )
+        for ( auto const & found : s_probe.found )
             s_can[ found.first ] = found.second;
-        s_probeFound.clear();
-        s_probeDone = false;
-        s_probeRunning = false;
+        s_probe.found.clear();
+        s_probe.done = false;
+        s_probe.running = false;
     }
     gVideoExport::Probe( s_probeAsked );
 }
@@ -480,10 +485,10 @@ void gVideoExport::Probe( std::string const & sizesJson )
         Post( "_videoSupport", out.dump() );
         return;
     }
-    std::lock_guard< std::mutex > lock( s_probeMutex );
-    if ( s_probeRunning )
+    std::lock_guard< std::mutex > lock( s_probe.mutex );
+    if ( s_probe.running )
         return;
-    s_probeRunning = true;
+    s_probe.running = true;
     std::thread( ProbeRun, unknown ).detach();
 }
 

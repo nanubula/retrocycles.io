@@ -17,16 +17,16 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { DISCORD } from "../links";
 import { claim } from "../platform/analytics";
 import * as api from "../platform/client";
-import { onExternalResult, openExternalPopup } from "../platform/external";
+import { onExternalResult, openExternalPopup, resultExpected } from "../platform/external";
 import { answerCheck } from "../platform/linking";
-import { communityChoiceOf, communityLoginOf } from "../platform/communityLogin";
+import { communityChoiceOf, communityLoginOf, playAsWanted } from "../platform/communityLogin";
 import { plainGid } from "../platform/gameNames";
 import { progressionOn, refreshProgression, useProgression } from "../platform/progression";
 import { loadPageConfig, refreshPlatformUser, setPlatformUser } from "../platform/session";
 import { desktopDeviceSignIn, desktopPasswordSignIn, desktopSignIn, DesktopSignInStopped, desktopSignUp, stopBrowserSignIn } from "../platform/desktopSignIn";
 import { isDesktop } from "../aa/host/interface";
 import { offlineNow } from "../offline";
-import type { AccountInfo, ExternalResult, GamePasswordInfo, LinkedIdInfo, NewGamePassword, PendingLink, PlatformState, PlatformUser, ProviderInfo, SessionInfo } from "../platform/types";
+import type { AccountInfo, ExternalResult, GamePasswordInfo, LinkedIdInfo, PendingLink, PlatformState, PlatformUser, ProviderInfo, SessionInfo } from "../platform/types";
 import { randomName, signedInName } from "../player";
 import { typedName } from "../nameRules";
 import { SHARED_COMPUTER_KEY } from "./Settings";
@@ -34,13 +34,12 @@ import { ColorInput } from "./ColorInput";
 import { SheetClose } from "./SheetClose";
 import { PlateSwatch, type PlateColour } from "./profile/colour";
 import { Notice, focusFirstInvalid } from "./profile/bits";
+import { removedLoginNames } from "../platform/confirmLink";
 import { ForgotForm, HandleForm, PasswordForm, ResetForm, SignInForm, SignUpForm, type FieldErrors, type SignUpValues } from "./profile/forms";
 import { externalText, fieldTexts, problemText } from "./profile/messages";
 import { t } from "../i18n";
 import { AccountHome, AccountView, ConfirmLink, GamePasswords, GuestHome, LinkedIds, Sessions, Verified, type LoginChoice } from "./profile/views";
 
-// ?gamepasswords shows the Game passwords lane (hidden for now: it confuses new players)
-const GAME_PASSWORDS = new URLSearchParams(location.search).has("gamepasswords");
 
 // Settings' "this is a shared computer" (localStorage, a bare flag; blocked storage: no)
 function sharedComputer(): boolean {
@@ -100,16 +99,16 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
   // Linked IDs: what the platform offers
   const linking = platform.mode === "platform" && !!platform.config.features.linking;
   const linkByPassword = platform.mode === "platform" && !!platform.config.features.linking && !!platform.config.features.linkByPassword;
-  // Game passwords confuse new players, so the lane is hidden unless the page is opened with
-  // ?gamepasswords; the platform still serves them for desktop logins
-  const gamePasswordsOn = platform.mode === "platform" && !!platform.config.features.gamePasswords && GAME_PASSWORDS;
+  // Game passwords are retired (the game logs in with a one-time password by itself, communityLogin.ts): none is made or
+  // shown again. An account that still has some sees them in their lane, to revoke them; any other account sees no lane
+  const gamePasswordsFeature = platform.mode === "platform" && !!platform.config.features.gamePasswords;
 
   const [view, setView] = useState<ProfileView>("home");
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [sessions, setSessions] = useState<SessionInfo[] | null>(null);
   const [linkedIds, setLinkedIds] = useState<LinkedIdInfo[] | null>(null);
   const [gamePasswords, setGamePasswords] = useState<GamePasswordInfo[] | null>(null);
-  const [newGamePassword, setNewGamePassword] = useState<NewGamePassword | null>(null);
+  const gamePasswordsOn = gamePasswordsFeature && !!gamePasswords?.length;
   const [pending, setPending] = useState<PendingLink | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,6 +132,8 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
   const focusTarget = useRef<FocusTarget>("name");
   // guest: the popup started from a guest session (a claim, for the usage events)
   const popup = useRef<{ provider: string; mode: "signin" | "link"; userId: string | null; guest: boolean; at: number } | null>(null);
+  // when this tab last opened a sign-in popup (external.ts resultExpected); kept when the sheet closes
+  const popupAt = useRef<number | null>(null);
   const intentTaken = useRef(false); // an emailed link chose the first view, not "home"
 
   useEffect(() => setDraft(plateName), [plateName]);
@@ -428,6 +429,17 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
     });
   };
 
+  // after a link or an unlink: the desktop client's "play as" follows the ID now in use (playAsWanted), as a selection
+  // sets it; the list as it is after that
+  const linkedInUse = async (url: string) => {
+    const ids = await api.getLinkedIds(url);
+    if (!isDesktop() || !communityAccount || !props.communityLogin) return ids;
+    const want = playAsWanted(communityChoiceOf(props.communityLogin.value, communityAccount, ids), ids);
+    if (!want) return ids;
+    await api.setPlayAs(url, want.gid);
+    return api.getLinkedIds(url);
+  };
+
   // the old id and its password: the platform hands over the authority's method and a salt, the
   // answer is made here (platform/linking.ts) and only it is sent
   const linkWithPassword = (gid: string, password: string) =>
@@ -435,7 +447,7 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
     run(async () => {
       const check = await api.startLinkCheck(apiUrl, gid);
       const linked = await api.finishLinkCheck(apiUrl, check.check, answerCheck(check, password));
-      setLinkedIds(await api.getLinkedIds(apiUrl));
+      setLinkedIds(await linkedInUse(apiUrl));
       setNotice(t("profile.notice.idLinked", { gid: plainGid(linked.gid) }));
       setFocusTick((n) => n + 1);
     });
@@ -448,38 +460,31 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       } catch (e) {
         if (!(e instanceof api.PlatformError && e.code === "not_linked")) throw e;
       }
-      setLinkedIds(await api.getLinkedIds(apiUrl));
+      setLinkedIds(await linkedInUse(apiUrl));
       setNotice(t("profile.notice.unlinked", { name: plainGid(gid) }));
       setFocusTick((n) => n + 1);
     });
 
   // ---- game passwords ------------------------------------------------------------------
 
+  // the account's game passwords, read as the sheet opens: the lane shows only while there are some
+  useEffect(() => {
+    if (!shown || !isAccount || !gamePasswordsFeature || !apiUrl) return;
+    let live = true;
+    api.getGamePasswords(apiUrl).then(
+      (list) => {
+        if (live) setGamePasswords(list);
+      },
+      () => {} // the lane stays as it was
+    );
+    return () => {
+      live = false;
+    };
+  }, [shown, isAccount, gamePasswordsFeature, apiUrl]);
+
   const showGamePasswords = () => {
-    setNewGamePassword(null);
-    setGamePasswords(null);
     go("game-passwords");
     if (apiUrl) void run(async () => setGamePasswords(await api.getGamePasswords(apiUrl)));
-  };
-
-  const createGamePassword = (label: string) => {
-    if (!apiUrl) return;
-    void run(async () => {
-      const made = await api.createGamePassword(apiUrl, label);
-      setNewGamePassword(made);
-      setGamePasswords(await api.getGamePasswords(apiUrl));
-      setNotice(t("profile.notice.gamePasswordMade", { label: made.label }));
-      setFocusTick((n) => n + 1);
-    });
-  };
-
-  const showGamePassword = (p: GamePasswordInfo) => {
-    if (!apiUrl) return;
-    void run(async () => {
-      setNewGamePassword(await api.revealGamePassword(apiUrl, p.id));
-      setNotice(null);
-      setFocusTick((n) => n + 1);
-    });
   };
 
   const revokeGamePassword = (p: GamePasswordInfo) =>
@@ -490,7 +495,6 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       } catch (e) {
         if (!(e instanceof api.PlatformError && e.code === "game_password_not_found")) throw e;
       }
-      if (newGamePassword?.id === p.id) setNewGamePassword(null);
       setGamePasswords(await api.getGamePasswords(apiUrl));
       setNotice(t("profile.notice.gamePasswordRevoked", { label: p.label }));
       setFocusTick((n) => n + 1);
@@ -588,12 +592,27 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       go("home", t("profile.notice.newGuest"), "name-select");
     });
 
-  const confirm = () =>
+  // with the account's password, or without it (null): then the notice says what the platform removed
+  const confirm = (password: string | null) =>
     apiUrl &&
     run(async () => {
-      const next = await api.confirmLink(apiUrl);
+      let result: Awaited<ReturnType<typeof api.confirmLink>>;
+      try {
+        result = await api.confirmLink(apiUrl, password);
+      } catch (e) {
+        if (!(password && e instanceof api.PlatformError && e.status === 401 && e.code === "invalid_credentials")) throw e;
+        setFields({ confirmPassword: t("profile.confirm.wrongPassword") }); // the link still waits: try again
+        focusFirstInvalid();
+        return;
+      }
+      const { user: next, removed } = result;
       setPending(null);
-      await afterSignIn(next, pending ? t("profile.notice.providerLinkedSignedIn", { provider: pending.providerName, gid: next.gid }) : t("profile.notice.signedInAs", { gid: next.gid }));
+      const say = [pending ? t("profile.notice.providerLinkedSignedIn", { provider: pending.providerName, gid: next.gid }) : t("profile.notice.signedInAs", { gid: next.gid })];
+      if (removed?.password) say.push(t("profile.notice.linkRemovedPassword"));
+      if (removed?.logins.length) say.push(t("profile.notice.linkRemovedLogins", { providers: removedLoginNames(removed.logins, providers).join(", ") }));
+      if (removed?.sessions) say.push(t("profile.notice.linkSessionsEnded", { n: removed.sessions }));
+      if (removed?.password) say.push(t("profile.notice.linkSetPassword"));
+      await afterSignIn(next, say.join(" "));
     });
 
   // ---- external sign-in (popup) ----------------------------------------------------------
@@ -614,12 +633,16 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
     const guest = mode === "signin" && !!user?.isGuest;
     if (guest) claim(false, p.id, "signin");
     popup.current = { provider: p.id, mode, userId: user?.id ?? null, guest, at: Date.now() };
+    popupAt.current = Date.now();
     openExternalPopup(api.externalStartUrl(apiUrl, p.id, mode, mode === "signin" && shared));
     setWaiting(p.name);
   };
 
   const onResult = useRef<(r: ExternalResult) => void>(() => {});
   onResult.current = (r: ExternalResult) => {
+    // a result this tab did not ask for (another tab's popup, a relay page opened by hand): nothing to show
+    if (!resultExpected(popupAt.current, Date.now())) return;
+    popupAt.current = null;
     const started = popup.current;
     popup.current = null;
     setWaiting(null);
@@ -739,6 +762,8 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
 
   // ---- the sheet --------------------------------------------------------------------
 
+  // the name before an input method's composition started
+  const composedFrom = useRef("");
   const commitName = () => {
     const next = (props.onTypedName ?? onName)(draft);
     setDraft(next);
@@ -881,23 +906,29 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
           onBack={() => go("home")}
         />
       );
-    else if (view === "game-passwords" && gamePasswordsOn && user && !user.isGuest)
+    else if (view === "game-passwords" && gamePasswordsFeature && user && !user.isGuest)
       body = (
         <GamePasswords
           login={user.gid}
           passwords={gamePasswords}
-          shown={newGamePassword}
           busy={busy}
           error={error}
-          labelError={fields.label ?? null}
-          onCreate={createGamePassword}
-          onShow={showGamePassword}
           onRevoke={(p) => void revokeGamePassword(p)}
           onBack={() => go("home")}
         />
       );
     else if (view === "confirm" && pending)
-      body = <ConfirmLink pending={pending} busy={busy} error={error} onConfirm={confirm} onCancel={() => go("home", t("profile.notice.nothingLinked"))} />;
+      body = (
+        <ConfirmLink
+          pending={pending}
+          busy={busy}
+          error={error}
+          passwordError={fields.confirmPassword ?? null}
+          onPasswordTyped={() => fields.confirmPassword && setFields({})}
+          onConfirm={(password) => void confirm(password)}
+          onCancel={() => go("home", t("profile.notice.nothingLinked"))}
+        />
+      );
   }
 
   // hovering a lane or a button gives it the focus, as in the in-game menu, unless a field
@@ -937,7 +968,15 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
               aria-label={t("profile.aria.name")}
               aria-describedby="profile-who"
               onChange={(e) => {
-                const next = typedName(e.target.value);
+                // an input method composing a letter (a dead key's accent, an IME): the name is filtered once it is done
+                if ((e.nativeEvent as InputEvent).isComposing) return setDraft(e.target.value);
+                const next = typedName(e.target.value, draft);
+                setDraft(next.value);
+                if (next.refused.length) setNotice(t("profile.notice.nameLetters", { letters: next.refused.join(" ") }));
+              }}
+              onCompositionStart={() => (composedFrom.current = draft)}
+              onCompositionEnd={(e) => {
+                const next = typedName(e.currentTarget.value, composedFrom.current);
                 setDraft(next.value);
                 if (next.refused.length) setNotice(t("profile.notice.nameLetters", { letters: next.refused.join(" ") }));
               }}

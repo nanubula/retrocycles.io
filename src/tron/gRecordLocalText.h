@@ -2,7 +2,8 @@
 // as the server says it in its console and centre lines. The client gets these lines already translated into the
 // server's language, so the matchers are made from the stock message templates of every bundled language file
 // (language/*.txt): player_free_frag "\1 core dumped \2.", player_teamkill, the suicide, collapse and admin lines, and
-// the round-win lines (player_win_survivor, _instant, _command, _conquest, gamestate_winner_winner). A line matches a
+// the round-win lines (player_win_survivor, _instant, _command, _conquest, gamestate_winner_winner), and the login lines
+// (login_message, login_message_special; without an administrator's order before them). A line matches a
 // template when its text with the colour codes removed is the template's text with each \N replaced by some text, and
 // each name in it is exactly one of the names given (players, teams). A line that more than one reading fits with
 // different names, or that no template fits (a custom server message), gives nothing. No game code here, so the unit
@@ -31,9 +32,11 @@ struct TextFacts
         Kind_Zone,          //!< victim died by a zone (its collapsing base)
         Kind_Other,         //!< victim died for another reason (an administrator)
         Kind_Winner,        //!< winner won the round (a team's or a one-player team's player's name)
+        Kind_Login,         //!< victim (the player) logged in as auth
     };
     Kind kind = Kind_None;
     std::string killer, victim, winner;     //!< names as given to Match
+    std::string auth;                       //!< Kind_Login: the auth, one word
 };
 
 class TextMatcher
@@ -52,7 +55,7 @@ private:
     struct Template
     {
         TextFacts::Kind kind = TextFacts::Kind_None;
-        int killer = 0, victim = 0, winner = 0, points = 0;   //!< which \N holds what (0: none)
+        int killer = 0, victim = 0, winner = 0, points = 0, auth = 0;   //!< which \N holds what (0: none)
         std::vector< std::string > literals;                    //!< text around the parameters: one more than params
         std::vector< int > params;                              //!< the \N of each parameter in order
     };

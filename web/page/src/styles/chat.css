@@ -226,6 +226,13 @@ body.is-profile-game .chat { display: none; }
   color: var(--ink);
 }
 
+/* a staff warning for this player (the room's player_notice, in the room's red): heavier, a red bar before it */
+.chat-line.is-server.is-staff {
+  font-weight: 600;
+  border-left: calc(4 * var(--u)) solid #ff4040;
+  padding-left: calc(8 * var(--u));
+}
+
 .chat-line.is-empty { animation: none; }
 
 /* ---- the Console view: the game's own text, raw ------------------------------------

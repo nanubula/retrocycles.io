@@ -163,8 +163,13 @@ void LowerPriority()
 
 std::string PlatformUrl()
 {
+#ifdef AA_DESKTOP_TEST_BUILD
+    // a test build can name another platform
     char const * const url = getenv( "RETROCYCLES_PLATFORM_URL" );
     return url && *url ? url : sg_defaultPlatform;
+#else
+    return sg_defaultPlatform;
+#endif
 }
 
 // ---- the install key ------------------------------------------------------------------------------------------

@@ -840,6 +840,8 @@ body.is-settings-look .frame::before { opacity: 0; }
 .st .pf-foot.st-esc { padding: calc(8 * var(--u)) calc(12 * var(--u)); box-shadow: none; }
 
 .st-foot-acts { display: flex; flex-wrap: wrap; gap: calc(26 * var(--u)); }
+/* at the right: ESC BACK while Esc steps back, then QUIT GAME on the desktop game, last at the bottom right */
+.st-foot-end { display: flex; align-items: center; gap: calc(26 * var(--u)); margin-left: auto; }
 
 .st-foot-act {
   margin: 0;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CLASSIC_HUD_OPTIONS, HUD_029, HUD_FILES_04, classicHudChoice, classicHudOptions, classicHudValues, is04, ownHudLabel } from "../src/settings/hudChoice.ts";
+import { CLASSIC_HUD_OPTIONS, HUD_029, HUD_FILES_04, classicHudChoice, classicHudOptions, classicHudValues, cockpitFileText, is04, ownHudLabel } from "../src/settings/hudChoice.ts";
 
 const GAME_LIST = [
   { file: "Anonymous/standard-0.0.1.aacockpit.xml", title: "0.4 Standard", builtIn: true },
@@ -43,6 +43,12 @@ test("the player's own HUD files come after the built-in ones, by the game's lis
   );
   assert.deepEqual(options.slice(3).map((o) => ("raw" in o ? o.raw : "")), ["vov/mine-0.0.1", "zed"]);
   assert.equal(ownHudLabel("x/Y.AACOCKPIT.XML"), "x/Y");
+});
+
+test("a HUD file with a blank in its name goes to the game in quotes", () => {
+  assert.deepEqual(classicHudValues("my hud.aacockpit.xml"), [["COCKPIT_FILE", '"my hud.aacockpit.xml"'], ["SHOW_HUD", "1"]]);
+  assert.equal(cockpitFileText('a "b"\\c.aacockpit.xml'), '"a \\"b\\"\\\\c.aacockpit.xml"');
+  assert.equal(cockpitFileText("vov/mine-0.0.1.aacockpit.xml"), "vov/mine-0.0.1.aacockpit.xml");
 });
 
 test("a COCKPIT_FILE the list does not have shows as itself and is never written over", () => {

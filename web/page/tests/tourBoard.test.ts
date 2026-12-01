@@ -15,19 +15,19 @@ function team(id: string, name: string, seed: number | null, roster: string[]): 
 }
 const ref = (t: Team): TeamRef => ({ id: t.id, name: t.name, tag: t.tag, colour: t.colour });
 
-const RED = team("red", "Redemption", 1, ["Vex", "Kestrel", "Morrow"]);
-const PDM = team("pdm", "Paradigm", 2, ["Orbit", "Lumen", "Cask"]);
+const RED = team("red", "Driftglass", 1, ["Vex", "Kestrel", "Morrow"]);
+const TDM = team("tdm", "Tidemark", 2, ["Orbit", "Lumen", "Cask"]);
 
 function final(extra: Partial<Match> = {}): Match {
   return {
     id: "f", stageId: "final", round: 1, label: "Final", bestOf: 3, scoreLimit: 100, startsAt: null, state: "live",
-    a: ref(RED), b: ref(PDM), placeholderA: null, placeholderB: null, seriesA: 1, seriesB: 0, winner: null,
+    a: ref(RED), b: ref(TDM), placeholderA: null, placeholderB: null, seriesA: 1, seriesB: 0, winner: null,
     games: [{ n: 1, scoreA: 100, scoreB: 86, state: "done", recordId: null }, { n: 2, scoreA: 40, scoreB: 52, state: "live", recordId: null }],
     ...extra
   };
 }
 
-function event(m: Match, teams: Team[] = [RED, PDM], state: TournamentDetail["state"] = "live"): TournamentDetail {
+function event(m: Match, teams: Team[] = [RED, TDM], state: TournamentDetail["state"] = "live"): TournamentDetail {
   const stage: Stage = { id: "final", kind: "bracket", name: "Final", state: "live", standings: null, matches: [m], tieBreakNeeded: false };
   return {
     slug: "ladle-184", series: "ladle", number: 184, name: "Ladle 184", kicker: "", mode: "fortress", state, startsAt: 0, checkInOpensAt: 0,
@@ -42,15 +42,15 @@ function player(name: string, teamId: number | null, team: string | null, score:
 }
 
 test("plainName drops colour codes, spaces and case", () => {
-  assert.equal(plainName("0xff0000Redemption "), "redemption");
+  assert.equal(plainName("0xff0000Driftglass "), "driftglass");
   assert.equal(plainName(null), "");
 });
 
 test("a room team named as a tournament team is that side, any case", () => {
   const sides = mapSides(
-    [{ key: "1", name: "PARADIGM", players: [] }, { key: "2", name: "0x3d7bffRedemption", players: [] }],
-    { name: "Redemption", roster: [] },
-    { name: "Paradigm", roster: [] }
+    [{ key: "1", name: "TIDEMARK", players: [] }, { key: "2", name: "0x3d7bffDriftglass", players: [] }],
+    { name: "Driftglass", roster: [] },
+    { name: "Tidemark", roster: [] }
   );
   assert.equal(sides.get("1"), "b");
   assert.equal(sides.get("2"), "a");
@@ -59,16 +59,16 @@ test("a room team named as a tournament team is that side, any case", () => {
 test("else the side most of its roster names are on", () => {
   const sides = mapSides(
     [{ key: "1", name: "Team blue", players: ["vex", "Kestrel", "Lumen", "Stranger"] }, { key: "2", name: "Team gold", players: ["Orbit", "Cask"] }],
-    { name: "Redemption", roster: RED.roster.map((r) => r.name) },
-    { name: "Paradigm", roster: PDM.roster.map((r) => r.name) }
+    { name: "Driftglass", roster: RED.roster.map((r) => r.name) },
+    { name: "Tidemark", roster: TDM.roster.map((r) => r.name) }
   );
   assert.equal(sides.get("1"), "a");
   assert.equal(sides.get("2"), "b");
 });
 
 test("no roster names, a tie, or two teams on one side: no side (never a wrong label)", () => {
-  const a = { name: "Redemption", roster: ["Vex", "Kestrel"] };
-  const b = { name: "Paradigm", roster: ["Orbit", "Lumen"] };
+  const a = { name: "Driftglass", roster: ["Vex", "Kestrel"] };
+  const b = { name: "Tidemark", roster: ["Orbit", "Lumen"] };
   const none = mapSides([{ key: "1", name: "Team blue", players: ["Nobody"] }, { key: "2", name: "Team gold", players: ["Vex", "Orbit"] }], a, b);
   assert.equal(none.get("1"), null);
   assert.equal(none.get("2"), null);
@@ -85,46 +85,46 @@ test("the player's own team is on top; the board shows the room's name where it 
     player("Lumen", 2, "Team gold", 25),
     player("Watcher", null, null, 0, { spectating: true })
   ];
-  const model = tourBoard(event(final()), "f", players, "player", "pdm")!;
+  const model = tourBoard(event(final()), "f", players, "player", "tdm")!;
   assert.deepEqual(model.blocks.map((b) => [b.name, b.side, b.score, b.series, b.mine]), [
-    ["Paradigm", "b", 45, 0, true],
-    ["Redemption", "a", 42, 1, false]
+    ["Tidemark", "b", 45, 0, true],
+    ["Driftglass", "a", 42, 1, false]
   ]);
   assert.deepEqual(model.blocks[0].players.map((p) => p.name), ["Lumen", "Orbit"]);
   assert.deepEqual(model.head, { event: "Ladle 184", stage: "Final", game: 2, bestOf: 3 });
 
   const strangers = [player("A", 1, "Team blue", 5, { local: true }), player("B", 2, "Team gold", 9)];
-  const unmapped = tourBoard(event(final()), "f", strangers, "player", "pdm")!;
+  const unmapped = tourBoard(event(final()), "f", strangers, "player", "tdm")!;
   assert.deepEqual(unmapped.blocks.map((b) => [b.name, b.side, b.series]), [["Team blue", null, null], ["Team gold", null, null]]);
 });
 
 test("without a local player in a team, the player's tournament side goes on top", () => {
-  const players = [player("Vex", 1, "Redemption", 30), player("Orbit", 2, "Paradigm", 20)];
-  const model = tourBoard(event(final()), "f", players, "player", "pdm")!;
+  const players = [player("Vex", 1, "Driftglass", 30), player("Orbit", 2, "Tidemark", 20)];
+  const model = tourBoard(event(final()), "f", players, "player", "tdm")!;
   assert.deepEqual(model.blocks.map((b) => b.side), ["b", "a"]);
 });
 
 test("a spectator sees seed order, whoever leads and whatever the room's team order", () => {
-  const players = [player("Orbit", 1, "Paradigm", 90), player("Vex", 2, "Redemption", 10)];
+  const players = [player("Orbit", 1, "Tidemark", 90), player("Vex", 2, "Driftglass", 10)];
   const model = tourBoard(event(final()), "f", players, "spectator")!;
-  assert.deepEqual(model.blocks.map((b) => b.name), ["Redemption", "Paradigm"]);
+  assert.deepEqual(model.blocks.map((b) => b.name), ["Driftglass", "Tidemark"]);
   const bug = scoreBug(model)!;
-  assert.deepEqual([bug[0].name, bug[0].series, bug[0].score, bug[1].score, bug[1].series, bug[1].name], ["Redemption", 1, 10, 90, 0, "Paradigm"]);
+  assert.deepEqual([bug[0].name, bug[0].series, bug[0].score, bug[1].score, bug[1].series, bug[1].name], ["Driftglass", 1, 10, 90, 0, "Tidemark"]);
   // seed 1 on side b: side b first
-  const flipped = final({ a: ref(PDM), b: ref(RED), seriesA: 0, seriesB: 1 });
-  assert.deepEqual(seedOrder(flipped, [RED, PDM]), ["b", "a"]);
-  assert.deepEqual(tourBoard(event(flipped), "f", players, "spectator")!.blocks.map((b) => b.name), ["Redemption", "Paradigm"]);
+  const flipped = final({ a: ref(TDM), b: ref(RED), seriesA: 0, seriesB: 1 });
+  assert.deepEqual(seedOrder(flipped, [RED, TDM]), ["b", "a"]);
+  assert.deepEqual(tourBoard(event(flipped), "f", players, "spectator")!.blocks.map((b) => b.name), ["Driftglass", "Tidemark"]);
 });
 
 test("teams without a side follow the sided ones in the game's team order", () => {
   const block = (key: string, side: "a" | "b" | null, score: number): BoardBlock => ({ key, side, team: null, name: key, score, series: null, players: [], mine: false });
-  const order = orderBlocks([block("3", null, 50), block("2", null, 90), block("1", "b", 0)], "spectator", final(), [RED, PDM], null);
+  const order = orderBlocks([block("3", null, 50), block("2", null, 90), block("1", "b", 0)], "spectator", final(), [RED, TDM], null);
   assert.deepEqual(order.map((b) => b.key), ["1", "2", "3"]);
 });
 
 test("a best of 1 has no series and no game number; the game on now in a best of 3", () => {
   const rr = final({ bestOf: 1, label: "Round 2", games: [{ n: 1, scoreA: 10, scoreB: 4, state: "live", recordId: null }] });
-  const model = tourBoard(event(rr), "f", [player("Vex", 1, "Redemption", 3), player("Orbit", 2, "Paradigm", 1)], "spectator")!;
+  const model = tourBoard(event(rr), "f", [player("Vex", 1, "Driftglass", 3), player("Orbit", 2, "Tidemark", 1)], "spectator")!;
   assert.equal(model.head.game, null);
   assert.deepEqual(model.blocks.map((b) => b.series), [null, null]);
   assert.equal(gameNow(final({ games: [{ n: 1, scoreA: 100, scoreB: 3, state: "done", recordId: null }] })), 2);
@@ -140,7 +140,7 @@ test("the home bar features the live final, else a live match; its score is the 
   assert.equal(f.stage, "Final");
   assert.deepEqual(liveScore(f.match), [40, 52]);
   assert.equal(featuredMatch(event(final({ state: "scheduled" }))), null);
-  assert.equal(featuredMatch(event(final(), [RED, PDM], "check_in")), null);
+  assert.equal(featuredMatch(event(final(), [RED, TDM], "check_in")), null);
   const rr: Stage = { id: "rr", kind: "round_robin", name: "Round robin", state: "live", standings: [], tieBreakNeeded: false, matches: [final({ id: "r1", stageId: "rr", label: "Round 1", bestOf: 1 })] };
   const both = event(final({ state: "scheduled" }));
   both.stages = [rr, ...both.stages];

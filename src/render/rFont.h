@@ -35,6 +35,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tString.h"
 #include "tColor.h"
 
+#include <vector>
+
 class rFont:public rFileTexture{
     int offset;
     REAL cwidth;
@@ -89,6 +91,11 @@ struct rTrueTypeFace
     int descender = 0;     //!< below the baseline: zero or less
     int widestAdvance = 0; //!< the widest of the characters 32 to 126
 };
+
+//! the largest glyph size: what a slot of the glyph texture (256 pixels with a pixel of space on each side) holds
+constexpr int sr_trueTypePpemMax = 254;
+//! the largest LINE_HEIGHT
+constexpr float sr_lineHeightMax = 10;
 
 //! how a TrueType font fills one character cell of rTextField, in screen pixels
 struct rTrueTypeCell
@@ -146,6 +153,12 @@ class rTextField{
     int cursorPos; // position of the cursor (number of chars to come)
 
     REAL cursor_x,cursor_y; // position on the screen
+
+    // a text field's selection (SetSelection): its ends counted as cursorPos is, and the boxes it covers (x0 y0 x1 y1)
+    bool selecting;
+    int  selectFrom, selectTo;
+    std::vector< REAL > selectBoxes;
+    void ShiftPositions( int by ); //!< cursorPos and the selection's ends move by as much
 
     void FlushLine(int len,bool newline=true);
     void FlushLine(bool newline=true);
@@ -244,6 +257,13 @@ public:
         cursorPos=p;
     }
 
+    //! the characters from `from` to before `to` show as selected (a box over them), counted as SetCursor's position
+    void SetSelection(int from,int to){
+        selecting=from<to;
+        selectFrom=from;
+        selectTo=to;
+    }
+
     void ResetColor(){
         FlushLine(false);
         color_ = defaultColor_;
@@ -277,8 +297,10 @@ template<class T> rTextField & operator<<(rTextField &c,const T &x){
     return c.StringOutput(out);
 }
 
+// selectFrom, selectTo: the characters shown as selected (rTextField::SetSelection), with a cursor only
 void DisplayText(REAL x,REAL y,REAL w,REAL h,const char *text,int center=0,
-                 int cursor=0,int cursorPos=0, rTextField::ColorMode colorMode = rTextField::COLOR_USE );
+                 int cursor=0,int cursorPos=0, rTextField::ColorMode colorMode = rTextField::COLOR_USE,
+                 int selectFrom=0, int selectTo=0 );
 
 void DisplayTextAutoWidth(REAL x,REAL y,const char *text,REAL h=rCHEIGHT_NORMAL,int center=0,
                  int cursor=0,int cursorPos=0, rTextField::ColorMode colorMode = rTextField::COLOR_USE );

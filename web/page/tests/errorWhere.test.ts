@@ -1,7 +1,7 @@
 // client_error's `where` (src/platform/errorWhere.ts): which of the page's own files, never another's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { whereOfFile, whereOfStack } from "../src/platform/errorWhere.ts";
+import { browserNotice, whereOfFile, whereOfStack } from "../src/platform/errorWhere.ts";
 
 const O = "https://retrocycles.io";
 
@@ -37,4 +37,12 @@ test("a stack with no frame of ours is not ours; none at all is unknown", () => 
   assert.equal(whereOfStack("Error\n    at https://www.googletagmanager.com/gtag/js?id=G-1:1:2", O), null);
   assert.equal(whereOfStack("Error: aborted", O), "unknown");
   assert.equal(whereOfStack(undefined, O), "unknown");
+});
+
+test("the browser's ResizeObserver loop notice is no error of ours", () => {
+  assert.equal(browserNotice("ResizeObserver loop completed with undelivered notifications."), true);
+  assert.equal(browserNotice("ResizeObserver loop limit exceeded"), true);
+  assert.equal(browserNotice("Uncaught ResizeObserver loop completed with undelivered notifications."), true);
+  assert.equal(browserNotice("Uncaught TypeError: x is undefined"), false);
+  assert.equal(browserNotice(undefined), false);
 });

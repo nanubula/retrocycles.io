@@ -22,13 +22,19 @@ export const FALLBACK_SERVERS: ServerEntry[] = [
   { name: "this host", url: "/signal", description: "wss://<host>/signal through Caddy" }
 ];
 
+// the list when servers.json cannot be read or is empty: none in the desktop client (it has no host of its own to
+// signal through, and "this host" is a developer's entry), else the page's own host
+export function fallbackServers(): ServerEntry[] {
+  return isDesktop() ? [] : FALLBACK_SERVERS;
+}
+
 // `ok` is false when servers.json could not be read (the board says so and lists the fallback)
 export async function loadServers(): Promise<{ list: ServerEntry[]; ok: boolean }> {
   try {
     const response = await fetch("./servers.json", { cache: "no-cache" });
     if (!response.ok) throw new Error("HTTP " + response.status);
     const list: unknown = await response.json();
-    if (!Array.isArray(list)) return { list: FALLBACK_SERVERS, ok: false };
+    if (!Array.isArray(list)) return { list: fallbackServers(), ok: false };
     const servers = list
       .filter((s): s is ServerEntry => !!s && typeof s.url === "string" && typeof s.name === "string")
       .map((s) => ({
@@ -39,9 +45,9 @@ export async function loadServers(): Promise<{ list: ServerEntry[]; ok: boolean 
         platformLogin: s.platformLogin === true ? true : undefined,
         lobby: s.lobby && typeof s.lobby === "object" ? s.lobby : undefined
       }));
-    return servers.length ? { list: servers, ok: true } : { list: FALLBACK_SERVERS, ok: false };
+    return servers.length ? { list: servers, ok: true } : { list: fallbackServers(), ok: false };
   } catch {
-    return { list: FALLBACK_SERVERS, ok: false };
+    return { list: fallbackServers(), ok: false };
   }
 }
 
@@ -122,6 +128,7 @@ export interface ServerView {
   pingUrl: string | null; // a host near the server the page times for its ping
   version: string | null;
   release: string | null; // the full release (the build's tail too), else the version
+  rubber: number | null; // CYCLE_RUBBER; null: the server does not send it (stock servers do not)
   roster: RosterPlayer[] | null; // null: the server does not publish its players
   friends: number; // friends of the player in this room now
 }
@@ -205,9 +212,15 @@ export function toView(
     pingUrl: str(l.pingUrl),
     version: str(l.version),
     release: str(l.release) ?? str(l.version),
+    rubber: rubberOf(l.rubber),
     roster,
     friends: Math.max(counted, roster ? roster.filter((p) => p.friend).length : 0, num(l.friends) ?? 0)
   };
+}
+
+function rubberOf(v: unknown): number | null {
+  const n = num(v);
+  return n !== null && n >= 0 ? n : null;
 }
 
 function timed(url: unknown, pings?: ReadonlyMap<string, number>): number | null {

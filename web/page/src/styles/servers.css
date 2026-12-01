@@ -523,6 +523,8 @@ body.is-servers.is-settings .sb > * {
 /* a friend is here: the online square, as before an online friend in the Friends panel */
 .sb-here { flex: none; display: inline-block; width: calc(8 * var(--u)); height: calc(8 * var(--u)); margin-right: calc(6 * var(--u)); background: var(--online); }
 .sb-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* CYCLE_RUBBER, from the servers that send it: a fact a step above the description */
+.sb-rubber { flex: none; color: var(--ink-rest); font-variant-numeric: tabular-nums; }
 
 .sb-badge {
   flex: none;

@@ -36,6 +36,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rSysdep.h"
 #include "rConsole.h"
 #include "rViewport.h"
+#include "rDisplayList.h"
+#include "tToDo.h"
 #include "tConfiguration.h"
 #include "tSysTime.h"
 
@@ -330,6 +332,57 @@ static bool sr_SameScreen( rScreenSettings const & a, rScreenSettings const & b 
     return a.res == b.res && a.windowSize == b.windowSize && a.fullscreen == b.fullscreen &&
            a.colorDepth == b.colorDepth && a.zDepth == b.zDepth && a.displayIndex == b.displayIndex &&
            a.refreshRate == b.refreshRate;
+}
+
+bool sr_WindowSizeIsStock( rScreenSize const & size )
+{
+    return size.res == ArmageTron_640_480;
+}
+
+// room the frame and the title bar take around the window's own area (Windows at 200 %: about 16 across, 60 down)
+static int const sr_frameRoomW = 32, sr_frameRoomH = 80;
+
+void sr_DefaultWindowSize( int areaW, int areaH, int & w, int & h )
+{
+    int const maxW = std::max( areaW - sr_frameRoomW, 64 ), maxH = std::max( areaH - sr_frameRoomH, 64 );
+    w = areaW * 8 / 10;
+    h = w * 9 / 16;
+    if ( h > areaH * 8 / 10 )
+    {
+        h = areaH * 8 / 10;
+        w = h * 16 / 9;
+    }
+    // not smaller than the old default where the area has room for it
+    if ( w < 640 )
+    {
+        w = 640;
+        h = 360;
+    }
+    w = std::min( w, maxW ) & ~1;
+    h = std::min( h, maxH ) & ~1;
+}
+
+bool sr_FitWindowSize( int areaW, int areaH, int & w, int & h )
+{
+    int const maxW = std::max( areaW - sr_frameRoomW, 64 ), maxH = std::max( areaH - sr_frameRoomH, 64 );
+    if ( w <= maxW && h <= maxH )
+        return false;
+    w = std::min( w, maxW );
+    h = std::min( h, maxH );
+    return true;
+}
+
+bool sr_FitWindowPlace( int areaX, int areaY, int areaW, int areaH, int w, int h, int & x, int & y )
+{
+    // the title bar above the window's own area, a thin frame on the other sides (sr_frameRoomW, sr_frameRoomH)
+    int const left = sr_frameRoomW / 2, top = sr_frameRoomH - sr_frameRoomW / 2;
+    int const minX = areaX + left, maxX = std::max( minX, areaX + areaW - left - w );
+    int const minY = areaY + top, maxY = std::max( minY, areaY + areaH - sr_frameRoomW / 2 - h );
+    int const fitX = std::min( std::max( x, minX ), maxX ), fitY = std::min( std::max( y, minY ), maxY );
+    bool const moved = fitX != x || fitY != y;
+    x = fitX;
+    y = fitY;
+    return moved;
 }
 
 int sr_FullscreenDisplayIndex( int chosen, int displayCount )
@@ -656,6 +709,39 @@ void sr_WindowFrame()
     }
 }
 
+// the window size for a window that opens now: the stock 640x480 becomes a size for the display it opens on
+// (sr_DefaultWindowSize), and no size is larger than that display's usable area. A size the player chose stays
+static void sr_FitWindowToDisplay( rScreenSize & size )
+{
+    SDL_DisplayID display = 0;
+    if ( sr_window && !currentScreensetting.fullscreen )
+        display = SDL_GetDisplayForWindow( sr_window );
+    else if ( sr_windowPosX != WINDOW_POS_UNSET && sr_windowPosY != WINDOW_POS_UNSET )
+    {
+        SDL_Point const at = { sr_windowPosX, sr_windowPosY };
+        display = SDL_GetDisplayForPoint( &at );
+    }
+    else if ( sr_window )
+        display = SDL_GetDisplayForWindow( sr_window );
+    if ( !display )
+        display = SDL_GetPrimaryDisplay();
+    SDL_Rect area;
+    if ( !display || !SDL_GetDisplayUsableBounds( display, &area ) || area.w <= 0 || area.h <= 0 )
+        return;
+    int w = 0, h = 0;
+    if ( sr_WindowSizeIsStock( size ) )
+        sr_DefaultWindowSize( area.w, area.h, w, h );
+    else
+    {
+        size.UpdateSize();
+        w = size.width;
+        h = size.height;
+        if ( w <= 0 || h <= 0 || !sr_FitWindowSize( area.w, area.h, w, h ) )
+            return;
+    }
+    size = rScreenSize( w, h );
+}
+
 // where a new window of this size opens: where the player left it, if a display still shows enough of it
 static void sr_WindowStartPos( int w, int h, int & x, int & y )
 {
@@ -675,8 +761,10 @@ static void sr_WindowStartPos( int w, int h, int & x, int & y )
         int const overlapH = std::min( sr_windowPosY + h, bounds.y + bounds.h ) - std::max( sr_windowPosY, bounds.y );
         if ( overlapW >= 100 && overlapH >= 100 )
         {
+            // all of it on that display, the title bar too (a new default size at an old place ran off its edge)
             x = sr_windowPosX;
             y = sr_windowPosY;
+            sr_FitWindowPlace( bounds.x, bounds.y, bounds.w, bounds.h, w, h, x, y );
             break;
         }
     }
@@ -686,6 +774,7 @@ static void sr_WindowStartPos( int w, int h, int & x, int & y )
 void sr_WindowMoved() {}
 void sr_WindowFrame() {}
 static void sr_KeepWindowSize() {}
+static void sr_FitWindowToDisplay( rScreenSize & ) {}
 #if SDL_VERSION_ATLEAST(2,0,0)
 static void sr_WindowStartPos( int, int, int & x, int & y ) { x = y = SDL_WINDOWPOS_CENTERED; }
 #endif
@@ -701,8 +790,20 @@ void sr_WindowResized()
     SDL_GL_GetDrawableSize( sr_window, &width, &height );
     if ( width > 0 && height > 0 )
     {
+        // the display lists keep the screen's coordinates of the old size, the classic console's lines among them
+        // (sr_ChangeWindowInPlace clears them at once). Here at the next safe moment: a drag can change the size
+        // while a list is made
+        if ( width != sr_screenWidth || height != sr_screenHeight )
+            st_ToDoOnce( &rDisplayList::ClearAll );
         sr_screenWidth = width;
         sr_screenHeight = height;
+#if defined( AA_GLES2 ) && !defined( __EMSCRIPTEN__ )
+        // the offscreen frame takes the new size at once, not after the next swap: a menu that draws one frame and
+        // then waits for a key (the classic Esc menu after Alt+Enter) drew it into the frame of the old size, and the
+        // window kept that picture, the menu in the corner of the old size
+        if ( sr_glContext )
+            sr_GLES2FrameSetup( sr_screenWidth, sr_screenHeight, sr_GLES2FrameSamples() );
+#endif
     }
     sr_KeepWindowSize();
 #endif
@@ -719,6 +820,8 @@ static bool sr_ChangeWindowInPlace()
         return false;
 
     rScreenSize & res = currentScreensetting.fullscreen ? currentScreensetting.res : currentScreensetting.windowSize;
+    if ( !currentScreensetting.fullscreen )
+        sr_FitWindowToDisplay( res );
     res.UpdateSize();
     sr_windowChanging = true;
 
@@ -757,6 +860,11 @@ static bool sr_ChangeWindowInPlace()
     sr_windowChanging = false;
 
     sr_WindowResized();
+    // the next frame without the lists of the old size: the first frames after Alt+Enter from 640x480 into 2560x1440
+    // drew the classic console at the window's size (twice as wide). In fullscreen a window capture (OBS window
+    // capture, Discord, Windows Graphics Capture, PrintWindow) keeps showing the last frame the compositor drew, one
+    // of those first ones: the large text of the Sanity report was that picture
+    rDisplayList::ClearAll();
     sr_ApplySwapInterval();
     // the player's own change, on a fallback too
     sr_onFallback = false;
@@ -910,6 +1018,8 @@ static bool lowlevel_sr_InitDisplay(){
 #ifndef DIRTY
     currentScreensetting.useSDL = true;
 #endif
+    if ( !currentScreensetting.fullscreen )
+        sr_FitWindowToDisplay( res );
     res.UpdateSize();
     sr_screenWidth = res.width;
     sr_screenHeight= res.height;

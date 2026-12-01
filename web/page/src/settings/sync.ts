@@ -56,6 +56,8 @@ const PAGE_KEYS: Readonly<Record<string, RegExp>> = {
   "rc.aliveCount": /^1$/,
   // MODERN's kill feed (hudStyle.ts): "off" while it is off, else not set
   "rc.killFeed": /^off$/,
+  // CLASSIC's kill feed (hudStyle.ts): "1" while it is on, else not set
+  "rc.killFeedClassic": /^1$/,
   "rc.lang": /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/
 };
 

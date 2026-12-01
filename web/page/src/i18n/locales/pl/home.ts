@@ -39,7 +39,6 @@ export const home = {
 
   "home.social.friendsOff": "na tej platformie nie ma znajomych",
   "home.social.needAccount": "załóż konto, aby dodawać znajomych (Profil, prawy górny róg)",
-  "home.social.noAccount": "{name} nie ma konta i nie można go dodać",
   "home.social.friendsNow": "ty i {name} jesteście teraz znajomymi",
   "home.social.requestSent": "wysłano zaproszenie do znajomych: {name}",
   "home.social.mutedEverywhere": "{name} jest wyciszony we wszystkich pokojach",
@@ -57,7 +56,7 @@ export const home = {
   "home.embed.play": "Graj",
   "home.embed.loading": "Wczytywanie",
   "home.embed.say": "Świetlne motory w przeglądarce. Bez pobierania.",
-  "home.embed.together": "Jesteś tu {together}. Każdy, kto naciśnie GRAJ, jedzie w jednym pokoju.",
+  "home.embed.together": "Jesteś tu {together}. Wszyscy gracze, którzy naciśną GRAJ, trafiają do tego samego pokoju.",
   "home.discord.together": "Jesteś tu {together}. SZYBKA GRA umieszcza was wszystkich w jednym pokoju.",
   "home.embed.withOne": "z {a}",
   "home.embed.withTwo": "z {a} i {b}",
@@ -96,6 +95,7 @@ export const home = {
 
   "home.cookies.aria": "Pliki cookie",
   "home.cookies.ask": "Czy możemy zbierać statystyki użycia i używać plików cookie Google Analytics, aby widzieć, jak ludzie znajdują grę i w nią grają?",
+  "home.cookies.askDesktop": "Czy możemy zbierać statystyki użycia, aby widzieć, jak ludzie znajdują grę i w nią grają?",
   "home.cookies.privacy": "Prywatność",
   "home.cookies.decline": "Odrzuć",
   "home.cookies.accept": "Akceptuj",
@@ -108,5 +108,10 @@ export const home = {
   "home.news.empty": "Nie ma jeszcze aktualności.",
   "home.news.asking": "Wczytywanie aktualności.",
   "home.news.failed": "Aktualności się nie wczytały. Kolejna próba przy następnym otwarciu dzwonka.",
-  "home.news.opens": "Otwiera się w nowej karcie."
+  "home.news.opens": "Otwiera się w nowej karcie.",
+  "home.quit.ask": "Zamknąć Retrocycles?",
+  "home.quit.yes": "Zamknij",
+  "home.quit.no": "Anuluj",
+  "home.staff.title": "Ostrzeżenie od zespołu Retrocycles",
+  "home.staff.ok": "Rozumiem"
 } satisfies Translation<typeof En>;

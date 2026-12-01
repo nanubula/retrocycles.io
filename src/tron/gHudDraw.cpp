@@ -113,8 +113,22 @@ public:
     }
 
 protected:
+    //! the text is no model texture: it is drawn also with TEXTURE_MODE_2 (Models) off. There the atlas was never made,
+    //! and every letter drew as a box of its colour. Off, it takes the default filters
+    virtual void OnSelect( bool )
+    {
+        loaded_ = false;
+        rISurfaceTexture::OnSelect( true );
+        if ( loaded_ && rTextureGroups::TextureMode[ rTextureGroups::TEX_OBJ ] < 0 )
+        {
+            glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR );
+            glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
+        }
+    }
+
     virtual void OnSelect()
     {
+        loaded_ = true;
         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
         gluBuild2DMipmaps( GL_TEXTURE_2D, GL_RGBA, width_, height_, GL_RGBA, GL_UNSIGNED_BYTE, &rgba_[0] );
@@ -127,6 +141,7 @@ private:
     int width_, height_;
     bool sharp_;
     bool tried_;
+    bool loaded_ = false; //!< OnSelect() uploaded the atlas in this selection
     std::vector< unsigned char > rgba_;
 };
 

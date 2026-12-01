@@ -55,6 +55,7 @@ const MAX_SEGMENTS = 64;
 const MAX_TEXT = 300;
 const MAX_SEGMENT_SECONDS = 120;
 const MAX_BEATS = 8;
+const BEAT_SLACK = 10; // seconds a beat may lie outside its segment's t0..t1 (a run-up, a fall just after)
 
 const text = (v: unknown, max = MAX_TEXT): v is string => typeof v === "string" && v.length <= max;
 const filled = (v: unknown, max = MAX_TEXT): v is string => text(v, max) && v.trim().length > 0;
@@ -91,6 +92,8 @@ function segmentOf(raw: unknown): HomeSegment | null {
     for (const raw of s.beats) {
       const b = beatOf(raw);
       if (!b || (beats.length && b.t < beats[beats.length - 1].t)) return null;
+      // a beat far from its window would have the camera walk a path for ever
+      if (b.t < s.t0 - BEAT_SLACK || b.t > s.t1 + BEAT_SLACK) return null;
       beats.push(b);
     }
   }

@@ -289,6 +289,9 @@ map_uri_help                      DEPRECIATED - use RESOURCE_REPOSITORY_SERVER a
 arena_axes_help                   In how many directions a cycle can turn 4 is the default, 6 is hexatron 
 resource_repository_client_help   URI the client uses to search for map files if they aren't stored locally. Better leave it alone 
 resource_repository_server_help   URI clients and the server use to search for map files if they aren't stored locally 
+resource_private_networks_help    If set to 1, the client also gets resources that a server names on a private network or on this computer (for a LAN server).
+resource_fetch_failed       ERROR: Cannot download \1: \2.\n
+resource_private_refused    The address is on a private network or on this computer. Set RESOURCE_PRIVATE_NETWORKS to 1 to get resources from a LAN server.\n
 
 # limits
 speed_factor_help		Speed modifier for the cycles
@@ -963,6 +966,7 @@ viewport_belongs_help		Assign this viewport to a player
 word_delimiters_help    Characters that count as word delimiters when skipping over words in a text input field.
 
 mouse_grab_help			Grab the mouse pointer, so it can't leave the window
+raw_keyboard_help		Windows: read the keyboard with raw input, so each key has an exact time (not steps of 15.6 ms). 0 reads it from window messages only.
 moviepack_help			Use the moviepack if available
 armagetron_version_help		your version of \g
 message_of_day_help		Message sent to clients on connection, if supported by the client, it will be displayed fullscreen
@@ -1200,14 +1204,17 @@ hud_modern_menu_leave               leave the game
 hud_modern_menu_players             players
 hud_modern_menu_training            training
 hud_modern_menu_esc                 esc
+hud_modern_menu_your_team           your team
+hud_modern_menu_no_team             no team
 hud_modern_menu_invite_copied       Link copied. Anyone with it can join this room:
 hud_modern_menu_invite_shown        Copy this link to invite others to this room:
 desktop_page_loading                Loading the Retrocycles menu...\n
 desktop_page_missing_title          Classic interface
-desktop_page_missing_text           The Retrocycles menus cannot run here (\1). The game runs with the classic menus. Installing the Microsoft Edge WebView2 Runtime brings the Retrocycles menus back.
+desktop_page_missing_text           The Retrocycles menus cannot run here (\1). The game runs with the classic menus. To get the Retrocycles menus, install the Microsoft Edge WebView2 Runtime.
 desktop_page_missing_line           The Retrocycles menus cannot run here: classic menus.\n
 desktop_page_missing_text_linux     The Retrocycles menus cannot run here (\1). The game runs with the classic menus.
 desktop_page_stopped                The Retrocycles menus stopped. The game goes on with the classic interface. Press Insert to start them again.\n
+desktop_clip_no_page                Clip not saved. Clips need the Retrocycles menus, and they are closed in this game.\n
 desktop_page_install_title          Retrocycles menus
 desktop_page_install_text           The Retrocycles menus need WebKitGTK 4.1 from your distribution (\1 is missing). Until it is installed, the game uses the classic menus.\n\nInstall it in a terminal:\n  \2\n\nThen choose "Try again".
 desktop_page_install_text_other     The Retrocycles menus need WebKitGTK 4.1 from your distribution (\1 is missing). Until it is installed, the game uses the classic menus.\n\nInstall WebKitGTK 4.1 with your distribution's package manager, then choose "Try again". "Commands for other distributions" shows the package names.
@@ -2261,7 +2268,7 @@ detail_floor_2tex_text		Dual Texture Plane
 detail_floor_2tex_help		Just as in "Textured Plane", the floor is an infinite textured plane. But here, the two groups of lines are drawn in two separate rendering steps, resulting in a much sharper image.
 
 browser_quality_text		Graphics Quality:
-browser_quality_help		How much the graphics may cost the GPU. Auto adjusts the quality and the render resolution to keep the game smooth.
+browser_quality_help		Sets the graphics detail. Auto changes the quality and the render resolution to keep the frame rate steady.
 browser_quality_auto_text	Auto
 browser_quality_auto_help	Measures the frame rate and picks the best quality this computer keeps smooth.
 browser_quality_low_text	Low
@@ -2426,8 +2433,8 @@ settings_import_later           Not Now
 settings_import_later_help      Starts with the default settings. System Settings has this list later.
 settings_import_none            No old install was found.
 settings_import_done_title      Imported Settings From \1
-settings_import_done            Imported \1 settings and \2 key binds.\n\nNot imported: \3 settings that may hold a password (the game asks once when a server wants one), \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names is in var/import_report.txt.
-settings_import_done_files      Imported \1 settings and \2 key binds, and copied \6 of your own files (.cfg files, textures and HUD files).\n\nNot imported: \3 settings that may hold a password (the game asks once when a server wants one), \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names and files is in var/import_report.txt.
+settings_import_done            Imported \1 settings and \2 key binds.\n\nNot imported: \3 settings that may hold a password, \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names is in var/import_report.txt.
+settings_import_done_files      Imported \1 settings and \2 key binds, and copied \6 of your own files (.cfg files, textures and HUD files).\n\nNot imported: \3 settings that may hold a password, \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names and files is in var/import_report.txt.
 settings_import_undo_text       Undo Import
 settings_import_undo_help       Puts back your settings from before the import, at the next start.
 settings_import_undo_title      Undo Import
@@ -3026,6 +3033,7 @@ resource_file_wrong_place_title Incorrect File Path
 resource_file_wrong_place     The resource file loaded from "\1" wants to be at "\2". Possible resolutions:\na) If you are not the author of the resource, you should move it to the right place given above and adapt the reference pointing to it.\nb) If you are the author and want the file to stay where it is, you can modify its <Resource> tag so it wants to be where you put it. Consult the documentation on how to do that.\n
 
 map_file_reverting           Reverting to last known working map \1.\n
+map_setting_refused          The map tried to change the setting \1. A map can change only game rule settings.\n
 
 #********************************************
 #********************************************

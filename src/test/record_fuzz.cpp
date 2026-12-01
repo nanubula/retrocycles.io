@@ -55,6 +55,10 @@ static std::vector< uint8_t > ValidEvents()
         Write( b, z );
         Clock k;
         Write( b, k );
+        std::vector< Auth > auths( 1 + i % 3 );
+        auths[0].player = uint16_t( i % 7 );
+        auths[0].auth = "p@forums";
+        WriteAuths( b, auths );
     }
     return b;
 }

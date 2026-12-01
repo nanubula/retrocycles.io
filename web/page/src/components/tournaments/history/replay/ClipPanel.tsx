@@ -4,7 +4,9 @@
 // and SIGN IN), then the link with COPY LINK, and DOWNLOAD VIDEO.
 // - The camera (Clips v2, one for the whole clip): FOLLOW a player, chosen in the list of the round's players by
 //   team (the cycle on camera when the panel opened, else the first); AUTO, the viewer's auto camera; FREE, the free
-//   camera flown to a view (its keys in one line) that is saved as it stands.
+//   camera flown to a view (its keys in one line) that is saved as it stands. FOLLOW with "Use my own camera" on says
+//   in one line that the clip keeps the maker's camera settings (clipsModel.ts ClipView). PLAYER'S VIEW: a
+//   player's own camera, only offered where the round has a view; the list then has only the players with one.
 // The preview loops the window while the panel is open (Replay.tsx). Nothing here talks to the platform.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { clockText } from "../../../../platform/history";
@@ -23,6 +25,7 @@ export const LIMIT_WORD: Record<VideoLimit, PlainKey> = { "10": "clip.v.under10"
 
 const CAM_WORD: Record<ClipCam, PlainKey> = {
   follow: "clip.cam.follow",
+  view: "clip.cam.view",
   auto: "clip.cam.auto",
   spot: "clip.cam.free"
 };
@@ -46,7 +49,9 @@ interface ClipPanelProps {
   cams: readonly ClipCam[];
   onCam(c: ClipCam): void;
   teams: ClipTeam[];
-  follow: number | null; // FOLLOW's player
+  follow: number | null; // FOLLOW's or PLAYER'S VIEW's player
+  viewIds?: readonly number[]; // the players whose own view the round has (PLAYER'S VIEW lists only them)
+  ownCam?: boolean; // FOLLOW keeps the maker's own camera settings
   onFollow(id: number): void;
   title: string;
   onTitle(v: string): void;
@@ -87,10 +92,10 @@ export function ClipPanel(p: ClipPanelProps) {
       <header className="rp-clip-head">
         <h2 className="rp-clip-h">{t("clip.head")}</h2>
         <span className="rp-clip-len">{secondsWord(len)}</span>
-        <button type="button" className="rp-clip-range" onClick={p.onStart} title={t("clip.fromStart")}>
+        <button type="button" className="rp-clip-range" onClick={p.onStart} data-tip={t("clip.fromStart")}>
           {t("clip.range", { from: clockText(p.win.from), to: clockText(p.win.to) })}
         </button>
-        <button type="button" className="rp-icon-btn is-small rp-clip-x" onClick={p.onClose} aria-label={t("clip.close")} aria-keyshortcuts={p.clipKey ?? undefined} title={t("clip.close") + (p.clipKey ? "  " + comboLabel(p.clipKey) : "")}>
+        <button type="button" className="rp-icon-btn is-small rp-clip-x" onClick={p.onClose} aria-label={t("clip.close")} aria-keyshortcuts={p.clipKey ?? undefined} data-tip={t("clip.close") + (p.clipKey ? "  " + comboLabel(p.clipKey) : "")}>
           <Glyph name="close" />
         </button>
       </header>
@@ -105,9 +110,9 @@ export function ClipPanel(p: ClipPanelProps) {
               </button>
             ))}
           </div>
-          {p.cam === "follow" && p.teams.length > 0 && (
+          {(p.cam === "follow" || p.cam === "view") && p.teams.length > 0 && (
             <div className="rp-clip-who" role="radiogroup" aria-label={t("clip.player")}>
-              {p.teams.map((g) => (
+              {(p.cam === "view" ? p.teams.map((g) => ({ ...g, players: g.players.filter((x) => p.viewIds?.includes(x.id)) })).filter((g) => g.players.length) : p.teams).map((g) => (
                 <div key={g.key} className="rp-clip-team" style={{ "--side": g.colour } as CSSProperties}>
                   <span className="rp-clip-team-h">{g.name}</span>
                   {g.players.map((x) => (
@@ -128,6 +133,8 @@ export function ClipPanel(p: ClipPanelProps) {
               ))}
             </div>
           )}
+          {p.cam === "follow" && p.ownCam && <p className="rp-msay">{t("clip.ownCam")}</p>}
+          {p.cam === "view" && <p className="rp-msay">{t("clip.viewSay")}</p>}
           {p.cam === "spot" && (
             <p className="rp-clip-fly">
               <span className="rp-kc">W A S D</span>
@@ -288,7 +295,7 @@ export function VideoLine({ video, choice, support, onChoice, onVideo, onCancel,
               {offered.map((x) => {
                 const can = !support || support[x];
                 return (
-                  <button key={x} type="button" role="radio" aria-checked={choice.res === x} disabled={!can} title={can ? undefined : t(desktop ? "clip.v.resCannotHere" : "clip.v.resCannot")} className={"rp-seg-btn" + (choice.res === x ? " is-on" : "")} onClick={() => onChoice({ ...choice, res: x })}>
+                  <button key={x} type="button" role="radio" aria-checked={choice.res === x} disabled={!can} data-tip={can ? undefined : t(desktop ? "clip.v.resCannotHere" : "clip.v.resCannot")} className={"rp-seg-btn" + (choice.res === x ? " is-on" : "")} onClick={() => onChoice({ ...choice, res: x })}>
                     {x}
                   </button>
                 );
@@ -312,7 +319,7 @@ export function VideoLine({ video, choice, support, onChoice, onVideo, onCancel,
             )}
           </>
         )}
-        <button type="button" className="rp-clip-btn rp-video-go" onClick={onVideo} title={t("clip.v.say", { n: num(Math.round(seconds)) })}>
+        <button type="button" className="rp-clip-btn rp-video-go" onClick={onVideo} data-tip={t("clip.v.say", { n: num(Math.round(seconds)) })}>
           <Glyph name="download" />
           {t("clip.v.download")}
           {choice && <span className="rp-video-about">{t("clip.v.about", { size: megabytes(videoBytes(choice, seconds)) })}</span>}

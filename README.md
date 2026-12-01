@@ -53,6 +53,17 @@ In installed version, the documentation directory is usually located in /usr/loc
 
 Better documentation is on our [Wiki](https://wiki.armagetronad.org/index.php?title=PlayingGettingStarted).
 
+## What the Retrocycles client sends
+
+The play page and the Retrocycles desktop client send usage statistics to retrocycles.io: which screens and controls
+are used, how long loading and connecting take, and the kind of error when something breaks. Never names, chat or
+anything else you type. Where the law asks for consent, they ask first; you can turn them off in Settings (PLAYER,
+"send usage statistics"), and Global Privacy Control turns them off too. The desktop client also asks before it sends
+a crash report, registers its own integrity key for our rooms, and checks GitHub for updates. Only official release
+builds send usage statistics: a desktop client built from this source, or a fork, sends none, because only an install
+from a release package has the updater's release file that the page checks for. The privacy policy at
+[retrocycles.io/privacy](https://retrocycles.io/privacy/) has the details.
+
 ## Community
 
 - Most of the activity nowadays is on Discord, use [this invite](https://discord.gg/dcpaauj).

@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import type { Match, ReplayIndex, Team, TournamentDetail } from "../../../platform/tournamentTypes";
 import { closedWord, scoreText, tourErrorOf, type TourSource } from "../../../platform/tournaments";
-import { closedUnplayed, isBye } from "../../../platform/tournamentRules";
+import { closedUnplayed, isBye, isGamesMatch } from "../../../platform/tournamentRules";
 import { Icon } from "../../Icons";
 import { LiveMark, TeamMark } from "../parts";
 import { WatchButton } from "../Bracket";
@@ -146,7 +146,7 @@ export function MatchView({ e, matchId, source, go }: MatchViewProps) {
         <h1 className="vh">{e.name + " " + roundWord(m.label) + ": " + (m.a?.name ?? "") + " " + t("tour.match.vs") + " " + (m.b?.name ?? "")}</h1>
         <p className="mv-label">
           <span>{roundWord(m.label)}</span>
-          {!closedUnplayed(m) && <span className="mv-label-sub">{m.bestOf > 1 ? t("tour.match.bestOf", { n: m.bestOf, limit: m.scoreLimit }) : t("tour.match.to", { limit: m.scoreLimit })}</span>}
+          {!closedUnplayed(m) && <span className="mv-label-sub">{isGamesMatch(m) ? t("f4a.match.games", { n: m.bestOf, limit: m.scoreLimit }) : m.bestOf > 1 ? t("tour.match.bestOf", { n: m.bestOf, limit: m.scoreLimit }) : t("tour.match.to", { limit: m.scoreLimit })}</span>}
           <span className="mv-label-sub">{dayText(e.startsAt, !!e.history?.dateOnly)}</span>
         </p>
         <div className="mv-versus">

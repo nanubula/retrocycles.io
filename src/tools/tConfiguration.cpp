@@ -465,14 +465,112 @@ tConfItemBase::~tConfItemBase()
     }
 }
 
+// the held items (Hold): the item's text from before the hold, and who holds it
+struct tConfHeld
+{
+    std::string text;
+    tConfItemBase::Holder holder;
+};
+static std::map< tString, tConfHeld > & st_Held()
+{
+    static std::map< tString, tConfHeld > held;
+    return held;
+}
+
+bool tConfItemBase::Hold( tString const & name, Holder holder )
+{
+    tString key( name );
+    tToUpper( key );
+    tConfItemMap::iterator found = ConfItemMap().find( key );
+    if ( found == ConfItemMap().end() )
+        return false;
+    std::map< tString, tConfHeld > & held = st_Held();
+    if ( held.find( key ) == held.end() )
+    {
+        std::ostringstream text;
+        found->second->WriteVal( text );
+        tConfHeld h;
+        h.text = text.str();
+        h.holder = holder;
+        held[ key ] = h;
+    }
+    return true;
+}
+
+void tConfItemBase::Release( tString const & name, Holder holder )
+{
+    tString key( name );
+    tToUpper( key );
+    std::map< tString, tConfHeld > & held = st_Held();
+    std::map< tString, tConfHeld >::iterator found = held.find( key );
+    if ( found != held.end() && found->second.holder == holder )
+        held.erase( found );
+}
+
+void tConfItemBase::ReleaseAll( Holder holder )
+{
+    std::map< tString, tConfHeld > & held = st_Held();
+    for ( std::map< tString, tConfHeld >::iterator i = held.begin(); i != held.end(); )
+    {
+        if ( i->second.holder == holder )
+            held.erase( i++ );
+        else
+            ++i;
+    }
+}
+
+void tConfItemBase::RestoreHeld( Holder holder )
+{
+    std::map< tString, tConfHeld > & held = st_Held();
+    std::vector< std::pair< tString, std::string > > back;
+    for ( std::map< tString, tConfHeld >::iterator i = held.begin(); i != held.end(); ++i )
+        if ( i->second.holder == holder )
+            back.push_back( std::make_pair( i->first, i->second.text ) );
+    ReleaseAll( holder );
+    tCurrentAccessLevel level( tAccessLevel_Owner, true );
+    bool const print = printChange;
+    printChange = false;
+    for ( size_t i = 0; i < back.size(); ++i )
+    {
+        tConfItemMap::iterator found = ConfItemMap().find( back[i].first );
+        if ( found == ConfItemMap().end() )
+            continue;
+        std::ostringstream now;
+        found->second->WriteVal( now );
+        if ( now.str() == back[i].second )
+            continue;
+        // the text as WriteVal gave it, read back the way user.cfg is
+        std::stringstream line( std::string( back[i].first ) + " " + back[i].second + "\n" );
+        LoadLine( line );
+    }
+    printChange = print;
+}
+
+bool tConfItemBase::HeldText( tString const & name, std::string & text )
+{
+    tString key( name );
+    tToUpper( key );
+    std::map< tString, tConfHeld > const & held = st_Held();
+    std::map< tString, tConfHeld >::const_iterator found = held.find( key );
+    if ( found == held.end() )
+        return false;
+    text = found->second.text;
+    return true;
+}
+
 void tConfItemBase::SaveAll(std::ostream &s){
     tConfItemMap & confmap = ConfItemMap();
+    std::map< tString, tConfHeld > const & held = st_Held();
     for(tConfItemMap::iterator iter = confmap.begin(); iter != confmap.end() ; ++iter)
     {
         tConfItemBase * ci = (*iter).second;
         if (ci->Save()){
             s << std::setw(28) << ci->title << " ";
-            ci->WriteVal(s);
+            std::map< tString, tConfHeld >::const_iterator h = held.find( iter->first );
+            if ( h != held.end() )
+                s << h->second.text;
+            else
+                ci->WriteVal(s);
             s << '\n';
         }
     }

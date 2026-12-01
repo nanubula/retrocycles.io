@@ -155,3 +155,19 @@ TEST_SUITE( "gDesktopSignIn" )
 }
 
 #endif // WIN32
+
+TEST_CASE( "the sign-in compares origins: scheme, host and port" )
+{
+    CHECK( gDesktopSignInOrigin( "https://retrocycles.io/#desktop-signin&port=5000" ) == "https://retrocycles.io" );
+    CHECK( gDesktopSignInOrigin( "HTTPS://RetroCycles.IO:443/x" ) == "https://retrocycles.io" );
+    CHECK( gDesktopSignInOrigin( "http://localhost:5173?x" ) == "http://localhost:5173" );
+    CHECK( gDesktopSignInOrigin( "http://localhost:80/" ) == "http://localhost" );
+    CHECK( gDesktopSignInOrigin( "https://[::1]:8443/" ) == "https://[::1]:8443" );
+    CHECK( gDesktopSignInOrigin( "https://retrocycles.io.example.com/" ) == "https://retrocycles.io.example.com" );
+    CHECK( gDesktopSignInOrigin( "https://retrocycles.io@example.com/" ).empty() );
+    CHECK( gDesktopSignInOrigin( "file:///etc/passwd" ).empty() );
+    CHECK( gDesktopSignInOrigin( "javascript://retrocycles.io/%0aalert(1)" ).empty() );
+    CHECK( gDesktopSignInOrigin( "https:///x" ).empty() );
+    CHECK( gDesktopSignInOrigin( "https://retrocycles.io\\x/" ).empty() );
+    CHECK( gDesktopSignInOrigin( "retrocycles.io" ).empty() );
+}

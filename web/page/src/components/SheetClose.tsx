@@ -8,7 +8,7 @@ import { t } from "../i18n";
 // label: the sheet's name, in the page's language ("Close {label}")
 export function SheetClose({ onClose, label }: { onClose(): void; label: string }) {
   return (
-    <button className="sheet-x" type="button" tabIndex={-1} aria-label={t("game.sheet.close", { what: label })} aria-keyshortcuts="Escape" title={t("game.sheet.closeTitle")} onClick={onClose}>
+    <button className="sheet-x" type="button" tabIndex={-1} aria-label={t("game.sheet.close", { what: label })} aria-keyshortcuts="Escape" data-tip={t("game.sheet.closeTitle")} onClick={onClose}>
       <span className="sheet-x-key" aria-hidden="true">
         {t("common.esc")}
       </span>

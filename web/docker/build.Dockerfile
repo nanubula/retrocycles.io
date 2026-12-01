@@ -5,7 +5,9 @@
 #
 # The SDL 1.2 and SDL2 packages stay: they bring the X11, Wayland, sound and image headers that SDL3, SDL3_image and SDL3_mixer
 # find when aa-sdl3 builds them.
-FROM ubuntu:22.04
+# ubuntu:22.04, pinned by the digest of its multi-platform index: a release build starts from the same image each time. To move it
+# to a newer 22.04 image: docker buildx imagetools inspect ubuntu:22.04, and take the "Digest:" line.
+FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     autoconf automake libtool pkg-config bison patch bzip2 make g++ \

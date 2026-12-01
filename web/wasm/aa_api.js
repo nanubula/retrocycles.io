@@ -39,7 +39,9 @@ var AA = (function () {
         recordFlush: ["aa_record_flush", null, []],
         replayInfo: ["aa_replay_info", "string", ["number", "number"]],
         replayView: ["aa_replay_view", "number", ["string"]],
+        replayViews: ["aa_replay_views", "number", ["number", "number"]],
         replayFly: ["aa_replay_fly", null, ["number", "number", "number", "number", "number", "number", "number"]],
+        replayGlance: ["aa_replay_glance", "number", ["number", "number"]],
         getState: ["aa_get_state", "string", []],
         getPlayers: ["aa_get_players", "string", []],
         getCycle: ["aa_get_cycle", "string", []],
@@ -54,6 +56,8 @@ var AA = (function () {
         setConfig: ["aa_set_config", "number", ["string", "string"]],
         listConfig: ["aa_list_config", "string", ["string"]],
         saveConfig: ["aa_save_config", null, []],
+        holdConfig: ["aa_hold_config", "number", ["string"]],
+        releaseConfig: ["aa_release_config", null, ["string"]],
         getBindings: ["aa_get_bindings", "string", []],
         getActions: ["aa_get_actions", "string", []],
         setBinding: ["aa_set_binding", "number", ["string", "number", "number"]],
@@ -381,6 +385,27 @@ var AA = (function () {
                 Module._free(ptr);
             }
         };
+        // a round's view file (API.md "replayViews"): the players' own views the page may show; then replayView
+        // { mode: "player", player } shows one. False for a file the client cannot read (an error event says why)
+        api.replayViews = function (bytes) {
+            need();
+            var data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+            if (!data.length)
+                return false;
+            if (Module.__aaBytes)
+                return Module.__aaBytes("views", data) === 1;
+            if (!fns.replayViews)
+                return false;
+            var ptr = Module._malloc(data.length);
+            if (!ptr)
+                return false;
+            try {
+                Module.HEAPU8.set(data, ptr);
+                return fns.replayViews(ptr, data.length) === 1;
+            } finally {
+                Module._free(ptr);
+            }
+        };
         api.replayPlay = function () { need(); fns.replayPlay(); };
         api.replayPause = function () { need(); fns.replayPause(); };
         // seconds from the round's start
@@ -426,6 +451,13 @@ var AA = (function () {
             fns.replayFly(input.move ? 1 : 0, Number(move[0]) || 0, Number(move[1]) || 0, Number(move[2]) || 0,
                 Number(look[0]) || 0, Number(look[1]) || 0, input.fast === undefined ? -1 : (input.fast ? 1 : 0));
         };
+        // a glance key of the viewer down (true) or up (API.md "replayGlance"): "forward", "back", "right" or "left"
+        var GLANCES = { forward: 0, back: 1, right: 2, left: 3 };
+        api.replayGlance = function (which, down) {
+            need();
+            var key = GLANCES[which];
+            return key !== undefined && fns.replayGlance(key, down ? 1 : 0) === 1;
+        };
 
         api.getState = function () { need(); return json(fns.getState()); };
         api.getPlayers = function () { need(); return json(fns.getPlayers()); };
@@ -443,6 +475,9 @@ var AA = (function () {
         api.console = function (line) { need(); return fns.console(String(line)) === 1; };
         api.getConfig = function (name) { need(); return json(fns.getConfig(String(name))); };
         api.setConfig = function (name, value) { need(); return fns.setConfig(String(name), String(value)) === 1; };
+        // a value set for a while (API.md "holdConfig"): the saved one stays as it is now until releaseConfig
+        api.holdConfig = function (name) { need(); return fns.holdConfig(String(name)) === 1; };
+        api.releaseConfig = function (name) { need(); fns.releaseConfig(String(name)); };
         api.listConfig = function (prefix) { need(); return json(fns.listConfig(prefix ? String(prefix) : "")); };
         api.saveConfig = function () { need(); fns.saveConfig(); };
         api.getActions = function () { need(); return json(fns.getActions()); };

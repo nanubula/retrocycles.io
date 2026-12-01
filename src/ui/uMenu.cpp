@@ -46,6 +46,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rSDL.h"
 #endif
 
+#include <algorithm>
 #include <vector>
 
 FUNCPTR  uMenu::idle(NULL);
@@ -630,7 +631,8 @@ void uMenuItem::SetColor( bool selected, REAL alpha )
 
 void uMenuItem::DisplayText(REAL x,REAL y,const char *text,
                             bool selected,REAL alpha,
-                            int center,int c,int cp, rTextField::ColorMode colorMode ){
+                            int center,int c,int cp, rTextField::ColorMode colorMode,
+                            int selectFrom, int selectTo ){
 #ifndef DEDICATED
     if (sr_glOut){
         SetColor( selected, alpha );
@@ -656,7 +658,7 @@ void uMenuItem::DisplayText(REAL x,REAL y,const char *text,
         }
 #endif
 
-        ::DisplayText(x,y,tw,th,text,center,c,cp, colorMode );
+        ::DisplayText(x,y,tw,th,text,center,c,cp, colorMode, selectFrom, selectTo );
     }
 #endif
 }
@@ -815,7 +817,7 @@ uMenuItemString::uMenuItemString(uMenu *M,
                                  const tOutput& help,
                                  tString &c,
                                  int maxLength )
-        :uMenuItem(M,help),description(de),content(&c),cursorPos(0), maxLength_( maxLength ){
+        :uMenuItem(M,help),description(de),content(&c),cursorPos(0), maxLength_( maxLength ), selectFrom_( -1 ){
     int len=content->Len();
     if (len==0 || (*content)(len-1)!=0)
         (*content)[len]=0;
@@ -841,7 +843,13 @@ void uMenuItemString::Render(REAL x,REAL y,
         colorMode = rTextField::COLOR_USE;
 
     DisplayText(x-.02,y,description,selected,alpha,1);
-    DisplayText(x+.02,y,&((*content)[0]),selected,alpha,-1,cmode,cursorPos, colorMode );
+    int selectFrom = 0, selectTo = 0;
+    if ( HasSelection() )
+    {
+        selectFrom = std::min( selectFrom_, cursorPos );
+        selectTo = std::max( selectFrom_, cursorPos );
+    }
+    DisplayText(x+.02,y,&((*content)[0]),selected,alpha,-1,cmode,cursorPos, colorMode, selectFrom, selectTo );
 #endif
 }
 
@@ -866,22 +874,114 @@ static std::string su_Latin1Of( char const * utf8 )
     return out;
 }
 
+#ifndef DEDICATED
+// the Latin-1 text as UTF-8, for the clipboard
+static std::string su_Utf8Of( std::string const & latin1 )
+{
+    std::string out;
+    for ( unsigned char const c : latin1 )
+    {
+        if ( c < 0x80 )
+            out += static_cast< char >( c );
+        else
+        {
+            out += static_cast< char >( 0xC0 | ( c >> 6 ) );
+            out += static_cast< char >( 0x80 | ( c & 0x3F ) );
+        }
+    }
+    return out;
+}
+
+static std::string su_ClipboardReadSDL()
+{
+#if SDL_VERSION_ATLEAST(2,0,0)
+    char * text = SDL_GetClipboardText();
+    std::string const out( text ? text : "" );
+    SDL_free( text );
+    return out;
+#else
+    return std::string();
+#endif
+}
+
+static void su_ClipboardWriteSDL( std::string const & utf8 )
+{
+#if SDL_VERSION_ATLEAST(2,0,0)
+    SDL_SetClipboardText( utf8.c_str() );
+#else
+    (void)utf8;
+#endif
+}
+
+std::string ( *su_clipboardRead )() = &su_ClipboardReadSDL;
+void ( *su_clipboardWrite )( std::string const & utf8 ) = &su_ClipboardWriteSDL;
+
+// the modifier of the clipboard keys and of select all: Cmd on macOS, Ctrl elsewhere (not with Alt: AltGr is Ctrl+Alt on
+// Windows, and types letters)
+static bool su_CommandKey( SDLMod mod )
+{
+#if defined (MACOSX)
+    return ( mod & KMOD_META ) && !( mod & ( KMOD_CTRL | KMOD_ALT ) );
+#else
+    return ( mod & KMOD_CTRL ) && !( mod & ( KMOD_ALT | KMOD_META ) );
+#endif
+}
+#endif
+
+bool uMenuItemString::IsPasteKey( SDL_Event const & e )
+{
+#ifndef DEDICATED
+    if ( e.type != SDL_KEYDOWN )
+        return false;
+    SDL_keysym const & c = e.key.keysym;
+    return ( su_CommandKey( c.mod ) && c.sym == SDLK_v ) ||
+           ( c.sym == SDLK_INSERT && ( c.mod & KMOD_SHIFT ) && !( c.mod & ( KMOD_CTRL | KMOD_ALT ) ) );
+#else
+    return false;
+#endif
+}
+
+bool uMenuItemString::HasSelection()
+{
+    int const end = content->Len() - 1;
+    if ( selectFrom_ < 0 || selectFrom_ > end || selectFrom_ == cursorPos || cursorPos < 0 || cursorPos > end )
+        selectFrom_ = -1;
+    return selectFrom_ >= 0;
+}
+
+void uMenuItemString::DeleteSelection()
+{
+    if ( !HasSelection() )
+        return;
+    int const from = std::min( selectFrom_, cursorPos ), to = std::max( selectFrom_, cursorPos );
+    content->RemoveSubStr( from, to - from );
+    cursorPos = from;
+    selectFrom_ = -1;
+}
+
+void uMenuItemString::InsertText( std::string const & latin1 )
+{
+    DeleteSelection();
+    for ( char const ch : latin1 )
+    {
+        if ( content->Len() >= maxLength_ )
+            break;
+        for ( int i = content->Len() - 1; i >= cursorPos; i-- )
+            ( *content )[i + 1] = ( *content )[i];
+        // guarantee proper null termination
+        ( *content )[content->Len() - 1] = 0;
+        ( *content )[cursorPos] = ch;
+        cursorPos++;
+    }
+}
+
 bool uMenuItemString::Event(SDL_Event &e){
 #ifndef DEDICATED
 #if SDL_VERSION_ATLEAST(3,0,0)
     // typed text with letters outside Latin-1 (rSDL.h sr_TextInput): the field keeps the ones the game can show
     if ( e.type == SDL_EVENT_TEXT_INPUT )
     {
-        for ( char const ch : su_Latin1Of( sr_TextOf( e ) ) )
-        {
-            if ( content->Len() >= maxLength_ )
-                break;
-            for ( int i = content->Len() - 1; i >= cursorPos; i-- )
-                ( *content )[i + 1] = ( *content )[i];
-            ( *content )[content->Len() - 1] = 0;
-            ( *content )[cursorPos] = ch;
-            cursorPos++;
-        }
+        InsertText( su_Latin1Of( sr_TextOf( e ) ) );
         return true;
     }
 #endif
@@ -890,6 +990,47 @@ bool uMenuItemString::Event(SDL_Event &e){
     bool ret=true;
     SDL_keysym &c=e.key.keysym;
     SDLMod mod = c.mod;
+
+    // the keys of a text field (the page's fields have them too): select all, copy, cut, paste
+    // (also Ctrl+Insert, Shift+Delete and Shift+Insert). They never go on to the game, also with nothing to copy
+    bool const command = su_CommandKey( mod );
+    bool const shift = ( mod & KMOD_SHIFT ) != 0;
+    bool const plainShift = shift && !( mod & ( KMOD_CTRL | KMOD_ALT | KMOD_META ) );
+    if ( command && c.sym == SDLK_a )
+    {
+        selectFrom_ = 0;
+        cursorPos = content->Len() - 1;
+        HasSelection();
+        return true;
+    }
+    bool const copy = ( command && c.sym == SDLK_c ) || ( c.sym == SDLK_INSERT && ( mod & KMOD_CTRL ) && !shift );
+    bool const cut = ( command && c.sym == SDLK_x ) || ( plainShift && c.sym == SDLK_DELETE && HasSelection() );
+    if ( copy || cut )
+    {
+        if ( HasSelection() && Copyable() )
+        {
+            int const from = std::min( selectFrom_, cursorPos ), to = std::max( selectFrom_, cursorPos );
+            su_clipboardWrite( su_Utf8Of( std::string( &( *content )[0] + from, to - from ) ) );
+            if ( cut )
+                DeleteSelection();
+        }
+        return true;
+    }
+    if ( IsPasteKey( e ) )
+    {
+        // one line: line breaks and tabs become blanks
+        std::string text = su_clipboardRead();
+        std::string line;
+        for ( char const ch : text )
+        {
+            if ( ch == '\n' || ch == '\t' )
+                line += ' ';
+            else if ( ch != '\r' )
+                line += ch;
+        }
+        InsertText( su_Latin1Of( line.c_str() ) );
+        return true;
+    }
     bool moveWordLeft, moveWordRight, deleteWordLeft, deleteWordRight, moveBeginning, moveEnd, killForwards;
     moveWordLeft = moveWordRight = deleteWordLeft = deleteWordRight = moveBeginning = moveEnd = killForwards = false;
 
@@ -956,6 +1097,30 @@ bool uMenuItemString::Event(SDL_Event &e){
     }
     // moveWordLeft = moveWordRight = deleteWordLeft = deleteWordRight = moveBeginning = moveEnd = killForwards
 
+    // with a selection: Shift and a move moves its end, a move without Shift ends it (Left and Right at its own ends),
+    // a delete or a character takes its place
+    bool const moves = moveWordLeft || moveWordRight || moveBeginning || moveEnd ||
+                       ( !killForwards && !deleteWordLeft && !deleteWordRight && ( c.sym == SDLK_LEFT || c.sym == SDLK_RIGHT ) );
+    bool const selection = HasSelection();
+    if ( moves && shift )
+    {
+        if ( !selection )
+            selectFrom_ = cursorPos;
+    }
+    else if ( moves && selection && !moveWordLeft && !moveWordRight && !moveBeginning && !moveEnd )
+    {
+        cursorPos = c.sym == SDLK_LEFT ? std::min( selectFrom_, cursorPos ) : std::max( selectFrom_, cursorPos );
+        ClearSelection();
+        return true;
+    }
+    else if ( moves || killForwards )
+        ClearSelection();
+    else if ( selection && ( deleteWordLeft || deleteWordRight || c.sym == SDLK_DELETE || c.sym == SDLK_BACKSPACE ) )
+    {
+        DeleteSelection();
+        return true;
+    }
+
     if (moveWordLeft) {
         cursorPos += content->PosWordLeft(cursorPos);
     }
@@ -1008,17 +1173,8 @@ bool uMenuItemString::Event(SDL_Event &e){
         {
             ret=true;
 
-            // insert character if there is room
-            if (content->Len() < maxLength_)
-            {
-                for (int i=content->Len()-1;i>=cursorPos;i--)
-                    (*content)[i+1]=(*content)[i];
-
-                // guarantee proper null termination
-                (*content)[content->Len()-1]='\0';
-                (*content)[cursorPos]=unicode;
-                cursorPos++;
-            }
+            // insert character if there is room (in place of the selection)
+            InsertText( std::string( 1, static_cast< char >( unicode ) ) );
         }
         else {
             ret=false;
@@ -1027,6 +1183,8 @@ bool uMenuItemString::Event(SDL_Event &e){
 
     if (cursorPos<0)    cursorPos=0;
     if (cursorPos > content->Len()-1) cursorPos=content->Len()-1;
+    // a move with Shift that came back to where the selection began
+    HasSelection();
 
     return ret;
 #else
@@ -1076,6 +1234,7 @@ bool uMenuItemStringWithHistory::Event(SDL_Event &e)
             && ((e.key.keysym.sym == SDLK_UP)
                 || (e.key.keysym.sym == SDLK_p && mod & KMOD_CTRL)))
     {
+        ClearSelection();
         if (m_History.size() - 1 > m_HistoryPos)
         {
             // the new entry... save it before overwriting it
@@ -1092,6 +1251,7 @@ bool uMenuItemStringWithHistory::Event(SDL_Event &e)
              && ((e.key.keysym.sym == SDLK_DOWN)
                  || (e.key.keysym.sym == SDLK_n && mod & KMOD_CTRL)))
     {
+        ClearSelection();
         if (m_HistoryPos > 0)
         {
             m_HistoryPos--;

@@ -267,6 +267,31 @@ std::istream & operator >> ( std::istream & stream, nAverager & averager );
 //! write operator for nAveragers
 std::ostream & operator << ( std::ostream & stream, nAverager const & averager );
 
+//! keeps the ping free of our own stalls: an ack that waited in our socket while the loop stood still measures the
+//! stall, not the network (a 3 s stall made a 3 s ping, and the clock sync took the client 0.8 s ahead of the server)
+class nPingBreakFilter
+{
+public:
+    //! a receive at this time (sn_Receive, once a frame)
+    void Receive( nTimeRolling now )
+    {
+        // a gap is a stall when it is long and also long for this client: a client that runs under 4 fps all the
+        // time still measures its ping
+        nTimeRolling const gap = now - lastReceive_;
+        if ( gap > maxGap_ && gap > 4 * averageGap_ )
+            breakFrom_ = lastReceive_;
+        averageGap_ += ( ( gap < 1 ? gap : 1 ) - averageGap_ ) * .2;
+        lastReceive_ = now;
+    }
+    //! whether the ack of a message first sent at this time measures the network
+    bool Usable( nTimeRolling firstSent ) const { return firstSent > breakFrom_; }
+private:
+    static constexpr nTimeRolling maxGap_ = .25; //!< a longer gap between receives is a stall
+    nTimeRolling lastReceive_ = 0;
+    nTimeRolling breakFrom_ = -1E30;             //!< when the last stall began
+    nTimeRolling averageGap_ = 0;                //!< the recent gaps between receives (each up to 1 s)
+};
+
 //! averager for pings, detects lag
 class nPingAverager
 {
@@ -375,8 +400,9 @@ nConnectError sn_Connect(nAddress const & server, nLoginType loginType = Login_A
    sn_ConnectBegin sends the login message; sn_ConnectPoll receives and
    resends, returns true once the login is over and sets result to nOK
    (the two post-login syncs are then the caller's job via
-   sn_SyncBegin/sn_SyncPoll), nTIMEOUT or nDENIED. */
-void sn_ConnectBegin( nAddress const & server, nLoginType loginType = Login_All, nSocket const * socket = NULL );
+   sn_SyncBegin/sn_SyncPoll), nTIMEOUT or nDENIED. wait: how long the
+   login is resent, in seconds (0: the usual wait for the login type). */
+void sn_ConnectBegin( nAddress const & server, nLoginType loginType = Login_All, nSocket const * socket = NULL, REAL wait = 0 );
 bool sn_ConnectPoll( nConnectError & result );
 #endif
 

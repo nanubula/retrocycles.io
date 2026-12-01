@@ -9,6 +9,7 @@ import {
   editionFiles,
   pickRelease,
   releasesFrom,
+  systemOnDevice,
   renderFirstStart,
   renderRelease,
   renderSystems,
@@ -64,6 +65,13 @@ test("stable takes the newest full desktop release; test takes pre-releases too;
   assert.equal(pickRelease({ message: "API rate limit exceeded" }, "stable"), null);
   assert.deepEqual(releasesFrom([LIST[5]], "stable"), { state: "none" });
   assert.deepEqual(releasesFrom(null, "stable"), { state: "unknown" });
+});
+
+test("stable with only pre-releases takes the newest pre-release", () => {
+  const only = [release(90000, true, ALL), release(80000, true, ALL), LIST[1]];
+  const r = releasesFrom(only, "stable");
+  assert.equal(r.state === "release" ? r.release.tag_name : r.state, "desktop.90000");
+  assert.equal(releasesFrom(LIST, "stable").state === "release" && (releasesFrom(LIST, "stable") as { release: GhRelease }).release.tag_name, "desktop.90100");
 });
 
 test("each edition gets its own files, main file first; update zips of macOS and Linux are not offered", () => {
@@ -168,4 +176,14 @@ test("no page or component links the download pages yet", () => {
   for (const file of ["../index.html", "../how-to-play/index.html", "../about/index.html", "../src/components/Docs.tsx"]) {
     assert.ok(!readFileSync(new URL(file, import.meta.url), "utf8").includes("download/"), file);
   }
+});
+
+test("a tablet or phone that asks for the desktop site is no computer", () => {
+  // Android Chrome's desktop site: X11 Linux, touch only
+  const android = detectSystem("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36");
+  assert.equal(android, "linux");
+  assert.equal(systemOnDevice(android, 5, true), "phone");
+  // a Linux laptop with a touch screen and a trackpad
+  assert.equal(systemOnDevice("linux", 10, false), "linux");
+  assert.equal(systemOnDevice("windows", 10, true), "windows");
 });

@@ -35,6 +35,13 @@ GNU General Public License for more details.
 #include <gdk/gdkx.h>
 #endif
 #include <webkit2/webkit2.h>
+#if WEBKIT_CHECK_VERSION( 2, 36, 0 )
+// from WebKitGTK 2.36: null where the player's library is older
+#pragma weak webkit_uri_scheme_response_new
+#pragma weak webkit_uri_scheme_response_set_content_type
+#pragma weak webkit_uri_scheme_response_set_http_headers
+#pragma weak webkit_uri_scheme_request_finish_with_response
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -123,6 +130,7 @@ namespace
 struct gPage
 {
     std::string folder, data;
+    std::string policy; // the page's Content-Security-Policy (content-security-policy.txt beside index.html)
     int width = 0, height = 0;
     bool sandbox = true;
     GtkWidget * window = NULL;
@@ -228,6 +236,26 @@ static void Serve( WebKitURISchemeRequest * request, gpointer )
         return;
     }
     GInputStream * in = g_memory_input_stream_new_from_data( bytes, length, g_free );
+    bool const html = path.size() > 5 && path.compare( path.size() - 5, 5, ".html" ) == 0;
+#if WEBKIT_CHECK_VERSION( 2, 36, 0 )
+    // the page's HTML with its Content-Security-Policy as a header too (the page has it as a <meta>). The response API
+    // is from WebKitGTK 2.36: an older library has only the <meta>
+    if ( html && !sg.policy.empty() && webkit_uri_scheme_response_new && webkit_uri_scheme_response_set_content_type &&
+         webkit_uri_scheme_response_set_http_headers && webkit_uri_scheme_request_finish_with_response )
+    {
+        WebKitURISchemeResponse * response = webkit_uri_scheme_response_new( in, length );
+        webkit_uri_scheme_response_set_content_type( response, MimeOf( path ) );
+        SoupMessageHeaders * headers = soup_message_headers_new( SOUP_MESSAGE_HEADERS_RESPONSE );
+        soup_message_headers_append( headers, "Content-Security-Policy", sg.policy.c_str() );
+        webkit_uri_scheme_response_set_http_headers( response, headers ); // takes the headers
+        webkit_uri_scheme_request_finish_with_response( request, response );
+        g_object_unref( response );
+        g_object_unref( in );
+        return;
+    }
+#else
+    (void)html;
+#endif
     webkit_uri_scheme_request_finish( request, in, length, MimeOf( path ) );
     g_object_unref( in );
 }
@@ -692,6 +720,12 @@ int main( int argc, char ** argv )
     int const memory = atoi( argv[2] );
     sg.folder = argv[3];
     sg.data = argv[4];
+    {
+        gchar * policy = NULL;
+        if ( g_file_get_contents( ( sg.folder + "/content-security-policy.txt" ).c_str(), &policy, NULL, NULL ) && !strpbrk( policy, "\r\n" ) )
+            sg.policy = policy;
+        g_free( policy );
+    }
     sg.width = std::max( 64, std::min( atoi( argv[5] ), gPageWireMaxWidth ) );
     sg.height = std::max( 64, std::min( atoi( argv[6] ), gPageWireMaxHeight ) );
     sg.sandbox = atoi( argv[7] ) != 0;

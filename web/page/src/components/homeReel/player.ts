@@ -82,8 +82,9 @@ export class ReelPlayer {
   private framedAt = 0;
   private dressed = false;
   private misses = 0;
-  private held = false; // the list's replay holds the client
+  private held = false; // the list's replay holds the client (a round was taken since the last stop)
   private switching = false;
+  private leaving: Promise<void> | null = null; // a stop waiting for the replay to leave the client
 
   constructor(
     private aa: Aa,
@@ -135,8 +136,8 @@ export class ReelPlayer {
     else this.engine.play();
   }
 
-  // the client given back: resolves once the replay has left it
-  async stop(): Promise<void> {
+  // the client given back: resolves once the replay has left it (a second call while one waits waits for the same)
+  stop(): Promise<void> {
     const had = this.held;
     this.held = false;
     this.gen++;
@@ -152,10 +153,24 @@ export class ReelPlayer {
     this.hooks.line(null);
     this.hooks.veil(false, 0);
     this.undress();
-    if (!had) return;
+    if (!had) return this.leaving ?? Promise.resolve();
+    // the desktop client may not have said yet that the replay runs: then its `disconnected` says it ended
+    const seen = this.engine.state() !== null;
+    let ended = false;
+    const off = this.aa.on("state", ((s: { state?: string }) => {
+      if (s?.state && s.state !== "replay") ended = true;
+    }) as never);
     this.engine.close();
-    const since = performance.now();
-    while (this.aa.getState().state === "replay" && performance.now() - since < LEAVE_WAIT_MS) await sleep(20);
+    const left = (async () => {
+      const since = performance.now();
+      while (performance.now() - since < LEAVE_WAIT_MS && (this.aa.getState().state === "replay" || (!seen && !ended))) await sleep(20);
+      off();
+    })();
+    const p: Promise<void> = left.finally(() => {
+      if (this.leaving === p) this.leaving = null;
+    });
+    this.leaving = p;
+    return p;
   }
 
   // ---- a segment ----
@@ -185,6 +200,7 @@ export class ReelPlayer {
         // the next round: queued, then the clock to the end of this one, so the player goes on to it at once
         const was = roundKey(rs);
         if (!this.engine.load(bytes)) throw new Error("refused");
+        this.held = true;
         this.engine.seek(rs.length);
         this.engine.play();
         rs = await this.until((s) => !!s && !s.loading && roundKey(s) !== was, LOAD_WAIT_MS);
@@ -194,8 +210,9 @@ export class ReelPlayer {
       this.dress(rs, round);
       const w = windowOf(seg, rs.length);
       this.engine.speed(1);
-      this.engine.seek(w.from);
+      // play first: at the round's end play() starts it again from 0, which would undo the seek
       this.engine.play();
+      this.engine.seek(w.from);
       rs = await this.until((s) => !!s && !s.loading && Math.abs(s.time - w.from) < 1.5, SEEK_WAIT_MS);
       if (!live()) return;
       if (this.paused) this.engine.pause();
@@ -262,7 +279,10 @@ export class ReelPlayer {
   }
 
   private undress() {
-    for (const [name, value] of this.own) this.aa.setConfig(name, value);
+    for (const [name, value] of this.own) {
+      this.aa.setConfig(name, value);
+      this.aa.releaseConfig?.(name);
+    }
     this.own.clear();
     this.dressed = false;
   }
@@ -271,7 +291,11 @@ export class ReelPlayer {
   private setOwn(name: string, value: string) {
     const item = this.aa.getConfig(name);
     if (!item) return;
-    if (!this.own.has(name)) this.own.set(name, item.value);
+    if (!this.own.has(name)) {
+      this.own.set(name, item.value);
+      // saved as it was: a quit while the list plays keeps the player's value (platform/replay.ts holdConfig)
+      this.aa.holdConfig?.(name);
+    }
     if (item.value !== value) this.aa.setConfig(name, value);
   }
 
@@ -333,12 +357,18 @@ export class ReelPlayer {
     return true;
   }
 
+  // waits for the replay's state; the time the page is hidden does not count (the client draws no frame then, so a
+  // load or a seek cannot end, and the list would give up on every segment)
   private async until(ok: (s: ReplayState | null) => boolean, ms: number): Promise<ReplayState | null> {
-    const since = performance.now();
+    let waited = 0;
+    let last = performance.now();
     for (;;) {
       const s = this.engine.state();
       if (ok(s)) return s;
-      if (performance.now() - since > ms || !this.running) return null;
+      const t = performance.now();
+      if (document.visibilityState !== "hidden") waited += t - last;
+      last = t;
+      if (waited > ms || !this.running) return null;
       await sleep(50);
     }
   }

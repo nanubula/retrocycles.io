@@ -25,6 +25,12 @@ export interface SyncDeps {
   // the next start keeps its engine settings over the account's and sends them; keptLocal once they are saved
   keepLocal?(): boolean;
   keptLocal?(): void;
+  // the account the import belongs to: the one signed in when the sync first saw it (another account on this computer
+  // takes its own settings, and the import stays for the first one)
+  importUser?(): string | null;
+  setImportUser?(id: string | null): void;
+  // the account's page values at the first read, applied or not
+  accountPage?(page: Record<string, string | null>): void;
   loadState(): string | null;
   saveState(text: string): void;
   setTimer(fn: () => void, ms: number): number;
@@ -89,6 +95,24 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
     deps.saveState(JSON.stringify(all));
   };
 
+  // the import is this account's to keep: bound to the first account that sees it
+  const keeping = (): boolean => {
+    if (!deps.keepLocal?.()) {
+      if (deps.importUser?.() != null) deps.setImportUser?.(null);
+      return false;
+    }
+    const bound = deps.importUser?.() ?? null;
+    if (bound === null) {
+      deps.setImportUser?.(deps.userId);
+      return true;
+    }
+    return bound === deps.userId;
+  };
+  const kept = () => {
+    deps.keptLocal?.();
+    deps.setImportUser?.(null);
+  };
+
   const pageValues = () => {
     const out: Record<string, string | null> = {};
     for (const k of SYNCED_PAGE_KEYS) out[k] = deps.readPage(k);
@@ -136,7 +160,7 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
     }
     remember({ v: res.version, h: hashBlob(localBlob()) });
     ready = true;
-    deps.keptLocal?.();
+    kept();
   }
 
   async function upload(text: string, version: number, leaving: boolean): Promise<Write | null> {
@@ -182,12 +206,15 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
     if (stopped || !ready || !synced) return;
     const blob = localBlob();
     const h = hashBlob(blob);
-    if (h === synced.h) return;
+    if (h === synced.h) {
+      if (keeping()) kept(); // an import made while this page ran that changed nothing: the account has it already
+      return;
+    }
     const res = await upload(blob, synced.v, leaving);
     if (stopped || !res || res.status === "forbidden") return;
     if (res.status === "ok") {
       remember({ v: res.version, h });
-      if (deps.keepLocal?.()) deps.keptLocal?.(); // an import made while this page ran is on the account now
+      if (keeping()) kept(); // an import made while this page ran is on the account now
     } else if (!leaving) await resolve();
   }
 
@@ -219,7 +246,8 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
         return;
       }
       if (stopped || remote.status !== "ok") return;
-      if (deps.keepLocal?.()) {
+      if (remote.version > 0) deps.accountPage?.(parseBlob(remote.text).page);
+      if (keeping()) {
         await keep(remote);
         return;
       }

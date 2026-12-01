@@ -2,15 +2,17 @@
 #include "gHudMenuSort.h"
 #include "gHudScoresSort.h"
 
+#include <algorithm>
 #include <cmath>
 
 // Tests for the Esc menu's lanes and layout (src/tron/gHudMenuSort.h), the C++ copy of the page's in-game menu on its home
-// view (web/page/src/components/GameMenu.tsx, styles/first-minute.css): the lanes and their order, the arrows, and where
-// the browser puts the panels, the lanes and the rows (measured on the desktop client's page menu at 1600 x 900).
+// view (web/page/src/components/GameMenu.tsx, MenuRoom.tsx, src/menuRoom.ts, styles/first-minute.css): the lanes and their
+// order, the room's groups, the arrows, and where the browser puts the panels, the lanes, the teams and the rows; a room
+// of 8 teams and 32 players on one 1280 x 720 screen.
 
 namespace
 {
-gMenuPlayer Player( int id, std::string const & name, int score, bool bot = false, bool local = false )
+gMenuPlayer Player( int id, std::string const & name, int score, bool bot = false, bool local = false, int team = -1 )
 {
     gMenuPlayer p;
     p.id = id;
@@ -18,6 +20,15 @@ gMenuPlayer Player( int id, std::string const & name, int score, bool bot = fals
     p.score = score;
     p.bot = bot;
     p.local = local;
+    p.team = team;
+    if ( team >= 0 )
+    {
+        p.teamName = "Team " + std::string( 1, char( 'a' + team ) );
+        p.tr = 4 + team;
+        p.tg = 8;
+        p.tb = 15 - team;
+        p.teamScore = 10 * team;
+    }
     return p;
 }
 
@@ -47,6 +58,15 @@ gMenuRect const * RectOf( gMenuLayout const & layout, int rgb, float alpha, size
     return NULL;
 }
 
+//! the hit of a lane, NULL when it is not in sight
+gMenuHit const * HitOf( gMenuLayout const & layout, int lane )
+{
+    for ( size_t i = 0; i < layout.hits.size(); ++i )
+        if ( layout.hits[i].lane == lane )
+            return &layout.hits[i];
+    return NULL;
+}
+
 //! Training at the desktop client's start: the player and two bots
 gMenuState Training()
 {
@@ -55,6 +75,17 @@ gMenuState Training()
     state.players.push_back( Player( 3, "Outlook", 3, true ) );
     state.players.push_back( Player( 1, "Player 1", -2, false, true ) );
     state.players.push_back( Player( 2, "Armagetron", 0, true ) );
+    return state;
+}
+
+//! a room of `teams` teams of four, the local player on team 1; TEAMS, INVITE and FRIENDS lanes too
+gMenuState Room( int teams, int size = 4 )
+{
+    gMenuState state;
+    state.room = "The Grid";
+    state.teams = state.invite = state.friends = true;
+    for ( int i = 0; i < teams * size; ++i )
+        state.players.push_back( Player( 100 + i, std::string( "p" ) + char( 'a' + i % 26 ) + char( 'a' + i / 26 ), i, i % 4 == 3, i == 1, i % teams ) );
     return state;
 }
 }
@@ -87,6 +118,27 @@ TEST_SUITE( "gHudMenuSort" )
         CHECK( lanes[2].act == gMenuAct_Leave );
     }
 
+    TEST_CASE( "a team game: groups by team, the own team first, the players on no team last" )
+    {
+        gMenuState state = Room( 3 );
+        state.players.push_back( Player( 300, "watcher", 0 ) );
+        std::vector< gMenuGroup > const groups = gMenuGroups( state.players );
+        REQUIRE( groups.size() == 4 );
+        CHECK( groups[0].team == 1 );
+        CHECK( groups[0].own );
+        CHECK( groups[1].team == 0 );
+        CHECK( groups[2].team == 2 );
+        CHECK( groups[3].team == -1 );
+        CHECK( groups[3].head );
+        // the lanes follow the groups: the own team's players first
+        std::vector< gMenuLane > const lanes = gMenuLanes( state );
+        CHECK( lanes[6].player == state.players[ groups[0].players[0] ].id );
+        // teams of one: no team game, one group with no head
+        std::vector< gMenuGroup > const ffa = gMenuGroups( Room( 6, 1 ).players );
+        REQUIRE( ffa.size() == 1 );
+        CHECK( !ffa[0].head );
+    }
+
     TEST_CASE( "the arrows go round at the ends" )
     {
         CHECK( gMenuMove( 0, 5, false ) == 1 );
@@ -101,44 +153,44 @@ TEST_SUITE( "gHudMenuSort" )
         gMenuWords const words;
         gMenuLayout const layout = gMenuLay( Training(), words, 0, 0, 1600, 900, FONT, &Measure );
         float const u = 1600 * .000651f;
-        // .gm at 40u, 26.5vh; the actions' box 388u wide
+        // .gm at 40u; a small menu starts at 26.5vh; the actions' box 340u wide
         gMenuRect const * box = RectOf( layout, 0x080b10, .9f );
         REQUIRE( box );
         CHECK( box->x == doctest::Approx( 40 * u ) );
         CHECK( box->y == doctest::Approx( 238.5f ) );
-        CHECK( box->w == doctest::Approx( 388 * u ) );
-        // three 86u lanes in 26u + 12u of padding (captured: 239 to 548)
-        CHECK( box->h == doctest::Approx( 2 + 38 * u + 3 * 86 * u ) );
-        // RESUME focused: the near-black ground over the lane, 32u in, and the 4u ink bar at its left
+        CHECK( box->w == doctest::Approx( 340 * u ) );
+        // three 64u lanes in 20u + 10u of padding
+        CHECK( box->h == doctest::Approx( 2 + 30 * u + 3 * 64 * u ) );
+        // RESUME focused: the near-black ground over the lane, 22u in, and the 4u ink bar at its left
         gMenuRect const * focus = RectOf( layout, 0x040609, .96f );
         REQUIRE( focus );
-        CHECK( focus->x == doctest::Approx( 40 * u + 1 + 32 * u ) );
-        CHECK( focus->y == doctest::Approx( 238.5f + 1 + 26 * u ) );
-        CHECK( focus->w == doctest::Approx( 388 * u - 2 - 60 * u ) );
-        CHECK( focus->h == doctest::Approx( 86 * u ) );
+        CHECK( focus->x == doctest::Approx( 40 * u + 1 + 22 * u ) );
+        CHECK( focus->y == doctest::Approx( 238.5f + 1 + 20 * u ) );
+        CHECK( focus->w == doctest::Approx( 340 * u - 2 - 44 * u ) );
+        CHECK( focus->h == doctest::Approx( 64 * u ) );
         gMenuText const * resume = Find( layout, "RESUME" );
         REQUIRE( resume );
         CHECK( resume->face == gMenuFace_LabelBold );
         CHECK( resume->rgb == 0xf2f4f7 );
-        CHECK( resume->x == doctest::Approx( focus->x + 34 * u ) );
-        CHECK( resume->size == doctest::Approx( 40 * u ) );
+        CHECK( resume->x == doctest::Approx( focus->x + 30 * u ) );
         gMenuText const * settings = Find( layout, "SETTINGS" );
         REQUIRE( settings );
         CHECK( settings->face == gMenuFace_Label );
         CHECK( settings->rgb == 0xb3bfcf );
-        CHECK( settings->baseline - resume->baseline == doctest::Approx( 86 * u ) );
-        // the players' box 8u after it, 441u wide, then the way out 8u after that (captured: 454, 913, 922)
+        CHECK( settings->baseline - resume->baseline == doctest::Approx( 64 * u ) );
+        // the room's box 8u after it, one 300u column, then the way out 8u after that
         gMenuRect const * players = RectOf( layout, 0x080b10, .9f, 1 );
         REQUIRE( players );
-        CHECK( players->x == doctest::Approx( 40 * u + 396 * u ) );
-        CHECK( players->w == doctest::Approx( 441 * u ) );
+        CHECK( players->x == doctest::Approx( 40 * u + 348 * u ) );
+        CHECK( players->w == doctest::Approx( 300 * u + 2 + 48 * u ) );
+        CHECK( layout.columns == 1 );
         gMenuRect const * close = RectOf( layout, 0x080b10, .6f );
         REQUIRE( close );
-        CHECK( close->x == doctest::Approx( 40 * u + 396 * u + 449 * u ) );
+        CHECK( close->x == doctest::Approx( players->x + players->w + 8 * u ) );
         CHECK( close->h == doctest::Approx( 50 * u ) );
         CHECK( layout.strokes.size() == 2 );
         CHECK( Find( layout, "ESC" ) );
-        // the head and the rows: people by name, then bots; the marks after the names
+        // the head and the rows: people by name, then bots; 32u apart, no heads (Training has no team game)
         CHECK( Find( layout, "PLAYERS (3)" ) );
         CHECK( Find( layout, "training" ) );
         gMenuText const * you = Find( layout, "Player 1" );
@@ -147,10 +199,37 @@ TEST_SUITE( "gHudMenuSort" )
         REQUIRE( you );
         REQUIRE( bot );
         REQUIRE( last );
-        CHECK( bot->baseline - you->baseline == doctest::Approx( 62 * u ) );
-        CHECK( last->baseline - bot->baseline == doctest::Approx( 62 * u ) );
+        CHECK( bot->baseline - you->baseline == doctest::Approx( 32 * u ) );
+        CHECK( last->baseline - bot->baseline == doctest::Approx( 32 * u ) );
+        CHECK( you->face == gMenuFace_LabelBold );
         CHECK( Find( layout, "YOU" ) );
         CHECK( Find( layout, "-2" ) );
+        CHECK( !Find( layout, "YOUR TEAM" ) );
+    }
+
+    TEST_CASE( "the lanes' words fit in bold, all at one size: LEAVE THE GAME focused is not cut" )
+    {
+        gMenuWords const words;
+        // bold letters wider than the regular ones, as Akshar's are
+        gMenuMeasure const wide = []( gMenuText const & t ) { return t.text.size() * ( ( t.face == gMenuFace_LabelBold ? .62f : .5f ) + t.spacing ) * t.size; };
+        float const u = 1600 * .000651f;
+        float const right = 40 * u + 1 + 22 * u + 340 * u - 2 - 44 * u - 16 * u;
+        for ( int focus = 0; focus < 3; ++focus )
+        {
+            gMenuLayout const layout = gMenuLay( Training(), words, focus, 0, 1600, 900, FONT, wide );
+            gMenuText const * resume = Find( layout, "RESUME" );
+            gMenuText const * settings = Find( layout, "SETTINGS" );
+            gMenuText const * leave = Find( layout, "LEAVE THE GAME" );
+            REQUIRE( resume );
+            REQUIRE( settings );
+            REQUIRE( leave );
+            CHECK( leave->size < 32 * u );
+            CHECK( resume->size == leave->size );
+            CHECK( settings->size == leave->size );
+            gMenuText bold = *leave;
+            bold.face = gMenuFace_LabelBold;
+            CHECK( leave->x + wide( bold ) <= right + .01f );
+        }
     }
 
     TEST_CASE( "a focused player: their row is the lane with the ground, in SemiBold" )
@@ -163,27 +242,92 @@ TEST_SUITE( "gHudMenuSort" )
         CHECK( Find( layout, "RESUME" )->face == gMenuFace_Label );
         gMenuRect const * focus = RectOf( layout, 0x040609, .96f );
         REQUIRE( focus );
-        CHECK( focus->h == doctest::Approx( 62 * 1600 * .000651f ) );
+        CHECK( focus->h == doctest::Approx( 32 * 1600 * .000651f ) );
     }
 
-    TEST_CASE( "a long room scrolls its list to the focused row" )
+    TEST_CASE( "8 teams of 4 at 1280 x 720: every lane and every player in sight, no scroll, teams in columns" )
     {
-        gMenuState state;
-        for ( int i = 0; i < 30; ++i )
-            state.players.push_back( Player( i + 1, std::string( "p" ) + char( 'a' + i % 26 ) + char( 'a' + i / 26 ), i ) );
         gMenuWords const words;
-        gMenuLayout const top = gMenuLay( state, words, 0, 0, 1600, 900, FONT, &Measure );
-        CHECK( top.scroll == 0 );
-        // the last player
-        gMenuLayout const end = gMenuLay( state, words, 3 + 29, 0, 1600, 900, FONT, &Measure );
+        gMenuState const state = Room( 8 );
+        gMenuLayout const layout = gMenuLay( state, words, 0, 0, 1280, 720, FONT, &Measure );
+        std::vector< gMenuLane > const lanes = gMenuLanes( state );
+        REQUIRE( lanes.size() == 6 + 32 );
+        CHECK( layout.columns >= 2 );
+        CHECK( layout.columns <= 3 );
+        CHECK( layout.scrollMost == 0 );
+        for ( size_t i = 0; i < lanes.size(); ++i )
+        {
+            gMenuHit const * hit = HitOf( layout, int( i ) );
+            REQUIRE( hit );
+            CHECK( hit->y >= 0 );
+            CHECK( hit->y + hit->h <= 720 );
+            CHECK( hit->x + hit->w <= 1280 );
+        }
+        // every panel inside the window less its 40u margins
+        float const u = gScoreUnit( 1280 );
+        for ( size_t i = 0; i < layout.hits.size(); ++i )
+        {
+            CHECK( layout.hits[i].y >= 40 * u - .5f );
+            CHECK( layout.hits[i].y + layout.hits[i].h <= 720 - 40 * u + .5f );
+        }
+        // the heads: the own team first with YOUR TEAM, every team's name, its count and score
+        CHECK( Find( layout, "YOUR TEAM" ) );
+        for ( int t = 0; t < 8; ++t )
+            CHECK( Find( layout, gScoreUpper( "Team " + std::string( 1, char( 'a' + t ) ) ) ) );
+        gMenuText const * own = Find( layout, "TEAM B" );
+        gMenuText const * other = Find( layout, "TEAM A" );
+        REQUIRE( own );
+        REQUIRE( other );
+        CHECK( own->baseline < other->baseline + .01f );
+        CHECK( Find( layout, "70" ) );
+    }
+
+    TEST_CASE( "16 teams of 4 at 1280 x 720: three columns, the list scrolls, the lanes stay" )
+    {
+        gMenuWords const words;
+        gMenuState const state = Room( 16 );
+        gMenuLayout const top = gMenuLay( state, words, 0, 0, 1280, 720, FONT, &Measure );
+        CHECK( top.columns == 3 );
+        CHECK( top.scrollMost > 0 );
+        for ( int i = 0; i < 6; ++i )
+        {
+            gMenuHit const * hit = HitOf( top, i );
+            REQUIRE( hit );
+            CHECK( hit->y + hit->h <= 720 );
+        }
+        // the last player focused: the list scrolls to them; back to RESUME, it keeps where it was
+        int const last = int( gMenuLanes( state ).size() ) - 1;
+        gMenuLayout const end = gMenuLay( state, words, last, 0, 1280, 720, FONT, &Measure );
         CHECK( end.scroll > 0 );
-        // the box never reaches past 68vh
-        gMenuRect const * players = RectOf( end, 0x080b10, .9f, 1 );
-        REQUIRE( players );
-        CHECK( players->h <= .68f * 900 + .5f );
-        // and back to RESUME: the list keeps where it was
-        gMenuLayout const back = gMenuLay( state, words, 0, end.scroll, 1600, 900, FONT, &Measure );
+        REQUIRE( HitOf( end, last ) );
+        gMenuLayout const back = gMenuLay( state, words, 0, end.scroll, 1280, 720, FONT, &Measure );
         CHECK( back.scroll == doctest::Approx( end.scroll ) );
+        // the wheel: 100 px a notch, and the focus does not pull it back when the keys did not move it
+        float const scroll = gMenuWheel( top, 0, 1 );
+        CHECK( scroll == doctest::Approx( std::min( 100.f, top.scrollMost ) ) );
+        CHECK( gMenuWheel( top, scroll, -5 ) == 0 );
+        CHECK( gMenuWheel( top, 0, 1000 ) == doctest::Approx( top.scrollMost ) );
+        gMenuLayout const wheeled = gMenuLay( state, words, 6, scroll, 1280, 720, FONT, &Measure, false );
+        CHECK( wheeled.scroll == doctest::Approx( scroll ) );
+        gMenuLayout const keys = gMenuLay( state, words, 6, scroll, 1280, 720, FONT, &Measure, true );
+        CHECK( keys.scroll == 0 );
+    }
+
+    TEST_CASE( "Left and Right: the next column or panel at the same height" )
+    {
+        gMenuWords const words;
+        gMenuState const state = Room( 8 );
+        gMenuLayout const layout = gMenuLay( state, words, 0, 0, 1280, 720, FONT, &Measure );
+        // from RESUME right: a player in the first column; on to the second column; back left to the first, to the lanes
+        int const a = gMenuAcross( layout, 0, false );
+        CHECK( a >= 6 );
+        int const b = gMenuAcross( layout, a, false );
+        CHECK( b != a );
+        CHECK( HitOf( layout, b )->x > HitOf( layout, a )->x );
+        CHECK( HitOf( layout, gMenuAcross( layout, b, true ) )->x == doctest::Approx( HitOf( layout, a )->x ) );
+        CHECK( gMenuAcross( layout, a, true ) < 6 );
+        // nothing further left
+        CHECK( gMenuAcross( layout, 0, true ) == 0 );
     }
 
     TEST_CASE( "the mouse finds the lanes, the rows, the way out and the panels; off the menu is nothing" )
@@ -191,10 +335,10 @@ TEST_SUITE( "gHudMenuSort" )
         gMenuWords const words;
         gMenuLayout const layout = gMenuLay( Training(), words, 0, 0, 1600, 900, FONT, &Measure );
         float const u = 1600 * .000651f;
-        float const laneX = 40 * u + 1 + 32 * u, laneY = 238.5f + 1 + 26 * u;
+        float const laneX = 40 * u + 1 + 22 * u, laneY = 238.5f + 1 + 20 * u;
         CHECK( gMenuHitAt( layout, laneX + 10, laneY + 10 ) == 0 );
-        CHECK( gMenuHitAt( layout, laneX + 10, laneY + 86 * u + 10 ) == 1 );
-        CHECK( gMenuHitAt( layout, laneX + 10, laneY + 2 * 86 * u + 10 ) == 2 );
+        CHECK( gMenuHitAt( layout, laneX + 10, laneY + 64 * u + 10 ) == 1 );
+        CHECK( gMenuHitAt( layout, laneX + 10, laneY + 2 * 64 * u + 10 ) == 2 );
         // the panel's padding above the lanes: the panel, inert
         CHECK( gMenuHitAt( layout, laneX + 10, 238.5f + 5 ) == gMenuHit_Panel );
         // the first row: Player 1, after RESUME, SETTINGS, LEAVE THE GAME
@@ -207,24 +351,6 @@ TEST_SUITE( "gHudMenuSort" )
         CHECK( gMenuHitAt( layout, 1500, 800 ) == gMenuHit_None );
         // three rows fit: nothing to scroll
         CHECK( gMenuWheel( layout, 0, 3 ) == 0 );
-    }
-
-    TEST_CASE( "the wheel scrolls a long list 100 px a notch, and the focus does not pull it back" )
-    {
-        gMenuState state;
-        for ( int i = 0; i < 30; ++i )
-            state.players.push_back( Player( i + 1, std::string( "p" ) + char( 'a' + i % 26 ) + char( 'a' + i / 26 ), i ) );
-        gMenuWords const words;
-        gMenuLayout const top = gMenuLay( state, words, 0, 0, 1600, 900, FONT, &Measure );
-        float const scroll = gMenuWheel( top, 0, 2 );
-        CHECK( scroll == doctest::Approx( 200 ) );
-        CHECK( gMenuWheel( top, scroll, -5 ) == 0 );
-        CHECK( gMenuWheel( top, 0, 1000 ) == doctest::Approx( top.scrollMost ) );
-        // the first row focused, out of sight after the wheel: it stays out of sight when the keys did not move it
-        gMenuLayout const wheeled = gMenuLay( state, words, 3, scroll, 1600, 900, FONT, &Measure, false );
-        CHECK( wheeled.scroll == doctest::Approx( 200 ) );
-        gMenuLayout const keys = gMenuLay( state, words, 3, scroll, 1600, 900, FONT, &Measure, true );
-        CHECK( keys.scroll == 0 );
     }
 
     TEST_CASE( "the invite's answer wraps under the lanes; the link breaks anywhere" )
@@ -255,19 +381,23 @@ TEST_SUITE( "gHudMenuSort" )
         CHECK( gScoreUpper( "\x8f\x8e\x87" ) == "\x8e\x8e\x86" );
     }
 
-    TEST_CASE( "a small window: one column, the way out above the panels" )
+    TEST_CASE( "a small window: one column, the way out above the panels, the room ends above the window's edge" )
     {
         gMenuWords const words;
-        gMenuLayout const layout = gMenuLay( Training(), words, 0, 0, 640, 480, FONT, &Measure );
-        gMenuRect const * close = RectOf( layout, 0x080b10, .6f );
-        gMenuRect const * box = RectOf( layout, 0x080b10, .9f );
-        gMenuRect const * players = RectOf( layout, 0x080b10, .9f, 1 );
-        REQUIRE( close );
-        REQUIRE( box );
-        REQUIRE( players );
-        CHECK( close->y < box->y );
-        CHECK( box->y + box->h < players->y );
-        CHECK( box->x == doctest::Approx( .04f * 640 ) );
-        CHECK( players->y + players->h <= .96f * 480 + .5f );
+        for ( int big = 0; big < 2; ++big )
+        {
+            gMenuLayout const layout = gMenuLay( big ? Room( 8 ) : Training(), words, 0, 0, 640, 480, FONT, &Measure );
+            gMenuRect const * close = RectOf( layout, 0x080b10, .6f );
+            gMenuRect const * box = RectOf( layout, 0x080b10, .9f );
+            gMenuRect const * players = RectOf( layout, 0x080b10, .9f, 1 );
+            REQUIRE( close );
+            REQUIRE( box );
+            REQUIRE( players );
+            CHECK( close->y < box->y );
+            CHECK( box->y + box->h < players->y );
+            CHECK( box->x == doctest::Approx( .04f * 640 ) );
+            CHECK( players->y + players->h <= .97f * 480 + .5f );
+            CHECK( layout.columns == 1 );
+        }
     }
 }

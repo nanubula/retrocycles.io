@@ -3,11 +3,11 @@
 // (the event and the match) with the seconds left at its right, the sentence, then the acts: the
 // solid one first, lined ones after, a quiet one last. Over a game it takes no focus and no keys
 // (the acts take the pointer only); on the home screen and the pages its acts are in the Tab order.
-//   scheduled     "Your next match: Paradigm, at 19:30."
+//   scheduled     "Your next match: Tidemark, at 19:30."
 //   ready         "Your match is ready on NJ Tournament 1." GO TO MATCH, WATCH, BACKUP ROOM, CALL ORGANISER
 //   elsewhere     the same over another game: GO NOW, NOT YET
 //   disconnected  "You left your match. Your place is held." REJOIN
-//   between       "Next: wtf at 20:15. You are 2nd." STANDINGS
+//   between       "Next: hmm at 20:15. You are 2nd." STANDINGS
 //   done          "Your team finished 3rd." WATCH THE FINAL (while the final is on, or after it)
 // A captain also gets USE BACKUP, with the other captain's vote; CALL ORGANISER turns the panel into
 // a small sheet (a text box, the match ticked), then "The organiser is told." with CANCEL.
@@ -76,7 +76,7 @@ export function matchLabel(label: string): string {
   return label;
 }
 
-// the connecting screen's line for a match: "Ladle 184  Round 2  vs Paradigm"
+// the connecting screen's line for a match: "Ladle 184  Round 2  vs Tidemark"
 export function matchSub(p: MatchPanel): string {
   return t("tour.ym.sub", { event: p.event, label: matchLabel(p.label), team: p.opponentName });
 }
@@ -108,7 +108,7 @@ export function PresenceLine({ p, stop = 0, center = false }: { p: TeamPresence;
       </p>
     );
   return (
-    <details className={"ym-presence" + (center ? " is-center" : "")} title={p.inRoom.join(", ")}>
+    <details className={"ym-presence" + (center ? " is-center" : "")} data-tip={p.inRoom.join(", ")}>
       <summary tabIndex={stop}>{t("tour.ym.presence", { n: p.inRoom.length, total: p.total })}</summary>
       {names("tour.ym.presenceIn", p.inRoom)}
       {names("tour.ym.presenceAway", p.away)}
@@ -169,7 +169,7 @@ export function YourMatch(props: YourMatchProps) {
         {sentence}
       </p>
       {onFold && (
-        <button className="ym-fold" type="button" id="ym-fold" tabIndex={stop} aria-label={t("tour.ym.fold")} title={t("tour.ym.fold")} onMouseDown={home ? undefined : keepFocus} onClick={onFold}>
+        <button className="ym-fold" type="button" id="ym-fold" tabIndex={stop} aria-label={t("tour.ym.fold")} data-tip={t("tour.ym.fold")} onMouseDown={home ? undefined : keepFocus} onClick={onFold}>
           <i aria-hidden="true" />
         </button>
       )}
@@ -479,7 +479,7 @@ export function YourMatchChip({ panel: p, home = false, busy = false, onUnfold, 
   const go = p.kind === "ready" && p.canJoin && !!p.active && !(p.desktopOnly && !onDesktop());
   return (
     <section className="ym-chip" id="your-match-chip" aria-label={t("tour.ym.label")} data-kind={p.kind}>
-      <button className="ym-chip-open" type="button" id="ym-unfold" tabIndex={stop} aria-expanded={false} title={t("tour.ym.unfold")} onMouseDown={home ? undefined : keepFocus} onClick={onUnfold}>
+      <button className="ym-chip-open" type="button" id="ym-unfold" tabIndex={stop} aria-expanded={false} data-tip={t("tour.ym.unfold")} onMouseDown={home ? undefined : keepFocus} onClick={onUnfold}>
         <span className="ym-chip-word">{chipWord(p)}</span>
         {p.opponent && p.kind !== "done" && <TeamMark team={p.opponent} size="s" />}
         <i className="ym-chip-chev" aria-hidden="true" />

@@ -27,6 +27,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import * as api from "../platform/client";
 import { isDesktop } from "../aa/host/interface";
+import { isTextField } from "../keyboard";
 import { friendsAccount, mutesOn, refreshFriends, refreshMutes, socialText, useFriends } from "../platform/friends";
 import { useConversations } from "../platform/messages";
 import type { FriendInfo, ListedPerson, Person, PlatformState, PresenceInfo, PrivacyInfo } from "../platform/types";
@@ -134,8 +135,9 @@ function note(p: Person, extra?: string): React.ReactNode {
   return parts.length ? <Parts parts={parts} /> : undefined;
 }
 
+// none for a request sent by a linked old ID: the platform shows only the old ID until it is accepted
 function handleOf(p: Person): string {
-  return p.handle.toLowerCase() !== p.name.toLowerCase() && !p.isGuest ? "@" + p.handle : "";
+  return !!p.handle && p.handle.toLowerCase() !== p.name.toLowerCase() && !p.isGuest ? "@" + p.handle : "";
 }
 
 function levelKey(p: Person, fallback: string): string {
@@ -348,8 +350,8 @@ export const Friends = forwardRef<FriendsHandle, FriendsProps>(function Friends(
   const hover = (e: React.MouseEvent<HTMLElement>) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>(".pf-lane, .pf-solid, .pf-row-act, .fr-open, .fr-msg-act");
     if (!el || document.activeElement === el || (el as HTMLButtonElement).disabled) return;
-    const active = document.activeElement as HTMLElement | null;
-    if (active && active.tagName === "INPUT") return;
+    // not from a field being typed in: the panel's own, or the chat dock's well that MESSAGE just gave the keys to
+    if (isTextField(document.activeElement)) return;
     el.focus({ preventScroll: true });
   };
 
@@ -454,7 +456,7 @@ export const Friends = forwardRef<FriendsHandle, FriendsProps>(function Friends(
                           type="button"
                           disabled={busy}
                           aria-label={unread(f) ? t("social.friends.messageNewLabel", { name: f.user.name, n: unread(f) }) : t("social.friends.messageLabel", { name: f.user.name })}
-                          title={t("social.friends.messageLabel", { name: f.user.name })}
+                          data-tip={t("social.friends.messageLabel", { name: f.user.name })}
                           onClick={() => openChat(f)}
                         >
                           <Icon name="message" className="fr-msg-icon" />
@@ -677,7 +679,7 @@ export const Friends = forwardRef<FriendsHandle, FriendsProps>(function Friends(
           </p>
         </div>
         {account && (
-          <button className={"sheet-x fr-add-cell" + (view === "add" ? " is-on" : "")} id="friends-add-open" type="button" aria-pressed={view === "add"} title={t("social.friends.addTitle")} onClick={() => (view === "add" ? go(tab) : go("add"))}>
+          <button className={"sheet-x fr-add-cell" + (view === "add" ? " is-on" : "")} id="friends-add-open" type="button" aria-pressed={view === "add"} data-tip={t("social.friends.addTitle")} onClick={() => (view === "add" ? go(tab) : go("add"))}>
             <Icon name="plus" className="sheet-x-icon" />
             {t("social.friends.add")}
           </button>

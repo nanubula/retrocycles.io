@@ -44,7 +44,7 @@ bool s_raise = false;
 
 bool Take( char const * text, bool raise )
 {
-    char path[256];
+    char path[400];
     if ( !gDesktopLinkRoute( text, path, sizeof( path ) ) )
     {
         printf( "NATIVE: link refused\n" );
@@ -73,7 +73,7 @@ class gLinkCommandLineAnalyzer : public tCommandLineAnalyzer
 
     void DoHelp( std::ostream & s ) override
     {
-        s << "--open <path>                : the page opens this path (a clip, a share link, a tournament) when it is ready\n";
+        s << "--open <path>                : the page opens this path (a clip, a share link, a tournament, an invite) when it is ready\n";
     }
 };
 gLinkCommandLineAnalyzer s_analyzer;
@@ -84,7 +84,7 @@ LRESULT CALLBACK LinkWindow( HWND window, UINT message, WPARAM w, LPARAM l )
     if ( message == WM_COPYDATA )
     {
         COPYDATASTRUCT const * data = reinterpret_cast< COPYDATASTRUCT const * >( l );
-        if ( !data || data->dwData != GDESKTOP_LINK_COPYDATA || !data->lpData || data->cbData == 0 || data->cbData > 200 )
+        if ( !data || data->dwData != GDESKTOP_LINK_COPYDATA || !data->lpData || data->cbData == 0 || data->cbData > 400 )
             return FALSE;
         std::string text( static_cast< char const * >( data->lpData ), data->cbData );
         while ( !text.empty() && text.back() == 0 )

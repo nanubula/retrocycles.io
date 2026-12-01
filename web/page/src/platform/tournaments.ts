@@ -15,6 +15,8 @@ import { isBye } from "./tournamentRules";
 import { EMBED, pageRoot } from "../links";
 import { applyMatch } from "./matchDay";
 import { keepOpen } from "./tourStream";
+import { pageLinkBase } from "./desktopLinks";
+import { tournamentSignup } from "./shareEvents";
 
 // where the Tournaments page opens: the hub, an event's tab, a team's claim link, the record of
 // past events (archive), a team page, a match, and a match's replay (rec: the recording, round: its
@@ -92,13 +94,24 @@ export interface TourSource {
 
 const done = () => undefined;
 
+// a sign-up (a team's registration, a player's own sign-up): tournament_signup with its result
+function signup<T>(sent: Promise<T>): Promise<T> {
+  return sent.then(
+    (v) => (tournamentSignup(true), v),
+    (e: unknown) => {
+      tournamentSignup(false);
+      throw e;
+    }
+  );
+}
+
 export const LIVE_SOURCE: TourSource = {
   list: () => api.getTournaments(apiUrl()),
   event: (slug) => api.getTournament(apiUrl(), slug),
   myTeam: (slug) => api.getMyTeam(apiUrl(), slug),
   claimInfo: (token) => api.getClaim(apiUrl(), token),
   claim: (token, id) => api.claimEntry(apiUrl(), token, id).then(done),
-  register: (slug, body) => api.registerTeam(apiUrl(), slug, body),
+  register: (slug, body) => signup(api.registerTeam(apiUrl(), slug, body)),
   update: (slug, teamId, body) => api.updateTeam(apiUrl(), slug, teamId, body).then(done),
   changeRequest: (slug, teamId, text) => api.requestTeamChange(apiUrl(), slug, teamId, text).then(done),
   checkIn: (slug, teamId) => api.checkInTeam(apiUrl(), slug, teamId).then(done),
@@ -120,7 +133,7 @@ export const LIVE_SOURCE: TourSource = {
   agentCheckIn: (slug) => api.checkInFreeAgent(apiUrl(), slug).then(done),
   invite: (slug, teamId, id) => api.inviteFreeAgent(apiUrl(), slug, teamId, id).then(done),
   answer: (slug, id, accept) => api.answerInvite(apiUrl(), slug, id, accept).then(done),
-  signUp: (slug, body) => api.signUp(apiUrl(), slug, body).then(done),
+  signUp: (slug, body) => signup(api.signUp(apiUrl(), slug, body)).then(done),
   withdraw: (slug) => api.withdrawSignup(apiUrl(), slug).then(done),
   signupCheckIn: (slug, on) => api.checkInSignup(apiUrl(), slug, on).then(done),
   claimSignup: (slug, id) => api.claimSignup(apiUrl(), slug, id).then(done),
@@ -297,7 +310,8 @@ function tourPath(v: TourView | null): { path: string; hash: string } {
 // the whole address of a moment of a replay, to share: the round (in recording rec) and whole seconds into it
 export function replayLink(slug: string, matchId: string, rec: number, round: number, t: number): string {
   const { path, hash } = tourPath({ kind: "replay", slug, matchId, rec, round, at: { round, t: Math.max(0, Math.floor(t)) } });
-  return location.origin + path + hash;
+  // the site's address on the desktop client and in the Discord Activity (desktopLinks.ts pageLinkBase)
+  return pageLinkBase(location.origin, pageRoot()) + path.slice(pageRoot().length) + hash;
 }
 
 // the address for the view shown (null: the page left the Tournaments page): a new history entry

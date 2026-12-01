@@ -71,7 +71,7 @@ libnetwork_a_SOURCES=network/md5.cpp network/md5.h network/nAuthentication.cpp\
 	network/nKrawall.cpp network/nKrawall.h network/nKrawallPrivate.cpp\
 	network/nNetObject.cpp network/nNetObject.h network/nNetwork.cpp network/nNetwork.h\
 	network/nObserver.cpp network/nObserver.h network/nPriorizing.cpp network/nPriorizing.h\
-	network/nServerInfo.cpp network/nServerInfo.h network/nSimulatePing.h network/nSocket.cpp\
+	network/nMasterFetch.h network/nServerInfo.cpp network/nServerInfo.h network/nSimulatePing.h network/nSocket.cpp\
 	network/nSocket.h network/nSpamProtection.cpp network/nSpamProtection.h\
 	network/nTransport.cpp network/nTransport.h\
 	network/nTransportLoopback.cpp network/nTransportLoopback.h\
@@ -133,7 +133,7 @@ librender_a_SOURCES=${render_extra} ${render_gles} ${render_sdl3} ${render_freet
 	render/rFont.h render/rGL.h render/rGL.cpp render/rGLRender.cpp render/rModel.cpp render/rModel.h render/rRender.cpp\
     render/rDisplayList.h render/rDisplayList.cpp \
 	render/rRender.h render/rScreen.cpp render/rScreen.h render/rSDL.h render/rSysdep.cpp render/rSysdep.h\
-	render/rTexture.cpp render/rTexture.h render/rViewport.cpp render/rViewport.h
+	render/rTexture.cpp render/rTexture.h render/rViewport.cpp render/rViewport.h render/rKeyOriginPairs.cpp render/rKeyOriginPairs.h
 
 libtron_a_SOURCES=${tron_gles} tron/gAIBase.cpp tron/gAIBase.h tron/gAICharacter.cpp tron/gAICharacter.h tron/gArena.cpp tron/gArena.h\
 	tron/gCamera.cpp tron/gCamera.h tron/gCycle.cpp tron/gCycle.h tron/gCycleMovement.cpp\
@@ -154,9 +154,10 @@ libtron_a_SOURCES=${tron_gles} tron/gAIBase.cpp tron/gAIBase.h tron/gAICharacter
   tron/cockpit/cLabel.cpp tron/cockpit/cLabel.h tron/cockpit/cMap.cpp tron/cockpit/cMap.h\
   tron/cockpit/cRectangle.cpp tron/cockpit/cRectangle.h tron/cockpit/cValue.cpp tron/cockpit/cValue.h\
   tron/cockpit/cWidgetBase.cpp tron/cockpit/cWidgetBase.h tron/cockpit/cXml.cpp tron/cockpit/cXml.h\
-	tron/gRecordFormat.cpp tron/gRecordFormat.h tron/gReplayRound.cpp tron/gReplayRound.h tron/gReplay.cpp tron/gReplay.h\
+	tron/gRecordFormat.cpp tron/gRecordFormat.h tron/gReplayRound.cpp tron/gReplayRound.h tron/gReplayView.cpp tron/gReplayView.h tron/gReplay.cpp tron/gReplay.h\
 	tron/gArenaNames.cpp tron/gArenaNames.h tron/gText.cpp tron/gText.h tron/gTextBanner.inc\
-	tron/gRecordLocal.cpp tron/gRecordLocal.h tron/gRecordLocalRound.cpp tron/gRecordLocalRound.h tron/gRecordLocalText.cpp tron/gRecordLocalText.h
+	tron/gRecordLocal.cpp tron/gRecordLocal.h tron/gRecordLocalRound.cpp tron/gRecordLocalRound.h tron/gRecordLocalText.cpp tron/gRecordLocalText.h\
+	tron/gViewReport.cpp tron/gViewReport.h tron/gViewCapture.cpp tron/gViewCapture.h
 
 libui_a_SOURCES=ui/uInput.cpp ui/uInput.h ui/uInputQueue.cpp ui/uInputQueue.h ui/uMenu.cpp ui/uMenu.h
 endif
@@ -191,7 +192,11 @@ games_PROGRAMS = $(buildmain) $(buildthemaster)
 if BUILDTESTS
 noinst_PROGRAMS = unit_tests chat_prefix_test
 # the game record's format and the replay's round reader: no game code, so these link alone
-noinst_PROGRAMS += record_test record_fuzz record_dump record_local_test
+noinst_PROGRAMS += record_test record_fuzz record_dump record_local_test view_report_test replay_view_test
+view_report_test_SOURCES = test/view_report_test.cpp tron/gViewReport.cpp tron/gViewReport.h tron/gRecordFormat.cpp tron/gRecordFormat.h
+view_report_test_LDADD = -lz
+replay_view_test_SOURCES = test/replay_view_test.cpp tron/gReplayView.cpp tron/gReplayView.h tron/gRecordFormat.cpp tron/gRecordFormat.h
+replay_view_test_LDADD = -lz
 record_common = tron/gRecordFormat.cpp tron/gRecordFormat.h tron/gReplayRound.cpp tron/gReplayRound.h
 record_test_SOURCES = test/record_test.cpp $(record_common)
 record_test_LDADD = -lz
@@ -237,14 +242,14 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/eRectangle_test.cpp test/eAxis_test.cpp \
 	test/tMath_test.cpp test/tSysTime_test.cpp test/tCommandLine_test.cpp \
 	test/tEventQueue_test.cpp test/tDirectories_test.cpp test/md5_test.cpp test/memtest_adhoc_test.cpp \
-	test/eTimer_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp test/eCamera_sound_test.cpp \
+	test/eTimer_test.cpp test/eTimer_sync_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp test/eCamera_view_test.cpp test/eCamera_sound_test.cpp test/eSound_pause_test.cpp test/uKeyCodes_test.cpp test/uMenuItemString_test.cpp \
 	test/ePath_test.cpp test/gRouteGuide_test.cpp test/gHudFeedSort_test.cpp test/gHudChatSort_test.cpp test/gHudChatLine_test.cpp test/gHudSuggest_test.cpp test/gHudScoresSort_test.cpp test/gHudMenuSort_test.cpp test/gInterfacePart_test.cpp \
 	test/ePlayer_test.cpp test/ePlayerNetID_test.cpp test/eTeam_test.cpp \
 	test/nSocket_test.cpp test/nNetwork_test.cpp test/nMessage_test.cpp \
 	test/nTransport_test.cpp test/nTransportRtc_test.cpp \
-	test/nNetObject_test.cpp test/nServerInfo_test.cpp test/tCrypt_test.cpp \
-	test/tConfiguration_test.cpp \
-	test/tSettingsImport_test.cpp test/cCockpit_test.cpp test/rFont_test.cpp test/rScreen_display_test.cpp \
+	test/nNetObject_test.cpp test/nServerInfo_test.cpp test/nMasterFetch_test.cpp test/tCrypt_test.cpp \
+	test/tConfiguration_test.cpp test/gMapSetting_test.cpp \
+	test/tSettingsImport_test.cpp test/cCockpit_test.cpp test/rFont_test.cpp test/rScreen_display_test.cpp test/rKeyOrigin_test.cpp \
 	test/tCredentialStore_test.cpp \
 	test/gDesktopSignIn_test.cpp tron/gDesktopSignIn.cpp \
 	test/gDesktopLink_test.cpp tron/gDesktopLink.c tron/gDesktopLink.h \

@@ -39,6 +39,18 @@ export function communityChoiceOf(stored: string | null, account: string | null,
   return account ? { kind: "account", login: account } : { kind: "off" };
 }
 
+// The desktop client's "play as" (PUT /v1/me/play-as: the ID the login token shows our rooms and trusted servers) for
+// the choice the page shows, or null when the platform has it already. Selecting an ID sets it (Profile chooseLogin);
+// a choice that comes by itself must set it too: a first link with nothing chosen shows the new ID in use, and a token
+// that still showed the account made the next login the account's, until the player selected the ID again. "off"
+// changes nothing
+export function playAsWanted(choice: CommunityChoice, linked: readonly LinkedIdInfo[] | null): { gid: string | null } | null {
+  if (!linked || choice.kind === "off") return null;
+  const now = linked.find((l) => l.playAs)?.gid ?? null;
+  if (choice.kind === "account") return now === null ? null : { gid: null };
+  return now !== null && now.toLowerCase() === choice.login.toLowerCase() ? null : { gid: choice.login };
+}
+
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // The request is for that login. A stock server splits `name@authority` and sends only the name (ePlayer.cpp
@@ -87,16 +99,32 @@ export function answerFor(
 // otherwise be sent at each /login with no prompt; the ask step has "type the password".
 // `wanted`: the name of the player's last /login (the part before "@"), if it named one. A server that asks for another
 // kept name is asked about first: the server chooses the name in its request.
+// `refused`: a server said "Login failed" to the kept password of this name in this run. It can be an old one (the
+// password was changed since): the prompt asks for it, with "remember" ticked, so the new one replaces it.
 export function keptAnswerFor(
   request: { username: string; failed: boolean; stored?: boolean },
   started: boolean,
   approved: boolean,
   tried = false,
   wanted: string | null = null,
+  refused = false,
 ): AuthAnswer {
-  if (request.failed || !request.stored) return "prompt";
+  if (request.failed || !request.stored || refused) return "prompt";
   if (wanted !== null && wanted.toLowerCase() !== request.username.toLowerCase()) return "ask";
   return (started || approved) && !tried ? "auto" : "ask";
+}
+
+// The request is for a login at the platform's own community authority (`authority`: the config's communityAuthority, else
+// its authority), also with nobody signed in: the server names that authority in its message, or asks for the whole login.
+// Its passwords are one-time passwords and game passwords, never the account password, and never kept: the OS store keys a
+// login by the name the server sends and the method (ePlayer.cpp se_LoginStoreKey), with no authority, so a kept password
+// for that name is another ID's (name@forums: the same name and method, md5 with no prefix or suffix).
+export function ownAuthorityRequest(request: { username: string; serverMessage: string }, authority: string | null | undefined): boolean {
+  const a = (authority ?? "").trim();
+  if (!a) return false;
+  const user = request.username.trim();
+  const at = user.lastIndexOf("@");
+  return asksFor(request, (at > 0 ? user.slice(0, at) : user) + "@" + a, false);
 }
 
 // The name a typed "/login name@authority" asks for, without the authority. Null when it names none: a bare "/login",

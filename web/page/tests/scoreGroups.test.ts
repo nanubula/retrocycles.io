@@ -12,11 +12,11 @@ const rider = (id: number, name: string, score: number, team: string | null, tea
 });
 
 test("a local free for all: every id 0, every team named after its rider; one group, no heads", () => {
-  const players = [rider(0, "Armagetron", 3, "Armagetron", 0, 3), rider(0, "Outlook", 1, "Outlook", 0, 1), rider(0, "Nanu4", 2, "Nanu4", 0, 2)];
+  const players = [rider(0, "Armagetron", 3, "Armagetron", 0, 3), rider(0, "Outlook", 1, "Outlook", 0, 1), rider(0, "Pelu4", 2, "Pelu4", 0, 2)];
   const groups = scoreGroups(players, new Map());
   assert.equal(groups.length, 1);
   assert.equal(groups[0].name, null);
-  assert.deepEqual(groups[0].players.map((p) => p.name), ["Armagetron", "Nanu4", "Outlook"]);
+  assert.deepEqual(groups[0].players.map((p) => p.name), ["Armagetron", "Pelu4", "Outlook"]);
 });
 
 test("a local team game: the ids are 0, the names part the teams", () => {

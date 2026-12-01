@@ -40,6 +40,8 @@ GNU General Public License for more details.
 #include "eCamera.h"
 #include "eTimer.h"
 #include "gCycle.h"
+#include "gHud.h"
+#include "gReplay.h"
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
 #include "gBrowser.h"
 #endif
@@ -419,6 +421,10 @@ void gHudModernDraw( ePlayer * player, int width, int height )
     if ( !player || width <= 0 || height <= 0 || !sr_glOut )
         return;
     if ( !( se_mainGameTimer && se_mainGameTimer->IsSynced() ) )
+        return;
+    // a replay: SHOW_HUD says it, as for the classic HUD (the page's replay setting "show the HUD", off by default;
+    // web/page/src/platform/replay.ts hud). In a game the MODERN HUD stays as it was
+    if ( gReplay::On() && !subby_ShowHUD )
         return;
     static View views[ MAX_PLAYERS ];
     View & view = views[ player->ID() ];

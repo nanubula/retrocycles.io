@@ -51,7 +51,6 @@ export const home = {
   // chat and the player card: answers to a friend request, a mute, a message ({name}: a player)
   "home.social.friendsOff": "friends are not on this platform",
   "home.social.needAccount": "create an account to add friends (Profile, top right)",
-  "home.social.noAccount": "{name} doesn't have an account and can't be added",
   "home.social.friendsNow": "you and {name} are friends now",
   "home.social.requestSent": "friend request sent to {name}",
   "home.social.mutedEverywhere": "{name} is muted in every room",
@@ -76,7 +75,7 @@ export const home = {
   "home.embed.loading": "Loading",
   "home.embed.say": "Lightcycles in your browser. No download.",
   // {together}: "with Ana", "with Ana and Ben", "with Ana, Ben and 3 more" (the next keys)
-  "home.embed.together": "You are here {together}. Everyone who presses PLAY rides in one room.",
+  "home.embed.together": "You are here {together}. All players who press PLAY join the same room.",
   "home.discord.together": "You are here {together}. QUICK PLAY puts you all in one room.",
   "home.embed.withOne": "with {a}",
   "home.embed.withTwo": "with {a} and {b}",
@@ -123,6 +122,7 @@ export const home = {
   // the cookie question (EEA, UK, Switzerland)
   "home.cookies.aria": "Cookies",
   "home.cookies.ask": "May we collect usage statistics and use Google Analytics cookies, to see how people find and play the game?",
+  "home.cookies.askDesktop": "May we collect usage statistics, to see how people find and play the game?",
   "home.cookies.privacy": "Privacy",
   "home.cookies.decline": "Decline",
   "home.cookies.accept": "Accept",
@@ -135,5 +135,14 @@ export const home = {
   "home.news.empty": "No news yet.",
   "home.news.asking": "Loading the news.",
   "home.news.failed": "The news did not load. It tries again when you next open the bell.",
-  "home.news.opens": "Opens in a new tab."
+  "home.news.opens": "Opens in a new tab.",
+
+  // the desktop game: Esc on the home screen asks once (App.tsx, QuitAsk.tsx)
+  "home.quit.ask": "Quit Retrocycles?",
+  "home.quit.yes": "Quit",
+  "home.quit.no": "Cancel",
+
+  // a staff warning that no room showed (StaffNotice.tsx): the reason as staff wrote it goes under the title
+  "home.staff.title": "Warning from the Retrocycles staff",
+  "home.staff.ok": "I understand"
 } as const;

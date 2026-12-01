@@ -6,7 +6,7 @@ import { closedUnplayed, finalMatchOf, isBye, finalStageOf, isPlayoff, isPlayoff
 import type { Match, Stage, TieBreak } from "../src/platform/tournamentTypes.ts";
 
 test("marks: 1 to 4 characters, symbols allowed, case kept", () => {
-  for (const ok of ["D", "Rd", "/%", "/%Rd", "RDM", "SOUP", "<3", "ÆØ", "x_x", " Rd "]) assert.equal(markOk(ok), true, ok);
+  for (const ok of ["D", "Rd", "/%", "/%Rd", "DFG", "RAGU", "<3", "ÆØ", "x_x", " Rd "]) assert.equal(markOk(ok), true, ok);
   for (const bad of ["", "   ", "ABCDE", "R d", "a\tb", "\u0007x"]) assert.equal(markOk(bad), false, JSON.stringify(bad));
 });
 
@@ -19,7 +19,7 @@ test("marks: a character outside the BMP counts as one; the ends are trimmed", (
 test("marks: the chip's fit by length", () => {
   assert.equal(markFit("D"), "is-one");
   assert.equal(markFit("Rd"), "");
-  assert.equal(markFit("RDM"), "");
+  assert.equal(markFit("DFG"), "");
   assert.equal(markFit("/%Rd"), "is-long");
 });
 
@@ -39,11 +39,11 @@ function rr(tieBreak: TieBreak | null, matches: Match[] = []): Stage {
 const finalStage = (): Stage => ({ id: "final", kind: "bracket", name: "Final", state: "pending", standings: null, matches: [match("f", "Final", "red", null)], tieBreakNeeded: false });
 
 test("tie: one advanced on head-to-head, two in the playoff", () => {
-  const playoff = match("po", "Playoff", "soup", "pdm");
-  const stage = rr({ teamIds: ["red", "soup", "pdm"], autoAdvancedId: "red", eliminatedIds: [], playoffMatchId: "po", needsOrganiser: false }, [playoff]);
+  const playoff = match("po", "Playoff", "ragu", "tdm");
+  const stage = rr({ teamIds: ["red", "ragu", "tdm"], autoAdvancedId: "red", eliminatedIds: [], playoffMatchId: "po", needsOrganiser: false }, [playoff]);
   const notes = tieNotes(stage);
-  assert.deepEqual([...notes.entries()], [["red", "advanced"], ["soup", "playoff"], ["pdm", "playoff"]]);
-  assert.deepEqual(playoffTeams(stage), ["soup", "pdm"]);
+  assert.deepEqual([...notes.entries()], [["red", "advanced"], ["ragu", "playoff"], ["tdm", "playoff"]]);
+  assert.deepEqual(playoffTeams(stage), ["ragu", "tdm"]);
 });
 
 test("tie: four tied, one advanced, the lowest cut, two in the playoff", () => {
@@ -62,7 +62,7 @@ test("tie: the playoff's sides decide who plays it once the match has them", () 
 });
 
 test("tie: equal scores at the cut, the organiser decides", () => {
-  const stage = rr({ teamIds: ["pdm", "soup", "wtf"], autoAdvancedId: null, eliminatedIds: [], playoffMatchId: null, needsOrganiser: true });
+  const stage = rr({ teamIds: ["tdm", "ragu", "hmm"], autoAdvancedId: null, eliminatedIds: [], playoffMatchId: null, needsOrganiser: true });
   assert.deepEqual([...tieNotes(stage).values()], ["tied", "tied", "tied"]);
   assert.deepEqual(playoffTeams(stage), []);
 });
@@ -72,13 +72,13 @@ test("tie: none sent, no notes", () => {
 });
 
 test("playoff: in the round robin's stage, the final is still the final", () => {
-  const e = { stages: [rr(null, [match("po", "Playoff", "soup", "pdm")]), finalStage()] };
+  const e = { stages: [rr(null, [match("po", "Playoff", "ragu", "tdm")]), finalStage()] };
   assert.equal(finalMatchOf(e)?.id, "f");
   assert.equal(playoffOf(e)?.id, "po");
 });
 
 test("playoff: in a stage of its own before the final", () => {
-  const own: Stage = { id: "po-stage", kind: "bracket", name: "Playoff", state: "pending", standings: null, matches: [match("po", "Playoff", "soup", "pdm")], tieBreakNeeded: false };
+  const own: Stage = { id: "po-stage", kind: "bracket", name: "Playoff", state: "pending", standings: null, matches: [match("po", "Playoff", "ragu", "tdm")], tieBreakNeeded: false };
   const e = { stages: [rr(null), own, finalStage()] };
   assert.equal(isPlayoffStage(own), true);
   assert.equal(finalStageOf(e)?.id, "final");
@@ -107,20 +107,41 @@ test("place marks: Final only once no more than one other team can reach the win
     ({ teamId, played: won + lost, won, lost, pointsFor: 0, pointsAgainst: 0, diff: 0, rank, qualifies });
   const open = (id: string, a: string, b: string): Match => ({ ...match(id, "Round 3", a, b), state: "scheduled" });
   // after round 2 of 3 with 4 teams: 2-0, 2-0, 0-2, 0-2, one match each to go
-  const s: Stage = { ...rr(null, [open("m1", "red", "pdm"), open("m2", "wtf", "soup")]), state: "live",
-    standings: [row("red", 2, 0, 1, true), row("pdm", 2, 0, 2, true), row("wtf", 0, 2, 3, false), row("soup", 0, 2, 4, false)] };
+  const s: Stage = { ...rr(null, [open("m1", "red", "tdm"), open("m2", "hmm", "ragu")]), state: "live",
+    standings: [row("red", 2, 0, 1, true), row("tdm", 2, 0, 2, true), row("hmm", 0, 2, 3, false), row("ragu", 0, 2, 4, false)] };
   let marks = placeMarks(s);
-  assert.equal(marks.get("red"), "in"); // wtf and soup can reach 1 win at most
-  assert.equal(marks.get("pdm"), "in");
+  assert.equal(marks.get("red"), "in"); // hmm and ragu can reach 1 win at most
+  assert.equal(marks.get("tdm"), "in");
   // 1-1 at the top with a 1-1 below: not sure yet
-  s.standings = [row("red", 1, 1, 1, true), row("pdm", 1, 1, 2, true), row("wtf", 1, 1, 3, false), row("soup", 1, 1, 4, false)];
+  s.standings = [row("red", 1, 1, 1, true), row("tdm", 1, 1, 2, true), row("hmm", 1, 1, 3, false), row("ragu", 1, 1, 4, false)];
   marks = placeMarks(s);
   assert.equal(marks.get("red"), "now");
-  assert.equal(marks.get("wtf"), undefined);
+  assert.equal(marks.get("hmm"), undefined);
   // the stage done: the qualifying teams are in
   marks = placeMarks({ ...s, state: "done", matches: [] });
   assert.equal(marks.get("red"), "in");
   // nothing played: no marks
   s.standings = s.standings!.map((r) => ({ ...r, played: 0, won: 0, lost: 0 }));
   assert.equal(placeMarks(s).size, 0);
+});
+
+test("place marks: a round robin of two-game matches counts the games still open", () => {
+  const row = (teamId: string, won: number, lost: number, rank: number, qualifies: boolean) =>
+    ({ teamId, played: 4, won, lost, drawn: 0, pointsFor: 0, pointsAgainst: 0, diff: 0, rank, qualifies });
+  const open = (id: string, a: string, b: string): Match => ({ ...match(id, "Round 3", a, b), bestOf: 2, state: "scheduled" });
+  // games won A 4, B 3, C 1, D 0, one two-game match each to go, two places
+  const s: Stage = { ...rr(null, [open("m1", "a", "d"), open("m2", "b", "c")]), state: "live",
+    standings: [row("a", 4, 0, 1, true), row("b", 3, 1, 2, true), row("c", 1, 3, 3, false), row("d", 0, 4, 4, false)] };
+  let marks = placeMarks(s);
+  assert.equal(marks.get("a"), "in"); // only B can reach 4
+  assert.equal(marks.get("b"), "now"); // A and C (1 + 2) can reach 3
+  // one game of B-C done: C can reach 2 at most
+  s.matches = [open("m1", "a", "d"), { ...open("m2", "b", "c"), state: "live", games: [{ n: 1, scoreA: 100, scoreB: 40, state: "done", recordId: null }] }];
+  s.standings = [row("a", 4, 0, 1, true), row("b", 4, 1, 2, true), row("c", 1, 4, 3, false), row("d", 0, 4, 4, false)];
+  marks = placeMarks(s);
+  assert.equal(marks.get("b"), "in");
+  // the same standings without `drawn`: the even bestOf still counts games
+  s.matches = [open("m1", "a", "d"), open("m2", "b", "c")];
+  s.standings = [row("a", 4, 0, 1, true), row("b", 3, 1, 2, true), row("c", 1, 3, 3, false), row("d", 0, 4, 4, false)].map(({ drawn: _, ...r }) => r);
+  assert.equal(placeMarks(s).get("b"), "now");
 });

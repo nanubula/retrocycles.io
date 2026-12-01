@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { asideRole, bracketColumns, chatLines, chatSpeaker, chatUpTo, clockText, gameName, gamesNotRecorded, initialsOf, nameKey, nextPlayable, recordingCuts, recordingGames, reelOf, searchRows, speedStep, startItem, titleCounts, yearGroups } from "../src/platform/history.ts";
+import { toRuns } from "../src/chat/sort.ts";
 import { finalMatchOf } from "../src/platform/tournamentRules.ts";
 import type { HistoryEventRow, Match, ReplayRound, Stage, TeamRef, TournamentSummary } from "../src/platform/tournamentTypes.ts";
 
@@ -169,6 +170,15 @@ test("the chat runs in step with the round's game time, the rounds before it who
   assert.deepEqual(chatSpeaker(lines[1]), { name: null, words: "Round 2 starts" });
 });
 
+test("a device's chat line keeps the name's colour codes, as the game's chat line has them", () => {
+  // ChatLine in src/tron/gBrowserApi.cpp: "line" is the game's line with the sender's colours, then 0xffff7f ": "
+  const line = { session: 0, clock: 0, round: 1, t: 3, kind: "chat", text: "0xff2200Re0x22ff00d0xffff7f: gg 0x00ffffall", player: 4 };
+  const { name, words } = chatSpeaker(line);
+  assert.equal(name, "0xff2200Re0x22ff00d0xffff7f");
+  assert.equal(words, "gg 0x00ffffall");
+  assert.deepEqual(toRuns(name!).filter((r) => r.text), [{ text: "Re", color: "#ff2200" }, { text: "d", color: "#22ff00" }]);
+});
+
 test("the viewer's clock, speeds and plain marks", () => {
   assert.equal(clockText(187.9), "3:07");
   assert.equal(clockText(3765), "1:02:45");
@@ -178,6 +188,6 @@ test("the viewer's clock, speeds and plain marks", () => {
   assert.equal(speedStep(0.25, false), 0.25);
   assert.equal(speedStep(8, true), 8);
   assert.equal(initialsOf("Copper Voles"), "CV");
-  assert.equal(initialsOf("soup"), "So");
+  assert.equal(initialsOf("ragu"), "Ra");
   assert.equal(initialsOf("_~Rn~_"), "Rn");
 });

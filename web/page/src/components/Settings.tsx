@@ -18,12 +18,18 @@ import { keyLabel } from "../keys";
 import { applyReview, applyUndo, copyText, isStock, readPaste, stockText, type Review, type Undo } from "../settings/cfg";
 import { CLASSIC_START_VALUES, CLASSIC_VALUES, lookOf, MODERN_VALUES, noteLook } from "../settings/classicLook";
 import { setMenuBackground, useMenuBackground } from "../settings/menuBackground";
-import { CLASSIC_HUD_VALUES, noteFrameRateSetting, setAliveCount, setHudStyle, setKillFeed, setRubberGlow, useAliveCount, useHudStyle, useKillFeed, useRubberGlow } from "../settings/hudStyle";
+import { appChoiceRowShown, setAppChoice, useAppChoice } from "../settings/appChoice";
+import { EMBED } from "../links";
+import { deviceClass, usageOn } from "../platform/analytics";
+import { platformState } from "../platform/session";
+import { chooseCookies, useCookieChoice } from "../googleTag";
+import { CLASSIC_HUD_VALUES, noteFrameRateSetting, setAliveCount, setClassicKillFeed, setHudStyle, setKillFeed, setRubberGlow, useAliveCount, useClassicKillFeed, useHudStyle, useKillFeed, useRubberGlow } from "../settings/hudStyle";
 import { HUD_029, classicHudChoice, classicHudOptions, classicHudValues, is04 } from "../settings/hudChoice";
-import { hostCockpitsCheck, isDesktop, onHostCockpits, onHostDisplays, type HostCockpit, type HostDisplay } from "../aa/host/interface";
+import { hostCockpitsCheck, hostQuit, isDesktop, onHostCockpits, onHostDisplays, type HostCockpit, type HostDisplay } from "../aa/host/interface";
 import { DISPLAY_AUTO, RATE_AUTO, displayChoice, displayOptions, refreshChoice, refreshOptions } from "../settings/displayChoice";
 import { COMMUNITY_LOGIN_KEY, type CommunityChoice } from "../platform/communityLogin";
 import { plainGid } from "../platform/gameNames";
+import { setTronstatsNames, useTronstatsNames } from "../platform/nicknames";
 import { DesktopUpdateStatus } from "./DesktopUpdate";
 import { CAMERA_PRESETS, GLANCE_029, GLANCE_HELD, LAYOUT_ACTIONS, LAYOUTS, layoutOf, presetOf, type Layout } from "../settings/presets";
 import { ALL_ROWS, actionWords, INSTANT_CHATS, optionText, REFERENCE_SPEED, rowOf, pitchFromTilt, TAB_ROWS, TABS, tiltFromPitch, TOUCH_ROWS, TOUCH_TABS, type Option, type Placed, type Row, type SliderRow, type TabId } from "../settings/schema";
@@ -59,6 +65,7 @@ import { setChallenges, unblockChallenges, useDuelSettings } from "../platform/d
 import { capMb, recordOn, setCapMb, setRecordOn, useRecordPrefs } from "../platform/localGames";
 import { CAP_CHOICES_MB, DEFAULT_CAP_MB } from "../platform/localGamesModel";
 import { BEFORE_DEFAULT, BEFORE_MAX, BEFORE_MIN, setClipBefore, setClipKey, setClipVideo, useClipPrefs } from "../platform/clipPrefs";
+import { setReplayViewSetting, useReplayViewSetting } from "../platform/replayView";
 import { CLIP_KEY_DEFAULT, clashOf, parseCombo } from "../platform/clipKey";
 import { VIDEO_DEFAULT, VIDEO_LIMITS, isVideoLimit, isVideoRes, offeredRes } from "../platform/clipsModel";
 import { videoSupport } from "../platform/clipVideo";
@@ -188,6 +195,21 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   const duelsOn = privateRoomsEnabled();
   const duelSettings = useDuelSettings(open && duelsOn);
   const [duelBusy, setDuelBusy] = useState(false);
+  // "Show my view in replays": the account's, read once the sheet is open; null signed out
+  const showView = useReplayViewSetting(open);
+  const [showViewBusy, setShowViewBusy] = useState(false);
+  const [showViewFailed, setShowViewFailed] = useState(false);
+  const showViewChange = (on: boolean) => {
+    if (showViewBusy) return;
+    setShowViewBusy(true);
+    setShowViewFailed(false);
+    setReplayViewSetting(on)
+      .catch((e: unknown) => {
+        setShowViewFailed(true);
+        console.info("replay view setting: " + String(e instanceof Error ? e.message : e));
+      })
+      .finally(() => setShowViewBusy(false));
+  };
   const duelChange = (run: () => Promise<unknown>) => {
     if (duelBusy) return;
     setDuelBusy(true);
@@ -368,15 +390,19 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   const hudStyle = useHudStyle();
   const glowOn = useRubberGlow();
   const menuBg = useMenuBackground();
+  const usageChoice = useCookieChoice();
+  const inviteChoice = useAppChoice();
   const aliveOn = useAliveCount();
   const feedOn = useKillFeed();
+  const classicFeedOn = useClassicKillFeed();
+  const nicknamesOn = useTronstatsNames();
   // the 0.4 HUD files the desktop client has (its own and the player's imported ones); the game reads its folder again
   // as the sheet opens, for a file put there by hand
   const [cockpits, setCockpits] = useState<HostCockpit[] | null>(null);
+  useEffect(() => onHostCockpits(setCockpits), []);
   useEffect(() => {
-    if (isDesktop()) hostCockpitsCheck();
-    return onHostCockpits(setCockpits);
-  }, []);
+    if (open && isDesktop()) hostCockpitsCheck();
+  }, [open]);
   // the displays the desktop client has, for fullscreen's display and refresh rate
   const [displays, setDisplays] = useState<HostDisplay[] | null>(null);
   useEffect(() => onHostDisplays(setDisplays), []);
@@ -401,8 +427,11 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   const resetRow = (row: Row) => {
     if (row.kind === "rubber-glow") return setRubberGlow(true);
     if (row.kind === "menu-background") return setMenuBackground("highlights");
+    if (row.kind === "app-choice") return setAppChoice("ask");
     if (row.kind === "alive-count") return setAliveCount(false);
     if (row.kind === "kill-feed") return setKillFeed(true);
+    if (row.kind === "kill-feed-classic") return setClassicKillFeed(false);
+    if (row.kind === "tronstats-names") return setTronstatsNames(false);
     const stock = stockText(row);
     if (stock !== null) setRow(row, stock);
   };
@@ -594,6 +623,21 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     const values: Array<[string, string]> = [];
     for (const p of ALL_ROWS) {
       if (p.tab !== which || p.row.kind === "name" || p.row.kind === "colour") continue;
+      // a row this client does not show is not reset here: the desktop client's rows go to the account too
+      if (p.row.desktopOnly && !isDesktop()) continue;
+      if (p.row.kind === "fullscreen-display") {
+        values.push(["ARMAGETRON_DISPLAY_INDEX", DISPLAY_AUTO]);
+        continue;
+      }
+      if (p.row.kind === "refresh-rate") {
+        values.push(["ARMAGETRON_REFRESH_RATE", RATE_AUTO]);
+        continue;
+      }
+      // the page's own settings (this device's storage): their own setters
+      if (p.row.kind === "menu-background" || p.row.kind === "app-choice" || p.row.kind === "tronstats-names") {
+        resetRow(p.row);
+        continue;
+      }
       const stock = stockText(p.row);
       if (stock !== null && "name" in p.row && typeof p.row.name === "string") values.push([p.row.name, stock]);
     }
@@ -609,6 +653,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
       setRubberGlow(true);
       setAliveCount(false);
       setKillFeed(true);
+      setClassicKillFeed(false);
     }
     // the clip settings (page settings of this device); the recording and its space stay as the player set them
     if (which === "replays") {
@@ -879,12 +924,13 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
             <TextWell
               id={row.id}
               value={name}
-              clean={(typed) => {
-                const next = typedName(typed);
+              clean={(typed, before) => {
+                const next = typedName(typed, before);
                 if (next.refused.length) setNameLetters(next.refused);
                 return next.value;
               }}
               colors
+              escSaves
               onCommit={(x) => {
                 setNameLetters([]);
                 onName(x);
@@ -953,6 +999,20 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         return (
           <RowShell {...common} changed={on} onReset={() => store.setPage(SHARED_COMPUTER_KEY, null)}>
             <Switch id={row.id} on={on} onChange={(x) => store.setPage(SHARED_COMPUTER_KEY, x ? "1" : null)} />
+          </RowShell>
+        );
+      }
+      // the usage statistics (platform/analytics.ts usageOn): the cookie banner's answer, one choice. Where the platform takes
+      // them; not with Global Privacy Control, which turns them off anyway. Where consent is needed, on is Accept
+      case "usage-stats": {
+        const p = platformState();
+        const gpc = (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true;
+        if (p.mode !== "platform" || p.config.features.analytics !== true || gpc) return null;
+        const required = p.config.googleAnalytics?.consentRequired === true;
+        const on = usageOn(required, usageChoice);
+        return (
+          <RowShell {...common} changed={!required && !on} onReset={() => chooseCookies("granted")}>
+            <Switch id={row.id} on={on} onChange={(x) => chooseCookies(x ? "granted" : "denied")} />
           </RowShell>
         );
       }
@@ -1052,6 +1112,14 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
           </RowShell>
         );
       }
+      case "replay-show-view":
+        // an account setting (platform/replayView.ts): only signed in, once the platform said it
+        if (showView === null) return null;
+        return (
+          <RowShell {...common} note={showViewFailed ? t("settings.row.replay-show-view.failed") : null} changed={showView} onReset={() => showViewChange(false)}>
+            <Switch id={row.id} on={showView} disabled={showViewBusy} onChange={(x) => showViewChange(x)} />
+          </RowShell>
+        );
       case "record-open":
         if (!props.onRecentGames || inGame) return null;
         return (
@@ -1186,6 +1254,23 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         );
       // MODERN's rubber warning glow (settings/hudStyle.ts): a page choice, on by default
       // what plays behind the home menu (settings/menuBackground.ts): a page choice, the highlights by default
+      // what an invite link does in this browser (settings/appChoice.ts): ask by default; only where the invite panel
+      // shows (a browser on a computer)
+      case "app-choice":
+        if (!appChoiceRowShown({ desktop: isDesktop(), embed: EMBED, device: deviceClass() })) return null;
+        return (
+          <RowShell {...common} changed={inviteChoice !== "ask"} onReset={() => setAppChoice("ask")}>
+            <Segment
+              id={row.id}
+              options={[
+                { value: "ask", label: t("settings.opt.ask") },
+                { value: "browser", label: t("settings.opt.alwaysBrowser") }
+              ]}
+              value={inviteChoice}
+              onChange={(x) => setAppChoice(x === "browser" ? "browser" : "ask")}
+            />
+          </RowShell>
+        );
       case "menu-background":
         return (
           <RowShell {...common} changed={menuBg !== "highlights"} onReset={() => setMenuBackground("highlights")}>
@@ -1211,6 +1296,20 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         return (
           <RowShell {...common} changed={!feedOn} onReset={() => setKillFeed(true)}>
             <Switch id={row.id} on={feedOn} onChange={setKillFeed} />
+          </RowShell>
+        );
+      // CLASSIC's kill feed (settings/hudStyle.ts): a page choice, off by default (CLASSIC stays as it was)
+      case "kill-feed-classic":
+        return (
+          <RowShell {...common} changed={classicFeedOn} onReset={() => setClassicKillFeed(false)}>
+            <Switch id={row.id} on={classicFeedOn} onChange={setClassicKillFeed} />
+          </RowShell>
+        );
+      // the tronstats nicknames in the game (platform/nicknames.ts): a page choice, off by default
+      case "tronstats-names":
+        return (
+          <RowShell {...common} changed={nicknamesOn} onReset={() => setTronstatsNames(false)}>
+            <Switch id={row.id} on={nicknamesOn} onChange={setTronstatsNames} />
           </RowShell>
         );
       // MODERN's alive count (settings/hudStyle.ts): a page choice, off by default
@@ -1425,7 +1524,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
             ) : (
               <>
                 <span className="st-instant-n">{n}</span>
-                <span className="st-instant-said" title={stripColors(said) || undefined}>
+                <span className="st-instant-said" data-tip={stripColors(said) || undefined}>
                   {said ? <ColorText text={said} /> : t("settings.instant.empty")}
                 </span>
               </>
@@ -1647,11 +1746,19 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
             </button>
           )}
         </div>
-        {(capture || confirm || query || view === "paste") && (
-          <button className="pf-foot st-esc" type="button" tabIndex={-1} onClick={() => back()}>
-            <span className="pf-foot-key">{t("common.esc")}</span> {t("common.back")}
-          </button>
-        )}
+        <div className="st-foot-end">
+          {(capture || confirm || query || view === "paste") && (
+            <button className="pf-foot st-esc" type="button" tabIndex={-1} onClick={() => back()}>
+              <span className="pf-foot-key">{t("common.esc")}</span> {t("common.back")}
+            </button>
+          )}
+          {/* the desktop game closes, as on Shift+Esc (the browser has no window of its own to close) */}
+          {isDesktop() && (
+            <button className="st-foot-act st-quit" id="settings-quit" type="button" onClick={hostQuit}>
+              {t("settings.foot.quit")}
+            </button>
+          )}
+        </div>
       </footer>
     </section>
   );

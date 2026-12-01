@@ -440,7 +440,7 @@ void rITexture::OnUnload( void )
 // ******************************************************************************************
 
 rISurfaceTexture::rISurfaceTexture( int group, bool repx, bool repy, bool storeAlpha )
-        : group_( group ), textureModeLast_( -1), tint_( 0 ), repx_( repx ), repy_( repy ), storeAlpha_( storeAlpha )
+        : group_( group ), textureModeLast_( -1), tint_( 0 ), repx_( repx ), repy_( repy ), storeAlpha_( storeAlpha ), always_( false )
 {
 }
 
@@ -557,6 +557,7 @@ void rISurfaceTexture::OnSelect( bool enforce )
         RenderEnd(true);
 
         int texmod=rTextureGroups::TextureMode[group_];
+        if (always_ && texmod<=0) texmod=GL_LINEAR_MIPMAP_LINEAR;
         if (enforce && texmod<0) texmod=GL_NEAREST_MIPMAP_NEAREST;
 
         if(textureModeLast_!=texmod)

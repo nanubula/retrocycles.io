@@ -69,6 +69,10 @@ static bool sound_is_there=false;
 static bool uses_sdl_mixer=false;
 #endif
 
+// the pause the game asked for last (se_SoundPause): the device follows it, also when it is opened again
+static bool se_pauseWanted=false;
+static void se_PauseDevice(bool p);
+
 // sound quality
 
 #define SOUND_OFF 0
@@ -400,7 +404,9 @@ void se_SoundInit()
             o << "$sound_inited";
             con << o;
 #endif
-            se_SoundPause(false);
+            // as the game last asked: a device opened again in a silent menu (the sound turned off and on there)
+            // stays silent, and the attract scene's cycles make no sound
+            se_PauseDevice(se_pauseWanted);
         }
     }
 
@@ -417,7 +423,7 @@ void se_SoundExit(){
     eSoundLocker locker;
 
     eWavData::UnloadAll();
-    se_SoundPause(true);
+    se_PauseDevice(true);
 
     if (sound_is_there){
 #ifdef DEBUG
@@ -442,7 +448,7 @@ void se_SoundExit(){
             music = NULL;
         }
 
-        se_SoundPause(true);
+        se_PauseDevice(true);
 
         if ( uses_sdl_mixer )
             Mix_CloseAudio();
@@ -496,6 +502,21 @@ void se_SoundUnlock(){
 }
 
 void se_SoundPause(bool p){
+    se_pauseWanted = p;
+    se_PauseDevice(p);
+}
+
+bool se_SoundDevicePaused(){
+#if !defined(DEDICATED) && SDL_VERSION_ATLEAST(3,0,0)
+    if ( se_stream )
+        return SDL_AudioStreamDevicePaused( se_stream );
+    return true;
+#else
+    return se_pauseWanted;
+#endif
+}
+
+static void se_PauseDevice(bool p){
 #ifndef DEDICATED
 #if SDL_VERSION_ATLEAST(3,0,0)
     if ( se_stream )

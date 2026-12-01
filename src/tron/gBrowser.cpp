@@ -57,6 +57,7 @@ GNU General Public License for more details.
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -668,6 +669,9 @@ bool gBrowserConnect( std::string const & url, std::string const & iceConfig )
         BrowserLog( "connect refused, no URL." );
         return false;
     }
+    // what the page set for a while (a replay's HUD and look, API.md holdConfig) never reaches a game: a page that went
+    // away during a replay, or that did not put a value back, left the game without its HUD
+    tConfItemBase::RestoreHeld( tConfItemBase::Hold_Page );
 
     loop.url = url;
     loop.host = BrowserHost( url );
@@ -788,6 +792,8 @@ static bool BrowserStartLocal( bool replay )
         return false;
     }
 
+    if ( !replay )
+        tConfItemBase::RestoreHeld( tConfItemBase::Hold_Page ); // as gBrowserConnect
     if ( !sg_BrowserLocalBegin( replay ) )
     {
         BrowserLog( std::string( what ) + " refused, the game state machine is busy." );
@@ -959,14 +965,27 @@ std::string gBrowserSettingsText()
         tConfItemBase::tConfItemMap::const_iterator found = map.find( tString( *name ) );
         if ( found == map.end() )
             continue;
+        // a value held for a while (a clip video's BROWSER_QUALITY 3, tConfItemBase::Hold): the player's own
+        std::string held;
         std::ostringstream value;
-        found->second->WriteVal( value );
+        if ( tConfItemBase::HeldText( found->first, held ) )
+            value << held;
+        else
+            found->second->WriteVal( value );
         text += *name;
         text += " ";
         text += value.str();
         text += "\n";
     }
     return text;
+}
+
+bool gBrowserSettingKept( char const * name )
+{
+    for ( char const ** kept = sg_browserSettingNames; name && *kept; ++kept )
+        if ( strcmp( *kept, name ) == 0 )
+            return true;
+    return false;
 }
 
 void gBrowserPersistSave()

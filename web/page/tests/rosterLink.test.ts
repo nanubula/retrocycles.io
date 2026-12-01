@@ -35,7 +35,7 @@ test("a hit shows its newest nickname, the others, the handle and every auth", (
   // with no auths sent, the `who` stands for one
   assert.deepEqual(hitView(hit({ auths: [] })).auths, ["simmer@retrocycles.io"]);
   // already in the event: on a team, or a free agent
-  assert.deepEqual(hitView(hit({ inEvent: { teamName: "soup" } })).taken, { teamName: "soup" });
+  assert.deepEqual(hitView(hit({ inEvent: { teamName: "ragu" } })).taken, { teamName: "ragu" });
   assert.deepEqual(hitView(hit({ inEvent: { teamName: null } })).taken, { teamName: null });
 });
 
