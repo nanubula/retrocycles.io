@@ -1272,7 +1272,6 @@ function ServerRow({ view: v, on, onPick, onJoin }: { view: ServerView; on: bool
               {t("connect.browser.friends", { n: v.friends })}
             </span>
           )}
-          {v.rubber !== null && <span className="sb-rubber">{t("connect.browser.rubber", { n: num(v.rubber, { maximumFractionDigits: 2 }) })}</span>}
           <span className="sb-desc">{v.description}</span>
         </small>
       </span>
@@ -1407,6 +1406,14 @@ function Details({
         </p>
       )}
       {v.description && <p className="sb-d-say">{v.description}</p>}
+      {/* CYCLE_RUBBER, from the servers that send it (ours, and the classic list's poll): a server's setting, so in its
+          pane and not on the list's row */}
+      {v.rubber !== null && (
+        <dl className="sb-d-facts">
+          <dt>{t("connect.detail.rubber")}</dt>
+          <dd>{num(v.rubber, { maximumFractionDigits: 2 })}</dd>
+        </dl>
+      )}
       {release && (
         <dl className="sb-release" id="sb-release">
           <dt>{t("connect.detail.version")}</dt>

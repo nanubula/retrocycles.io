@@ -143,7 +143,7 @@ export const connect = {
   "connect.browser.full": "Cheio",
   "connect.browser.bots": { one: "{n} bot", other: "{n} bots" },
   "connect.browser.friends": { one: "{n} amigo", other: "{n} amigos" },
-  "connect.browser.rubber": "Borracha {n}",
+  "connect.detail.rubber": "Borracha",
   "connect.badge.official": "Oficial",
   "connect.badge.moderated": "Moderado",
   "connect.detail.label": "Detalhes do servidor",

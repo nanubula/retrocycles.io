@@ -168,7 +168,7 @@ export const connect = {
   "connect.browser.bots": { one: "{n} bot", other: "{n} bots" },
   "connect.browser.friends": { one: "{n} friend", other: "{n} friends" },
   // a row's CYCLE_RUBBER, from a server that sends it: "Rubber 5" (the game's word for it)
-  "connect.browser.rubber": "Rubber {n}",
+  "connect.detail.rubber": "Rubber",
   "connect.badge.official": "Official",
   "connect.badge.moderated": "Moderated",
   // the details pane

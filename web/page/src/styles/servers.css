@@ -523,8 +523,6 @@ body.is-servers.is-settings .sb > * {
 /* a friend is here: the online square, as before an online friend in the Friends panel */
 .sb-here { flex: none; display: inline-block; width: calc(8 * var(--u)); height: calc(8 * var(--u)); margin-right: calc(6 * var(--u)); background: var(--online); }
 .sb-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* CYCLE_RUBBER, from the servers that send it: a fact a step above the description */
-.sb-rubber { flex: none; color: var(--ink-rest); font-variant-numeric: tabular-nums; }
 
 .sb-badge {
   flex: none;
@@ -632,6 +630,17 @@ body.is-servers.is-settings .sb > * {
   line-height: 1.45;
   color: var(--ink-rest);
 }
+
+/* the server's settings it sends (CYCLE_RUBBER): the label in the roster heading's voice, the value in ink */
+.sb-d-facts {
+  display: flex;
+  align-items: baseline;
+  gap: calc(10 * var(--u));
+  margin: calc(8 * var(--u)) 0 0;
+  line-height: 1;
+}
+.sb-d-facts dt { font-size: calc(14 * var(--u)); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-quiet); }
+.sb-d-facts dd { margin: 0; font-size: calc(18 * var(--u)); color: var(--ink); font-variant-numeric: tabular-nums; }
 
 /* the info cell beside the name: the release is there for the few who look for it */
 .sb-info {
@@ -1030,6 +1039,7 @@ body.is-servers.is-settings .sb > * {
 @media (min-width: 761px) and (max-height: 760px) {
   .sb-d-badges { margin-top: calc(10 * var(--u)); }
   .sb-release { margin-top: calc(10 * var(--u)); gap: calc(4 * var(--u)); }
+  .sb-d-facts { margin-top: calc(6 * var(--u)); }
   .sb-player { height: calc(34 * var(--u)); }
   .sb-d-acts { padding: calc(10 * var(--u)) 0 calc(8 * var(--u)); }
 }

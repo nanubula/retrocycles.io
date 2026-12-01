@@ -148,7 +148,7 @@ export const connect = {
   "connect.browser.full": "Voll",
   "connect.browser.bots": { one: "{n} Bot", other: "{n} Bots" },
   "connect.browser.friends": { one: "{n} Freund", other: "{n} Freunde" },
-  "connect.browser.rubber": "Gummi {n}",
+  "connect.detail.rubber": "Gummi",
   "connect.badge.official": "Offiziell",
   "connect.badge.moderated": "Moderiert",
 

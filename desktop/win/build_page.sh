@@ -14,11 +14,12 @@ SITE="$(sed -n 's/.*"siteUrl": *"\([^"]*\)".*/\1/p' "$TOP/desktop/win/platform.p
 API="$(sed -n 's/.*"apiUrl": *"\([^"]*\)".*/\1/p' "$TOP/desktop/win/platform.production.json")"
 [ -n "$API" ] || { echo "no apiUrl in platform.production.json" >&2; exit 1; }
 # The page's Content-Security-Policy: the site's page policy (web/deploy/remote/caddyfile.sh) without the browser game's
-# wasm. Scripts and styles only from the page's own files; the CJK font slices from the site; the platform, the site and
+# wasm. Scripts and styles only from the page's own files; images also from the platform and the site (an event's key art,
+# root-relative on the platform: platformAsset) and data: URLs; the CJK font slices from the site; the platform, the site and
 # the rooms' ping URLs (any https host the platform names) and signalling over wss. base-uri 'self': a deep link sets a
 # <base> of the page's own origin (web/page/src/desktopRoute.ts). The page has it as a <meta>; the macOS and Linux hosts
 # also send content-security-policy.txt as a header with the page's HTML.
-CSP="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self' $SITE; media-src 'self'; worker-src 'self' blob:; connect-src 'self' $API $SITE https: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'"
+CSP="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' $API $SITE data:; font-src 'self' $SITE; media-src 'self'; worker-src 'self' blob:; connect-src 'self' $API $SITE https: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'"
 cd "$TOP/web/page"
 [ -d node_modules ] || npm ci --silent
 npm run build --silent
