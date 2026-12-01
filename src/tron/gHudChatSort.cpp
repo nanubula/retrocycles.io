@@ -289,6 +289,28 @@ bool gChatSortDirect( std::string const & line, double at, gChatLine & out )
     return true;
 }
 
+bool gChatSortEcho( std::string const & line, std::vector< std::string > const & names, double at, gChatLine & out )
+{
+    std::string raw( line );
+    while ( !raw.empty() && IsSpace( raw[ raw.size() - 1 ] ) )
+        raw.erase( raw.size() - 1 );
+    std::string const text = gFeedStripCodes( raw );
+    for ( size_t i = 0; i < names.size(); ++i )
+    {
+        std::string const & name = names[i];
+        if ( name.empty() || text.compare( 0, name.size(), name ) != 0 || text.compare( name.size(), 5, " --> " ) != 0 )
+            continue;
+        // team chat ("name --> Teammates: ") is never printed so, but it is no whisper either
+        gChatLine echo;
+        gChatSortChat( raw, name, true, at, echo );
+        if ( echo.kind != gChat_Whisper )
+            continue;
+        out = echo;
+        return true;
+    }
+    return false;
+}
+
 bool gChatSortConsole( std::string const & line, double at, gChatLine & out, bool events )
 {
     if ( gChatSortDirect( line, at, out ) )

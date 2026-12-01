@@ -137,7 +137,7 @@ void sr_GLES2FramePresent( GLuint window );
 //! its present (a read after the swap finds a cleared frame without MSAA)
 void sr_GLES2FrameCaptureNext( void * rgba, int width, int height );
 //! direct (the COMPETITIVE look tier): no offscreen frame, the game draws straight into the
-//! window's back buffer (no MSAA, bloom or depth of field), swap interval 0 and no MAX_FPS cap
+//! window's back buffer (no MSAA, bloom or depth of field), swap interval 0; MAX_FPS caps it as every tier
 //! (rScreen.cpp, rSysdep.cpp). Set it with sr_GLES2FrameSetDirect (gLook.cpp, NATIVE_FRAME_DIRECT).
 extern bool sr_GLES2FrameDirect;
 void sr_GLES2FrameSetDirect( bool direct );

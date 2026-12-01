@@ -14,7 +14,7 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
 
-/* The console line's setting suggestions: see gHudSuggest.h. */
+/* The console line's setting suggestions and the chat line's player names: see gHudSuggest.h. */
 
 #include "gHudSuggest.h"
 
@@ -54,6 +54,28 @@ gSuggestWord gSuggestWordOf( std::string const & line, int cursor )
     word.word = line.substr( word.begin, word.end - word.begin );
     word.place = gSuggestWord::None;
     if ( word.word.empty() || cursor < 0 || size_t( cursor ) < word.begin )
+        return word;
+    word.place = size_t( cursor ) <= word.end ? gSuggestWord::In : gSuggestWord::Past;
+    return word;
+}
+
+gSuggestWord gSuggestNameWordOf( std::string const & line, int cursor )
+{
+    gSuggestWord const command = gSuggestWordOf( line, cursor );
+    gSuggestWord word;
+    word.begin = word.end = 0;
+    word.place = gSuggestWord::None;
+    std::string const upper = Upper( command.word );
+    if ( ( upper != "/MSG" && upper != "/W" ) || command.end >= line.size() )
+        return word;
+    word.begin = command.end;
+    while ( word.begin < line.size() && Blank( line[ word.begin ] ) )
+        ++word.begin;
+    word.end = word.begin;
+    while ( word.end < line.size() && !Blank( line[ word.end ] ) )
+        ++word.end;
+    word.word = line.substr( word.begin, word.end - word.begin );
+    if ( cursor < 0 || size_t( cursor ) < word.begin )
         return word;
     word.place = size_t( cursor ) <= word.end ? gSuggestWord::In : gSuggestWord::Past;
     return word;
@@ -128,8 +150,8 @@ gSuggestRows gSuggestRowsOf( size_t count, int selected, size_t most )
     return rows;
 }
 
-gSuggest::gSuggest( Matcher const & match )
-: match_( match ), selected_( 0 ), place_( gSuggestWord::None ), completedCursor_( -1 ), cycling_( false ), cursor_( -1 ), version_( 0 )
+gSuggest::gSuggest( Matcher const & match, WordOf wordOf, bool one )
+: match_( match ), wordOf_( wordOf ), one_( one ), selected_( 0 ), place_( gSuggestWord::None ), completedCursor_( -1 ), cycling_( false ), cursor_( -1 ), version_( 0 )
 {
 }
 
@@ -144,7 +166,7 @@ bool gSuggest::Update( std::string const & line, int cursor )
 
     bool changed = cycling_;
     cycling_ = false;
-    gSuggestWord const word = gSuggestWordOf( line, cursor );
+    gSuggestWord const word = wordOf_( line, cursor );
     std::string const stem = Upper( word.word );
     if ( stem != stem_ )
     {
@@ -171,14 +193,14 @@ gSuggest::Show gSuggest::Showing() const
 {
     if ( cycling_ || ( place_ == gSuggestWord::In && !matches_.empty() ) )
         return List;
-    if ( place_ == gSuggestWord::Past && !exact_.empty() )
+    if ( one_ && place_ == gSuggestWord::Past && !exact_.empty() )
         return One;
     return Nothing;
 }
 
 void gSuggest::Complete( std::string & line, int & cursor, size_t maxLength )
 {
-    line = gSuggestComplete( line, gSuggestWordOf( line, cursor ), matches_[ selected_ ], cursor, maxLength );
+    line = gSuggestComplete( line, wordOf_( line, cursor ), matches_[ selected_ ], cursor, maxLength );
     if ( matches_.size() > 1 )
     {
         // Tab again goes on through the same names while the line stays as completed

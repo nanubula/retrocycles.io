@@ -60,6 +60,11 @@ void gChatSortChat( std::string const & line, std::string const & name, bool loc
 //! way. True fills `out` as a whisper, so CHAT_ONLY_WHEN_TYPING hides it as the players' chat (sort.ts sortRoomDirect)
 bool gChatSortDirect( std::string const & line, double at, gChatLine & out );
 
+//! a sty+ct room's copy of a local player's own /msg, which it prints to the sender's console ("name --> other: text",
+//! sty+ct se_ChatMsg) where this fork's rooms send it as chat: true fills `out` as that whisper, sent (local), so it
+//! shows in the whisper's pink as the chat copy does. `names`: the local players' plain names (sort.ts sortEcho)
+bool gChatSortEcho( std::string const & line, std::vector< std::string > const & names, double at, gChatLine & out );
+
 //! a console line as an event, a presence or a server line; false for the game's bookkeeping, which the overlay leaves
 //! out (sort.ts sortConsole). `events` false: the line is known to be no event (gFeedSort said so)
 bool gChatSortConsole( std::string const & line, double at, gChatLine & out, bool events = true );

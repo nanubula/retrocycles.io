@@ -1134,8 +1134,6 @@ input_reload_textures_help          Reloads all textures. Useful for content cre
 input_ingame_menu_tooltip           Press \1 to access the in-game menu.
 input_ingame_menu_text              In-game menu
 input_ingame_menu_help              Triggers the in-game menu. ESC is hardcoded to this function so you don't get trapped in the game :)
-input_page_sheet_text               Open the Retrocycles menu
-input_page_sheet_help               Opens the Retrocycles menu over the game: settings, friends, boards.
 desktop_update_title                Updates
 desktop_update_menu_help            The game updates itself. Here: its update channel, and a check for a new release now.
 desktop_update_ready_line           Update desktop.\1 is ready. It starts the next time you open the game.
@@ -1215,8 +1213,12 @@ desktop_page_missing_title          Classic interface
 desktop_page_missing_text           The Retrocycles menus cannot run here (\1). The game runs with the classic menus. To get the Retrocycles menus, install the Microsoft Edge WebView2 Runtime.
 desktop_page_missing_line           The Retrocycles menus cannot run here: classic menus.\n
 desktop_page_missing_text_linux     The Retrocycles menus cannot run here (\1). The game runs with the classic menus.
-desktop_page_stopped                The Retrocycles menus stopped. The game goes on with the classic interface. Press Insert to start them again.\n
+desktop_page_stopped                The Retrocycles menus stopped. The game goes on with the classic menus. The menus come back after this game.\n
+desktop_page_stopped_last           The Retrocycles menus stopped again. The game goes on with the classic menus. To get the Retrocycles menus again, close Retrocycles and start it again.\n
 desktop_clip_no_page                Clip not saved. Clips need the Retrocycles menus, and they are closed in this game.\n
+desktop_clip_marked                 Clip marked. It is saved when the menus open.\n
+desktop_clip_not_recorded           Clip not saved. This game is not recorded.\n
+desktop_clip_not_now                Clip not saved. No round is recorded now.\n
 desktop_page_install_title          Retrocycles menus
 desktop_page_install_text           The Retrocycles menus need WebKitGTK 4.1 from your distribution (\1 is missing). Until it is installed, the game uses the classic menus.\n\nInstall it in a terminal:\n  \2\n\nThen choose "Try again".
 desktop_page_install_text_other     The Retrocycles menus need WebKitGTK 4.1 from your distribution (\1 is missing). Until it is installed, the game uses the classic menus.\n\nInstall WebKitGTK 4.1 with your distribution's package manager, then choose "Try again". "Commands for other distributions" shows the package names.
@@ -3253,6 +3255,7 @@ intercept_commands_help     List of chat commands to accept and log to stdout.
 intercept_unknown_commands_help If 1, accept and log all unknown chat commands.
 
 chat_command_unknown        Unknown chat command "\1".\n
+chat_reply_nobody           Nobody sent you a private message yet.\n
 chat_command_accesslevel    Sorry, your access level is not high enough to use the "\1" command. You're \2, required would be \3.\n
 
 authority_blacklist_help    Comma separated list of authorities your server should refuse to query.

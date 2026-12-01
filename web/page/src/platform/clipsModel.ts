@@ -581,6 +581,69 @@ export function clipLastRound(gt: number | null, recording: boolean, ended: { st
   return have >= CLIP_MIN ? { kind: "kept", seconds: Math.min(seconds, Math.max(1, Math.floor(have))), short: null, last: true } : null;
 }
 
+// what a press is made of (App.tsx; on the desktop client a press with the page closed too, heldModel.ts): the game's
+// state at the press (getState(): gametime, recordSince, recordUnix, recordWhy), where the game is recorded, and the
+// round that ended last while this device recorded
+export interface PressFacts {
+  now: number; // ms, the press
+  gt: number | null;
+  room: boolean; // one of our rooms records the game
+  device: boolean; // this device records it (Recent games)
+  seconds: number; // SECONDS KEPT
+  ended: { unixTime: number; start: number; end: number; at: number } | null;
+  recordSince?: number | null; // undefined: an older client, which says nothing of it
+  recordUnix?: number | null;
+  recordWhy?: NotRecording | null;
+  offBefore: boolean; // the press before said "off": this one turns the recording on
+}
+
+// the draft's place: the room, its name, the address, the names at the press (colour codes taken out)
+export interface PressPlace {
+  serverId: string | null;
+  server: string;
+  address: string;
+  self: string | null;
+  follow: string | null;
+}
+
+// what a press says, its draft (without its id) where it keeps one, whether it turns this device's recording on
+// (turnOn, the page's setting) and whether the game's RECORD_LOCAL must be set again (recordConfig)
+export function clipPress(f: PressFacts, place: PressPlace): { say: ClipSay; draft: Omit<ClipDraft, "id"> | null; turnOn: boolean; recordConfig: boolean } {
+  let say: ClipSay;
+  let turnOn = false;
+  let recordConfig = false;
+  if (!f.room && !f.device && f.offBefore) {
+    turnOn = true;
+    say = { kind: "on" };
+  } else {
+    // an older client says nothing of when its recording began: the round's start
+    const since = f.device ? (f.recordSince === undefined ? 0 : f.recordSince) : null;
+    // the longer one, where both record
+    say =
+      (f.device ? clipLastRound(f.gt, since !== null, f.ended, f.now, f.seconds) : null) ??
+      clipSay(f.gt, f.room || f.device, f.room ? Math.min(0, since ?? 0) : since, f.seconds, f.room ? null : f.recordWhy);
+    // the page's choice is on and the game's setting is off (it never got it): on again now
+    recordConfig = say.kind === "wait" && say.why === "off";
+  }
+  const last = say.kind === "kept" && say.last ? f.ended : null;
+  const draft: Omit<ClipDraft, "id"> | null =
+    say.kind === "kept" && (last || f.gt !== null)
+      ? {
+          at: f.now,
+          gameTime: last ? last.end : f.gt ?? 0,
+          round: last ? last.unixTime : f.device ? f.recordUnix ?? null : null,
+          seconds: say.seconds,
+          kind: f.room && !last ? "room" : "device",
+          serverId: place.serverId,
+          server: place.server,
+          address: place.address,
+          self: place.self,
+          ...(place.follow === null ? {} : { follow: place.follow })
+        }
+      : null;
+  return { say, draft, turnOn, recordConfig };
+}
+
 // the draft's window on its round's clock: up to the press (game time less the record's start), its seconds before
 export function draftWindow(d: Pick<ClipDraft, "gameTime" | "seconds">, start: number, length: number): ClipWindow {
   const to = Math.max(0, Math.min(length, d.gameTime - start));

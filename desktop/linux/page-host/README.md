@@ -38,8 +38,8 @@ No library of WebKit ships with the game.
   the system allows it again, the sandbox is back at the next start. In Flatpak and Snap WebKit does not use
   bubblewrap, and the helper does not try it.
 - The helper dies (killed, a crash, its web process ends): the game sees `gPageHost_Ended`, logs `page stopped`, and
-  plays on with the classic interface. Out of a game the page starts again at once; in a game, Insert, a move or the
-  game's end bring it back. Three stops within three minutes: the classic menus, as if there were no page.
+  plays on with the classic interface. Out of a game the page starts again at once; in a game, a move or the game's
+  end bring it back. Three stops within three minutes: the classic menus, as if there were no page.
 - No WebKitGTK: `--check` fails in the loader, and the game names the missing library. Once, the install screen comes
   up in the classic menus with the command for this distro (`gPageHostLinuxWire.cpp`: Debian and Ubuntu, Fedora, Arch,
   openSUSE), "Copy the command", the commands for other distributions, "Try again" and "Play with the classic menus".

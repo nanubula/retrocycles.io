@@ -132,11 +132,20 @@ bool ConsoleLine( tString const & line )
     return isEvent && feed && FeedUp();
 }
 
-//! the classic console's chat lines (CHAT_ONLY_WHEN_TYPING): also a direct message the room prints
+//! the classic console's chat lines (CHAT_ONLY_WHEN_TYPING): also a direct message the room prints, and a sty+ct room's
+//! copy of the player's own /msg. Each console line comes here once: a direct message to the player is the one /r
+//! answers (ePlayer.cpp se_ChatReply)
 bool DirectLine( tString const & line )
 {
+    std::string const raw( static_cast< char const * >( line ) );
     gChatLine direct;
-    return gChatSortDirect( std::string( static_cast< char const * >( line ) ), 0, direct );
+    if ( gChatSortDirect( raw, 0, direct ) )
+    {
+        if ( !direct.local )
+            se_NoteDirectMessage( direct.name );
+        return true;
+    }
+    return gChatSortEcho( raw, gHudChatLocalNames(), 0, direct );
 }
 
 struct Hook

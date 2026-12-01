@@ -18,6 +18,7 @@ GNU General Public License for more details.
 #define ArmageTron_HUD_CHAT_H
 
 #include <string>
+#include <vector>
 
 class tString;
 class ePlayerNetID;
@@ -36,6 +37,9 @@ bool gHudChatActive();
 
 //! a chat line as the chat hook gets it (ePlayer.cpp se_browserChatHook): its sender and the line, colour codes in it
 void gHudChatSay( ePlayerNetID * sender, tString const & line );
+
+//! the local players' plain names (a sty+ct room's copy of their own /msg comes as a console line: gChatSortEcho)
+std::vector< std::string > gHudChatLocalNames();
 
 //! a console line that is no chat line's copy (gHudFeed.cpp's console hook): `event` is the line already sorted as an
 //! event, NULL when it is none
@@ -57,8 +61,8 @@ bool gHudChatTyping();
 //! draws the line being typed, over the rest of the HUD; after gHudChatDraw in the same frame, which places the lines
 void gHudChatLineDraw( int width, int height );
 
-//! the console line drawn here shows the settings that fit its first word (gHudSuggest.h) and takes these keys while
-//! their list shows: `key` a gSuggest::Key (Tab, Shift+Tab, Up, Down), `browsing` while the line is from the history
+//! the console line drawn here shows the settings that fit its first word, the chat line the other players' names
+//! after /msg and /w (gHudSuggest.h), and they take these keys while their list shows: `key` a gSuggest::Key (Tab, Shift+Tab, Up, Down), `browsing` while the line is from the history
 //! (Up and Down are then the history's). `text` and `cursor` are the line's, changed by a completion that keeps under
 //! `maxLength`. Returns true when the key was taken
 bool gHudChatSuggestKey( int key, bool browsing, tString & text, int & cursor, int maxLength );

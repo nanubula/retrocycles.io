@@ -372,6 +372,21 @@ export function sortRoomDirect(raw: string, at: number): ChatEntry | null {
   return entry("whisper", { from: mine ? me : other, to: mine ? name : "", toYou: !mine, text, runs: [{ text, color: null }], dm: { userId: "", where: where ?? null } }, at);
 }
 
+// a sty+ct room's copy of a local player's own /msg: it prints "name --> other: text" to the
+// sender's console (its se_ChatMsg), where this fork's rooms send it as chat. The whisper the
+// player sent, in the whisper's pink as the chat copy is (gHudChatSort.cpp gChatSortEcho), or
+// null for any other line
+export function sortEcho(line: string, players: AaPlayer[], at: number): ChatEntry | null {
+  const raw = line.replace(/\s+$/, "");
+  const text = stripCodes(raw);
+  for (const p of players) {
+    if (!isMe(p) || !p.name || !text.startsWith(p.name + " --> ")) continue;
+    const e = sortChat({ line: raw, text, playerId: p.id, name: p.name, local: true }, players, at);
+    if (e.kind === "whisper") return e;
+  }
+  return null;
+}
+
 // a console line (`line` with its colour codes; the event's `text` is the same without), or
 // null for a line the overlay does not show
 export function sortConsole(line: string, at: number): ChatEntry | null {

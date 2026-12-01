@@ -12,7 +12,7 @@ import type { Aa, AaConsoleEvent, AaPlayer } from "../aa/types";
 import { commandName } from "../platform/reports";
 import { t } from "../i18n";
 import { decodeGameText, hasWide } from "./text";
-import { appendEntry, isMe, note, sortChat, stripCodes, sortConsole, toRuns, type ChatEntry, type ChatEvent, type Run } from "./sort";
+import { appendEntry, isMe, note, sortChat, sortEcho, stripCodes, sortConsole, toRuns, type ChatEntry, type ChatEvent, type Run } from "./sort";
 import { filterChat } from "./filter";
 import { createChatStore, type ChatStore } from "./store";
 
@@ -143,7 +143,8 @@ export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf
           pending.current.splice(i, 1);
           continue;
         }
-        const sorted = sortConsole(line, performance.now());
+        // a sty+ct room's copy of the player's own /msg is the whisper sent
+        const sorted = sortEcho(line, playersRef.current, performance.now()) ?? sortConsole(line, performance.now());
         if (sorted) add(filteredRef.current ? filterEntry(sorted) : sorted);
       }
     });

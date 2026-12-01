@@ -245,6 +245,36 @@ TEST_SUITE("gHudChatSort")
         CHECK( Console( "[from Nanu] hi" ).kind == gChat_Server );
     }
 
+    TEST_CASE("a sty+ct room's console copy of the player's own /msg is a sent whisper, in the whisper's pink")
+    {
+        std::vector< std::string > const mine( 1, "Gdb" );
+        gChatLine echo;
+        REQUIRE( gChatSortEcho( "0xff0000Gdb0xffff7f --> 0x00ff00Nanu0xffff7f: psst\n", mine, 3, echo ) );
+        CHECK( echo.kind == gChat_Whisper );
+        CHECK( echo.local );
+        CHECK( echo.to == "Nanu" );
+        CHECK( echo.at == 3 );
+        CHECK( Plain( echo.message ) == "psst" );
+        std::vector< gChatSpan > const spans = gChatSpans( echo );
+        CHECK( Shown( spans ) == "[[to ][Nanu][]][ ][psst]" );
+        REQUIRE( spans.size() == 5 );
+        CHECK( spans[0].colour == gChatWhisper );
+        CHECK( spans[4].colour == gChatWhisper );
+
+        gChatLine out;
+        // someone else's /msg (an admin reads it), team chat, another player's line, no local player: no echo
+        CHECK_FALSE( gChatSortEcho( "Nanu --> Bob: psst", mine, 0, out ) );
+        CHECK_FALSE( gChatSortEcho( "Gdb --> Teammates: go", mine, 0, out ) );
+        CHECK_FALSE( gChatSortEcho( "Gdb: hi --> there: x", mine, 0, out ) );
+        CHECK_FALSE( gChatSortEcho( "Gdb --> Nanu: psst", std::vector< std::string >(), 0, out ) );
+        // the second local player's
+        std::vector< std::string > two;
+        two.push_back( "Gdb" );
+        two.push_back( "Zed" );
+        REQUIRE( gChatSortEcho( "Zed --> Gdb: hi", two, 0, out ) );
+        CHECK( out.to == "Gdb" );
+    }
+
     TEST_CASE("a line longer than the patterns read is a plain server line")
     {
         // the presence pattern takes a line at the limit

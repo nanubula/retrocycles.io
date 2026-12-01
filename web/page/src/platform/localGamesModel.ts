@@ -27,6 +27,8 @@ export interface RecordRoundEvent {
   // and whether the round began a match (the scores were back at 0)
   visit?: string | null;
   startsMatch?: boolean;
+  // the desktop client held it while its page was closed in a game (platform/heldGame.ts): it ended some time ago
+  held?: boolean;
 }
 
 // a saved game's upload facts: the round event without its file, the chat

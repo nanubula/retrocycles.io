@@ -7,12 +7,15 @@
 // - App.tsx says what a press does (setLiveClipHandler): only while a game plays, and only where the game is recorded.
 //   The browser may never see a key another program takes for the whole system (Alt+F10 with NVIDIA ShadowPlay).
 // - On the desktop client the game window has the keys in a game: the game takes the key for the page while a handler
-//   is set (aa/host/interface.ts hostClipKey) and says each press; the rest of the time the key is the game's.
+//   is set (aa/host/interface.ts hostClipKey) and says each press; the rest of the time the key is the game's. With the
+//   key goes what the game keeps of the game (heldModel.ts ClipGame): with the page closed in a game, a press is a mark
+//   the game makes, and the page makes its draft when it is back (heldGame.ts). It goes again when it changes.
 import { useSyncExternalStore } from "react";
 import { isCombo } from "./clipKey";
 import { clipKey, onClipPrefs } from "./clipPrefs";
 import { hostClipKey, isDesktop, onHostClip } from "../aa/host/interface";
 import { DRAFT_MAX, readDrafts, type ClipDraft } from "./clipsModel";
+import type { ClipGame } from "./heldModel";
 
 export type { ClipDraft } from "./clipsModel";
 
@@ -83,19 +86,29 @@ export function useDrafts(): ClipDraft[] {
 
 type Handler = () => boolean; // true: the press was taken
 let handler: Handler | null = null;
+let gameOf: (() => ClipGame) | null = null;
 let keyGiven: string | null = null;
+let gameTimer = 0;
 
 // the desktop game takes the key while there is a handler, and only then
 function giveKey() {
   const key = handler ? clipKey() : "";
-  if (key === keyGiven) return;
-  keyGiven = key;
-  hostClipKey(key);
+  const game = handler && key && gameOf ? gameOf() : null;
+  const given = JSON.stringify([key, game]);
+  if (given === keyGiven) return;
+  keyGiven = given;
+  hostClipKey(key, game);
 }
 
-export function setLiveClipHandler(fn: Handler | null) {
+// game: what the game keeps of the game for a press with the page closed; read again each second while there is a
+// handler (the recording or the room's may change), and sent when it changed
+export function setLiveClipHandler(fn: Handler | null, game?: () => ClipGame) {
   handler = fn;
-  if (isDesktop()) giveKey();
+  gameOf = fn ? (game ?? null) : null;
+  if (!isDesktop()) return;
+  giveKey();
+  window.clearInterval(gameTimer);
+  gameTimer = handler && gameOf ? window.setInterval(giveKey, 1000) : 0;
 }
 
 if (isDesktop()) {

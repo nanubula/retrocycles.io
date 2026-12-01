@@ -591,11 +591,6 @@ void sr_LimitFPS()
     // the animation frame paces the browser client; a delay here would busy wait
     return;
 #endif
-#if defined(AA_GLES2) && !defined(__EMSCRIPTEN__)
-    // the COMPETITIVE look tier: no frame cap
-    if (sr_GLES2FrameDirect)
-        return;
-#endif
 #ifndef DEDICATED
     // a video's frames come as fast as they can be drawn, on a held clock
     if (sr_videoFrame)

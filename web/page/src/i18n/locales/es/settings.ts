@@ -19,7 +19,7 @@ export const settings = {
   "settings.group.interface": "en la partida",
   "settings.opt.chat-modern": "moderno",
   "settings.row.interface-menu": "menú esc",
-  "settings.row.interface-menu.hint": "Clásico: los menús antiguos, dibujados por el juego. Para volver, ve a Configuración del sistema, Interface en los menús clásicos. La tecla Insert abre este menú desde cualquier lugar.",
+  "settings.row.interface-menu.hint": "Clásico: los menús antiguos, dibujados por el juego. Para volver, ve a Configuración del sistema, Interface en los menús clásicos.",
   "settings.row.interface-chat": "chat y consola",
   "settings.row.interface-chat.hint": "Moderno: el juego dibuja el chat con el aspecto de estos menús, sin retraso. Muestra letras de Europa occidental. Si escribes otras letras (por ejemplo chino, japonés o coreano), se abre la línea de chat de la página para ese mensaje. Clásico: las antiguas líneas de chat y de consola.",
   "settings.row.interface-play.hint": "Moderno: el juego lo dibuja con el aspecto de estos menús, sin retraso. Clásico: el aspecto antiguo.",

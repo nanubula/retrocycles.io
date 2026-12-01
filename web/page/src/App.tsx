@@ -119,8 +119,10 @@ import { aaReplayEngine, type GraphicsSettings } from "./platform/replay";
 import type { RecentGamesHandle } from "./components/RecentGames";
 import { lastEndedRound, recordOn, setRecordOn, useLocalRecorder, useRecordPrefs } from "./platform/localGames";
 import { addDraft, setLiveClipHandler } from "./platform/liveClips";
+import { useHeldGame } from "./platform/heldGame";
+import type { ClipGame } from "./platform/heldModel";
 import { clipBefore, clipKey } from "./platform/clipPrefs";
-import { clipLastRound, clipSay, pressNames, type ClipSay } from "./platform/clipsModel";
+import { clipPress, pressNames, type ClipSay } from "./platform/clipsModel";
 import { refreshServerGames, roomsRecord } from "./platform/playerReplays";
 import { ClipNote, CLIP_NOTE_MS } from "./components/ClipNote";
 import { clipNoteText } from "./platform/clipNote";
@@ -2246,6 +2248,15 @@ export function App() {
       clipNoteTimer.current = window.setTimeout(() => setClipNote(null), CLIP_NOTE_MS[say.kind]);
       if (isDesktop()) hostClipNote(clipNoteText(say, clipKey(), clipBefore()));
     };
+    // what the desktop client keeps of this game for a press while its page is closed (DESKTOP_CLOSE_PAGE_IN_GAME):
+    // the game marks the press, and the page makes the draft when it is back (platform/heldGame.ts)
+    const clipGame = (): ClipGame => ({
+      serverId: roomServerId ?? gameServerId,
+      server: stripColors(roomFrom?.entry.name || sessionName),
+      room: clipRoom && roomsRecord(),
+      device: recordOn(),
+      seconds: clipBefore()
+    });
     setLiveClipHandler(() => {
       const st = aa.getState();
       if (st.state === "local") {
@@ -2256,51 +2267,45 @@ export function App() {
       const now = Date.now();
       // the same moment pressed twice is one clip
       if (now - clipAt.current < 1500) return true;
-      const room = clipRoom && roomsRecord();
-      const device = recordOn();
-      const gt = st.gametime;
-      const seconds = clipBefore();
-      const ended = lastEndedRound();
-      let say: ClipSay;
-      if (!room && !device && clipNoteRef.current?.say.kind === "off") {
-        setRecordOn(true);
-        say = { kind: "on" };
-      } else {
-        // an older client says nothing of when its recording began: the round's start
-        const since = device ? (st.recordSince === undefined ? 0 : st.recordSince) : null;
-        // the longer one, where both record
-        say =
-          (device ? clipLastRound(gt, since !== null, ended, now, seconds) : null) ??
-          clipSay(gt, room || device, room ? Math.min(0, since ?? 0) : since, seconds, room ? null : st.recordWhy);
-        // the page's choice is on and the game's setting is off (it never got it): on again now, and the round is
-        // recorded from here
-        if (say.kind === "wait" && say.why === "off") aa.setConfig("RECORD_LOCAL", "1");
-      }
-      const last = say.kind === "kept" && say.last ? ended : null;
-      if (say.kind === "kept" && (last || gt !== null)) {
-        clipAt.current = now;
-        addDraft({
-          id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-          at: now,
-          gameTime: last ? last.end : gt ?? 0,
-          round: last ? last.unixTime : device ? st.recordUnix ?? null : null,
-          seconds: say.seconds,
-          kind: room && !last ? "room" : "device",
+      // a spectator's clip follows the player they watched
+      const who = pressNames(st.players, st.watching);
+      const { say, draft, turnOn, recordConfig } = clipPress(
+        {
+          now,
+          gt: st.gametime,
+          room: clipRoom && roomsRecord(),
+          device: recordOn(),
+          seconds: clipBefore(),
+          ended: lastEndedRound(),
+          recordSince: st.recordSince,
+          recordUnix: st.recordUnix,
+          recordWhy: st.recordWhy,
+          offBefore: clipNoteRef.current?.say.kind === "off"
+        },
+        {
           serverId: roomServerId ?? gameServerId,
           server: stripColors(roomFrom?.entry.name || sessionName),
           address: st.url,
-          ...(() => {
-            // a spectator's clip follows the player they watched
-            const who = pressNames(st.players, st.watching);
-            return { self: who.self === null ? null : stripColors(who.self), ...(who.follow === null ? {} : { follow: stripColors(who.follow) }) };
-          })()
-        });
+          self: who.self === null ? null : stripColors(who.self),
+          follow: who.follow === null ? null : stripColors(who.follow)
+        }
+      );
+      if (turnOn) setRecordOn(true);
+      // the page's choice is on and the game's setting is off (it never got it): on again now, and the round is
+      // recorded from here
+      if (recordConfig) aa.setConfig("RECORD_LOCAL", "1");
+      if (draft) {
+        clipAt.current = now;
+        addDraft({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ...draft });
       }
       note(now, say);
       return true;
-    });
+    }, clipGame);
     return () => setLiveClipHandler(null);
   }, [aa, inGame, clipRoom, roomServerId, gameServerId, roomFrom, sessionName]);
+  // the desktop client's rounds and clip marks from a game where its page was closed (after useLocalRecorder: the
+  // rounds come as its recordRound events)
+  useHeldGame(phase === "ready", stripColors);
   useEffect(() => () => window.clearTimeout(clipNoteTimer.current), []);
 
   // ---- inside a Discord Activity (discord.ts) ----

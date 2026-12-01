@@ -130,7 +130,7 @@ choice, and no page shows over the game. `INTERFACE_SCORES 2` (the default; Clas
 game in the page's look (`src/tron/gHudScores.cpp`: the page's scoreboard on its MATCH tab, while the SCORE key shows it, the
 same place, sizes, columns, order, team groups and colours; the platform's tabs, the match tally and NAMES NOT VERIFIED are
 left out). The classic table is not drawn then, the chat lines the game draws make way for it, and no page shows over the
-game. Test builds show and hide it with `DESKTOP_TEST_SCORES 1`/`0`. Insert (`PAGE_SHEET`) opens the page's menu from classic. With chat,
+game. Test builds show and hide it with `DESKTOP_TEST_SCORES 1`/`0`. With chat,
 scores and HUD classic, the page is hidden during play and Windows shows the borderless fullscreen window's frames
 directly (PresentMon at 144 Hz: Hardware Legacy Flip, 1.2 ms). A page part during play puts the Windows compositor in
 between, which adds about two screen refreshes of delay to every frame (15 ms). `NATIVE_FULLSCREEN_EXCLUSIVE 1` (off by
@@ -138,7 +138,7 @@ default) uses a real display mode while the page is hidden; it is not faster, an
 
 `DESKTOP_CLOSE_PAGE_IN_GAME` (Settings, Interface) says what an all-classic game does with the page. Retrocycles has 0, and
 `classic.cfg` sets 1 for Classic. 0: the page stays loaded and hidden. This has no measured fps cost, it uses about 155 MB of
-memory, and Insert answers at once. 1: the webview closes 2 s into a game. Its processes stop, and Insert, a move or the end of
+memory, and a move answers at once. 1: the webview closes 2 s into a game. Its processes stop, and a move or the end of
 the game bring it back in about 0.5 to 1 s windowed, 1.5 to 1.7 s exclusive. The event and the keys pressed during the reload
 wait for the page, and the console says that it loads. A game with one part set to the page never closes it. `classic.cfg` is
 read only at a first start, so a user folder that exists keeps its value.

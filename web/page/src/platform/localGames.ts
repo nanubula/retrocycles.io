@@ -406,7 +406,8 @@ export function useLocalRecorder(aa: Aa | null, ready: boolean, ctx: RecorderCon
       if (!e || typeof e.bytes !== "string" || typeof e.serial !== "number") return;
       const chat = lines.get(e.serial) ?? [];
       if (!e.running) for (const k of [...lines.keys()]) if (k <= e.serial) lines.delete(k);
-      if (e.ended !== false) endedRound = { unixTime: e.unixTime, start: e.start, end: e.end, at: Date.now() };
+      // a round held while the page was closed ended before now: the clip key's "end of the round before" is not it
+      if (e.ended !== false && !e.held) endedRound = { unixTime: e.unixTime, start: e.start, end: e.end, at: Date.now() };
       const room = ctxRef.current.room() ?? lastRoom;
       const named: RecordRoundEvent = { ...e, server: e.server || room?.name || "", address: e.address || room?.address || "", visit, startsMatch: matches.starts };
       void keepRound(named, chat, ctxRef.current.pageMode()).then(

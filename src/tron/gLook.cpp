@@ -115,7 +115,7 @@ std::string gLookBloomStatus()
 /* The COMPETITIVE look tier's frame (NATIVE_FRAME_DIRECT 0/1; native client
    only, the browser ignores it): the game draws straight into the window's back buffer, with
    no offscreen frame and so no MSAA, bloom or depth of field (rGLES2Frame.cpp), swap interval
-   0 whatever VSYNC says (rScreen.cpp) and no MAX_FPS cap (rSysdep.cpp). Set by
+   0 whatever VSYNC says (rScreen.cpp); MAX_FPS caps it as every tier (rSysdep.cpp). Set by
    BROWSER_QUALITY 5 (gBrowserQuality.cpp); 0 in every other tier. */
 static bool sg_nativeFrameDirect = false;
 static tSettingItem< bool > sg_nativeFrameDirectConf( "NATIVE_FRAME_DIRECT", sg_nativeFrameDirect );

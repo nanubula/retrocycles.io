@@ -431,3 +431,59 @@ TEST_SUITE("ePlayer chat only when typing")
     }
 #endif
 }
+
+TEST_SUITE("ePlayer /r and /w")
+{
+    TEST_CASE("a name as one word of /msg: no color codes, blanks as one _, none at its ends")
+    {
+        CHECK( se_ChatCommandName( "0xff0000alice 0x00ff00cooper" ) == "alice_cooper" );
+        CHECK( se_ChatCommandName( "  alice   cooper  " ) == "alice_cooper" );
+        CHECK( se_ChatCommandName( "Nanu" ) == "Nanu" );
+        CHECK( se_ChatCommandName( "" ) == "" );
+    }
+
+    TEST_CASE("a /msg to a local player from another: \"from --> name: text\"")
+    {
+        std::vector< std::string > mine;
+        mine.push_back( "Gdb" );
+        mine.push_back( "Zed" );
+        CHECK( se_WhisperTo( "Nanu --> Gdb: hi", "Nanu", mine ) );
+        CHECK( se_WhisperTo( "alice cooper --> Zed: hi", "alice cooper", mine ) );
+        // to someone else (an admin reads it), public chat, team chat, a name that only starts the same
+        CHECK_FALSE( se_WhisperTo( "Nanu --> Bob: hi", "Nanu", mine ) );
+        CHECK_FALSE( se_WhisperTo( "Nanu: Gdb --> Gdb: hi", "Nanu", mine ) );
+        CHECK_FALSE( se_WhisperTo( "Nanu --> Teammates: hi", "Nanu", mine ) );
+        CHECK_FALSE( se_WhisperTo( "Nanu --> Gdbx: hi", "Nanu", mine ) );
+        CHECK_FALSE( se_WhisperTo( "Nanu --> Gdb: hi", "", mine ) );
+        CHECK_FALSE( se_WhisperTo( "Nanu --> Gdb: hi", "Nanu", std::vector< std::string >() ) );
+    }
+
+    TEST_CASE("/r answers the last private message with the server's /msg, /w is /msg")
+    {
+        std::string out;
+        CHECK( se_ChatReply( "/r on my way", "alice cooper", false, out ) == se_Reply_Line );
+        CHECK( out == "/msg alice_cooper on my way" );
+        CHECK( se_ChatReply( "  /R  yes  ", "0xff0000Nanu", false, out ) == se_Reply_Line );
+        CHECK( out == "/msg Nanu yes" );
+        // through the platform: the official room answers its own /r
+        CHECK( se_ChatReply( "/r yes", "Nanu", true, out ) == se_Reply_Line );
+        CHECK( out == "/r yes" );
+        // nobody yet, or nothing to say: nothing goes out
+        CHECK( se_ChatReply( "/r hello", "", false, out ) == se_Reply_Nobody );
+        CHECK( se_ChatReply( "/r", "Nanu", false, out ) == se_Reply_Empty );
+        CHECK( se_ChatReply( "/r   ", "Nanu", false, out ) == se_Reply_Empty );
+        CHECK( se_ChatReply( "/r", "", false, out ) == se_Reply_Nobody );
+
+        CHECK( se_ChatReply( "/w alice_cooper hi", "", false, out ) == se_Reply_Line );
+        CHECK( out == "/msg alice_cooper hi" );
+        CHECK( se_ChatReply( "/w", "", false, out ) == se_Reply_Line );
+        CHECK( out == "/msg" );
+
+        // anything else as typed
+        CHECK( se_ChatReply( "hello", "Nanu", false, out ) == se_Reply_None );
+        CHECK( se_ChatReply( "/rtfm", "Nanu", false, out ) == se_Reply_None );
+        CHECK( se_ChatReply( "/msg Nanu hi", "Nanu", false, out ) == se_Reply_None );
+        CHECK( se_ChatReply( "", "Nanu", false, out ) == se_Reply_None );
+        CHECK( se_ChatReply( "r hi", "Nanu", false, out ) == se_Reply_None );
+    }
+}

@@ -24,7 +24,7 @@ export const settings = {
   "settings.group.interface": "in the game",
   "settings.opt.chat-modern": "modern",
   "settings.row.interface-menu": "esc menu",
-  "settings.row.interface-menu.hint": "Classic: the old menus, drawn by the game. To come back, go to System Setup, Interface in the classic menus. The Insert key opens this menu from anywhere.",
+  "settings.row.interface-menu.hint": "Classic: the old menus, drawn by the game. To come back, go to System Setup, Interface in the classic menus.",
   "settings.row.interface-chat": "chat and console",
   "settings.row.interface-chat.hint": "Modern: the game draws the chat in the look of these menus, with no delay. It shows Western European letters. When you type other letters (for example Chinese, Japanese or Korean), the chat line of the page opens for that message. Classic: the old chat and console lines.",
   "settings.row.interface-play.hint": "Modern: the game draws it in the look of these menus, with no delay. Classic: the old look.",

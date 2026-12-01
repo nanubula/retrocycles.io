@@ -15,10 +15,17 @@ GNU General Public License for more details.
 */
 
 // The page's key combinations read by the game (uKeyCodes.h su_KeyComboFromText): the clip key the desktop client
-// takes for the page while a game has the keys (gBrowserDesktop.cpp gDesktopClipKey).
+// takes for the page while a game has the keys (gBrowserDesktop.cpp gDesktopClipKey). And a saved bind to an action the
+// game no longer has.
 
 #include "doctest.h"
 #include "uKeyCodes.h"
+#include "uInput.h"
+#include "tConfiguration.h"
+#include "MockConsole.h"
+
+#include <sstream>
+#include <string>
 
 TEST_CASE( "su_KeyComboFromText" )
 {
@@ -60,4 +67,23 @@ TEST_CASE( "su_KeyComboFromText" )
         CHECK( !su_KeyComboFromText( "Alt+", c ) );
         CHECK( c.sym == 0 );
     }
+}
+
+TEST_CASE( "a saved bind to an action the game no longer has is dropped, with no word on the console" )
+{
+    // the desktop client's PAGE_SHEET (Insert) is gone; a user.cfg can still have its line
+    int const sym = su_KeySymFromCode( "Insert" );
+    REQUIRE( sym > 0 );
+    keymap[ sym ] = NULL;
+    bool const printErrors = tConfItemBase::printErrors;
+    tConfItemBase::printErrors = true;
+    {
+        MockConsole console;
+        tCurrentAccessLevel level( tAccessLevel_Owner, true );
+        std::stringstream in( "KEYBOARD " + std::to_string( sym ) + " PLAYER_BIND PAGE_SHEET 0\n" );
+        tConfItemBase::LoadAll( in );
+        CHECK( std::string( console.GetLastPrinted() ) == "" );
+    }
+    tConfItemBase::printErrors = printErrors;
+    CHECK( !keymap[ sym ] );
 }

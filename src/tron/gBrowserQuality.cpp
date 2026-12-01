@@ -127,7 +127,7 @@ static gQualityValue const sg_tierValues[] =
     { "STADIUM_GAME_LIGHTS",      "0",   "1",   "1",   "1", "0"   },
     // COMPETITIVE (native client): the game's own look (stock walls, per vertex
     // cycle shading, no glow: the page's CLASSIC look) drawn straight into the window's back buffer,
-    // swap interval 0, no MAX_FPS cap (gLook.cpp); the browser ignores it
+    // swap interval 0, MAX_FPS still caps it (gLook.cpp); the browser ignores it
     { "NATIVE_FRAME_DIRECT",      "0",   "0",   "0",   "0",   "1"   },
     // the game's own display lists (rGLES2.cpp glGenLists), as the stock client on NVIDIA
     { "USE_DISPLAYLISTS",         "0",   "0",   "0",   "0",   "1"   },

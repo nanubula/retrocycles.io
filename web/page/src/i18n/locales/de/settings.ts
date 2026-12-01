@@ -20,7 +20,7 @@ export const settings = {
   "settings.group.interface": "im Spiel",
   "settings.opt.chat-modern": "modern",
   "settings.row.interface-menu": "Esc-Menü",
-  "settings.row.interface-menu.hint": "Klassisch: die alten Menüs, vom Spiel gezeichnet. Zurück geht es in den klassischen Menüs unter System konfigurieren, Oberfläche. Die Taste Einfg öffnet dieses Menü überall.",
+  "settings.row.interface-menu.hint": "Klassisch: die alten Menüs, vom Spiel gezeichnet. Zurück geht es in den klassischen Menüs unter System konfigurieren, Oberfläche.",
   "settings.row.interface-chat": "Chat und Konsole",
   "settings.row.interface-chat.hint": "Modern: Das Spiel zeichnet den Chat im Aussehen dieser Menüs, ohne Verzögerung. Es zeigt westeuropäische Buchstaben. Wenn du andere Buchstaben tippst (zum Beispiel Chinesisch, Japanisch oder Koreanisch), öffnet sich für diese Nachricht die Chatzeile der Seite. Klassisch: die alten Chat- und Konsolenzeilen.",
   "settings.row.interface-play.hint": "Modern: Das Spiel zeichnet es im Aussehen dieser Menüs, ohne Verzögerung. Klassisch: das alte Aussehen.",

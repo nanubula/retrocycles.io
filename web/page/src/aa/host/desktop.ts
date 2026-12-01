@@ -16,6 +16,8 @@ import { desktopCanPlay } from "./desktopAddress";
 import { hostKeyNow } from "../../keyboard";
 import { masterNote, type MasterListener, type MasterServer } from "./interface";
 import type { CommunityServer } from "../../platform/communityList";
+import { heldRoundEvent } from "../../platform/heldModel";
+import { heldSeen } from "../../platform/heldGame";
 
 interface ConfigItem {
   name: string;
@@ -607,6 +609,13 @@ export function startDesktop(module: EmscriptenModule): void {
         else masterListener?.(m.servers ?? [], !!m.busy, masterNote(m.master));
         return;
       }
+      case "_heldRound": {
+        // a round the game recorded while the page was closed (platform/heldGame.ts): kept as any recordRound, once
+        const held = heldRoundEvent(JSON.parse(json), heldSeen());
+        if (held) emit("recordRound", JSON.stringify(held.round));
+        return;
+      }
+      case "_heldMarks":
       case "_session":
       case "_clip":
       case "_signin":

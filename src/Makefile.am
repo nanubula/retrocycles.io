@@ -109,7 +109,7 @@ endif
 
 if ENABLE_GLES
 render_gles=render/rGLES2.cpp render/rGLES2.h render/rGLES2Native.h render/rGLES2Frame.cpp
-tron_gles=tron/gScene.cpp tron/gScene.h tron/gLook.cpp tron/gLook.h tron/gBrowserQuality.cpp tron/gBrowserQuality.h tron/gNative.cpp tron/gBrowser.cpp tron/gBrowser.h tron/gBrowserApi.cpp tron/gBrowserDesktop.cpp tron/gPageHost.h tron/gPageHostWin32.cpp tron/gPageHostLinux.h tron/gPageHostLinux.cpp tron/gPageHostLinuxWire.cpp tron/gPageInstallLinux.cpp tron/gDesktopSignIn.cpp tron/gDesktopSignIn.h tron/gVideoExport.cpp tron/gVideoExport.h tron/gVideoEncoder.h tron/gVideoEncoderMF.cpp tron/gVideoEncoderPipe.cpp tron/gDesktopLink.c tron/gDesktopLink.h tron/gDesktopLinkWin32.cpp
+tron_gles=tron/gScene.cpp tron/gScene.h tron/gLook.cpp tron/gLook.h tron/gBrowserQuality.cpp tron/gBrowserQuality.h tron/gNative.cpp tron/gBrowser.cpp tron/gBrowser.h tron/gBrowserApi.cpp tron/gBrowserDesktop.cpp tron/gPageHost.h tron/gPageHostWin32.cpp tron/gPageHostLinux.h tron/gPageHostLinux.cpp tron/gPageHostLinuxWire.cpp tron/gPageInstallLinux.cpp tron/gDesktopSignIn.cpp tron/gDesktopSignIn.h tron/gDesktopHeld.cpp tron/gDesktopHeld.h tron/gVideoExport.cpp tron/gVideoExport.h tron/gVideoEncoder.h tron/gVideoEncoderMF.cpp tron/gVideoEncoderPipe.cpp tron/gDesktopLink.c tron/gDesktopLink.h tron/gDesktopLinkWin32.cpp
 else
 render_gles=
 tron_gles=
@@ -252,6 +252,7 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/tSettingsImport_test.cpp test/cCockpit_test.cpp test/rFont_test.cpp test/rScreen_display_test.cpp test/rKeyOrigin_test.cpp \
 	test/tCredentialStore_test.cpp \
 	test/gDesktopSignIn_test.cpp tron/gDesktopSignIn.cpp \
+	test/gDesktopHeld_test.cpp tron/gDesktopHeld.cpp tron/gDesktopHeld.h \
 	test/gDesktopLink_test.cpp tron/gDesktopLink.c tron/gDesktopLink.h \
 	test/gPageHostLinux_test.cpp tron/gPageHostLinuxWire.cpp tron/gPageHostLinux.h \
 	test/tConsole_test.cpp \

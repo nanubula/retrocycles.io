@@ -50,6 +50,7 @@ const cockpitListeners = new Set<(files: HostCockpit[]) => void>();
 let hostDisplays: HostDisplay[] | null = null;
 const displayListeners = new Set<(displays: HostDisplay[]) => void>();
 let clipListener: (() => void) | null = null;
+let heldMarksListener: ((msg: unknown) => void) | null = null;
 
 if (isDesktop()) {
   hostBridge().addEventListener("message", (e) => {
@@ -81,14 +82,30 @@ if (isDesktop()) {
       hostDisplays = Array.isArray(displays) ? displays : [];
       for (const fn of displayListeners) fn(hostDisplays);
     } else if (type === "_clip") clipListener?.();
+    else if (type === "_heldMarks") heldMarksListener?.(JSON.parse(json));
   });
 }
 
 // The clip key in a game (platform/liveClips.ts): the game window has the keys there, so the game takes the key for the
 // page (gBrowserDesktop.cpp gDesktopClipKey) and says each press (_clip). The page gives the key while a game it can clip
-// plays ("" none: the key is the game's again), and the note of a press as one line in the game's console.
-export function hostClipKey(key: string): void {
-  if (isDesktop()) hostSend("host_clip_key", key);
+// plays ("" none: the key is the game's again), and the note of a press as one line in the game's console. With the key,
+// what the game keeps of the game for a press while the page is closed (platform/heldModel.ts ClipGame)
+export function hostClipKey(key: string, game?: unknown): void {
+  if (isDesktop()) hostSend("host_clip_key", key, ...(key && game ? [JSON.stringify(game)] : []));
+}
+
+// what the game held while the page was closed in a game (platform/heldGame.ts): the page asks once it listens, the
+// game sends it, and the page says the ids it took
+export function hostHeldAsk(): void {
+  if (isDesktop()) hostSend("host_held");
+}
+
+export function hostHeldTaken(ids: string[]): void {
+  if (isDesktop() && ids.length) hostSend("host_held_taken", ...ids);
+}
+
+export function onHostHeldMarks(fn: ((msg: unknown) => void) | null): void {
+  heldMarksListener = fn;
 }
 
 export function hostClipNote(text: string): void {

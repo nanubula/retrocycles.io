@@ -249,6 +249,22 @@ std::vector< std::string > MatchSettings( std::string const & word )
 
 gSuggest sg_suggest( &MatchSettings );
 
+//! the chat line's names after /msg and /w: the other players of the game, each as the server's /msg reads it
+std::vector< std::string > MatchPlayers( std::string const & word )
+{
+    std::vector< std::string > names;
+    for ( int i = se_PlayerNetIDs.Len() - 1; i >= 0; --i )
+    {
+        ePlayerNetID const * p = se_PlayerNetIDs( i );
+        if ( !p || p->Owner() == sn_myNetID )
+            continue;
+        std::string const name = se_ChatCommandName( std::string( static_cast< char const * >( p->GetName() ) ) );
+        if ( !name.empty() && std::find( names.begin(), names.end(), name ) == names.end() )
+            names.push_back( name );
+    }
+    return gSuggestMatch( names, word );
+}
+
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
 //! every setting and command the console line can run: the console runs its lines at the owner's level
 //! (gMenus.cpp gMemuItemConsole); passwords and secrets are left out
@@ -323,12 +339,18 @@ bool TypedLine( tString const * text, int const * cursor, int const * selectFrom
     sg_typed.changedAt = tRealSysTimeFloat();
     if ( console )
         GatherSettings();
+    else
+        sg_suggest = gSuggest( &MatchPlayers, &gSuggestNameWordOf, false );
     return true;
 }
 
 struct TypedHook
 {
-    TypedHook() { se_typedLineHook = &TypedLine; }
+    TypedHook()
+    {
+        se_typedLineHook = &TypedLine;
+        se_typedKeyHook = &gHudChatSuggestKey;
+    }
 };
 TypedHook const sg_typedHook;
 #endif
@@ -436,9 +458,10 @@ struct Well
 // the suggestions' rows: the most shown, and the help text's rows under the one setting
 size_t const SUGGEST_ROWS = 8, HELP_ROWS = 3;
 
-//! the console line's setting suggestions (sg_suggest), in a panel flush under the well: its width, ground and
-//! border, the well's focus bar on the selected row. A name's matched part is ink, the rest --ink-rest; the value
-//! is quiet at the right, cut with "..."; the one setting being given its value shows its help text under it
+//! the console line's setting suggestions or the chat line's player names (sg_suggest), in a panel flush under the
+//! well: its width, ground and border, the well's focus bar on the selected row. A name's matched part is ink, the rest
+//! --ink-rest; a setting's value is quiet at the right, cut with "..."; the one setting being given its value shows its
+//! help text under it
 void DrawSuggestions( Canvas const & canvas, Well const & well )
 {
     gSuggest::Show const show = sg_suggest.Showing();
@@ -538,7 +561,7 @@ void DrawSuggestions( Canvas const & canvas, Well const & well )
         Text v = value;
         Text const & vv = value;
         REAL const room = right - at - gap;
-        if ( room > 0 )
+        if ( room > 0 && sg_typed.console )
         {
             v.text = gLineFit( gLineShown( SettingValue( full ) ), float( room ), [&vv]( unsigned char c ) { return float( vv.Advance( c ) ); } );
             if ( v.text != "..." )
@@ -718,6 +741,18 @@ static bool ConnectStep( std::string const & line )
     return false;
 }
 
+std::vector< std::string > gHudChatLocalNames()
+{
+    std::vector< std::string > names;
+    for ( int i = 0; i < MAX_PLAYERS; ++i )
+    {
+        ePlayer * local = ePlayer::PlayerConfig( i );
+        if ( local && ePlayer::PlayerIsInGame( i ) && local->netPlayer )
+            names.push_back( std::string( static_cast< char const * >( local->netPlayer->GetName() ) ) );
+    }
+    return names;
+}
+
 void gHudChatConsole( std::string const & line, gFeedEvent const * event )
 {
     if ( !gHudChatActive() )
@@ -731,7 +766,8 @@ void gHudChatConsole( std::string const & line, gFeedEvent const * event )
         sorted = gChatOfEvent( *event );
         sorted.at = now;
     }
-    else if ( !gChatSortConsole( line, now, sorted, false ) )
+    // a sty+ct room's copy of the player's own /msg: a whisper, as the chat copy is
+    else if ( !gChatSortEcho( line, gHudChatLocalNames(), now, sorted ) && !gChatSortConsole( line, now, sorted, false ) )
         return;
     gChatAppend( sg_lines, sorted, KEEP );
 }
@@ -828,7 +864,7 @@ bool gHudChatTyping()
 
 bool gHudChatSuggestKey( int key, bool browsing, tString & text, int & cursor, int maxLength )
 {
-    if ( !gHudChatTyping() || !sg_typed.console || sg_typed.text != &text || key < gSuggest::Next || key > gSuggest::Down )
+    if ( !gHudChatTyping() || sg_typed.text != &text || key < gSuggest::Next || key > gSuggest::Down )
         return false;
     std::string line( static_cast< char const * >( text ) );
     if ( !sg_suggest.Press( gSuggest::Key( key ), browsing, line, cursor, size_t( maxLength > 0 ? maxLength : 0 ) ) )
@@ -878,14 +914,11 @@ void gHudChatLineDraw( int width, int height )
         typed.scroll = gLineScroll( float( typed.scroll ), stops[ cursor ], 1, stops.back(), float( well.contentRight - fieldLeft ) );
     }
     shown.scroll = typed.scroll;
-    // the console line's suggestions: made again only when its first word changes (gSuggest::Update)
+    // the suggestions: made again only when their word changes (gSuggest::Update)
     shown.suggest = -1;
-    if ( typed.console )
-    {
-        sg_suggest.Update( text, cursor );
-        if ( sg_suggest.Showing() != gSuggest::Nothing )
-            shown.suggest = sg_suggest.Version();
-    }
+    sg_suggest.Update( text, cursor );
+    if ( sg_suggest.Showing() != gSuggest::Nothing )
+        shown.suggest = sg_suggest.Version();
 
     static rDisplayList list;
     if ( !( shown == sg_lineShown ) )
@@ -903,6 +936,7 @@ void gHudChatLineDraw( int width, int height )
 #else
 
 bool gHudChatActive() { return false; }
+std::vector< std::string > gHudChatLocalNames() { return std::vector< std::string >(); }
 void gHudChatSay( ePlayerNetID *, tString const & ) {}
 void gHudChatConsole( std::string const &, gFeedEvent const * ) {}
 void gHudChatDraw( int, int ) {}

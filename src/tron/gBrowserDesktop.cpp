@@ -21,8 +21,8 @@ GNU General Public License for more details.
 
    This file owns the loop that replaces MainMenu() while a page runs, which part of the interface is the page's
    (INTERFACE_*), who gets the keys and the mouse, whether the page is shown at all, and the fullscreen kind that
-   follows from that. With every part classic the webview is closed while a game runs and comes back for Insert, a
-   move or the end of the game: no processes and no memory for a page nobody sees. Measured with the
+   follows from that. With every part classic the webview is closed while a game runs and comes back for a move or
+   the end of the game: no processes and no memory for a page nobody sees. Measured with the
    same look in each cell, closed, hidden and no webview draw the same fps.
 
    It also holds the desktop sign-in: the loopback listener (gDesktopSignIn.h) and the device session
@@ -37,6 +37,7 @@ GNU General Public License for more details.
 #include "gPageHostLinux.h"
 #endif
 #include "gDesktopSignIn.h"
+#include "gDesktopHeld.h"
 #include "tCredentialStore.h"
 #include "gGame.h"
 #include "gHudMenu.h"
@@ -76,6 +77,7 @@ GNU General Public License for more details.
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <deque>
 #ifdef __APPLE__
 #include <memory>
@@ -109,7 +111,7 @@ static tSettingItem< tString > sg_pageFolderConf( "DESKTOP_PAGE_FOLDER", sg_page
 #endif
 
 // with every part classic the page stays loaded and hidden during a game (no measured fps cost, about 155 MB of memory, and
-// Insert answers at once). 1: the webview closes instead, and comes back on demand.
+// a move answers at once). 1: the webview closes instead, and comes back on demand.
 static bool sg_closePageInGame = false;
 static tConfItem< bool > sg_closePageInGameConf( "DESKTOP_CLOSE_PAGE_IN_GAME", sg_closePageInGame );
 
@@ -419,6 +421,112 @@ static void PostNow( char const * type, std::string const & json )
     gPageHostPost( std::string( type ) + "\n" + json );
 }
 
+// *******************************************************************************************
+// what waits for a closed page: rounds and clip marks
+// *******************************************************************************************
+
+// With the page closed in a game (DESKTOP_CLOSE_PAGE_IN_GAME) the rounds of the game's own recording (recordRound) and
+// the clip key's marks wait here, in memory (gDesktopHeld.h): the last 8 rounds in 48 MB at most, the last 20 marks. The
+// page asks for them once it listens (host_held): each round comes as _heldRound, then _heldMarks with the marks and the
+// ids of every round that waits. The page keeps them as a recordRound and a live press (platform/heldGame.ts) and says
+// what it took (host_held_taken); only that goes. A page that loads again gets what it did not take again, and knows
+// the ids it took already. The browser has no closed page and none of this.
+static gDesktopHeld sg_heldRounds( 8, 48u << 20 );
+static gDesktopHeld sg_heldMarks( 20, 256u << 10 );
+static bool sg_heldWanted = false; // the page that runs now asked for them
+
+// what the page said of the game it can clip, with the clip key (host_clip_key): {serverId, server, room, device,
+// seconds}; null while it said none. It stays when the page closes: a press then makes its mark from it
+static nlohmann::json sg_clipGame;
+
+// the last round that ended while it was recorded: a press in the first seconds of the next round means its end
+// (clipsModel.ts clipLastRound)
+struct gEndedRound
+{
+    bool have = false;
+    long long unixTime = 0;
+    double start = 0, end = 0, at = 0; // game times; at: the wall clock in ms
+};
+static gEndedRound sg_endedRound;
+
+// the wall clock in ms, as the page's Date.now()
+static double WallMs()
+{
+    return static_cast< double >( std::chrono::duration_cast< std::chrono::milliseconds >( std::chrono::system_clock::now().time_since_epoch() ).count() );
+}
+
+// a recordRound event on its way: the round's facts before its file ("bytes" comes after them, gBrowserApi.cpp
+// RecordRound), and with no page to take it, it waits
+static bool HoldRound( std::string const & json )
+{
+    size_t const bytes = json.find( ",\"bytes\":" );
+    nlohmann::json const facts = nlohmann::json::parse( bytes == std::string::npos ? json : json.substr( 0, bytes ) + "}", nullptr, false );
+    if ( !facts.is_object() )
+        return false;
+    long long const unixTime = facts.value( "unixTime", 0LL );
+    bool const running = facts.value( "running", false );
+    if ( facts.value( "ended", true ) && !running )
+    {
+        sg_endedRound.have = true;
+        sg_endedRound.unixTime = unixTime;
+        sg_endedRound.start = facts.value( "start", 0.0 );
+        sg_endedRound.end = facts.value( "end", 0.0 );
+        sg_endedRound.at = WallMs();
+    }
+    // the page takes it now, and nothing older waits that would come after it
+    if ( sg.appReady && sg_heldRounds.Items().empty() )
+        return false;
+    // the same round again (more of one that still ran) takes the first one's place
+    std::string const id = "r" + std::to_string( unixTime ) + "-" + std::to_string( facts.value( "serial", 0 ) );
+    std::string const server = sg_clipGame.is_object() && sg_clipGame.contains( "server" ) && sg_clipGame["server"].is_string() ? sg_clipGame["server"].get< std::string >() : "";
+    std::string const held = "{\"id\":" + nlohmann::json( id ).dump() + ",\"server\":" + nlohmann::json( server ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) + ",\"round\":" + json + "}";
+    int const dropped = sg_heldRounds.Dropped();
+    if ( !sg_heldRounds.Add( id, held ) )
+        gBrowserLog( "round " + id + " not held: too big (" + std::to_string( json.size() ) + " bytes)" );
+    else
+        gBrowserLog( "round " + id + " held for the page (" + std::to_string( sg_heldRounds.Items().size() ) + " wait, " + std::to_string( sg_heldRounds.Bytes() >> 10 ) + " KB"
+                     + ( sg_heldRounds.Dropped() > dropped ? ", the oldest dropped)" : ")" ) );
+    return true;
+}
+
+// what waits, to the page that asked for it: the rounds first, then the marks with the ids of all
+static void SendHeld()
+{
+    if ( !sg_heldWanted || !sg.appReady || !sg.pageReady )
+        return;
+    bool any = false;
+    nlohmann::json rounds = nlohmann::json::array();
+    for ( gDesktopHeld::Item & round : sg_heldRounds.Items() )
+    {
+        rounds.push_back( round.id );
+        if ( round.sent )
+            continue;
+        Post( "_heldRound", round.json );
+        round.sent = any = true;
+    }
+    nlohmann::json marks = nlohmann::json::array();
+    for ( gDesktopHeld::Item & mark : sg_heldMarks.Items() )
+    {
+        nlohmann::json const m = nlohmann::json::parse( mark.json, nullptr, false );
+        if ( m.is_object() )
+            marks.push_back( m );
+        any = any || !mark.sent;
+        mark.sent = true;
+    }
+    if ( !any )
+        return;
+    gBrowserLog( "held for the page: " + std::to_string( rounds.size() ) + " rounds, " + std::to_string( marks.size() ) + " clip marks" );
+    Post( "_heldMarks", nlohmann::json( { { "rounds", rounds }, { "marks", marks } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) );
+}
+
+// the page that runs now got nothing yet
+static void HeldToNewPage()
+{
+    sg_heldWanted = false;
+    sg_heldRounds.Unsent();
+    sg_heldMarks.Unsent();
+}
+
 // the pointer shows only where there is something to click: the page with the keys or the mouse, and the game's own
 // Esc menu (gHudMenu.h). Never over a game with nothing of that open, in a window too. Out of the window it is the system's
 static bool sg_menuCursor = false;
@@ -492,6 +600,9 @@ static bool OpensKeys( std::string const & type, std::string const & json )
 void gBrowserHostEmit( char const * type, std::string const & json )
 {
     if ( sg.run != Run_Page )
+        return;
+    // a round of the game's own recording waits while there is no page to take it (it would be lost)
+    if ( !strcmp( type, "recordRound" ) && HoldRound( json ) )
         return;
     // the page's element is on its way: its keys, from here on (the first key after Esc or the chat key). Moving the
     // focus takes the webview some 20 ms; gDesktopTakeKey carries what the window gets until then
@@ -620,6 +731,83 @@ bool gDesktopTakeKey( SDL_Event const & event )
 // plays, and none after; its answer comes back as a line (host_clip_note).
 static uKeyCombo sg_clipKey;
 static bool sg_clipKeyDown = false;
+static double sg_clipMarkAt = -1e9; // the wall clock of the last mark, in ms
+static unsigned sg_clipMarks = 0;
+
+// a press with no page: what the page reads at a press (_state: the game time, the recording, the names) and what it
+// said of the game (sg_clipGame) wait as a mark, and the page turns it into a draft as it does a press
+// (platform/heldGame.ts). Where it cannot be a clip at all, the line says so now
+static void ClipMark()
+{
+    if ( !sg_clipGame.is_object() )
+    {
+        gBrowserLog( "clip key: no page, and it said nothing of the game" );
+        con << tOutput( "$desktop_clip_no_page" );
+        return;
+    }
+    nlohmann::json const state = nlohmann::json::parse( gBrowserApiStateJson(), nullptr, false );
+    if ( !state.is_object() )
+        return;
+    std::string const st = state.value( "state", "" );
+    bool const room = sg_clipGame.value( "room", false ), device = sg_clipGame.value( "device", false );
+    if ( st == "local" || !( room || device ) )
+    {
+        gBrowserLog( "clip key: no page, the game is not recorded" );
+        con << tOutput( "$desktop_clip_not_recorded" );
+        return;
+    }
+    if ( st != "playing" )
+        return;
+    double const now = WallMs();
+    // the same moment pressed twice is one clip (App.tsx)
+    if ( now - sg_clipMarkAt < 1500 )
+        return;
+    auto const number = []( nlohmann::json const & from, char const * key ) {
+        return from.contains( key ) && from[key].is_number() ? from[key] : nlohmann::json();
+    };
+    nlohmann::json const recordSince = number( state, "recordSince" );
+    bool const ended = sg_endedRound.have && now - sg_endedRound.at <= 12000;
+    // only this device records, and no round now nor one that just ended: nothing to clip
+    if ( !room && recordSince.is_null() && !ended )
+    {
+        gBrowserLog( "clip key: no page, no round recorded now" );
+        con << tOutput( "$desktop_clip_not_now" );
+        return;
+    }
+    sg_clipMarkAt = now;
+    // the local player, and the player the camera follows when that is another (clipsModel.ts pressNames)
+    nlohmann::json self, follow;
+    nlohmann::json const watching = number( state, "watching" );
+    if ( state.contains( "players" ) && state["players"].is_array() )
+        for ( nlohmann::json const & p : state["players"] )
+        {
+            if ( !p.is_object() || !p.contains( "name" ) || !p["name"].is_string() )
+                continue;
+            bool const local = p.value( "local", false );
+            if ( local && self.is_null() )
+                self = p["name"];
+            else if ( !local && !watching.is_null() && p.contains( "id" ) && p["id"] == watching )
+                follow = p["name"];
+        }
+    std::string const id = "m" + std::to_string( static_cast< long long >( now ) ) + "-" + std::to_string( ++sg_clipMarks );
+    nlohmann::json mark = {
+        { "id", id },
+        { "at", now },
+        { "gameTime", number( state, "gametime" ) },
+        { "recordSince", recordSince },
+        { "recordUnix", number( state, "recordUnix" ) },
+        { "recordWhy", state.contains( "recordWhy" ) && state["recordWhy"].is_string() ? state["recordWhy"] : nlohmann::json() },
+        { "address", state.value( "url", "" ) },
+        { "self", self },
+        { "follow", follow },
+        { "game", sg_clipGame },
+    };
+    if ( sg_endedRound.have )
+        mark["ended"] = { { "unixTime", sg_endedRound.unixTime }, { "start", sg_endedRound.start }, { "end", sg_endedRound.end }, { "at", sg_endedRound.at } };
+    sg_heldMarks.Add( id, mark.dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) );
+    gBrowserLog( "clip key: no page, marked (" + std::to_string( sg_heldMarks.Items().size() ) + " wait)" );
+    con << tOutput( "$desktop_clip_marked" );
+}
 
 bool gDesktopClipKey( SDL_Event const & event )
 {
@@ -635,12 +823,11 @@ bool gDesktopClipKey( SDL_Event const & event )
          || ( ( mod & KMOD_SHIFT ) != 0 ) != sg_clipKey.shift || ( mod & KMOD_META ) )
         return false;
     sg_clipKeyDown = true;
-    // the page was closed for an all-classic game (DESKTOP_CLOSE_PAGE_IN_GAME) or stopped: it can neither keep a clip
-    // nor record the game
+    // the page was closed for an all-classic game (DESKTOP_CLOSE_PAGE_IN_GAME) or stopped: the game marks the press
+    // itself, and the page makes the clip when it is back
     if ( !sg.appReady || sg.pageClosed )
     {
-        gBrowserLog( "clip key: no page" );
-        con << tOutput( "$desktop_clip_no_page" );
+        ClipMark();
         return true;
     }
     gBrowserLog( "clip key" );
@@ -744,6 +931,7 @@ static void ForgetPage()
     sg.masterFetchAt = -1;
     sg.waiting.clear();
     sg.inbox.clear();
+    HeldToNewPage();
 }
 
 static void ClosePage()
@@ -756,7 +944,8 @@ static void ClosePage()
 static int const sg_maxLosses = 3;
 
 // the webview stopped by itself (Linux: its helper died): the game goes on with the classic interface, and the page
-// comes back when it is wanted: at once out of a game, for Insert or a move in one
+// comes back when it is wanted: at once out of a game, for a move in one. After sg_maxLosses stops in a row it stays away
+// for the rest of the run (the loop's end), and the line says so
 static void PageLost()
 {
     double const now = tRealSysTimeFloat();
@@ -768,7 +957,7 @@ static void PageLost()
     ForgetPage();
     sg.lost = true;
     gBrowserApiApplyParts();
-    con << tOutput( "$desktop_page_stopped" );
+    con << tOutput( sg.losses >= sg_maxLosses ? "$desktop_page_stopped_last" : "$desktop_page_stopped" );
 }
 
 static void ReopenPage( bool inGame );
@@ -896,6 +1085,7 @@ static void Boot()
     sg.lastDisplays.clear();
     sg.lastReplay = "null";
     sg.nextReplay = 0;
+    HeldToNewPage();
     gBrowserApiReady();
     gBrowserApiStateChanged();
     if ( sg.reopenedAt > 0 )
@@ -1340,6 +1530,19 @@ static void Receive( std::string const & text )
         if ( combo.sym != sg_clipKey.sym )
             sg_clipKeyDown = false;
         sg_clipKey = combo;
+        // and what it knows of the game for a press with no page (ClipMark): kept after the page closes
+        sg_clipGame = combo.sym && args.size() > 1 ? nlohmann::json::parse( args[1], nullptr, false ) : nlohmann::json();
+        if ( !sg_clipGame.is_object() )
+            sg_clipGame = nlohmann::json();
+    }
+    else if ( name == "host_held" )
+        // the page listens for what waited while it was closed (SendHeld)
+        sg_heldWanted = true;
+    else if ( name == "host_held_taken" )
+    {
+        // the ids of the rounds and marks the page took: they go
+        sg_heldRounds.Take( args );
+        sg_heldMarks.Take( args );
     }
     else if ( name == "host_clip_note" && !args.empty() && !args[0].empty() )
         // what the clip key did, or why there is no clip: one line, as the page's note says it (ClipNote.tsx)
@@ -1916,6 +2119,7 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
     }
     sr_WindowFrame();
     FlushWaiting();
+    SendHeld();
     ApplyInterface();
     // the Esc menu again after a step back out of the page (host_menu_back): the one that is right now, as the
     // INGAME_MENU key would choose it, on the lane the player went from. Settings may have changed which one that is
@@ -2050,20 +2254,6 @@ void gBrowserHostFrameEnd()
         tDelay( static_cast< int >( ( sg.frameDue - now ) * 1000000 ) );
     sg.frameDue = tRealSysTimeFloat() + 1.0 / ( state == gBrowser_Scene ? sg_SceneFps() : sg_idleFps );
 }
-
-// *******************************************************************************************
-// the page's key for players on the classic interface (default Insert)
-// *******************************************************************************************
-
-static uActionGlobal sg_pageSheet( "PAGE_SHEET" );
-static bool sg_PageSheetFunc( REAL x )
-{
-    // a closed page comes back for it (gBrowserHostEmit)
-    if ( x > 0 && sg.run == Run_Page )
-        gBrowserApiRequest( "menuOpen" );
-    return true;
-}
-static uActionGlobalFunc sg_pageSheetAction( &sg_pageSheet, &sg_PageSheetFunc, true );
 
 // *******************************************************************************************
 // the loop
@@ -2203,10 +2393,6 @@ bool gDesktopRun()
     gBrowserApiInit();
     gVideoExport::SetSink( &Post );
     gDesktopLinkListen();
-    // Insert unless the player uses it: the plan's F1 is the first instant chat in default.cfg
-    int const keySheet = su_KeySymFromCode( "Insert" );
-    if ( !keymap[ keySheet ] )
-        keymap[ keySheet ] = uBindPlayer::NewBind( &sg_pageSheet, 0 );
     gBrowserLog( "page host starting, " + PageFolder() );
 #ifdef AA_DESKTOP_TEST_BUILD
     if ( sg_testBrowser.Len() > 1 )

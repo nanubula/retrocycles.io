@@ -1644,6 +1644,7 @@ se_BrowserScoresHook * se_browserScoresHook = NULL;
 se_ScoresDrawnHook * se_scoresDrawnHook = NULL;
 se_TypedLineHook * se_typedLineHook = NULL;
 se_ChatHandoverHook * se_chatHandoverHook = NULL;
+se_TypedKeyHook * se_typedKeyHook = NULL;
 
 #ifdef SE_OS_PASSWORDS
 static tString se_PendingMethodCongested()
@@ -1811,6 +1812,105 @@ std::string se_HighlightName( std::string const & name, std::string message )
     return message;
 }
 
+std::string se_ChatCommandName( std::string const & name )
+{
+    std::string const plain( static_cast< char const * >( tColoredString::RemoveColors( name.c_str() ) ) );
+    std::string out;
+    bool blank = false;
+    for ( char const c : plain )
+    {
+        if ( c == ' ' || c == '\t' || c == '\n' || c == '\r' )
+        {
+            blank = true;
+            continue;
+        }
+        if ( blank && !out.empty() )
+            out += '_';
+        blank = false;
+        out += c;
+    }
+    return out;
+}
+
+bool se_WhisperTo( std::string const & plain, std::string const & from, std::vector< std::string > const & mine )
+{
+    static std::string const arrow = " --> ";
+    if ( from.empty() || plain.compare( 0, from.size(), from ) != 0 || plain.compare( from.size(), arrow.size(), arrow ) != 0 )
+        return false;
+    size_t const to = from.size() + arrow.size();
+    for ( std::string const & name : mine )
+        if ( !name.empty() && plain.compare( to, name.size(), name ) == 0 && plain.compare( to + name.size(), 2, ": " ) == 0 )
+            return true;
+    return false;
+}
+
+se_ChatReplyResult se_ChatReply( std::string const & typed, std::string const & lastFrom, bool lastDirect, std::string & out )
+{
+    static char const * const blanks = " \t";
+    size_t const begin = typed.find_first_not_of( blanks );
+    if ( begin == std::string::npos )
+        return se_Reply_None;
+    size_t const end = typed.find_first_of( blanks, begin );
+    std::string word = typed.substr( begin, end == std::string::npos ? std::string::npos : end - begin );
+    for ( char & c : word )
+        if ( c >= 'A' && c <= 'Z' )
+            c = static_cast< char >( c - 'A' + 'a' );
+    // /w: the page's name for /msg, which the server knows
+    if ( word == "/w" )
+    {
+        out = "/msg" + ( end == std::string::npos ? std::string() : typed.substr( end ) );
+        return se_Reply_Line;
+    }
+    if ( word != "/r" )
+        return se_Reply_None;
+    if ( lastFrom.empty() )
+        return se_Reply_Nobody;
+    size_t const from = end == std::string::npos ? std::string::npos : typed.find_first_not_of( blanks, end );
+    std::string text = from == std::string::npos ? std::string() : typed.substr( from );
+    while ( !text.empty() && ( text.back() == ' ' || text.back() == '\t' ) )
+        text.pop_back();
+    if ( text.empty() )
+        return se_Reply_Empty;
+    // a direct message through the platform: the official room answers its own /r
+    out = lastDirect ? "/r " + text : "/msg " + se_ChatCommandName( lastFrom ) + " " + text;
+    return se_Reply_Line;
+}
+
+// who sent a local player the last private message, for /r: a player of this room (/msg), or a direct message the
+// official room printed ("[from name] text", gHudFeed.cpp)
+static std::string se_lastWhisperFrom;
+static bool se_lastWhisperDirect = false;
+
+void se_NoteDirectMessage( std::string const & from )
+{
+    if ( from.empty() )
+        return;
+    se_lastWhisperFrom = from;
+    se_lastWhisperDirect = true;
+}
+
+#ifndef DEDICATED
+//! a chat line from another client that is a /msg to a local player: its sender is the one /r answers
+static void se_NoteWhisper( ePlayerNetID const * p, tString const & message )
+{
+    if ( p->Owner() == sn_myNetID )
+        return;
+    std::vector< std::string > mine;
+    for ( int i = 0; i < MAX_PLAYERS; ++i )
+    {
+        ePlayer * local = ePlayer::PlayerConfig( i );
+        if ( local && ePlayer::PlayerIsInGame( i ) && local->netPlayer )
+            mine.push_back( std::string( static_cast< char const * >( local->netPlayer->GetName() ) ) );
+    }
+    std::string const from( static_cast< char const * >( p->GetName() ) );
+    if ( se_WhisperTo( std::string( static_cast< char const * >( tColoredString::RemoveColors( message ) ) ), from, mine ) )
+    {
+        se_lastWhisperFrom = from;
+        se_lastWhisperDirect = false;
+    }
+}
+#endif
+
 static void se_DisplayChatLocallyClient( ePlayerNetID* p, const tString& message )
 {
     if ( p && !p->IsSilenced() && se_enableChat )
@@ -1821,6 +1921,7 @@ static void se_DisplayChatLocallyClient( ePlayerNetID* p, const tString& message
 #endif
         std::string shown( static_cast< char const * >( message ) );
 #ifndef DEDICATED
+        se_NoteWhisper( p, message );
         if ( se_enableNameHilighting )
             for ( int i = 0; i < MAX_PLAYERS; ++i )
             {
@@ -4195,8 +4296,30 @@ static bool IsLegalPlayerName( tString const & name )
     return false;
 }
 
-void ePlayerNetID::Chat(const tString &s_orig)
+void ePlayerNetID::Chat(const tString &typed)
 {
+#ifndef DEDICATED
+    // /r answers the last private message and /w is /msg, as in the page's chat line (useChat.ts)
+    tString s_orig( typed );
+    {
+        std::string line;
+        switch ( se_ChatReply( std::string( static_cast< char const * >( typed ) ), se_lastWhisperFrom, se_lastWhisperDirect, line ) )
+        {
+        case se_Reply_Nobody:
+            con << tOutput( "$chat_reply_nobody" );
+            return;
+        case se_Reply_Empty:
+            return;
+        case se_Reply_Line:
+            s_orig = tString( line.c_str() );
+            break;
+        case se_Reply_None:
+            break;
+        }
+    }
+#else
+    tString const & s_orig = typed;
+#endif
     tColoredString s( s_orig );
 #ifdef AA_PAGE_HOST
     // the browser client in an official room writes UTF-8: the filter keeps it whole
@@ -4436,6 +4559,26 @@ public:
             *content = before;
             cursorPos = cursorBefore;
             selectFrom_ = selectBefore;
+        }
+#endif
+#ifdef AA_PAGE_HOST
+        // drawn by the game: while the players' names that fit the word after /msg show, Tab and Shift+Tab complete
+        // them and Up and Down select (not while the line is from the history); any other key is classic
+        if ( drawn_ && se_typedKeyHook && e.type == SDL_KEYDOWN )
+        {
+            int key = -1;
+            bool const plain = !( e.key.keysym.mod & ( KMOD_CTRL | KMOD_ALT ) );
+            if ( e.key.keysym.sym == SDLK_TAB && plain )
+                key = ( e.key.keysym.mod & KMOD_SHIFT ) ? 1 : 0;
+            else if ( e.key.keysym.sym == SDLK_UP && plain )
+                key = 2;
+            else if ( e.key.keysym.sym == SDLK_DOWN && plain )
+                key = 3;
+            if ( key >= 0 && (*se_typedKeyHook)( key, m_HistoryPos > 0, *content, cursorPos, maxLength_ ) )
+            {
+                ClearSelection();
+                return true;
+            }
         }
 #endif
         if (e.type==SDL_KEYDOWN &&

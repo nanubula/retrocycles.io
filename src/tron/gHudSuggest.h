@@ -17,9 +17,10 @@ GNU General Public License for more details.
 #ifndef ArmageTron_HUD_SUGGEST_H
 #define ArmageTron_HUD_SUGGEST_H
 
-// The settings the console line suggests while its first word is typed (the desktop client's INTERFACE_CHAT 2,
-// drawn by gHudChat.cpp): which names fit what is typed, in which order, which one is selected, and the line after
-// Tab completes it. No game code and no GL, so it is tested alone (src/test/gHudSuggest_test.cpp).
+// The settings the console line suggests while its first word is typed, and the players' names the chat line suggests
+// while the name after /msg or /w is typed (the desktop client's INTERFACE_CHAT 2, drawn by gHudChat.cpp): which names
+// fit what is typed, in which order, which one is selected, and the line after Tab completes it. No game code and no GL,
+// so it is tested alone (src/test/gHudSuggest_test.cpp).
 
 #include <functional>
 #include <string>
@@ -41,6 +42,10 @@ struct gSuggestWord
 
 //! the first word of `line` (blanks before it are skipped, as the console skips them) and the cursor's place to it
 gSuggestWord gSuggestWordOf( std::string const & line, int cursor );
+
+//! the chat line's player name: the word after /msg or /w (case ignored) and a blank, and the cursor's place to it.
+//! Right after the blank the word is empty, there. Any other line: no word, None
+gSuggestWord gSuggestNameWordOf( std::string const & line, int cursor );
 
 //! settings never suggested: the stored passwords and the secrets (their values are no one's to read on screen)
 bool gSuggestHidden( std::string const & name );
@@ -87,8 +92,11 @@ public:
         Down  // the selection down
     };
     typedef std::function< std::vector< std::string >( std::string const & word ) > Matcher;
+    //! the word the names are for: gSuggestWordOf (settings), gSuggestNameWordOf (players)
+    typedef gSuggestWord ( *WordOf )( std::string const & line, int cursor );
 
-    explicit gSuggest( Matcher const & match );
+    //! `one` false: nothing shows while the value is typed (the players' names have none)
+    explicit gSuggest( Matcher const & match, WordOf wordOf = &gSuggestWordOf, bool one = true );
 
     //! the line as it is now: the matches are made again only when the first word changes. Returns true when what
     //! shows changed
@@ -112,6 +120,8 @@ private:
     void Complete( std::string & line, int & cursor, size_t maxLength );
 
     Matcher match_;
+    WordOf wordOf_;
+    bool one_;
     std::string stem_, exact_;
     std::vector< std::string > matches_;
     int selected_;

@@ -48,6 +48,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <list>
 #include <string>
 #include <utility>
+#include <vector>
 #include "eChat.h"
 
 
@@ -85,6 +86,31 @@ std::string se_HighlightName( std::string const & name, std::string message );
 //! a player's name as the other end sent it (ePlayerNetID::ReadSync), cut: from a client at 16 bytes, color codes
 //! counted; from the server only where it shows more than 15 characters (then the plain name, cut)
 void se_CutRemoteName( tString & name, bool fromServer );
+
+//! a player's name as one word of a chat command (/msg name): no color codes, no blanks at its ends, each run of blanks
+//! in it one "_". The server finds the player through ePlayerNetID::FilterName, where a blank is "_" (reports.ts
+//! commandName)
+std::string se_ChatCommandName( std::string const & name );
+
+//! a chat line (`plain`, no color codes) from `from` is a /msg to one of `mine`, the local players' names: "from -->
+//! name: text"
+bool se_WhisperTo( std::string const & plain, std::string const & from, std::vector< std::string > const & mine );
+
+//! what the chat line does with a typed line before it goes out (the page's useChat.ts send): /w is /msg; /r answers
+//! the last private message, `lastFrom` its sender (empty: none yet), `lastDirect` when it came through the platform
+//! (the official room answers that /r itself)
+enum se_ChatReplyResult
+{
+    se_Reply_None,   // neither: the line as typed
+    se_Reply_Line,   // `out` is the line to send
+    se_Reply_Nobody, // /r with no private message yet: nothing is sent
+    se_Reply_Empty   // /r with no text: nothing is sent
+};
+se_ChatReplyResult se_ChatReply( std::string const & typed, std::string const & lastFrom, bool lastDirect, std::string & out );
+
+//! a direct message through the platform came to a local player from `from` (the official room's "[from name] text",
+//! gHudFeed.cpp): /r answers it
+void se_NoteDirectMessage( std::string const & from );
 
 #ifdef AA_PAGE_HOST
 // browser build: set by gBrowserApi.cpp when the page says the room carries UTF-8 chat (an
@@ -127,6 +153,11 @@ extern se_TypedLineHook * se_typedLineHook;
 // going in at `cursor`) when it can, and the game's line closes unsent. false: no page, the line keeps what it can show
 typedef bool se_ChatHandoverHook( tString const & typed, int cursor, std::string const & utf8 );
 extern se_ChatHandoverHook * se_chatHandoverHook;
+// and the chat line's Tab, Shift+Tab, Up and Down while the game draws it (`key` 0..3, gHudSuggest.h gSuggest::Key):
+// the players' names after /msg and /w (src/tron/gHudChat.cpp gHudChatSuggestKey). true: the key was taken, `text`
+// and `cursor` changed by a completion; `browsing` while the line is from the history
+typedef bool se_TypedKeyHook( int key, bool browsing, tString & text, int & cursor, int maxLength );
+extern se_TypedKeyHook * se_typedKeyHook;
 #ifdef AA_DESKTOP_TEST_BUILD
 //! a test opens the chat line as the chat key does, with `text` in it and the cursor at `cursor`, and closes it unsent
 //! after `seconds` (windowed pictures with no key press). With the page's chat, the page's line opens with the text

@@ -259,3 +259,98 @@ TEST_CASE( "gSuggest: Up and Down move the selection, but not on an empty line o
     s.Update( line, cursor );
     CHECK( s.Selected() == 0 );
 }
+
+namespace
+{
+// the players' names as the chat line gets them (gHudChat.cpp: ePlayer.h se_ChatCommandName, blanks as _)
+std::vector< std::string > Players( std::string const & word )
+{
+    std::vector< std::string > names;
+    names.push_back( "alice_cooper" );
+    names.push_back( "Alfred" );
+    names.push_back( "Nanu" );
+    names.push_back( "Bob" );
+    return gSuggestMatch( names, word );
+}
+}
+
+TEST_CASE( "gSuggestNameWordOf: the word after /msg or /w is the player's name" )
+{
+    gSuggestWord w = gSuggestNameWordOf( "/msg al", 7 );
+    CHECK( w.word == "al" );
+    CHECK( w.begin == 5 );
+    CHECK( w.end == 7 );
+    CHECK( w.place == gSuggestWord::In );
+
+    // any case, blanks around, /w as /msg
+    w = gSuggestNameWordOf( "  /MSG   nanu hi", 11 );
+    CHECK( w.word == "nanu" );
+    CHECK( w.begin == 9 );
+    CHECK( w.place == gSuggestWord::In );
+    CHECK( gSuggestNameWordOf( "  /MSG   nanu hi", 15 ).place == gSuggestWord::Past );
+    CHECK( gSuggestNameWordOf( "/w b", 4 ).word == "b" );
+
+    // right after the blank: an empty word there
+    w = gSuggestNameWordOf( "/msg ", 5 );
+    CHECK( w.word.empty() );
+    CHECK( w.begin == 5 );
+    CHECK( w.place == gSuggestWord::In );
+
+    // the cursor in the command, no blank yet, other lines: nothing
+    CHECK( gSuggestNameWordOf( "/msg al", 2 ).place == gSuggestWord::None );
+    CHECK( gSuggestNameWordOf( "/msg", 4 ).place == gSuggestWord::None );
+    CHECK( gSuggestNameWordOf( "/msgal", 6 ).place == gSuggestWord::None );
+    CHECK( gSuggestNameWordOf( "hello al", 8 ).place == gSuggestWord::None );
+    CHECK( gSuggestNameWordOf( "/r al", 5 ).place == gSuggestWord::None );
+    CHECK( gSuggestNameWordOf( "", 0 ).place == gSuggestWord::None );
+}
+
+TEST_CASE( "gSuggest on the chat line: the players' names after /msg, case ignored, Tab completes, Up and Down select" )
+{
+    gSuggest s( Players, &gSuggestNameWordOf, false );
+    std::string line = "/msg ";
+    int cursor = 5;
+    // nothing typed yet: nothing shows, and Tab is the line's
+    s.Update( line, cursor );
+    CHECK( s.Showing() == gSuggest::Nothing );
+    CHECK( !s.Press( gSuggest::Next, false, line, cursor, 1024 ) );
+
+    line = "/msg AL";
+    cursor = 7;
+    s.Update( line, cursor );
+    REQUIRE( s.Showing() == gSuggest::List );
+    REQUIRE( s.Matches().size() == 2 );
+    CHECK( s.Matches()[0] == "Alfred" );
+    CHECK( s.Matches()[1] == "alice_cooper" );
+
+    // Down, then Tab: the selected name as the server's /msg reads it, one blank after it
+    CHECK( s.Press( gSuggest::Down, false, line, cursor, 1024 ) );
+    CHECK( s.Selected() == 1 );
+    CHECK( s.Press( gSuggest::Next, false, line, cursor, 1024 ) );
+    CHECK( line == "/msg alice_cooper " );
+    CHECK( cursor == 18 );
+    CHECK( s.Press( gSuggest::Up, false, line, cursor, 1024 ) );
+    CHECK( line == "/msg Alfred " );
+
+    // the text typed after the name: no list, no one-name panel (players have no value)
+    line = "/msg Alfred hi";
+    cursor = 14;
+    s.Update( line, cursor );
+    CHECK( s.Showing() == gSuggest::Nothing );
+
+    // a name in the middle of the word, and /w; the rest of the line is kept
+    line = "/w coo hello";
+    cursor = 6;
+    s.Update( line, cursor );
+    REQUIRE( s.Showing() == gSuggest::List );
+    CHECK( s.Matches().size() == 1 );
+    CHECK( s.Press( gSuggest::Next, false, line, cursor, 1024 ) );
+    CHECK( line == "/w alice_cooper hello" );
+    CHECK( s.Showing() == gSuggest::Nothing );
+
+    // a chat line that is no /msg shows nothing
+    line = "al";
+    cursor = 2;
+    s.Update( line, cursor );
+    CHECK( s.Showing() == gSuggest::Nothing );
+}
