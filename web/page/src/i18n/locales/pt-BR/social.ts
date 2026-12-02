@@ -253,5 +253,15 @@ export const social = {
   "social.presence.joined": "{a} entrou",
   "social.presence.joinedToWatch": "{a} entrou para assistir",
   "social.presence.left": "{a} saiu",
-  "social.presence.renamed": "{a} agora é {b}"
+  "social.presence.renamed": "{a} agora é {b}",
+  "social.presence.teamNext": "{a} joga por {b} a partir da próxima rodada",
+  "social.presence.teamWaiting": "{a} quer jogar por {b}, mas ainda não pode",
+  "social.presence.teamLeaveNext": "{a} sai de {b} depois desta rodada",
+  "social.presence.stopsNext": "{a} para de jogar depois desta rodada",
+  "social.presence.team": "{a} joga por {b}",
+  "social.presence.teamChanged": "{a} trocou de {b} para {c}",
+  "social.presence.teamMade": "{a} criou a equipe {b}",
+  "social.presence.teamLeft": "{a} saiu de {b}",
+  "social.presence.teamMakeRefused": "{a} não pode criar uma equipe agora",
+  "social.presence.teamRefused": "{a} não pode entrar em {b} agora"
 } satisfies Translation<typeof En>;

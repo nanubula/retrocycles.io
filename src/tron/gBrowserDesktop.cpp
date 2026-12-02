@@ -289,6 +289,11 @@ bool gDesktopPageHasInput()
     return sg.run == Run_Page && sg.input;
 }
 
+bool gDesktopPageListens()
+{
+    return sg.run == Run_Page && !sg.pageClosed && !sg.lost && sg.appReady;
+}
+
 void gDesktopWindowFocused()
 {
     if ( sg.run == Run_Page && sg.input )
@@ -938,6 +943,7 @@ static void ClosePage()
 {
     gBrowserLog( "page closed for an all-classic game" );
     ForgetPage();
+    gBrowserApiApplyParts();
 }
 
 // a page that stops this often in a row stays away
@@ -1102,6 +1108,7 @@ static void AppReady()
     sg.appReady = true;
     sg.appReadyBy = -1;
     PostNet();
+    gBrowserApiApplyParts();
     if ( sg.lost )
     {
         gBrowserLog( "page back after it stopped" );

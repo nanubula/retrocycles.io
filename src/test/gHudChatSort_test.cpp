@@ -195,7 +195,14 @@ TEST_SUITE("gHudChatSort")
         CHECK_FALSE( Kept( "CYCLE_SPEED changed from 20 to 30." ) );
         CHECK_FALSE( Kept( "unknown command FOO" ) );
         CHECK_FALSE( Kept( "Creating grid..." ) );
-        CHECK_FALSE( Kept( "Vexa left Team blue." ) );
+        CHECK( Console( "Vexa 0xff7f7fleft Team blue." ).kind == gChat_Presence );
+        CHECK( Console( "Vexa left Team blue." ).event.parts[1].text == " left " );
+        CHECK( Console( "Vexa wants to play for Team blue on the next respawn." ).event.parts[3].text == " from the next round" );
+        CHECK( Console( "Vexa 0x7fff7fplays for Team blue." ).event.parts[2].text == "Team blue" );
+        CHECK( Console( "Vexa switches from Team red to Team blue." ).event.parts[4].text == "Team blue" );
+        CHECK( Console( "Vexa still wants to play for Team blue, but isn't currently allowed to." ).kind == gChat_Presence );
+        CHECK_FALSE( Kept( "Excel plays for AI team." ) );
+        CHECK_FALSE( Kept( "Excel left AI team." ) );
         CHECK_FALSE( Kept( "Sent:     1234 bytes in 56 packets" ) );
         CHECK_FALSE( Kept( "   " ) );
 

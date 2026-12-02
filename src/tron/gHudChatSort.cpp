@@ -51,11 +51,23 @@ Presence const PRESENCE[] = {
     { "^(.+) left the game\\.$", "{a} left" },
     { "^(.+) will be renamed to (.+)\\.$", NULL },
     { "^(.+) (?:has been )?renamed to (.+)\\.$", "{a} is now {b}" },
+    // the teams: who plays for which, from when, and a wish the server does not allow yet (the AI team's are left out)
+    { "^(.+) (?:left|(?:now )?plays for|founded) AI team\\.$", NULL },
+    { "^(.+) wants to play for (.+) on the next respawn\\.$", "{a} plays for {b} from the next round" },
+    { "^(.+) still wants to play for (.+), but isn't currently allowed to\\.$", "{a} wants to play for {b} but cannot yet" },
+    { "^(.+) wants to leave (.+) on the next respawn\\.$", "{a} leaves {b} after this round" },
+    { "^(.+) does not want to play next round\\.$", "{a} stops playing after this round" },
+    { "^(.+) (?:now )?plays for (.+)\\.$", "{a} plays for {b}" },
+    { "^(.+) switches from (.+) to (.+)\\.$", "{a} changed from {b} to {c}" },
+    { "^(.+) founded (.+)\\.$", "{a} made the team {b}" },
+    { "^(.+) left (Team .+|.+ team)\\.$", "{a} left {b}" },
+    { "^(.+) cannot currently create a new team\\.$", "{a} cannot make a new team now" },
+    { "^(.+) cannot currently join (.+)\\.$", "{a} cannot join {b} now" },
 };
 size_t const PRESENCE_COUNT = sizeof( PRESENCE ) / sizeof( PRESENCE[0] );
 
-// the game's bookkeeping, left out (sort.ts NOISE): setting echoes, the grid being made, team wishes, the chat wait, a
-// leaver's score, the network statistics
+// the game's bookkeeping, left out (sort.ts NOISE): setting echoes, the grid being made, the chat wait, a leaver's score,
+// the network statistics
 char const * const NOISE[] = {
     " changed from .* to .*\\.$",
     "^Unknown command",
@@ -63,12 +75,6 @@ char const * const NOISE[] = {
     "^done!$",
     "^Resetting scores and starting new match after this round\\.$",
     "^(.+) was discarded with -?\\d+ points?\\.$",
-    "^(.+) (still )?wants to (play for|leave) .+",
-    "^(.+) does not want to play next round\\.$",
-    "^(.+) plays for .+\\.$",
-    "^(.+) switches from .+ to .+\\.$",
-    "^(.+) founded .+\\.$",
-    "^(.+) left (Team .+|.+ team)\\.$",
     "^Waiting up to \\d+ seconds for .+ to finish chatting\\.$",
     "^Final Scores:$",
     "^Timestamp: ",

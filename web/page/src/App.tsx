@@ -2643,6 +2643,24 @@ export function App() {
     );
     return () => window.clearTimeout(timer);
   }, [teamPick]);
+  // the panel goes soon after the server took the choice (from the next round, kept until the teams' balance allows it,
+  // or no answer): the chat says what the server made of it, and the Esc menu keeps the teams. It comes back in another room, with a refusal, or when the wish is gone
+  const [teamWishTaken, setTeamWishTaken] = useState(false);
+  useEffect(() => {
+    const state = teamPick?.state;
+    if (state === "refused" || state === "pending") return setTeamWishTaken(false);
+    if (state !== "next" && state !== "waiting" && state !== "slow") return;
+    const timer = window.setTimeout(() => setTeamWishTaken(true), 1500);
+    return () => window.clearTimeout(timer);
+  }, [teamPick?.state, teamPick?.at]);
+  const nextTeamBefore = useRef<number | null>(null);
+  useEffect(() => {
+    const next = meNow?.nextTeamId ?? null;
+    const dropped = nextTeamBefore.current !== null && next === null && (meNow?.teamId ?? null) === null;
+    nextTeamBefore.current = next;
+    if (dropped || (meNow?.teamId ?? null) !== null) setTeamWishTaken(false);
+  }, [meNow?.teamId, meNow?.nextTeamId]);
+  useEffect(() => setTeamWishTaken(false), [roomFrom?.url]);
   // the teams, read each second while the choice can show: no team, the answer awaited, or the menu open in a network game.
   // On the desktop client the whole network game: its own Esc menu has TEAMS only when this list says it is a team game,
   // and the page's menu is not open then
@@ -2942,7 +2960,7 @@ export function App() {
           onAccount: () => {}
         }
       : null;
-  const teamBarUp = !!teamChoice && teamBarDue && !(roomFrom && teamWatch.has(roomFrom.url));
+  const teamBarUp = !!teamChoice && teamBarDue && !teamWishTaken && !(roomFrom && teamWatch.has(roomFrom.url));
   const canReport = foreignReport || (!!roomServerId && session === "playing" && platform.mode === "platform" && reportsOffered());
   const report = useCallback(
     async (target: ReportTarget, reason: ReasonId, note: string): Promise<ReportResult> => {

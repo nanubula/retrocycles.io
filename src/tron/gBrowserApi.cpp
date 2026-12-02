@@ -1436,7 +1436,10 @@ void gBrowserApiApplyParts()
     se_browserChatOpenHook = gInterfaceIsPage( gInterface_Chat ) ? &ChatOpen : NULL;
     // the chat drawn by the game pages its own lines; only the classic chat scrolls the classic console
     su_browserMessScrollHook = gInterfaceIsPage( gInterface_Chat ) ? &ChatScroll : gInterfaceChatModern() ? &gHudChatScroll : NULL;
-    se_browserAuthHook = gInterfaceIsPage( gInterface_Menu ) ? &AuthRequest : NULL;
+    // a server's login question: the page's prompt whenever the page is there, also under the classic Esc menu: at
+    // a join the page stays open and logs in by itself, and the classic login menu takes no mouse and has no one-time
+    // password. The classic menu asks while the page is closed
+    se_browserAuthHook = gInterfaceIsPage( gInterface_Menu ) || gDesktopPageListens() ? &AuthRequest : NULL;
     se_browserScoresHook = sg_pageScoresAsked && gInterfaceIsPage( gInterface_Scores ) ? &ScoresShown : NULL;
 }
 

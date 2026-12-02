@@ -300,11 +300,23 @@ const PRESENCE: Rule[] = [
   [/^Spectator (.+) left\.$/, () => say("social.presence.left")],
   [/^(.+) left the game\.$/, () => say("social.presence.left")],
   [/^(.+) will be renamed to (.+)\.$/, null],
-  [/^(.+) (?:has been )?renamed to (.+)\.$/, () => say("social.presence.renamed")]
+  [/^(.+) (?:has been )?renamed to (.+)\.$/, () => say("social.presence.renamed")],
+  // the teams: who plays for which, from when, and a wish the server does not allow yet (the AI team's are left out)
+  [/^(.+) (?:left|(?:now )?plays for|founded) AI team\.$/, null],
+  [/^(.+) wants to play for (.+) on the next respawn\.$/, () => say("social.presence.teamNext")],
+  [/^(.+) still wants to play for (.+), but isn't currently allowed to\.$/, () => say("social.presence.teamWaiting")],
+  [/^(.+) wants to leave (.+) on the next respawn\.$/, () => say("social.presence.teamLeaveNext")],
+  [/^(.+) does not want to play next round\.$/, () => say("social.presence.stopsNext")],
+  [/^(.+) (?:now )?plays for (.+)\.$/, () => say("social.presence.team")],
+  [/^(.+) switches from (.+) to (.+)\.$/, () => say("social.presence.teamChanged")],
+  [/^(.+) founded (.+)\.$/, () => say("social.presence.teamMade")],
+  [/^(.+) left (Team .+|.+ team)\.$/, () => say("social.presence.teamLeft")],
+  [/^(.+) cannot currently create a new team\.$/, () => say("social.presence.teamMakeRefused")],
+  [/^(.+) cannot currently join (.+)\.$/, () => say("social.presence.teamRefused")]
 ];
 
 // the game's bookkeeping, dropped: setting echoes, the grid being
-// made, team wishes, the chat wait, a leaver's score; the round's centre text is the game's
+// made, the chat wait, a leaver's score; the round's centre text is the game's
 // HUD. Every line that grants points is an event (EVENTS)
 const NOISE: RegExp[] = [
   / changed from .* to .*\.$/, // config_value_changed, nconfig_value_changed (+ " on server order"), not changed
@@ -313,12 +325,6 @@ const NOISE: RegExp[] = [
   /^done!$/,
   /^Resetting scores and starting new match after this round\.$/,
   /^(.+) was discarded with -?\d+ points?\.$/,
-  /^(.+) (still )?wants to (play for|leave) .+/,
-  /^(.+) does not want to play next round\.$/,
-  /^(.+) plays for .+\.$/,
-  /^(.+) switches from .+ to .+\.$/,
-  /^(.+) founded .+\.$/,
-  /^(.+) left (Team .+|.+ team)\.$/, // "left Team blue.", "left AI team."
   /^Waiting up to \d+ seconds for .+ to finish chatting\.$/,
   /^Final Scores:$/,
   /^Timestamp: /, // a server's stamp at each round (sty+ct+ap)

@@ -297,5 +297,15 @@ export const social = {
   "social.presence.joined": "{a} joined",
   "social.presence.joinedToWatch": "{a} joined to watch",
   "social.presence.left": "{a} left",
-  "social.presence.renamed": "{a} is now {b}"
+  "social.presence.renamed": "{a} is now {b}",
+  "social.presence.teamNext": "{a} plays for {b} from the next round",
+  "social.presence.teamWaiting": "{a} wants to play for {b} but cannot yet",
+  "social.presence.teamLeaveNext": "{a} leaves {b} after this round",
+  "social.presence.stopsNext": "{a} stops playing after this round",
+  "social.presence.team": "{a} plays for {b}",
+  "social.presence.teamChanged": "{a} changed from {b} to {c}",
+  "social.presence.teamMade": "{a} made the team {b}",
+  "social.presence.teamLeft": "{a} left {b}",
+  "social.presence.teamMakeRefused": "{a} cannot make a new team now",
+  "social.presence.teamRefused": "{a} cannot join {b} now"
 } as const;

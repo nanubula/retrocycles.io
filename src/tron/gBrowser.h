@@ -175,6 +175,8 @@ bool gDesktopRun();
 bool gDesktopPageAvailable();
 //! the keys and the mouse are the page's now (the game window's focus moved on purpose)
 bool gDesktopPageHasInput();
+//! the page is there and listens (not closed for a classic game, not stopped): it answers a server's login question
+bool gDesktopPageListens();
 //! the game window got the system's keyboard focus (it came to the front, or the app started): while the keys are the
 //! page's, the webview takes the focus again at the next frame
 void gDesktopWindowFocused();

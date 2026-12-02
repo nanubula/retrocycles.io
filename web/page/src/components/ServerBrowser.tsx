@@ -791,6 +791,8 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
       on={!directOpen && !!focused && focused.key === v.key}
       onPick={() => {
         setFocusKey(v.key);
+        // a click on a server closes the Direct Connect pane: its details and JOIN show
+        leaveDirect();
         listRef.current?.focus({ preventScroll: true });
         if (narrow()) openDetail();
       }}
