@@ -3132,6 +3132,7 @@ md5_suffix_help               Suffix, der bei lokalen Accounts zum Verschüsseln 
 
 global_id_help                Wenn dies auf 1 gesetzt wird, dann wird die Unterstützung von Globalen IDs aktiviert.
 
+desktop_message_from          0xff8cffNachricht von \1: \2\n
 desktop_clip_no_page          Clip nicht gespeichert. Clips brauchen die Retrocycles-Menüs, und sie sind in diesem Spiel geschlossen.\n
 desktop_clip_marked           Clip markiert. Er wird gespeichert, sobald die Menüs wieder offen sind.\n
 desktop_clip_not_recorded     Clip nicht gespeichert. Dieses Spiel wird nicht aufgenommen.\n

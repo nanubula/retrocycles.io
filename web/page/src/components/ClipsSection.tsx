@@ -222,7 +222,7 @@ export const ClipsSection = forwardRef<ClipsHandle, ClipsSectionProps>(function 
                         </span>
                         <span className="pk-len">
                           <span className="pk-clock">{clockText(d.seconds)}</span>
-                          <span className="pk-rounds">{t(d.kind === "room" ? "clips.kind.room" : "clips.kind.device")}</span>
+                          <span className="pk-rounds">{t(d.kind === "room" ? "clips.kind.room" : d.kind === "pickup" ? "clips.kind.pickup" : "clips.kind.device")}</span>
                         </span>
                       </div>
                     );
@@ -309,7 +309,7 @@ function DraftDetails({ d, canWatch, note, onOpen }: { d: ClipDraft; canWatch: b
       <div className="rg-d-result">
         <p className="cl-len">
           <span className="cl-len-n">{clockText(d.seconds)}</span>
-          <span className="cl-len-word">{t(d.kind === "room" ? "clips.kind.room" : "clips.kind.device")}</span>
+          <span className="cl-len-word">{t(d.kind === "room" ? "clips.kind.room" : d.kind === "pickup" ? "clips.kind.pickup" : "clips.kind.device")}</span>
         </p>
       </div>
       <div className="sb-d-acts rg-d-acts">
@@ -345,6 +345,7 @@ function TronstatsRow({ c, on, onFocus, onOpen, onPlay }: { c: TronstatsClip; on
           <span className={"rg-name-text" + (c.title ? "" : " cl-untitled")}>{c.title || t("clip.untitled")}</span>
         </span>
         <span className="sb-sub rg-sub is-always">
+          {!c.published && <span>{t("clips.ts.unpublished")}</span>}
           {c.kills !== null && <span>{t("clips.ts.kills", { n: c.kills })}</span>}
           {c.focus && <span className="rg-sub-plain">{c.focus}</span>}
         </span>
@@ -542,6 +543,7 @@ function TronstatsDetails({ c, canWatch, onPlay }: { c: TronstatsClip; canWatch:
           <p className="cl-len">
             <span className="cl-len-n">{clockText(c.seconds)}</span>
             {c.kills !== null && <span className="cl-len-word">{t("clips.ts.kills", { n: c.kills })}</span>}
+            {!c.published && <span className="cl-len-word">{t("clips.ts.unpublished")}</span>}
           </p>
         )}
       </div>

@@ -80,7 +80,7 @@ import { isDesktop } from "../aa/host/interface";
 import { fileStem, type ClipInfo, type ClipOrigin, type MyClip, type TronstatsClip } from "../platform/clipsModel";
 import type { ClipHost, ClipPlay } from "./tournaments/history/Replay";
 import { removeDraft, useDrafts, type ClipDraft } from "../platform/liveClips";
-import { roundAtPress } from "../platform/clipsModel";
+import { pickupAtPress, roundAtPress } from "../platform/clipsModel";
 
 export interface RecentGamesHandle {
   key(e: KeyboardEvent): boolean;
@@ -901,6 +901,24 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
         }
       }
     }
+    // a pickup server's: its match in the platform's pickup matches (the player's, of that mode, at the press), its round
+    if (d.kind === "pickup") {
+      try {
+        const page = await pickupSource.list({ mode: d.mode ?? null, player: d.self ?? "" }, null);
+        const k = pickupAtPress(page.matches, d.at, d.mode, d.self);
+        if (k >= 0) {
+          const det = await pickupSource.detail(page.matches[k]);
+          const i = roundAtPress(det.rounds.map((r) => ({ startedAt: r.startedAt * 1000, endedAt: r.endedAt * 1000 })), d.at);
+          if (i >= 0) {
+            setDraftOpen(d);
+            setWatch({ kind: "pickup", m: det.match, round: i });
+            return;
+          }
+        }
+      } catch {
+        // the device's copy, else the line
+      }
+    }
     for (const s of local) {
       if (d.address && s.address && s.address !== d.address) continue;
       const i = d.round ? s.rounds.findIndex((r) => r.unixTime === d.round) : roundAtPress(s.rounds.map((r) => ({ startedAt: r.unixTime * 1000, endedAt: r.unixTime * 1000 + r.length * 1000 })), d.at);
@@ -910,7 +928,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
         return;
       }
     }
-    setDraftNote({ id: d.id, text: t(d.kind === "room" ? "clips.draft.notYet" : "clips.draft.gone") });
+    setDraftNote({ id: d.id, text: t(d.kind === "room" ? "clips.draft.notYet" : d.kind === "pickup" ? "clips.draft.pickupNotYet" : "clips.draft.gone") });
   };
 
   // CLIP in the viewer: the host saves through the platform and puts the new clip in the list
@@ -971,7 +989,9 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
       const pk = c.pickup!;
       // the camera on the clip's player, as tronstats shows it (else the auto camera)
       const play: ClipPlay = { win: { from: pk.from, to: pk.to }, camera: c.focus ? { cam: "follow", name: c.focus } : { cam: "auto" }, title: c.title, by: null };
-      return { key: id + "-ts-" + c.id, ...viewerEvent(id, room, c.mode, (c.createdAt ?? 0) * 1000), source: laterViewer(pack, id, true, true), title: [pickupModeWord(c.mode)], round: Math.max(0, pk.round - 1), shades: true, clip: host, play };
+      // the viewer finds its match by the key: the event is made under it (under the pack's id it found none, and drew nothing)
+      const key = id + "-ts-" + c.id;
+      return { key, ...viewerEvent(key, room, c.mode, (c.createdAt ?? 0) * 1000), source: laterViewer(pack, id, true, true), title: [pickupModeWord(c.mode)], round: Math.max(0, pk.round - 1), shades: true, clip: host, play };
     }
     if (watch.kind === "clip") return null;
     if (watch.kind === "server") {
@@ -1018,7 +1038,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
             link: "link" in viewer ? viewer.link : null,
             self: "self" in viewer ? viewer.self : null,
             views: "views" in viewer ? viewer.views : null,
-            draft: draftOpen && (watch.kind === "server" || watch.kind === "local") ? { gameTime: draftOpen.gameTime, seconds: draftOpen.seconds, self: draftOpen.follow ?? draftOpen.self, onSaved: () => removeDraft(draftOpen.id) } : null
+            draft: draftOpen && (watch.kind === "server" || watch.kind === "local" || watch.kind === "pickup") ? { gameTime: draftOpen.gameTime, seconds: draftOpen.seconds, self: draftOpen.follow ?? draftOpen.self, onSaved: () => removeDraft(draftOpen.id) } : null
           }}
         />
       </div>

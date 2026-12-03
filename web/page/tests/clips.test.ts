@@ -293,6 +293,8 @@ test("pressNames: the local player, and the one the camera followed", () => {
   assert.deepEqual(pressNames(players, 12), { self: "Pelu4", follow: null });
   assert.deepEqual(pressNames(players, 3), { self: "Pelu4", follow: null });
   assert.deepEqual(pressNames([], 7), { self: null, follow: null });
+  // died within the clip's window: the camera went to a teammate, the clip still follows the player who pressed
+  assert.deepEqual(pressNames(players, 7, true), { self: "Pelu4", follow: null });
 });
 
 test("roundAtPress finds the round that ran at the press", () => {

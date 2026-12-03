@@ -208,6 +208,8 @@ struct gDesktopMenu
 gDesktopMenu const & gDesktopMenuInfo();
 //! the page shows over the running game now (a screen, a choice for the mouse, a page part of the HUD or the chat)
 bool gDesktopPageOverGame();
+//! the page holds a choice for the mouse over the game (the team panel at a join): the menu key is its, to put it away
+bool gDesktopPageChoiceShown();
 //! a lane of the game's menu that is the page's: "leave", "eventPage" (the page does them, the game is left), "settings",
 //! "friends", "teams", "player" (`player` its id): that part of the page opens with the keys
 void gDesktopMenuAct( std::string const & act, int player );

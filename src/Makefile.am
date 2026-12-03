@@ -323,10 +323,13 @@ endif
 # the desktop client's updater (desktop/release/README.md). The core is what the unit tests run, in every test build.
 update_core=tron/gDesktopUpdateCore.cpp tron/gDesktopUpdateCore.h tron/gDesktopNet.cpp tron/gDesktopNet.h tron/gDesktopUpdateState.c tron/gDesktopUpdateState.h tron/gDesktopUpdateDisk.c tron/gDesktopUpdateDisk.h tron/gDesktopUpdateKeys.inc
 update_crypto=thirdparty/monocypher/monocypher.c thirdparty/monocypher/monocypher.h	thirdparty/monocypher/optional/monocypher-ed25519.c thirdparty/monocypher/optional/monocypher-ed25519.h
+# the desktop client's messages while its menus are closed (tron/gDesktopMessages.h); the core is what the unit tests run
+messages_core=tron/gDesktopMessagesCore.cpp tron/gDesktopMessagesCore.h
 update_includes=-isystem @srcdir@/thirdparty -isystem @srcdir@/thirdparty/monocypher -isystem @srcdir@/thirdparty/monocypher/optional
 if BUILDMAIN
 if ENABLE_SDL3
 libtron_a_SOURCES+=$(update_core) tron/gDesktopUpdate.cpp tron/gDesktopUpdate.h tron/gDesktopUpdateFetch.cpp tron/gDesktopUpdateFetch.h tron/gDesktopUpdateWindow.cpp tron/gDesktopUpdateWindow.h
+libtron_a_SOURCES+=$(messages_core) tron/gDesktopMessages.cpp tron/gDesktopMessages.h
 if !ENABLE_PLATFORM
 libtron_a_SOURCES+=$(update_crypto) thirdparty/nlohmann/json.hpp
 libtron_a_CXXFLAGS+=$(update_includes)
@@ -370,9 +373,9 @@ endif
 EXTRA_DIST+=tron/gIntegrityReleaseKey.inc tron/gIntegrityKeys.inc tron/gIntegrityShuffle.inc
 
 # added to unit_tests_SOURCES in the BUILDTESTS block above
-update_test_sources=test/gDesktopUpdate_test.cpp test/gDesktopNet_test.cpp
+update_test_sources=test/gDesktopUpdate_test.cpp test/gDesktopNet_test.cpp test/gDesktopMessages_test.cpp
 if !ENABLE_SDL3
-update_test_sources+=$(update_core)
+update_test_sources+=$(update_core) $(messages_core)
 if !ENABLE_PLATFORM
 update_test_sources+=$(update_crypto)
 endif

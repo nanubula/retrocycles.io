@@ -9,6 +9,7 @@
 // - Every round and mark has an id. The page remembers the ids it took: the same again (a page that loaded again
 //   before the game heard it) makes no second draft and no second round.
 import { clipPress, type ClipDraft, type NotRecording } from "./clipsModel";
+import type { PickupMode } from "./pickupModel";
 
 // what the page knows of the game it can clip (App.tsx)
 export interface ClipGame {
@@ -16,6 +17,7 @@ export interface ClipGame {
   server: string; // its name
   room: boolean; // one of our rooms records the game
   device: boolean; // this device records it (Recent games)
+  pickup?: PickupMode | null; // a pickup server's mode (clipsModel.ts pickupServerMode)
   seconds: number; // SECONDS KEPT
 }
 
@@ -61,7 +63,7 @@ export function readHeldMark(v: unknown): HeldMark | null {
     self: str(o.self),
     follow: str(o.follow),
     ended,
-    game: { serverId: str(g.serverId), server: str(g.server) ?? "", room: g.room === true, device: g.device === true, seconds }
+    game: { serverId: str(g.serverId), server: str(g.server) ?? "", room: g.room === true, device: g.device === true, pickup: g.pickup === "fort" || g.pickup === "tst" || g.pickup === "sbt" ? g.pickup : null, seconds }
   };
 }
 
@@ -74,6 +76,7 @@ export function heldMarkDraft(m: HeldMark, strip: (name: string) => string = (s)
       gt: m.gameTime,
       room: m.game.room,
       device: m.game.device,
+      pickup: m.game.pickup ?? null,
       seconds: m.game.seconds,
       ended: m.ended,
       recordSince: m.recordSince,

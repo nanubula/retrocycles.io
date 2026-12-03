@@ -342,14 +342,15 @@ static tSettingItem< REAL > se_cullDelayMinConf( "CULL_DELAY_MIN", se_cullDelayM
 
 // TIMER_SYNC_PING 1: the clock uses the lowest of the three ping averages, with no 1.5 sigma margin. A ping that is
 // too high puts the clock ahead, and the cull keeps it there. A ping that is too low puts the clock behind, and the
-// next syncs correct it at once. 0: GetPing(), as before.
-static int se_timerSyncPing = 1;
+// next syncs correct it at once. 0: GetPing(), as before. Off while it is tested: 0 is every client's
+// clock as it was.
+static int se_timerSyncPing = 0;
 static tSettingItem< int > se_timerSyncPingConf( "TIMER_SYNC_PING", se_timerSyncPing );
 
 // TIMER_SYNC_PING_LIVE 1: the offset average keeps the offsets without the ping share (the time added to the
 // server's stamp for the trip). The share of the latest sync is applied when the average is used, so a new ping
-// estimate moves the clock at once. 0: each offset keeps the ping of its own time, as before.
-static bool se_timerSyncPingLive = true;
+// estimate moves the clock at once. 0: each offset keeps the ping of its own time, as before (off while it is tested).
+static bool se_timerSyncPingLive = false;
 static tSettingItem< bool > se_timerSyncPingLiveConf( "TIMER_SYNC_PING_LIVE", se_timerSyncPingLive );
 
 void eTimer::ProcessSync()

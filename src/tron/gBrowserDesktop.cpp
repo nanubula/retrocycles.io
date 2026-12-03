@@ -38,6 +38,7 @@ GNU General Public License for more details.
 #endif
 #include "gDesktopSignIn.h"
 #include "gDesktopHeld.h"
+#include "gDesktopMessages.h"
 #include "tCredentialStore.h"
 #include "gGame.h"
 #include "gHudMenu.h"
@@ -755,7 +756,9 @@ static void ClipMark()
         return;
     std::string const st = state.value( "state", "" );
     bool const room = sg_clipGame.value( "room", false ), device = sg_clipGame.value( "device", false );
-    if ( st == "local" || !( room || device ) )
+    // a pickup server: the platform keeps its pickup matches, and the page finds the mark's round there later
+    bool const pickup = sg_clipGame.contains( "pickup" ) && sg_clipGame["pickup"].is_string();
+    if ( st == "local" || !( room || device || pickup ) )
     {
         gBrowserLog( "clip key: no page, the game is not recorded" );
         con << tOutput( "$desktop_clip_not_recorded" );
@@ -773,16 +776,20 @@ static void ClipMark()
     nlohmann::json const recordSince = number( state, "recordSince" );
     bool const ended = sg_endedRound.have && now - sg_endedRound.at <= 12000;
     // only this device records, and no round now nor one that just ended: nothing to clip
-    if ( !room && recordSince.is_null() && !ended )
+    if ( !room && !pickup && recordSince.is_null() && !ended )
     {
         gBrowserLog( "clip key: no page, no round recorded now" );
         con << tOutput( "$desktop_clip_not_now" );
         return;
     }
     sg_clipMarkAt = now;
-    // the local player, and the player the camera follows when that is another (clipsModel.ts pressNames)
+    // the local player, and the player the camera follows when that is another (clipsModel.ts pressNames): not while the
+    // player's own death is in the clip's window (they were in it: the clip follows them, not their teammate or killer)
     nlohmann::json self, follow;
-    nlohmann::json const watching = number( state, "watching" );
+    nlohmann::json const deadFor = number( state, "deadFor" );
+    double const seconds = sg_clipGame.value( "seconds", 0.0 );
+    bool const diedInWindow = !deadFor.is_null() && deadFor.get< double >() < seconds;
+    nlohmann::json const watching = diedInWindow ? nlohmann::json() : number( state, "watching" );
     if ( state.contains( "players" ) && state["players"].is_array() )
         for ( nlohmann::json const & p : state["players"] )
         {
@@ -859,6 +866,11 @@ static bool InGame()
     default:
         return false;
     }
+}
+
+bool gDesktopPageChoiceShown()
+{
+    return sg.run == Run_Page && !sg.lost && !sg.pageClosed && sg.pageShows == 2;
 }
 
 bool gDesktopPageOverGame()
@@ -972,11 +984,33 @@ static void TakeMasterList( std::string const & json );
 static void PingMasterServer( std::string const & address );
 static std::string PageFolder();
 
+// the platform's address, as the page's platform.json names it (read once)
+static std::string PlatformApiUrl()
+{
+    static bool read = false;
+    static std::string url;
+    if ( !read )
+    {
+        read = true;
+        std::ifstream file( ( PageFolder() + "/platform.json" ).c_str() );
+        nlohmann::json const platform = file.good() ? nlohmann::json::parse( file, nullptr, false ) : nlohmann::json();
+        if ( platform.is_object() && platform.contains( "apiUrl" ) && platform["apiUrl"].is_string() )
+            url = platform["apiUrl"].get< std::string >();
+        while ( !url.empty() && url.back() == '/' )
+            url.pop_back();
+    }
+    return url;
+}
+
 static void ApplyInterface()
 {
     // the chat, menu and scores hooks follow the INTERFACE_ settings however they changed: the page, the classic System
     // Setup > Interface menu or the console
     gBrowserApiApplyParts();
+    // the account's messages while the page is closed in a game: the game reads them itself, into the console
+    gDesktopMessages::Want( sg.pageClosed && InGame() && sg.sessionRead, PlatformApiUrl(), sg.session );
+    for ( std::string from, said; gDesktopMessages::Take( from, said ); )
+        con << tOutput( "$desktop_message_from", from.c_str(), said.c_str() );
     double const now = tRealSysTimeFloat();
     bool const eager = now < sg.eagerUntil;
     bool const inGame = InGame();

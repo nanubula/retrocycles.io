@@ -2,10 +2,12 @@
 #include "eTimer.h"
 #include "nNetwork.h"
 #include "tSysTime.h"
+#include "tConfiguration.h"
 
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <sstream>
 
 // The client's estimate of the server's clock (eTimer::ProcessSync, eTimer::SyncTime), on a held clock:
 // a server whose clock runs at 1, syncs as eTimer::WriteSync plans them, a fixed network delay, and a client
@@ -233,6 +235,18 @@ TEST_SUITE( "eTimer sync" )
     // for 20-40 s. Now it is normal after 5 s (TIMER_SYNC_PING, TIMER_SYNC_PING_LIVE)
     TEST_CASE( "a ping spike does not put the clock ahead" )
     {
+        // both off by default while they are tested: on for this case, off again after it
+        struct SyncPingOn
+        {
+            static void Set( char const * line )
+            {
+                tCurrentAccessLevel level( tAccessLevel_Owner, true );
+                std::istringstream s( line );
+                tConfItemBase::LoadLine( s );
+            }
+            SyncPingOn() { Set( "TIMER_SYNC_PING 1" ); Set( "TIMER_SYNC_PING_LIVE 1" ); }
+            ~SyncPingOn() { Set( "TIMER_SYNC_PING 0" ); Set( "TIMER_SYNC_PING_LIVE 0" ); }
+        } on;
         SyncSimSetup setup;
         SyncSim sim;
         sim.print = getenv( "TIMER_SYNC_PRINT" );
@@ -247,6 +261,19 @@ TEST_SUITE( "eTimer sync" )
         sim.worstError = 0;
         sim.Run( 60 );
         CHECK( sim.worstError < .045 );
+    }
+
+    // off (the default while it is tested): the clock as it was, ahead after the same spike
+    TEST_CASE( "a ping spike with TIMER_SYNC_PING off: the old clock" )
+    {
+        SyncSimSetup setup;
+        SyncSim sim;
+        sim.Run( 1 );
+        for ( int i = 0; i < 8; ++i )
+            sn_Connections[0].ping.Add( .4 );
+        sim.worstFrom = 3;
+        sim.Run( 6 );
+        CHECK( sim.worstError > .1 );
     }
 
     // what the rate correction is for: it still follows a clock that runs fast

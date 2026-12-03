@@ -11,6 +11,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import * as api from "./client";
 import { friendsAccount, refreshFriends, refreshFriendsSoon } from "./friends";
 import { platformState, subscribePlatform } from "./session";
+import { sseParser } from "./sse";
 import type { ConversationInfo, MessageInfo } from "./types";
 
 type Listener = (m: MessageInfo) => void;
@@ -134,9 +135,15 @@ export function onMessage(fn: Listener): () => void {
   };
 }
 
+// a line in the desktop client's own log (the game's standard output): where a message went, for a report
+export function hostLog(text: string) {
+  (window as unknown as { __rcDesktop?: { send?: (type: string, ...args: unknown[]) => void } }).__rcDesktop?.send?.("host_log", text);
+}
+
 function deliver(m: MessageInfo) {
   if (m.id <= newest) return;
   newest = m.id;
+  hostLog("message " + m.id + " handed on (" + messageListeners.size + " listeners)");
   const p = platformState();
   if (p.mode === "platform" && p.user && m.from !== p.user.id) refreshFriendsSoon();
   for (const l of messageListeners) l(m);
@@ -157,6 +164,9 @@ export async function refreshUnread(): Promise<void> {
     console.info("conversations not read: " + String(e));
   }
 }
+
+// no byte of the stream for this long: it is opened again (the platform's heartbeat comes every 25 s)
+const HEARTBEAT_GAP_MS = 60000;
 
 // the stream for whoever is signed in now; App mounts it once
 export function useEventStream(): void {
@@ -185,7 +195,7 @@ export function useEventStream(): void {
     const startPolling = () => {
       if (poll) return;
       void refreshUnread();
-      // a bearer session has no stream at all: its messages come by this read, so more often
+      // while the stream is down the messages come by this read (setConversations hands them on)
       poll = window.setInterval(() => void refreshUnread(), api.hasBearer() ? 10000 : 30000);
     };
     const stopPolling = () => {
@@ -193,15 +203,100 @@ export function useEventStream(): void {
       poll = 0;
     };
 
-    // a bearer session (a Discord Activity): an EventSource cannot send it, and a ticket in its
-    // URL would be spent by the first reconnect, so the count comes by polling
-    if (api.hasBearer()) {
-      setStreamState("polling");
+    // an event of the stream, from EventSource or read by hand
+    const onEvent = (event: string, data: string) => {
+      try {
+        if (event === "ready") {
+          stopPolling();
+          setStreamState("live");
+          const after = Number((JSON.parse(data) as { after?: number }).after);
+          // the first ready says where this page starts: what came before is history, not news
+          if (Number.isFinite(after) && newest === 0) newest = after;
+        } else if (event === "message") deliver(JSON.parse(data) as MessageInfo);
+        else if (event === "read") {
+          setUnread(Number((JSON.parse(data) as { unread?: number }).unread) || 0);
+          askAgain();
+        } else if (event === "friends") void refreshFriends().catch(() => {});
+      } catch {
+        /* a malformed line: ignored */
+      }
+    };
+    const down = () => {
+      if (closed) return;
+      setStreamState("down");
       startPolling();
-      return () => stopPolling();
-    }
+    };
+
     // the conversations as they stand when the page opens (the stream only says what changes)
     void refreshUnread();
+
+    // a bearer session (the desktop client, a Discord Activity): EventSource cannot send its Authorization header, so
+    // the stream is read with fetch() (sse.ts), and opened again after a drop, from the last message (Last-Event-ID).
+    // Messages come at once; the conversations are read only while it is down
+    if (api.hasBearer()) {
+      let abort: AbortController | null = null;
+      let retryTimer = 0;
+      let fails = 0;
+      let lastId: string | null = null;
+      const open = async () => {
+        if (closed) return;
+        abort = new AbortController();
+        const here = abort;
+        const parser = sseParser();
+        // no byte for HEARTBEAT_GAP_MS (the platform's heartbeat is 25 s): a connection that went quiet is opened again
+        let quiet = 0;
+        const watch = () => {
+          window.clearTimeout(quiet);
+          quiet = window.setTimeout(() => here.abort(), HEARTBEAT_GAP_MS);
+        };
+        let wait = 3000;
+        try {
+          // a reconnect resumes after the last message as ?after= (the platform's CORS lets no Last-Event-ID header through)
+          const headers: Record<string, string> = { Accept: "text/event-stream", ...api.bearerHeaders() };
+          const url = api.streamUrl(apiUrl) + (lastId && /^\d+$/.test(lastId) ? "?after=" + lastId : "");
+          watch();
+          hostLog("event stream: opening" + (lastId ? " after " + lastId : ""));
+          const res = await fetch(url, { headers, signal: here.signal, cache: "no-store" });
+          if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
+          const reader = res.body.getReader();
+          const text = new TextDecoder();
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            watch();
+            for (const e of parser.feed(text.decode(value, { stream: true }))) {
+              if (e.event === "ready") {
+                fails = 0;
+                hostLog("event stream: live");
+              } else if (e.event === "message") hostLog("event stream: message " + (e.id ?? ""));
+              onEvent(e.event, e.data);
+            }
+            lastId = parser.lastId() ?? lastId;
+          }
+          wait = parser.retry() ?? wait;
+        } catch (e) {
+          if (!closed) {
+            console.info("event stream: " + String(e instanceof Error ? e.message : e));
+            hostLog("event stream: failed: " + String(e instanceof Error ? e.message : e));
+          }
+        } finally {
+          window.clearTimeout(quiet);
+        }
+        if (closed) return;
+        down();
+        // again soon, then less often while it keeps failing (at most a minute)
+        fails++;
+        retryTimer = window.setTimeout(() => void open(), Math.min(60000, wait * Math.min(fails, 20)));
+      };
+      void open();
+      return () => {
+        closed = true;
+        window.clearTimeout(again);
+        window.clearTimeout(retryTimer);
+        abort?.abort();
+        stopPolling();
+      };
+    }
 
     try {
       source = new EventSource(api.streamUrl(apiUrl), { withCredentials: true });
@@ -211,39 +306,10 @@ export function useEventStream(): void {
       startPolling();
       return () => stopPolling();
     }
-    source.addEventListener("ready", (e) => {
-      stopPolling();
-      setStreamState("live");
-      try {
-        const after = Number((JSON.parse((e as MessageEvent).data) as { after?: number }).after);
-        // the first ready says where this page starts: what came before is history, not news
-        if (Number.isFinite(after) && newest === 0) newest = after;
-      } catch {
-        /* a malformed line: nothing to set */
-      }
-    });
-    source.addEventListener("message", (e) => {
-      try {
-        deliver(JSON.parse((e as MessageEvent).data) as MessageInfo);
-      } catch {
-        /* ignored */
-      }
-    });
-    source.addEventListener("read", (e) => {
-      try {
-        setUnread(Number((JSON.parse((e as MessageEvent).data) as { unread?: number }).unread) || 0);
-      } catch {
-        /* ignored */
-      }
-      askAgain();
-    });
-    source.addEventListener("friends", () => void refreshFriends().catch(() => {}));
+    for (const name of ["ready", "message", "read", "friends"])
+      source.addEventListener(name, (e) => onEvent(name, String((e as MessageEvent).data ?? "")));
     // down (the platform restarted, the network went): EventSource retries; meanwhile the count by polling
-    source.onerror = () => {
-      if (closed) return;
-      setStreamState("down");
-      startPolling();
-    };
+    source.onerror = down;
     return () => {
       closed = true;
       window.clearTimeout(again);

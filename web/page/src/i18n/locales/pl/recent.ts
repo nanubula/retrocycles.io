@@ -236,6 +236,7 @@ export const recent = {
   // the clip key in a game: one quiet line over the game
   "game.clip.saved": "klip zapisany",
   "game.clip.find": "Znajdziesz go w Powtórkach, w Klipach.",
+  "game.clip.findPickup": "Gdy mecz pickup się skończy, znajdziesz go w Powtórkach, Klipy.",
   "game.clip.lastRound": "Koniec ostatniej rundy.",
   "game.clip.shortRound": "Runda trwa dopiero {n} s.",
   "game.clip.shortRecording": "Nagranie trwa dopiero {n} s.",
@@ -361,6 +362,7 @@ export const recent = {
   "clips.draft": "Klip z gry",
   "clips.draft.open": "dokończ",
   "clips.draft.notYet": "Tej gry nie ma jeszcze w Powtórkach. Spróbuj ponownie po końcu rundy.",
+  "clips.draft.pickupNotYet": "Tego meczu pickup jeszcze nie ma w Powtórkach. Spróbuj ponownie, gdy mecz się skończy.",
   "clips.draft.gone": "Na tym urządzeniu nie ma nagrania tej gry.",
   "clips.deleteSure": "na pewno? usuń",
   "clips.failed": "Nie zmieniono klipu. Spróbuj ponownie.",
@@ -377,6 +379,7 @@ export const recent = {
   "clips.ts.noneH": "brak opublikowanych klipów",
   "clips.ts.noneSay": "Twoje opublikowane klipy na tronstats.gg pojawiają się tutaj.",
   "clips.ts.kills": { one: "{n} zabójstwo", few: "{n} zabójstwa", many: "{n} zabójstw", other: "{n} zabójstwa" },
+  "clips.ts.unpublished": "nieopublikowany",
   "clips.ts.open": "otwórz na tronstats",
   "clips.ts.site": "tronstats.gg",
   "clips.ts.failed": "Nie wczytano twoich klipów z tronstats."

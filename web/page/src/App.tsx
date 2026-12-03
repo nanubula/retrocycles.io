@@ -45,7 +45,7 @@ import { friendsAccount, friendsOn, mutesOn, refreshFriends, refreshFriendsSoon,
 import { askFriend, getCommunityOtp, getFriendLogin, getLinkedIds, getServerNicknames, reportPresence, sendMessage, setPlayAs } from "./platform/client";
 import { friendStateOf, handleOfLogin, loginOfName, oldIdOfLogin, reachOfRoom, type FriendReach } from "./platform/cardFriend";
 import { COMMUNITY_LOGIN_KEY, PENDING_MS, answerFor, asksFor, communityChoiceOf, communityLoginOf, joinLoginWanted, keptAnswerFor, loginLineOf, loginNameOf, ownAuthorityRequest, playAsWanted, teamStepOf, type PendingLogin } from "./platform/communityLogin";
-import { onMessage, useConversations, useEventStream, useUnread } from "./platform/messages";
+import { hostLog, onMessage, useConversations, useEventStream, useUnread } from "./platform/messages";
 import { directEntry, note as chatNote } from "./chat/sort";
 import type { FriendInfo, LinkedIdInfo, PageState } from "./platform/types";
 import { configText, playerColor, signedInName } from "./player";
@@ -122,7 +122,7 @@ import { addDraft, setLiveClipHandler } from "./platform/liveClips";
 import { useHeldGame } from "./platform/heldGame";
 import type { ClipGame } from "./platform/heldModel";
 import { clipBefore, clipKey } from "./platform/clipPrefs";
-import { clipPress, pressNames, type ClipSay } from "./platform/clipsModel";
+import { clipPress, pickupServerMode, pressNames, type ClipSay } from "./platform/clipsModel";
 import { refreshServerGames, roomsRecord } from "./platform/playerReplays";
 import { ClipNote, CLIP_NOTE_MS } from "./components/ClipNote";
 import { clipNoteText } from "./platform/clipNote";
@@ -2250,11 +2250,15 @@ export function App() {
     };
     // what the desktop client keeps of this game for a press while its page is closed (DESKTOP_CLOSE_PAGE_IN_GAME):
     // the game marks the press, and the page makes the draft when it is back (platform/heldGame.ts)
+    // a pickup server (not one of our rooms): the platform keeps its pickup matches (Replays), so a press keeps a draft
+    // that finds its round there once the match is in
+    const clipPickup = !roomServerId && platform.mode === "platform" ? pickupServerMode(stripColors(roomFrom?.entry.name || sessionName)) : null;
     const clipGame = (): ClipGame => ({
       serverId: roomServerId ?? gameServerId,
       server: stripColors(roomFrom?.entry.name || sessionName),
       room: clipRoom && roomsRecord(),
       device: recordOn(),
+      pickup: clipPickup,
       seconds: clipBefore()
     });
     setLiveClipHandler(() => {
@@ -2268,13 +2272,14 @@ export function App() {
       // the same moment pressed twice is one clip
       if (now - clipAt.current < 1500) return true;
       // a spectator's clip follows the player they watched
-      const who = pressNames(st.players, st.watching);
+      const who = pressNames(st.players, st.watching, typeof st.deadFor === "number" && st.deadFor < clipBefore());
       const { say, draft, turnOn, recordConfig } = clipPress(
         {
           now,
           gt: st.gametime,
           room: clipRoom && roomsRecord(),
           device: recordOn(),
+          pickup: clipPickup,
           seconds: clipBefore(),
           ended: lastEndedRound(),
           recordSince: st.recordSince,
@@ -2426,6 +2431,8 @@ export function App() {
     if (!inGame || profile || authUp || performance.now() - profileEscAt.current < 500) return;
     if (settingsUp) return closeSettings(true);
     if (summary && !menuOpen) return rewards.closeSummary();
+    // the team panel at a join takes the first press: it goes for this room (the Esc menu keeps TEAMS)
+    if (teamBarUp && !menuOpen) return setTeamBarHidden(roomFromRef.current?.url ?? "");
     setMenuOpen((open) => !open);
   };
   useEffect(() => {
@@ -2646,6 +2653,8 @@ export function App() {
   // the panel goes soon after the server took the choice (from the next round, kept until the teams' balance allows it,
   // or no answer): the chat says what the server made of it, and the Esc menu keeps the teams. It comes back in another room, with a refusal, or when the wish is gone
   const [teamWishTaken, setTeamWishTaken] = useState(false);
+  // the room whose team panel Esc put away (menuKey)
+  const [teamBarHidden, setTeamBarHidden] = useState<string | null>(null);
   useEffect(() => {
     const state = teamPick?.state;
     if (state === "refused" || state === "pending") return setTeamWishTaken(false);
@@ -2960,7 +2969,7 @@ export function App() {
           onAccount: () => {}
         }
       : null;
-  const teamBarUp = !!teamChoice && teamBarDue && !teamWishTaken && !(roomFrom && teamWatch.has(roomFrom.url));
+  const teamBarUp = !!teamChoice && teamBarDue && !teamWishTaken && !(roomFrom && (teamWatch.has(roomFrom.url) || teamBarHidden === roomFrom.url));
   const canReport = foreignReport || (!!roomServerId && session === "playing" && platform.mode === "platform" && reportsOffered());
   const report = useCallback(
     async (target: ReportTarget, reason: ReasonId, note: string): Promise<ReportResult> => {
@@ -3293,14 +3302,20 @@ export function App() {
     () =>
       onMessage((m) => {
         const c = dmContext.current;
-        if (!c.on || !c.me) return;
+        if (!c.on || !c.me) {
+          if (isDesktop()) hostLog("message " + m.id + ": not shown in a game (" + (c.on ? "no account" : "no game") + ")");
+          return;
+        }
         const mine = m.from === c.me;
         const other = mine ? m.to : m.from;
         const friend = c.friends?.friends.find((f) => f.user.userId === other);
         const room = friend?.presence?.room;
         const name = friend?.user.name ?? t("home.social.aFriend");
         c.add(directEntry(m.text, mine, c.myName, name, other, room && room.serverId !== c.room ? room.name : null, performance.now()));
-        if (!mine && isDesktop()) hostConsoleNote(t("social.dm.arrived", { name, text: m.text }));
+        if (!mine && isDesktop()) {
+          hostConsoleNote(t("social.dm.arrived", { name, text: m.text }));
+          hostLog("message " + m.id + ": shown in the game");
+        }
       }),
     []
   );

@@ -238,6 +238,7 @@ export const recent = {
   // the clip key in a game: a small panel over the game (ClipNote.tsx); {key} is the key's name, {n} seconds
   "game.clip.saved": "clip saved",
   "game.clip.find": "Find it in Replays, Clips.",
+  "game.clip.findPickup": "When the pickup match is over, find it in Replays, Clips.",
   "game.clip.lastRound": "The end of the last round.",
   "game.clip.shortRound": "The round is {n} s old.",
   "game.clip.shortRecording": "The recording is {n} s old.",
@@ -363,6 +364,7 @@ export const recent = {
   "clips.draft": "Clip from a game",
   "clips.draft.open": "finish",
   "clips.draft.notYet": "This game is not in Replays yet. Try again when the round is over.",
+  "clips.draft.pickupNotYet": "This pickup match is not in Replays yet. Try again when the match is over.",
   "clips.draft.gone": "This device does not have the recording of this game.",
   "clips.deleteSure": "sure? delete",
   "clips.failed": "The clip was not changed. Try again.",
@@ -379,6 +381,7 @@ export const recent = {
   "clips.ts.noneH": "no published clips",
   "clips.ts.noneSay": "Your published clips on tronstats.gg show here.",
   "clips.ts.kills": { one: "{n} kill", other: "{n} kills" },
+  "clips.ts.unpublished": "not published",
   "clips.ts.open": "open on tronstats",
   "clips.ts.site": "tronstats.gg",
   "clips.ts.failed": "Your clips from tronstats did not load."

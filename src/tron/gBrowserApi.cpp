@@ -68,6 +68,7 @@ GNU General Public License for more details.
 #define EMSCRIPTEN_KEEPALIVE
 #endif
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -311,6 +312,11 @@ std::string StateJson()
         eNetGameObject const * own = config && config->netPlayer ? config->netPlayer->Object() : NULL;
         ePlayerNetID const * watched = cycle && cycle != own ? cycle->Player() : NULL;
         json += ",\"watching\":" + ( watched ? std::to_string( watched->ID() ) : std::string( "null" ) );
+        // how long ago (game seconds) that player's own cycle died, null while it lives or with none: a clip pressed
+        // soon after a death still follows the player who pressed (clipsModel.ts pressNames). A dead cycle is no longer
+        // moved, so its last time is its death's
+        bool const dead = own && !own->Alive();
+        json += ",\"deadFor\":" + ( dead ? std::to_string( std::max( 0.0, double( se_GameTime() - own->LastTime() ) ) ) : std::string( "null" ) );
     }
     // the selected candidate pair, JSON.stringify'd by the transport glue from the browser's stats
     json += ",\"ice\":" + ( gBrowserIceRoute().empty() ? std::string( "null" ) : gBrowserIceRoute() );

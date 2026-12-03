@@ -1215,6 +1215,7 @@ desktop_page_missing_line           The Retrocycles menus cannot run here: class
 desktop_page_missing_text_linux     The Retrocycles menus cannot run here (\1). The game runs with the classic menus.
 desktop_page_stopped                The Retrocycles menus stopped. The game goes on with the classic menus. The menus come back after this game.\n
 desktop_page_stopped_last           The Retrocycles menus stopped again. The game goes on with the classic menus. To get the Retrocycles menus again, close Retrocycles and start it again.\n
+desktop_message_from          0xff8cffMessage from \1: \2\n
 desktop_clip_no_page                Clip not saved. Clips need the Retrocycles menus, and they are closed in this game.\n
 desktop_clip_marked                 Clip marked. It is saved when the menus open.\n
 desktop_clip_not_recorded           Clip not saved. This game is not recorded.\n

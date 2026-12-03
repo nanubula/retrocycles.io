@@ -236,6 +236,7 @@ export const recent = {
   // the clip key in a game: one quiet line over the game
   "game.clip.saved": "Clip gespeichert",
   "game.clip.find": "Du findest ihn unter Replays, Clips.",
+  "game.clip.findPickup": "Wenn das Pickup-Match vorbei ist, findest du ihn unter Replays, Clips.",
   "game.clip.lastRound": "Das Ende der letzten Runde.",
   "game.clip.shortRound": "Die Runde läuft erst {n} s.",
   "game.clip.shortRecording": "Die Aufnahme läuft erst {n} s.",
@@ -361,6 +362,7 @@ export const recent = {
   "clips.draft": "Clip aus einem Spiel",
   "clips.draft.open": "fertigstellen",
   "clips.draft.notYet": "Dieses Spiel ist noch nicht in Replays. Versuch es noch einmal, wenn die Runde vorbei ist.",
+  "clips.draft.pickupNotYet": "Dieses Pickup-Match ist noch nicht in Replays. Versuch es noch einmal, wenn das Match vorbei ist.",
   "clips.draft.gone": "Dieses Gerät hat keine Aufnahme dieses Spiels.",
   "clips.deleteSure": "sicher? löschen",
   "clips.failed": "Der Clip wurde nicht geändert. Versuch es noch einmal.",
@@ -377,6 +379,7 @@ export const recent = {
   "clips.ts.noneH": "keine veröffentlichten Clips",
   "clips.ts.noneSay": "Deine veröffentlichten Clips auf tronstats.gg erscheinen hier.",
   "clips.ts.kills": { one: "{n} Kill", other: "{n} Kills" },
+  "clips.ts.unpublished": "nicht veröffentlicht",
   "clips.ts.open": "auf tronstats öffnen",
   "clips.ts.site": "tronstats.gg",
   "clips.ts.failed": "Deine Clips von tronstats wurden nicht geladen."

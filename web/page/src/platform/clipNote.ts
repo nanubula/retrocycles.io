@@ -13,7 +13,7 @@ export function noteWords(say: ClipSay, seconds: number): { head: string; say: s
     text =
       (say.last ? t("game.clip.lastRound") + " " : "") +
       (say.short ? t(say.short === "round" ? "game.clip.shortRound" : "game.clip.shortRecording", { n: num(say.seconds) }) + " " : "") +
-      t("game.clip.find");
+      t(say.pickup ? "game.clip.findPickup" : "game.clip.find");
   else if (say.kind === "wait")
     text =
       say.why === "off"

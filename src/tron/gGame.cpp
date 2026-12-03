@@ -4559,7 +4559,13 @@ static bool ingamemenu_func(REAL x){
 #ifdef AA_PAGE_HOST
         // the desktop client: the player's choice (INTERFACE_MENU). In a game the page's menu is drawn by the game
         // (gHudMenu.h): a page over a full screen game flashes black as it comes and goes. The page's own menu only
-        // where the page is over the game already, or has what only its menu shows
+        // where the page is over the game already, or has what only its menu shows. A choice of the page's over the game
+        // (the team panel at a join), whatever the menu: the key puts it away (the page's menuKey)
+        if ( gDesktopPageChoiceShown() )
+        {
+            gBrowserApiRequest( "menuOpen" );
+            return true;
+        }
         if ( gInterfaceIsPage( gInterface_Menu ) )
         {
             if ( gHudMenuShown() )

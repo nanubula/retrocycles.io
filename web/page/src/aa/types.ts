@@ -192,6 +192,8 @@ export interface AaState {
   // the id of the player whose cycle the camera follows while it is not this client's own (spectating, or dead); null:
   // none; absent on older bundles
   watching?: number | null;
+  // how long ago (game seconds) this client's own cycle died; null while it lives or with none; absent on older bundles
+  deadFor?: number | null;
   fps: number | null;
   synced: boolean;
   // a respawn game whose server holds a joining player's first cycle until this client said its

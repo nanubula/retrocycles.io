@@ -129,6 +129,72 @@ static bool PostWin( std::string const & url, std::string const & body, std::str
     WinHttpCloseHandle( session );
     return good;
 }
+static bool StreamWin( std::string const & url, std::vector< std::string > const & headers, std::function< bool( char const *, size_t ) > const & sink, int quietMs )
+{
+    int const size = MultiByteToWideChar( CP_UTF8, 0, url.c_str(), -1, nullptr, 0 );
+    std::wstring wide( size_t( size > 0 ? size : 1 ), L'\0' );
+    MultiByteToWideChar( CP_UTF8, 0, url.c_str(), -1, &wide[0], size );
+    URL_COMPONENTS parts;
+    memset( &parts, 0, sizeof( parts ) );
+    parts.dwStructSize = sizeof( parts );
+    wchar_t host[256], path[2048];
+    parts.lpszHostName = host;
+    parts.dwHostNameLength = 256;
+    parts.lpszUrlPath = path;
+    parts.dwUrlPathLength = 2048;
+    if ( !WinHttpCrackUrl( wide.c_str(), 0, 0, &parts ) )
+        return false;
+    bool const secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
+    bool good = false;
+    HINTERNET session = WinHttpOpen( L"Retrocycles-Desktop", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0 );
+    if ( !session )
+        return false;
+    // the receive limit is the quiet one: a stream answers each heartbeat
+    WinHttpSetTimeouts( session, 15000, 15000, 15000, quietMs );
+    HINTERNET connection = WinHttpConnect( session, host, parts.nPort, 0 );
+    HINTERNET request = connection ? WinHttpOpenRequest( connection, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0 ) : nullptr;
+    if ( request )
+    {
+        DWORD noRedirects = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        WinHttpSetOption( request, WINHTTP_OPTION_REDIRECT_POLICY, &noRedirects, sizeof( noRedirects ) );
+        std::wstring extra;
+        for ( std::string const & h : headers )
+            extra += std::wstring( h.begin(), h.end() ) + L"\r\n";
+        if ( WinHttpSendRequest( request, extra.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : extra.c_str(), extra.empty() ? 0 : DWORD( -1 ), WINHTTP_NO_REQUEST_DATA, 0, 0, 0 ) && WinHttpReceiveResponse( request, nullptr ) )
+        {
+            DWORD status = 0, length = sizeof( status );
+            WinHttpQueryHeaders( request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &length, WINHTTP_NO_HEADER_INDEX );
+            if ( status == 200 )
+            {
+                good = true;
+                std::vector< char > buffer( 16384 );
+                while ( true )
+                {
+                    DWORD got = 0;
+                    if ( !WinHttpReadData( request, buffer.data(), DWORD( buffer.size() ), &got ) )
+                    {
+                        good = false;
+                        break;
+                    }
+                    if ( got == 0 )
+                        break;
+                    if ( !sink( buffer.data(), got ) )
+                    {
+                        good = false;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if ( request )
+        WinHttpCloseHandle( request );
+    if ( connection )
+        WinHttpCloseHandle( connection );
+    WinHttpCloseHandle( session );
+    return good;
+}
+
 #else
 // libcurl if the system has it: a client must not fail to start for its updater. No libcurl: no updates, and it says so in update.log.
 namespace
@@ -269,6 +335,39 @@ static bool PostCurl( std::string const & url, std::string const & body, std::st
     curl.slistFree( headers );
     return result == 0;
 }
+static bool StreamCurl( std::string const & url, std::vector< std::string > const & headers, std::function< bool( char const *, size_t ) > const & sink, int quietMs )
+{
+    static Curl curl;
+    static bool const loaded = curl.Load();
+    if ( !loaded )
+        return false;
+    void * handle = curl.init();
+    if ( !handle )
+        return false;
+    void * list = nullptr;
+    for ( std::string const & h : headers )
+        list = curl.slistAppend( list, h.c_str() );
+    Sink wrapped = sink;
+    curl.setopt( handle, OPT_URL, url.c_str() );
+    if ( list )
+        curl.setopt( handle, OPT_HTTPHEADER, list );
+    curl.setopt( handle, OPT_WRITEFUNCTION, CurlWrite );
+    curl.setopt( handle, OPT_WRITEDATA, &wrapped );
+    curl.setopt( handle, OPT_CONNECTTIMEOUT, 15L );
+    // no total limit: a quiet stream ends after quietMs without a byte
+    curl.setopt( handle, OPT_LOW_SPEED_LIMIT, 1L );
+    curl.setopt( handle, OPT_LOW_SPEED_TIME, long( quietMs / 1000 > 0 ? quietMs / 1000 : 1 ) );
+    curl.setopt( handle, OPT_NOSIGNAL, 1L );
+    curl.setopt( handle, OPT_USERAGENT, "Retrocycles-Desktop" );
+    int const result = curl.perform( handle );
+    long status = 0;
+    curl.getinfo( handle, INFO_RESPONSE_CODE, &status );
+    curl.cleanup( handle );
+    if ( list )
+        curl.slistFree( list );
+    return result == 0 && status == 200;
+}
+
 #endif
 
 bool gDesktopUpdate::HttpPostJson( std::string const & url, std::string const & body, std::string const & bearer, std::string & response, long & status )
@@ -281,6 +380,17 @@ bool gDesktopUpdate::HttpPostJson( std::string const & url, std::string const & 
     return PostWin( url, body, bearer, response, status );
 #else
     return PostCurl( url, body, bearer, response, status );
+#endif
+}
+
+bool gDesktopUpdate::HttpGetStream( std::string const & url, std::vector< std::string > const & headers, std::function< bool( char const *, size_t ) > const & sink, int quietMs )
+{
+    if ( !gDesktopUpdate::SafeUrl( url ) )
+        return false;
+#ifdef WIN32
+    return StreamWin( url, headers, sink, quietMs );
+#else
+    return StreamCurl( url, headers, sink, quietMs );
 #endif
 }
 

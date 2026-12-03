@@ -14,6 +14,8 @@
 //   with it, whatever their own setting is; without one it is the replay's stock camera. Older pages drop the view and
 //   play a plain FOLLOW.
 
+import { pickupModeOf, type PickupMatch, type PickupMode } from "./pickupModel";
+
 export const CLIP_MIN = 1;
 export const CLIP_MAX = 60;
 export const TITLE_MAX = 80;
@@ -167,6 +169,7 @@ export interface TronstatsClip {
   focus: string | null;
   tronstatsUrl: string;
   pickup: { matchId: string; round: number; from: number; to: number } | null;
+  published: boolean; // false: on tronstats only its owner sees it (this list is the owner's alone)
 }
 
 export interface TronstatsClips {
@@ -482,7 +485,7 @@ export function readTronstats(v: unknown): TronstatsClips {
       const w = windowOf(p);
       if (matchId && round !== null && w) pickup = { matchId, round, ...w };
     }
-    clips.push({ id, title: str(x.title) ?? "", mode: str(x.mode), kills: num(x.kills), createdAt: num(x.createdAt), seconds: num(x.seconds), focus: str(x.focus), tronstatsUrl: url, pickup });
+    clips.push({ id, title: str(x.title) ?? "", mode: str(x.mode), kills: num(x.kills), createdAt: num(x.createdAt), seconds: num(x.seconds), focus: str(x.focus), tronstatsUrl: url, pickup, published: x.published !== false });
   }
   return { linked, nickname: linked ? str(o.nickname) : null, clips: linked ? clips : [] };
 }
@@ -501,8 +504,10 @@ export interface ClipDraft {
   at: number; // ms, the press
   gameTime: number; // the round's game time at the press (the record's clock is game time less its start)
   seconds: number; // kept before the press
-  kind: "room" | "device"; // room: one of our rooms recorded it (the device's copy is looked for too)
+  kind: "room" | "device" | "pickup"; // room: one of our rooms recorded it; pickup: a pickup server, whose matches the
+  // platform keeps (Replays, pickup matches); the device's copy is looked for too
   serverId: string | null; // the platform's room
+  mode?: PickupMode | null; // pickup: the server's mode, which its match is looked for in
   server: string; // its name
   address: string; // the signalling URL
   self: string | null; // the player's name then (colour codes taken out): FOLLOW's first choice
@@ -523,9 +528,37 @@ export function readDrafts(v: unknown, now: number): ClipDraft[] {
     const seconds = num(o.seconds);
     if (!id || at === null || gameTime === null || seconds === null || seconds <= 0) continue;
     if (at > now + 60_000 || now - at > DRAFT_DAYS * 86_400_000) continue;
-    out.push({ id, at, gameTime, seconds, kind: o.kind === "device" ? "device" : "room", serverId: str(o.serverId), server: str(o.server) ?? "", address: str(o.address) ?? "", self: str(o.self), ...(str(o.follow) ? { follow: str(o.follow) } : {}), ...(num(o.round) !== null ? { round: num(o.round) } : {}) });
+    const kind = o.kind === "device" ? "device" : o.kind === "pickup" ? "pickup" : "room";
+    const mode = o.mode === "fort" || o.mode === "tst" || o.mode === "sbt" ? o.mode : null;
+    out.push({ id, at, gameTime, seconds, kind, serverId: str(o.serverId), server: str(o.server) ?? "", address: str(o.address) ?? "", self: str(o.self), ...(str(o.follow) ? { follow: str(o.follow) } : {}), ...(num(o.round) !== null ? { round: num(o.round) } : {}), ...(kind === "pickup" ? { mode } : {}) });
   }
   return out.sort((p, q) => q.at - p.at).slice(0, DRAFT_MAX);
+}
+
+// a pickup server's mode by its name (the pickup servers say "#pickup", then their mode: "| Fort |", "| TST |",
+// "| SBT |"); null for any other server, and for a mode the pickup matches do not have (2s)
+export function pickupServerMode(name: string): PickupMode | null {
+  const n = name.toLowerCase();
+  if (!n.includes("#pickup")) return null;
+  const rest = n.slice(n.indexOf("#pickup") + 7);
+  if (/\bsbt\b|sumobar/.test(rest)) return "sbt";
+  if (/\btst\b|team ?sumo/.test(rest)) return "tst";
+  if (/\bfort\b|fortress/.test(rest)) return "fort";
+  return null;
+}
+
+// the pickup match a pickup draft was pressed in: its mode, running at the press (a minute either way: the log's clock),
+// with the player among its players (their name at the press); -1 for none
+export function pickupAtPress(matches: readonly PickupMatch[], at: number, mode: PickupMode | null | undefined, self: string | null): number {
+  const key = (s: string) => s.replace(/0x[0-9a-fA-F]{6}/g, "").trim().toLowerCase();
+  const me = self ? key(self) : null;
+  return matches.findIndex(
+    (m) =>
+      m.startedAt * 1000 - 60_000 <= at &&
+      at <= m.endedAt * 1000 + 60_000 &&
+      (!mode || pickupModeOf(m.mode ?? m.room) === mode || pickupModeOf(m.room.replace(/^pickup /i, "")) === mode) &&
+      (!me || m.teams.some((t) => t.players.some((p) => key(p) === me)))
+  );
 }
 
 // the round that ran at the press: [startedAt, endedAt] in ms, the latest that started before it; else one a moment off
@@ -544,7 +577,10 @@ export function roundAtPress(rounds: readonly { startedAt: number; endedAt: numb
 
 // who a press is of (App.tsx, the draft): the local player, and the player the camera followed then when that was
 // another (getState().watching: a spectator's, or a dead player's), whom the clip FOLLOWs first; the game's names
-export function pressNames(players: readonly { id: number; name: string; local: boolean }[], watching: number | null | undefined): { self: string | null; follow: string | null } {
+// diedInWindow: the player's own death is less than the clip's seconds before the press (they are in the clip): the clip
+// follows them, not the teammate or the killer the camera went to
+export function pressNames(players: readonly { id: number; name: string; local: boolean }[], watching: number | null | undefined, diedInWindow = false): { self: string | null; follow: string | null } {
+  if (diedInWindow) watching = null;
   const me = players.find((p) => p.local);
   const watched = watching === null || watching === undefined ? undefined : players.find((p) => p.id === watching && !p.local);
   return { self: me ? me.name : null, follow: watched ? watched.name : null };
@@ -553,7 +589,7 @@ export function pressNames(players: readonly { id: number; name: string; local: 
 // what the clip key says in a game (components/ClipNote.tsx). gt: the game time; since: the game time from which the game
 // is recorded (the round's start where our rooms record it), null: it is not recorded now
 export type ClipSay =
-  | { kind: "kept"; seconds: number; short: "round" | "recording" | null; last?: boolean } // short: fewer than asked, the round or the recording is younger; last: the end of the round before
+  | { kind: "kept"; seconds: number; short: "round" | "recording" | null; last?: boolean; pickup?: boolean } // pickup: in Replays once the pickup match is over; short: fewer than asked, the round or the recording is younger; last: the end of the round before
   | { kind: "wait"; why?: NotRecording } // recorded, but no round is now; why: the game says why (absent: it does not, or the round is too new)
   | { kind: "off" } // not recorded: the key again turns the recording on
   | { kind: "on" } // turned on
@@ -589,6 +625,7 @@ export interface PressFacts {
   gt: number | null;
   room: boolean; // one of our rooms records the game
   device: boolean; // this device records it (Recent games)
+  pickup?: PickupMode | null; // a pickup server (pickupServerMode): its matches are recorded, in this mode
   seconds: number; // SECONDS KEPT
   ended: { unixTime: number; start: number; end: number; at: number } | null;
   recordSince?: number | null; // undefined: an older client, which says nothing of it
@@ -612,7 +649,9 @@ export function clipPress(f: PressFacts, place: PressPlace): { say: ClipSay; dra
   let say: ClipSay;
   let turnOn = false;
   let recordConfig = false;
-  if (!f.room && !f.device && f.offBefore) {
+  // where the game is recorded elsewhere (one of our rooms, a pickup match): from the round's start
+  const elsewhere = f.room || !!f.pickup;
+  if (!elsewhere && !f.device && f.offBefore) {
     turnOn = true;
     say = { kind: "on" };
   } else {
@@ -621,7 +660,7 @@ export function clipPress(f: PressFacts, place: PressPlace): { say: ClipSay; dra
     // the longer one, where both record
     say =
       (f.device ? clipLastRound(f.gt, since !== null, f.ended, f.now, f.seconds) : null) ??
-      clipSay(f.gt, f.room || f.device, f.room ? Math.min(0, since ?? 0) : since, f.seconds, f.room ? null : f.recordWhy);
+      clipSay(f.gt, elsewhere || f.device, elsewhere ? Math.min(0, since ?? 0) : since, f.seconds, elsewhere ? null : f.recordWhy);
     // the page's choice is on and the game's setting is off (it never got it): on again now
     recordConfig = say.kind === "wait" && say.why === "off";
   }
@@ -633,7 +672,9 @@ export function clipPress(f: PressFacts, place: PressPlace): { say: ClipSay; dra
           gameTime: last ? last.end : f.gt ?? 0,
           round: last ? last.unixTime : f.device ? f.recordUnix ?? null : null,
           seconds: say.seconds,
-          kind: f.room && !last ? "room" : "device",
+          // the room's copy first; this device's (at once, exact) before a pickup match's (when the match is in Replays)
+          kind: last ? "device" : f.room ? "room" : f.device || !f.pickup ? "device" : "pickup",
+          ...(f.pickup && !f.room && !f.device && !last ? { mode: f.pickup } : {}),
           serverId: place.serverId,
           server: place.server,
           address: place.address,
@@ -641,6 +682,8 @@ export function clipPress(f: PressFacts, place: PressPlace): { say: ClipSay; dra
           ...(place.follow === null ? {} : { follow: place.follow })
         }
       : null;
+  // a pickup match's draft: the clip is there once the match is in Replays
+  if (draft?.kind === "pickup" && say.kind === "kept") say = { ...say, pickup: true };
   return { say, draft, turnOn, recordConfig };
 }
 
