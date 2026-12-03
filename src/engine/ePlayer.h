@@ -428,6 +428,7 @@ public:
     void AddScore(int points);
     void AddScore(int points, const tOutput& reasonwin, const tOutput& reasonlose, bool shouldPrint=true);
     int Score()const {return score;}
+    void SetScore( int newScore ){ score = newScore; } //!< a held place handed back (gMatchPause.cpp)
     int TotalScore() const;
     static void ResetScoreDifferences(); //<! Resets the last stored score so ScoreDifferences takes this as a reference time
     static void LogScoreDifferences();   //<! Logs accumulated scores of all players since the last call to ResetScoreDifferences() to ladderlog.txt

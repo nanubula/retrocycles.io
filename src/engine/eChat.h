@@ -182,6 +182,39 @@ private:
 };
 
 /**
+ * How fast a connection's chat lines may arrive before the server looks at them at all (the chat
+ * hooks, the platform's chat check): a bucket of Burst lines that refills by
+ * PerSecond lines a second. Lines past it are dropped before anything else sees them; the
+ * ordinary spam protection decides about the lines that pass.
+ */
+class eChatLineGate
+{
+public:
+    static constexpr double Burst = 10;
+    static constexpr double PerSecond = 2;
+
+    //! true if a line that arrives at now may pass; false drops it
+    bool Admit( double now )
+    {
+        if ( now > last_ )
+        {
+            lines_ += ( now - last_ ) * PerSecond;
+            if ( lines_ > Burst )
+                lines_ = Burst;
+            last_ = now;
+        }
+        if ( lines_ < 1 )
+            return false;
+        lines_ -= 1;
+        return true;
+    }
+
+private:
+    double lines_ = Burst;
+    double last_ = 0;
+};
+
+/**
  * Gaurd to stop chat spam.
  */
 class eChatSpamTester

@@ -28,6 +28,7 @@
 
 #include "tConfiguration.h"
 #include "gGame.h"
+#include "nConfig.h"
 
 // This fixes stupid crappy OS-wannabe Windoze
 // Someday, autoconf-ize this stuff...
@@ -1382,15 +1383,101 @@ gParser::parseWorld(eGrid *grid, xmlNodePtr cur, const xmlChar * keyword)
     }
 }
 
+// game rule settings that are not network settings but that maps set
+static char const * const sg_mapRuleSettings[] =
+{
+    "TEAMS_MIN", "TEAMS_MAX", "SP_TEAMS_MIN", "SP_TEAMS_MAX",
+    "TEAM_MIN_PLAYERS", "TEAM_MAX_PLAYERS", "SP_TEAM_MIN_PLAYERS", "SP_TEAM_MAX_PLAYERS",
+    "TEAM_MAX_IMBALANCE", "SP_TEAM_MAX_IMBALANCE", "TEAM_BALANCE_ON_QUIT", "TEAM_BALANCE_WITH_AIS",
+    "NUM_AIS", "SP_NUM_AIS", "MIN_PLAYERS", "SP_MIN_PLAYERS", "AUTO_AIS", "SP_AUTO_AIS",
+    "AI_IQ", "SP_AI_IQ", "AUTO_IQ", "SP_AUTO_IQ",
+    "GAME_TYPE", "SP_GAME_TYPE", "FINISH_TYPE", "SP_FINISH_TYPE",
+    "SCORE_DIFF_WIN", "SP_SCORE_DIFF_WIN", "ROUND_WAIT",
+    "SIZE_FACTOR", "SP_SIZE_FACTOR", "ARENA_AXES",
+    "MAP_FILE_OVERRIDE", "SPAWN_POINT_GROUP_SIZE",
+    NULL
+};
+
+// name prefixes of the game rule settings that maps set
+static char const * const sg_mapRulePrefixes[] =
+{
+    "LIMIT_", "SP_LIMIT_", "WIN_ZONE_", "SP_WIN_ZONE_", "FORTRESS_", "BASE_", "SCORE_", "SP_SCORE_",
+    NULL
+};
+
+// never from a map, network setting or not: they load files, run commands,
+// fetch from addresses or change who may do what
+static char const * const sg_mapRefusedPrefixes[] =
+{
+    "MAP_URI", "RESOURCE_", "INCLUDE", "RINCLUDE", "SINCLUDE", "DELAY_COMMAND", "USER_LEVEL",
+    "SPAWN_SCRIPT", "ACCESS_LEVEL", "PLATFORM_", "CONSOLE_", "ADMIN_", "AUTHORITY_", "CUSTOM_", "GLOBAL_ID",
+    "TRUST_LAN", "PASSWORD", "LOCAL_USER", "LOCAL_TEAM", "SERVER_", "WEBRTC_", "INTEGRITY_", "TOURNAMENT_",
+    "RECORD_", "RELAY_", "TALK_TO_MASTER",
+    NULL
+};
+
+static bool sg_InNames( tString const & name, char const * const * list, bool prefix )
+{
+    for ( ; *list; ++list )
+    {
+        if ( prefix ? name.StartsWith( *list ) : name == *list )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool gMapSettingAllowed( tString const & rawName )
+{
+    tString name( rawName );
+    tToUpper( name );
+
+    // the map itself, as a name (MAP_FILE_OVERRIDE is a rule)
+    if ( name == "MAP_FILE" || sg_InNames( name, sg_mapRefusedPrefixes, true ) )
+    {
+        return false;
+    }
+
+    tConfItemBase::tConfItemMap const & items = tConfItemBase::GetConfItemMap();
+    tConfItemBase::tConfItemMap::const_iterator found = items.find( name );
+    if ( found == items.end() || !found->second )
+    {
+        return false;
+    }
+
+    // network settings are game rules the server sends to every client
+    if ( dynamic_cast< nConfItemBase * >( found->second ) )
+    {
+        return true;
+    }
+
+    // a few server side rules, and only plain values, never commands
+    if ( !sg_InNames( name, sg_mapRuleSettings, false ) && !sg_InNames( name, sg_mapRulePrefixes, true ) )
+    {
+        return false;
+    }
+    return found->second->CanSave();
+}
+
 void
 gParser::parseSetting(eGrid *grid, xmlNodePtr cur, const xmlChar * keyword)
 {
     if (strlen(myxmlGetProp(cur, "name")) && strlen(myxmlGetProp(cur, "value")) && sn_GetNetState() != nCLIENT )
     {
-        std::stringstream ss;
-        /* Yes it is ackward to generate a string that will be decifered on the other end*/
-        ss << myxmlGetProp(cur, "name")  << " " << myxmlGetProp(cur, "value");
-        tConfItemBase::LoadLine(ss);
+        tString name( myxmlGetProp(cur, "name") );
+        tString value( myxmlGetProp(cur, "value") );
+        if ( !gMapSettingAllowed( name ) || value.StrPos( "\n" ) >= 0 || value.StrPos( "\r" ) >= 0 )
+        {
+            con << tOutput( "$map_setting_refused", name );
+        }
+        else
+        {
+            std::stringstream ss;
+            /* Yes it is ackward to generate a string that will be decifered on the other end*/
+            ss << name << " " << value;
+            tConfItemBase::LoadLine(ss);
+        }
     }
     /* Verify if any sub elements are included, and if they contain any Alt
        Sub elements of Point arent defined in the current version*/

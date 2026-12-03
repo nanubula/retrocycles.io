@@ -202,6 +202,8 @@ endif
 if BUILDMAIN
 libengine_a_SOURCES+=engine/ePlatform.cpp engine/ePlatform.h
 libtron_a_SOURCES+=tron/gPlatformEvents.cpp tron/gPlatformEvents.h
+# room commands: MATCH_PAUSE, ready checks
+libtron_a_SOURCES+=tron/gMatchPause.cpp tron/gMatchPause.h
 if ENABLE_PLATFORM
 # -isystem: third party headers must not trip our -Werror
 platform_includes=-isystem @srcdir@/thirdparty -isystem @srcdir@/thirdparty/monocypher -isystem @srcdir@/thirdparty/monocypher/optional

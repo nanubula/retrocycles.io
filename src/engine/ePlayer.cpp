@@ -69,6 +69,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "../tron/gRace.h"
 
 #include "../tron/gRotation.h"
+#include "../tron/gMatchPause.h"
 #include "eBannedWords.h"
 
 int se_lastSaidMaxEntries = 8;
@@ -187,6 +188,10 @@ static tReferenceHolder< ePlayerNetID > se_PlayerReferences;
 int ladder_highscore_output=1;
 static tSettingItem<int> ldd_rout("LADDER_HIGHSCORE_OUTPUT",
                                   ladder_highscore_output);
+
+// PLAYER_WELCOME 0: no "Welcome ...! This server is running version ..." line for a player who comes in
+static bool se_playerWelcome=true;
+static tSettingItem<bool> se_playerWelcomeConf("PLAYER_WELCOME", se_playerWelcome);
 
 
 class PasswordStorage
@@ -2642,6 +2647,7 @@ static void se_AdminLogout( ePlayerNetID * p, char const * command )
     if ( p->IsAuthenticated() )
     {
         p->DeAuthenticate();
+        ePlatform::PlayerLoggedOut( p );
     }
     else
     {
@@ -4541,6 +4547,27 @@ static bool sn_ClientDownloadSettings = true;
 static tSettingItem<bool> sn_ClientDownloadSettingsConf("CLIENT_DOWNLOAD_SETTINGS", sn_ClientDownloadSettings);
 #endif
 
+// how fast each connection's chat lines may arrive (eChatLineGate)
+static eChatLineGate se_chatLineGates[ MAXCLIENTS + 2 ];
+static bool se_chatLineGateTold[ MAXCLIENTS + 2 ];
+
+static bool se_ChatLineGateAdmits( int owner, double now )
+{
+    if ( owner <= 0 || owner > MAXCLIENTS )
+        return true;
+    if ( se_chatLineGates[ owner ].Admit( now ) )
+    {
+        se_chatLineGateTold[ owner ] = false;
+        return true;
+    }
+    if ( !se_chatLineGateTold[ owner ] )
+    {
+        se_chatLineGateTold[ owner ] = true;
+        sn_ConsoleOut( tOutput( "$spam_chat_too_fast" ), owner );
+    }
+    return false;
+}
+
 void handle_chat( nMessage &m )
 {
     nTimeRolling currentTime = tSysTimeFloat();
@@ -4578,6 +4605,10 @@ void handle_chat( nMessage &m )
                 nReadError();
                 return;
             }
+
+            // a flood is dropped before the platform sees it
+            if ( !se_ChatLineGateAdmits( p->Owner(), currentTime ) )
+                return;
 
             // the platform may hold the line for a moderation verdict (engine/ePlatform.h)
             if ( ePlatform::ChatSubmitted( p, say ) )
@@ -4640,7 +4671,23 @@ static void se_HandleChatLine( ePlayerNetID * player, tColoredString say )
                     }
                     else if (command == "/teamname")
                     {
-                        tString teamname(((const char*)say)+10);
+                        // the rest of the line, as for every other command: a bare /teamname clears it
+                        tString teamname;
+                        teamname.ReadLine( s );
+
+                        // the others see a team name like a chat line: a silenced or muted player sets none
+                        if ( IsSilencedWithWarning( p ) )
+                            return;
+                        if ( ePlatform::ChatMuted( p ) )
+                        {
+                            sn_ConsoleOut( tOutput( "$player_teamname_muted" ), p->Owner() );
+                            return;
+                        }
+                        if ( teamname.Len() > 1 && !ePlatform::NameAllowed( teamname ) )
+                        {
+                            sn_ConsoleOut( tOutput( "$player_teamname_not_allowed" ), p->Owner() );
+                            return;
+                        }
                         p->SetTeamname(teamname);
                         return;
                     }
@@ -4739,6 +4786,11 @@ static void se_HandleChatLine( ePlayerNetID * player, tColoredString say )
                         return;
                     }
 #endif
+                    else if ( sg_MatchPauseChat( p, command ) )
+                    {
+                        spam.lastSaidType_ = eChatMessageType_Command;
+                        return;
+                    }
                     else if (command == "/vote" || command == "/callvote")
                     {
                         spam.lastSaidType_ = eChatMessageType_Command;
@@ -6551,6 +6603,10 @@ bool ePlayerNetID::ActionOnQuit()
     // clear legacy spectator
     se_ClearLegacySpectator( Owner() );
 
+    // a held match keeps the place (gMatchPause.h); the server owns the player from now on
+    if ( sg_MatchPauseKeepLeaver( this ) )
+        return false;
+
     this->RemoveFromGame();
     return true;
 }
@@ -6558,6 +6614,14 @@ bool ePlayerNetID::ActionOnQuit()
 void ePlayerNetID::ActionOnDelete()
 {
     tControlledPTR< ePlayerNetID > holder( this );
+
+    // a held match keeps the place (gMatchPause.h): the server takes the player over, which
+    // cancels the deletion
+    if ( sg_MatchPauseKeepLeaver( this ) )
+    {
+        TakeOwnership();
+        return;
+    }
 
     if ( sn_GetNetState() == nSERVER )
     {
@@ -8009,20 +8073,24 @@ void ePlayerNetID::Greet()
 {
     if (!greeted)
     {
-        tOutput o;
-        o.SetTemplateParameter(1, GetName() );
-        o.SetTemplateParameter(2, sn_programVersion);
-        o << "$player_welcome";
         tString s;
-        s << o;
-        s << "\n";
+        if (se_playerWelcome)
+        {
+            tOutput o;
+            o.SetTemplateParameter(1, GetName() );
+            o.SetTemplateParameter(2, sn_programVersion);
+            o << "$player_welcome";
+            s << o;
+            s << "\n";
+        }
         if (ladder_highscore_output)
         {
             GreetHighscores(s);
             s << "\n";
         }
         //std::cout << s;
-        sn_ConsoleOut(s,Owner());
+        if (s.Len() > 1)
+            sn_ConsoleOut(s,Owner());
         greeted=true;
     }
 }
@@ -8081,6 +8149,13 @@ static bool se_ladderlogDecorateTS = false;
 static tSettingItem< bool > se_ladderlogDecorateTSConf( "LADDERLOG_DECORATE_TIMESTAMP", se_ladderlogDecorateTS );
 extern bool sn_decorateTS; // from nNetwork.cpp
 
+// LADDERLOG_COPY_FILE <name>: every ladderlog line also goes to var/<name>, opened per line like
+// ladderlog.txt, for a second reader on the host that drains its own copy. Empty: off.
+static tString se_ladderlogCopy( "" );
+static tSettingItem< tString > se_ladderlogCopyConf( "LADDERLOG_COPY_FILE", se_ladderlogCopy );
+// a file in var/ that also holds chat lines: the owner only (var/ has autoexec.cfg)
+static tAccessLevelSetter se_ladderlogCopyConfLevel( se_ladderlogCopyConf, tAccessLevel_Owner );
+
 void se_SaveToLadderLog( tOutput const & out )
 {
     if (se_consoleLadderLog)
@@ -8106,6 +8181,12 @@ void se_SaveToLadderLog( tOutput const & out )
             s << out << std::endl;
             sr_InputForScripts( s.str().c_str() );
             o << s.str();
+
+            // a plain file name in var/ only
+            std::ofstream copy;
+            if ( *static_cast< char const * >( se_ladderlogCopy ) && !strchr( se_ladderlogCopy, '/' ) && !strchr( se_ladderlogCopy, '\\' )
+                 && !strstr( se_ladderlogCopy, ".." ) && tDirectories::Var().Open( copy, se_ladderlogCopy, std::ios::app ) )
+                copy << s.str();
         }
     }
 }

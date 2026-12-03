@@ -179,6 +179,7 @@ public:
         bool success;            // was the operation successful?
         tString error;           // potential error message
         std::deque< tString > blurb; // additional blurb data the authority may give on successful login
+        tString fetchError;      // why the last authority fetch failed, for the server's console only
 
         tAccessLevel accessLevel;// access level of user
 
@@ -267,8 +268,15 @@ public:
     static int CustomAuthorityCheck(int userID, tString authority, tString & fullAuthority, tOutput & error);
     static bool CustomAuthorityMethods(int userID, tString authority, tString & fullAuthority, tOutput & error, int & response, tString & id, tString & methods);
 
-    // fetches an URL content, return http return code (-1 if total failure), fill result stream.
-    static int FetchURL( tString const & authority, char const * query, std::ostream & target, int maxlen = 10000 );
+    // fetches an URL content, return http return code (negative values if total failure), fill result stream.
+    // At most maxlen bytes, no redirects, public addresses only (AUTHORITY_ALLOW_PRIVATE adds
+    // loopback and private networks). error (if given) gets the reason of a failure; nothing
+    // goes to the console, this runs on the login thread.
+    static int FetchURL( tString const & authority, char const * query, std::ostream & target, int maxlen = 10000, tString * error = NULL );
+
+    // the base URL of an authority's armathentication pages: http://<authority>/armaauth/0.1/,
+    // or https:// on the host AUTHORITY_HTTPS names for it
+    static tString AuthorityURL( tString const & authority );
 
 #ifdef KRAWALL_SERVER_LEAGUE
     // secret key to encrypt server->master server league transfer

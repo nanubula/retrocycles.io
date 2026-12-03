@@ -245,6 +245,9 @@ public:
     // The method is "token" while TryCompleteLogin() runs, "krawall" otherwise.
     static void PlayerAuthenticated(ePlayerNetID* player, tString const& gid);
 
+    // a player logged out (/logout, or LOGOUT and DEOP from the console); call right after DeAuthenticate()
+    static void PlayerLoggedOut(ePlayerNetID* player);
+
     // a round ended (the result is built by gPlatformEvents in src/tron)
     static void RoundEnded(ePlatformRoundResult const& result);
 
@@ -262,6 +265,9 @@ public:
     // the platform took it (held for a verdict, dropped, answered); it delivers held lines
     // later through DeliverChat(). false: handle it as usual, right away.
     static bool ChatSubmitted(ePlayerNetID* player, tColoredString const& line);
+
+    // whether the platform mutes the player (a sanction in force); false without a platform
+    static bool ChatMuted(ePlayerNetID* player);
 
     // the server's normal handling of a chat line (set by ePlayer: se_HandleChatLine)
     typedef void ChatDeliverCallback(ePlayerNetID* player, tColoredString line);
@@ -349,6 +355,7 @@ protected:
 private:
     virtual void OnServerStarted() {}
     virtual void OnPlayerAuthenticated(ePlayerNetID& player, tString const& gid, char const* method) {}
+    virtual void OnPlayerLoggedOut(ePlayerNetID& player) {}
     virtual void OnRoundEnded(ePlatformRoundResult const& result) {}
     virtual void OnMatchStarted(ePlatformMatchStart const& start) {}
     virtual void OnDeath(ePlatformDeath const& death) {}
@@ -356,6 +363,7 @@ private:
     virtual void OnPlayerLeft(ePlatformPlayerLeft const& left) {}
     virtual void OnLoginToken(int userID, tString const& token) {}
     virtual bool OnChatSubmitted(ePlayerNetID& player, tColoredString const& line) { return false; }
+    virtual bool OnChatMuted(ePlayerNetID& player) { return false; }
     virtual bool OnNameAllowed(tString const& name) { return true; }
     virtual void OnDrain() {}
 

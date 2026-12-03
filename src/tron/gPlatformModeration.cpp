@@ -666,6 +666,53 @@ bool gPlatformSanction::TryParse(std::string const& json, gPlatformSanction& out
     return sg_ParseSanction(parsed, out, error);
 }
 
+bool gPlatformNotice::TryParse(std::string const& json, gPlatformNotice& out, std::string& error)
+{
+    out = gPlatformNotice();
+    nlohmann::json const parsed = nlohmann::json::parse(json.empty() ? std::string("{}") : json, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object())
+        return error = "not an object", false;
+    auto text = [&](nlohmann::json const& object, char const* member, std::size_t max) -> std::string {
+        auto const value = object.find(member);
+        if (value == object.end() || !value->is_string())
+            return std::string();
+        return sg_Clean(value->get<std::string>(), max);
+    };
+    out.id = text(parsed, "id", 100);
+    out.text = sg_Trim(text(parsed, "text", 300));
+    if (out.text.empty())
+        return error = "no text", false;
+    auto const target = parsed.find("target");
+    if (target == parsed.end() || !target->is_object())
+        return error = "no target", false;
+    out.targetType = text(*target, "type", 16);
+    if (out.targetType == "account")
+    {
+        out.userId = text(*target, "userId", 100);
+        auto const gids = target->find("gids");
+        if (gids != target->end() && gids->is_array())
+            for (auto const& gid : *gids)
+                if (gid.is_string() && !gid.get<std::string>().empty())
+                    out.gids.push_back(sg_Lower(sg_Clean(gid.get<std::string>(), 200)));
+        if (out.userId.empty() && out.gids.empty())
+            return error = "an account target names nobody", false;
+    }
+    else if (out.targetType == "connection")
+    {
+        out.bootId = text(*target, "bootId", 100);
+        out.ip = text(*target, "ip", 64);
+        out.name = text(*target, "name", 100);
+        auto const conn = target->find("conn");
+        if (conn != target->end() && conn->is_number_integer())
+            out.conn = static_cast<int>(std::max<std::int64_t>(0, std::min<std::int64_t>(conn->get<std::int64_t>(), 1 << 20)));
+        if (out.bootId.empty() || out.conn <= 0)
+            return error = "a connection target needs bootId and conn", false;
+    }
+    else
+        return error = "unknown target type", false;
+    return true;
+}
+
 std::string gPlatformModeration::ChatRequestJson(std::string const& bootId, std::vector<gPlatformOutboundLine> const& lines)
 {
     nlohmann::ordered_json list = nlohmann::ordered_json::array();
@@ -1204,7 +1251,7 @@ void gPlatformModeration::Tick(Clock::time_point now)
             Release(key, now);
     }
 
-    // address bans: connections that did not log in in time
+    // address bans: connections that did not log in in time to an account the platform vouches for
     if (!graces_.empty())
     {
         std::vector<gPlatformChatPlayer> const players = effects_.players();
@@ -1213,7 +1260,7 @@ void gPlatformModeration::Tick(Clock::time_point now)
             int const conn = i->first;
             bool loggedIn = false;
             for (auto const& player : players)
-                loggedIn = loggedIn || (player.conn == conn && player.LoggedIn());
+                loggedIn = loggedIn || (player.conn == conn && player.Vouched());
             if (loggedIn)
             {
                 i = graces_.erase(i);
@@ -1301,7 +1348,7 @@ bool gPlatformModeration::Applies(gPlatformSanction const& sanction, gPlatformCh
     if (sanction.targetType == "connection")
         return sanction.bootId == config_.bootId && sanction.conn == player.conn;
     if (sanction.targetType == "address")
-        return !player.LoggedIn() && !sanction.ip.empty() && sanction.ip == player.ip;
+        return !player.Vouched() && !sanction.ip.empty() && sanction.ip == player.ip;
     return false;
 }
 
@@ -1530,7 +1577,9 @@ void gPlatformModeration::PlayerAuthenticated(gPlatformChatPlayer const& player)
 {
     if (!config_.sanctions)
         return;
-    graces_.erase(player.conn);
+    // a login through an authority keeps the address's grace running
+    if (player.Vouched())
+        graces_.erase(player.conn);
     gPlatformSanction const* ban = BanFor(player);
     if (!ban)
         return;
@@ -1551,6 +1600,13 @@ void gPlatformModeration::ConnectionOpened(int conn, std::string const& ip, Cloc
     graces_[conn] = std::make_pair(now + config_.ipBanGrace, ip);
     Log("Platform: connection " + std::to_string(conn) + " comes from an address under a ban (sanction " + ban->id + "); it must log in within " +
         std::to_string(config_.ipBanGrace.count()) + " s.");
+}
+
+void gPlatformModeration::PlayerLoggedOut(int conn, std::string const& ip, Clock::time_point now)
+{
+    userIds_.erase(conn);
+    if (graces_.find(conn) == graces_.end())
+        ConnectionOpened(conn, ip, now);
 }
 
 void gPlatformModeration::ConnectionClosed(int conn)
@@ -1616,6 +1672,73 @@ bool gPlatformModeration::Rename(std::string const& gid, std::string const& name
     Log("Platform: renamed " + gid + " to " + clean + (reason.empty() ? std::string(".") : ": " + sg_Clean(reason, 200)));
     effects_.tell(conn, "Your name was changed to " + clean + (reason.empty() ? std::string(".") : ": " + sg_Clean(reason, 200)));
     return true;
+}
+
+char const* const gPlatformModeration::NoticeColor = "0xff4040";
+
+namespace
+{
+// the text without the game's colour codes (0xRRGGBB, 0xRESETT): staff text shows in the notice's own colour
+std::string sg_NoColors(std::string const& text)
+{
+    std::string out;
+    for (std::size_t i = 0; i < text.size(); ++i)
+    {
+        if (text[i] == '0' && i + 8 <= text.size() && (text[i + 1] == 'x' || text[i + 1] == 'X'))
+        {
+            std::string const code = text.substr(i + 2, 6);
+            bool const hex = std::all_of(code.begin(), code.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
+            if (hex || sg_Lower(code) == "resett")
+            {
+                i += 7;
+                continue;
+            }
+        }
+        out.push_back(text[i]);
+    }
+    return out;
+}
+} // namespace
+
+int gPlatformModeration::Notify(gPlatformNotice const& notice)
+{
+    std::string const text = sg_ToLatin1(sg_NoColors(notice.text));
+    if (sg_Trim(text).empty())
+        return 0;
+    // the centre message is big: a long one shows only its heading ("Warning from the Retrocycles staff")
+    std::string center = text;
+    if (center.size() > MaxCenterNotice)
+    {
+        std::size_t const colon = center.find(':');
+        center = colon != std::string::npos && colon > 0 && colon <= MaxCenterNotice ? center.substr(0, colon) : center.substr(0, MaxCenterNotice);
+    }
+
+    std::vector<int> conns;
+    for (auto const& player : effects_.players())
+    {
+        bool match = false;
+        if (notice.targetType == "account")
+        {
+            match = (!notice.userId.empty() && notice.userId == player.userId) ||
+                    (player.LoggedIn() && std::find(notice.gids.begin(), notice.gids.end(), sg_Lower(player.gid)) != notice.gids.end());
+        }
+        else if (notice.targetType == "connection")
+        {
+            // the same connection of the same server run, and still the reported player: its address, else its name
+            match = notice.bootId == config_.bootId && notice.conn == player.conn &&
+                    (!notice.ip.empty() && !player.ip.empty() ? notice.ip == player.ip : notice.name.empty() || notice.name == player.name);
+        }
+        if (match && player.conn > 0 && std::find(conns.begin(), conns.end(), player.conn) == conns.end())
+            conns.push_back(player.conn);
+    }
+    for (int const conn : conns)
+    {
+        effects_.tell(conn, std::string(NoticeColor) + text);
+        if (effects_.center)
+            effects_.center(conn, std::string(NoticeColor) + center);
+    }
+    Log("Platform: staff warning " + notice.id + (conns.empty() ? std::string(": nobody here to show it to.") : " shown to " + std::to_string(conns.size()) + " connection(s)."));
+    return static_cast<int>(conns.size());
 }
 
 // *************************************************************

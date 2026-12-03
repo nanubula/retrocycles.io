@@ -20,6 +20,10 @@ class gWallRim;
 class gXMLCharReturn;
 class gSpawnPoint;
 
+//! true if a map's <Setting> may set this item: network game settings and a few server
+//! side game rules, never commands, includes, addresses or access settings
+bool gMapSettingAllowed( tString const & name );
+
 /*
 Note to the reader: In the full World idea, the parser should,
 when called, create a full world structure, from the Empire down,

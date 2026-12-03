@@ -568,6 +568,14 @@ void eTeam::SetScore ( int s )
         RequestSync();
 }
 
+void eTeam::SetMatchScore ( int s )
+{
+    // a score carried into the match is no round's work: ROUND_SCORE_TEAM leaves it out
+    if ( lastScore_ > IMPOSSIBLY_LOW_SCORE )
+        lastScore_ += s - score;
+    SetScore( s );
+}
+
 void eTeam::AddScore(int points,
                      const tOutput& reasonwin,
                      const tOutput& reasonlose)
@@ -1452,7 +1460,7 @@ ePlayerNetID*	eTeam::OldestPlayer	(		) const
 {
     ePlayerNetID* ret = NULL;
 
-    for (int i= players.Len(); i>=0; i--)
+    for (int i = players.Len() - 1; i >= 0; i--)
     {
         ePlayerNetID* p = players(i);
         if (!ret || ret->timeJoinedTeam > p->timeJoinedTeam || se_centerPlayerIsBoss )
@@ -1517,7 +1525,7 @@ ePlayerNetID*	eTeam::YoungestPlayer	(		) const
 {
     ePlayerNetID* ret = NULL;
 
-    for (int i= players.Len(); i>=0; i--)
+    for (int i = players.Len() - 1; i >= 0; i--)
     {
         ePlayerNetID* p = players(i);
         if (!ret || ret->timeJoinedTeam < p->timeJoinedTeam )
@@ -1913,6 +1921,53 @@ static void sg_AddScoreTeam(std::istream &s)
 }
 
 static tConfItemFunc sg_AddScoreTeam_conf("ADD_SCORE_TEAM",&sg_AddScoreTeam);
+
+static eLadderLogWriter se_matchScoreSetWriter("MATCH_SCORE_SET", true); // <team> <score> <score before>
+
+// SET_TEAM_SCORE <team> <score>: sets a team's match score, for example to go on with a
+// match that a server crash stopped. Use it after the match started (NEW_MATCH resets scores);
+// the match then plays on to the score limit.
+static void sg_SetScoreTeam(std::istream &s)
+{
+    tString params;
+    params.ReadLine( s, true );
+
+    int pos = 0;
+    tString teamStr = params.ExtractNonBlankSubString(pos);
+    tString scoreStr = params.ExtractNonBlankSubString(pos);
+    if ( teamStr.Len() <= 1 || scoreStr.Len() <= 1 )
+    {
+        con << "Usage: SET_TEAM_SCORE <team> <score>\n";
+        return;
+    }
+
+    eTeam *team = NULL;
+    for (int i = eTeam::teams.Len() - 1; i>=0; --i)
+    {
+        if ( teamStr == ePlayerNetID::FilterName( eTeam::teams(i)->Name() ) )
+        {
+            team = eTeam::teams(i);
+            break;
+        }
+    }
+    if ( !team )
+    {
+        con << "No team " << teamStr << ". Teams:";
+        for (int i = 0; i < eTeam::teams.Len(); ++i)
+            con << " " << ePlayerNetID::FilterName( eTeam::teams(i)->Name() );
+        con << "\n";
+        return;
+    }
+
+    int const before = team->Score();
+    int const score = atoi( scoreStr );
+    team->SetMatchScore( score );
+
+    se_matchScoreSetWriter << ePlayerNetID::FilterName( team->Name() ) << score << before;
+    se_matchScoreSetWriter.write();
+}
+
+static tConfItemFunc sg_SetScoreTeam_conf("SET_TEAM_SCORE",&sg_SetScoreTeam);
 
 
 tColoredString eTeam::GetColoredName(void) const

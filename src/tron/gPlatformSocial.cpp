@@ -62,7 +62,7 @@ std::size_t sg_SocialCharacters(std::string const& text)
 // the whisper's pink, as the play page draws direct messages
 char const* const sg_socialMessageColor = "0xff8cff";
 
-char const* const sg_socialLogin = "Friends and messages need a Retrocycles account: log in with your game password first.";
+char const* const sg_socialLogin = "Friends and messages need a Retrocycles account: sign in on the Retrocycles page or in the desktop app, then join again.";
 } // namespace
 
 gPlatformSocial::gPlatformSocial(gPlatformSocialEffects effects) : effects_(std::move(effects))

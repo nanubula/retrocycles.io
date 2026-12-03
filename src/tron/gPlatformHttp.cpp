@@ -474,6 +474,17 @@ std::string gPlatformHttp::ClientConnectedJson(std::int64_t seq, std::int64_t ti
     return sg_Dump(sg_Event(seq, "client_connected", time, std::move(data)));
 }
 
+std::string gPlatformHttp::CommandResultJson(std::int64_t seq, std::int64_t time, gPlatformCommandResult const& result)
+{
+    nlohmann::ordered_json data;
+    data["commandId"] = result.commandId;
+    data["type"] = result.type;
+    data["ok"] = result.ok;
+    if (!result.note.empty())
+        data["note"] = ToUtf8(result.note);
+    return sg_Dump(sg_Event(seq, "command_result", time, std::move(data)));
+}
+
 namespace
 {
 nlohmann::ordered_json sg_NullOr(std::string const& text)
@@ -673,6 +684,8 @@ std::string gPlatformHttp::HeartbeatJson(gPlatformHeartbeat const& heartbeat)
     json["protocolMin"] = heartbeat.protocolMin;
     json["protocolMax"] = heartbeat.protocolMax;
     json["platformLogin"] = heartbeat.platformLogin;
+    if (heartbeat.rubber >= 0)
+        json["rubber"] = heartbeat.rubber;
     nlohmann::ordered_json moderation;
     moderation["chatFilter"] = heartbeat.moderation.chatFilter;
     moderation["sanctions"] = heartbeat.moderation.sanctions;
@@ -1091,6 +1104,8 @@ gPlatformModerationEffects sg_ServerModerationEffects(gPlatformModerationEffects
         };
     if (!effects.tell)
         effects.tell = [](int conn, std::string const& text) { sn_ConsoleOut(tOutput(tString((text + "\n").c_str())), conn); };
+    if (!effects.center)
+        effects.center = [](int conn, std::string const& text) { sn_CenterMessage(tOutput(tString(text.c_str())), conn); };
     if (!effects.rename)
         effects.rename = [](std::string const& gid, std::string const& name) {
 #ifdef KRAWALL_SERVER
@@ -1148,6 +1163,13 @@ gPlatformHttpConfig sg_WithDefaults(gPlatformHttpConfig config)
         config.protocolVersions = [] { return std::make_pair(sn_CurrentVersion().Min(), sn_CurrentVersion().Max()); };
     if (!config.serverMode)
         config.serverMode = [] { return sg_ToStd(se_ServerMode()); };
+    if (!config.rubber)
+        config.rubber = [] {
+            // the number the server info sends (gCycleMovement.cpp fills it)
+            nServerInfo::SettingsDigest digest;
+            nCallbackFillServerInfo::Fill(&digest);
+            return static_cast<double>(digest.rubber_);
+        };
     if (!config.roomTicketOf)
         config.roomTicketOf = [](int userID) { return sn_PeerTicket(userID); };
     if (!config.room.masterAnnounce && !config.room.setMasterAnnounce && !config.room.console && !config.room.center && !config.room.refuse)
@@ -1625,6 +1647,15 @@ void gPlatformHttp::OnServerStarted()
     Emit("server_started", [&](std::int64_t seq, std::int64_t time) { return ServerStartedJson(seq, time, version); });
 }
 
+void gPlatformHttp::OnPlayerLoggedOut(ePlayerNetID& player)
+{
+    // the connection's address counts again: under a ban it has to log in again in time
+    int const conn = player.Owner();
+    if (conn <= 0 || sn_GetNetState() != nSERVER)
+        return;
+    moderation_.PlayerLoggedOut(conn, sg_ToStd(nMachine::GetMachine(conn).GetIP()), std::chrono::steady_clock::now());
+}
+
 void gPlatformHttp::OnPlayerAuthenticated(ePlayerNetID& player, tString const& gid, char const* method)
 {
     std::string const gidText = sg_ToStd(gid);
@@ -1632,6 +1663,11 @@ void gPlatformHttp::OnPlayerAuthenticated(ePlayerNetID& player, tString const& g
     std::string const methodText = method;
     int const connection = player.Owner();
     Emit("player_authenticated", [&](std::int64_t seq, std::int64_t time) { return PlayerAuthenticatedJson(seq, time, gidText, name, methodText, connection); });
+
+    // a login other than by token has no platform account: an earlier token login on the
+    // connection no longer vouches for it
+    if (std::string("token") != method)
+        moderation_.SetUserId(player.Owner(), std::string());
 
     // a ban in force ends the connection (krawall logins; token logins are checked before)
     if (config_.sanctions)
@@ -1799,6 +1835,13 @@ bool gPlatformHttp::OnChatSubmitted(ePlayerNetID& player, tColoredString const& 
     return taken;
 }
 
+bool gPlatformHttp::OnChatMuted(ePlayerNetID& player)
+{
+    if (shutDown_ || !config_.sanctions)
+        return false;
+    return moderation_.MuteFor(sg_ChatPlayerOf(player, moderation_.UserIdOf(player.Owner()))) != nullptr;
+}
+
 bool gPlatformHttp::OnNameAllowed(tString const& name)
 {
     // the word lists come with moderation; without it any name goes
@@ -1898,6 +1941,7 @@ void gPlatformHttp::UpdateHeartbeat(std::chrono::steady_clock::time_point now)
     heartbeat.protocolMin = protocol.first;
     heartbeat.protocolMax = protocol.second;
     heartbeat.platformLogin = config_.loginEnabled;
+    heartbeat.rubber = config_.rubber ? config_.rubber() : -1;
     // what is in force: sanctions and reports are fixed at start; the chat filter can be
     // turned off while the server runs (PLATFORM_CHAT_FILTER, followed in Update())
     heartbeat.moderation.chatFilter = config_.chatFilter && (this != sg_platformHttp || sg_platformChatFilter);
@@ -1947,6 +1991,15 @@ void gPlatformHttp::ApplyCommands(std::vector<gPlatformCommand> const& commands)
                 social_.Deliver(text("gid"), text("kind"), text("text"));
             continue;
         }
+        if (command.type == "player_notice")
+        {
+            // a staff warning for one player, to every kind of client; the answer says if it reached them
+            if (!room_.Acknowledge(command.id))
+                continue;
+            applied = true;
+            ApplyNoticeCommand(command);
+            continue;
+        }
         bool const moderation = command.type == "sanction" || command.type == "unsanction" || command.type == "moderation_config" || command.type == "rename";
         if (!moderation)
         {
@@ -1966,6 +2019,31 @@ void gPlatformHttp::ApplyCommands(std::vector<gPlatformCommand> const& commands)
     // the acknowledgement (and a new state) goes out promptly
     if (applied)
         heartbeatSchedule_.MarkChanged();
+}
+
+void gPlatformHttp::ApplyNoticeCommand(gPlatformCommand const& command)
+{
+    gPlatformCommandResult result;
+    result.commandId = command.id;
+    result.type = command.type;
+    gPlatformNotice notice;
+    std::string error;
+    if (!gPlatformNotice::TryParse(command.data, notice, error))
+    {
+        Log("Platform: command " + std::to_string(command.id) + ": unusable player_notice (" + error + ").");
+        result.note = error;
+        Report(std::move(result));
+        return;
+    }
+    int const shown = moderation_.Notify(notice);
+    result.ok = shown > 0;
+    result.note = shown > 0 ? "shown to " + std::to_string(shown) + " connection" + (shown == 1 ? "" : "s") : "not in this room";
+    Report(std::move(result));
+}
+
+void gPlatformHttp::Report(gPlatformCommandResult result)
+{
+    Emit("command_result", [&](std::int64_t seq, std::int64_t time) { return CommandResultJson(seq, time, result); });
 }
 
 void gPlatformHttp::ApplyMoveCommand(gPlatformCommand const& command)
@@ -2155,6 +2233,7 @@ void gPlatformHttp::ProcessPendingLogins()
 
             pending.verified = true;
             pending.gid = claims.gid;
+            pending.playAs = claims.playAs;
             pending.sub = claims.sub;
             pending.roles = claims.roles;
             pending.token.clear();
@@ -2162,9 +2241,12 @@ void gPlatformHttp::ProcessPendingLogins()
 
         // a banned account is refused before it is logged in
         std::string banned;
-        if (!moderation_.AdmitLogin(userID, pending.gid, pending.sub, banned))
+        // "Play as": the player is the linked old id here; a ban of either id counts
+        std::string const& shown = pending.playAs.empty() ? pending.gid : pending.playAs;
+        if (!moderation_.AdmitLogin(userID, pending.gid, pending.sub, banned)
+            || (!pending.playAs.empty() && !moderation_.AdmitLogin(userID, pending.playAs, pending.sub, banned)))
         {
-            Log("Platform: login of " + who + " as " + ToUtf8(pending.gid) + " refused: banned.");
+            Log("Platform: login of " + who + " as " + ToUtf8(shown) + " refused: banned.");
             moderation_.EndConnection(userID, banned);
             i = pendingLogins_.erase(i);
             continue;
@@ -2175,7 +2257,7 @@ void gPlatformHttp::ProcessPendingLogins()
         std::string const previousUserId = moderation_.UserIdOf(userID);
         moderation_.SetUserId(userID, pending.sub);
         int const accessLevel = AccessLevelForRoles(pending.roles, config_.accessAdmin, config_.accessModerator, config_.accessStaff);
-        gPlatformLoginOutcome const outcome = config_.completeLoginAt(userID, pending.gid, accessLevel);
+        gPlatformLoginOutcome const outcome = config_.completeLoginAt(userID, shown, accessLevel);
         if (outcome != gPlatformLoginOutcome::Authenticated)
             moderation_.SetUserId(userID, previousUserId);
         if (outcome == gPlatformLoginOutcome::NoPlayerYet && !timedOut)
@@ -2187,13 +2269,13 @@ void gPlatformHttp::ProcessPendingLogins()
         switch (outcome)
         {
         case gPlatformLoginOutcome::Authenticated:
-            Log("Platform: " + who + " logged in as " + ToUtf8(pending.gid) + (pending.roles.empty() ? std::string() : " (roles " + ToUtf8(pending.roles) + ")") + ".");
+            Log("Platform: " + who + " logged in as " + ToUtf8(shown) + (pending.roles.empty() ? std::string() : " (roles " + ToUtf8(pending.roles) + ")") + ".");
             break;
         case gPlatformLoginOutcome::Refused:
-            Log("Platform: login of " + who + " as " + ToUtf8(pending.gid) + " refused by the server (already logged in or banned).");
+            Log("Platform: login of " + who + " as " + ToUtf8(shown) + " refused by the server (already logged in or banned).");
             break;
         case gPlatformLoginOutcome::NoPlayerYet:
-            Log("Platform: login of " + who + " as " + ToUtf8(pending.gid) + " dropped, no player appeared in time.");
+            Log("Platform: login of " + who + " as " + ToUtf8(shown) + " dropped, no player appeared in time.");
             break;
         }
         i = pendingLogins_.erase(i);

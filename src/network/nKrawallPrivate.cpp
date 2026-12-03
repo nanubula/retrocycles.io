@@ -41,6 +41,7 @@ the executable is not distributed).
 #include "tArray.h"
 
 #include <algorithm>
+#include <ctype.h>
 #include <string>
 #include <iostream>
 #include <sstream>
@@ -67,8 +68,6 @@ nKrawall::nMethod const * const * nKrawall::nMethod::LocalMethods()
 }
 
 #ifdef KRAWALL_SERVER
-
-#include <libxml/nanohttp.h>
 
 // crude login structure with not too many feathres
 struct nLogin
@@ -340,7 +339,7 @@ void nKrawall::CheckScrambledPassword( nCheckResultBase & result,
 
         // read URL content
         std::stringstream content;
-        int rc = FetchURL( data.fullAuthority, request.str().c_str(), content );
+        int rc = FetchURL( data.fullAuthority, request.str().c_str(), content, 10000, &result.fetchError );
 
         if (rc < 0)
         {
@@ -349,28 +348,7 @@ void nKrawall::CheckScrambledPassword( nCheckResultBase & result,
             return;
         }
 
-        // lots of string copying going on, probably should find a better way.
-        char * buf_temp = strdup( content.str().c_str() );
-        unsigned int len = strlen(buf_temp);
-
-        // get rid of newlines
-        for ( unsigned int i = 0; i < len; ++i )
-        {
-            if ( buf_temp[i] == '\n' )
-            {
-                buf_temp[i] = ' ';
-            }
-        }
-
-        // trailing spaces are ugly
-        while ( len > 0 && buf_temp[len-1] == ' ' )
-        {
-            buf_temp[len-1] = 0;
-            --len;
-        }
-
-        tString buf( buf_temp );
-        free( buf_temp );
+        // the answer's text never goes back to the player: fixed reasons only
 
         // catch various error codes
         if ( rc != 200 ) {
@@ -378,14 +356,14 @@ void nKrawall::CheckScrambledPassword( nCheckResultBase & result,
             switch ( rc )
             {
             case 404:
-                result.error = tOutput( "$login_error_nouser", buf );
+                result.error = tOutput( "$login_error_authority_nouser" );
                 break;
             case 403:
             case 401:
-                result.error = tOutput( "$login_error_password", buf );
+                result.error = tOutput( "$login_error_authority_password" );
                 break;
             default:
-                result.error = tOutput( "$login_error_unknown", rc, buf );
+                result.error = tOutput( "$login_error_authority_code", rc );
                 break;
             }
 
@@ -400,19 +378,19 @@ void nKrawall::CheckScrambledPassword( nCheckResultBase & result,
         // catch the same errros frm the server's response
         if ( ret == "unknown_user" )
         {
-            result.error = tOutput( "$login_error_nouser", buf );
+            result.error = tOutput( "$login_error_authority_nouser" );
             return;
         }
 
         if ( ret == "password_fail" )
         {
-            result.error = tOutput( "$login_error_password", buf );
+            result.error = tOutput( "$login_error_authority_password" );
             return;
         }
 
         if ( ret != "password_ok" )
         {
-            result.error << tOutput( "$login_error_unexpected_answer", "PASSWORD_OK ...", buf );
+            result.error << tOutput( "$login_error_authority_answer" );
             return;
         }
 
@@ -817,20 +795,77 @@ bool nKrawall::CustomAuthorityMethods(int userID, tString authority, tString & f
 }
 //  authority code END
 
-int nKrawall::FetchURL( tString const & authority, char const * query, std::ostream & target, int maxlen )
+// lets authority fetches reach loopback and private network addresses (LAN setups, tests)
+static bool sn_authorityAllowPrivate = false;
+static tSettingItem<bool> sn_authorityAllowPrivateConf("AUTHORITY_ALLOW_PRIVATE", sn_authorityAllowPrivate);
+static tAccessLevelSetter sn_authorityAllowPrivateLevel( sn_authorityAllowPrivateConf, tAccessLevel_Owner );
+
+// authorities fetched over https: "host" or "host=https host", separated by spaces or commas
+static tString sn_authorityHttps("");
+static tConfItemLine sn_authorityHttpsConf("AUTHORITY_HTTPS", sn_authorityHttps);
+static tAccessLevelSetter sn_authorityHttpsLevel( sn_authorityHttpsConf, tAccessLevel_Owner );
+
+static bool sn_PlainHost( std::string const & host )
+{
+    if ( host.empty() )
+        return false;
+    for ( char c : host )
+    {
+        if ( !isalnum( static_cast< unsigned char >( c ) ) && c != '.' && c != '-' && c != ':' )
+            return false;
+    }
+    return true;
+}
+
+static std::string sn_Lower( std::string text )
+{
+    for ( char & c : text )
+        c = static_cast< char >( tolower( static_cast< unsigned char >( c ) ) );
+    return text;
+}
+
+tString nKrawall::AuthorityURL( tString const & authority )
+{
+    std::string const full( authority );
+    std::string::size_type const slash = full.find( '/' );
+    std::string const host = sn_Lower( full.substr( 0, slash ) );
+    std::string const path = slash == std::string::npos ? std::string() : full.substr( slash );
+
+    std::string list( sn_authorityHttps );
+    std::replace( list.begin(), list.end(), ',', ' ' );
+    std::istringstream entries( list );
+    std::string entry;
+    while ( entries >> entry )
+    {
+        std::string::size_type const equals = entry.find( '=' );
+        std::string const from = sn_Lower( entry.substr( 0, equals ) );
+        std::string const to = equals == std::string::npos ? from : entry.substr( equals + 1 );
+        if ( from == host && sn_PlainHost( to ) )
+        {
+            return tString( ( "https://" + to + path + "/armaauth/0.1/" ).c_str() );
+        }
+    }
+
+    return tString( ( "http://" + full + "/armaauth/0.1/" ).c_str() );
+}
+
+int nKrawall::FetchURL( tString const & authority, char const * query, std::ostream & target, int maxlen, tString * error )
 {
     // compose real URL
     std::ostringstream fullURL;
-    fullURL << "http://" << authority << "/armaauth/0.1/";
+    fullURL << AuthorityURL( authority );
     fullURL << query;
-
-    //con << fullURL.str() << "\n";
 
     // better not. output is not thread safe.
     // con << "Fetching authentication URL " << fullURL.str() << "\n";
 
+    tResourceManager::FetchOptions options( maxlen > 0 ? static_cast< size_t >( maxlen ) : 0 );
+    options.followRedirects = false;
+    options.publicAddressesOnly = true;
+    options.allowPrivateAddresses = sn_authorityAllowPrivate;
+
     // fetch URL
-    int ret = tResourceManager::FetchURI(fullURL.str().c_str(), target);
+    int ret = tResourceManager::FetchURI(fullURL.str().c_str(), target, options, error);
     if (ret < 0)
         return -1;
     return ret;

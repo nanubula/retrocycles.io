@@ -44,7 +44,7 @@ RUN RELEASE_TAG="${RELEASE_TAG}" ./bootstrap.sh \
     && /src/configure --prefix=/opt/armagetronad \
         --disable-glout --enable-authentication --with-zthread \
         --disable-sysinstall --disable-useradd --disable-etc --disable-desktop --disable-uninstall \
-        --enable-webrtc --enable-platform --with-libdatachannel=/opt/libdatachannel \
+        --enable-webrtc --enable-platform --enable-curl --with-libdatachannel=/opt/libdatachannel \
     && make -j"$(nproc)" && make install
 
 ########################################

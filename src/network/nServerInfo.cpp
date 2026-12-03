@@ -2433,8 +2433,12 @@ nServerInfo::SettingsDigest::SettingsDigest()
   ,  acceleration_(0)
   ,  rubberWallHump_(0)
   ,  rubberHitWallRatio_(0)
+  ,  wallsLength_(-1)
+  ,  rubber_(-1)
 {
 }
+
+unsigned short const nServerInfo::SettingsDigest::ExtensionMarker;
 
 void nServerInfo::SettingsDigest::SetFlag( Flags flag, bool set )
 {
@@ -2888,6 +2892,14 @@ void nServerInfo::NetWriteThis( nMessage & m ) const
     m << settings_.rubberWallHump_;
     m << settings_.rubberHitWallRatio_;
     m << settings_.wallsLength_;
+
+    // the extension: a marker, then CYCLE_RUBBER (a server browser shows it). Stock 0.2.8, 0.2.9 and 0.4 readers stop
+    // after the walls length, so they ignore it
+    if( settings_.rubber_ >= 0 )
+    {
+        m.Write( SettingsDigest::ExtensionMarker );
+        m << settings_.rubber_;
+    }
 }
 
 // *******************************************************************************************
@@ -2969,10 +2981,28 @@ void nServerInfo::NetReadThis( nMessage & m )
         {
             settings_.wallsLength_ = -1;
         }
+
+        // our servers' extension (NetWriteThis); anything else after the walls length is not ours and is left unread
+        settings_.rubber_ = -1;
+        if( !m.End() )
+        {
+            unsigned short marker = 0;
+            m.Read( marker );
+            if( marker == SettingsDigest::ExtensionMarker && !m.End() )
+            {
+                REAL rubber = -1;
+                m >> rubber;
+                if( rubber >= 0 && rubber < 1e9 )
+                {
+                    settings_.rubber_ = rubber;
+                }
+            }
+        }
     }
     else
     {
         settings_.flags_ = 0;
+        settings_.rubber_ = -1;
     }
 
     userNamesOneLine_.Clear();

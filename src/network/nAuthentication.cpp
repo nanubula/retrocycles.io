@@ -619,6 +619,23 @@ static bool sn_IsLegalSpecialChar( char c )
 
 tString loginErrorLogFile("errors/login_error.txt");
 
+// The login error log takes no more lines once it is this large: failed logins
+// from outside must not fill the disk. The operator moves or deletes the file.
+static const std::streamoff sn_loginErrorLogMax = 4 * 1024 * 1024;
+
+static bool sn_OpenLoginErrorLog( std::ofstream & o )
+{
+    if ( !tDirectories::Var().Open( o, loginErrorLogFile, std::ios::app ) )
+        return false;
+    o.seekp( 0, std::ios::end );
+    if ( o.tellp() >= sn_loginErrorLogMax )
+    {
+        o.close();
+        return false;
+    }
+    return true;
+}
+
 // fetches info from remote authority
 bool nLoginProcess::FetchInfoFromAuthorityRemote()
 {
@@ -689,7 +706,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                     else if ( !sn_IsLegalSpecialChar(c) )
                     {
                         std::ofstream o;
-                        if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                        if (sn_OpenLoginErrorLog(o))
                         {
                             o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                             o << tOutput( "$login_error_invalidurl_illegal_hostname", authority ) << "\n";
@@ -708,7 +725,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                     else if ( !isdigit( c ) )
                     {
                         std::ofstream o;
-                        if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                        if (sn_OpenLoginErrorLog(o))
                         {
                             o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                             o << tOutput( "$login_error_invalidurl_illegal_port", authority ) << "\n";
@@ -729,7 +746,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                         if ( slash )
                         {
                             std::ofstream o;
-                            if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                            if (sn_OpenLoginErrorLog(o))
                             {
                                 o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                                 o << tOutput( "$login_error_invalidurl_slash", authority ) << "\n";
@@ -745,7 +762,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                         if (!isalnum(c) && c != '.' && c != '~' && !sn_IsLegalSpecialChar(c) )
                         {
                             std::ofstream o;
-                            if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                            if (sn_OpenLoginErrorLog(o))
                             {
                                 o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                                 o << tOutput( "$login_error_invalidurl_illegal_path", authority ) << "\n";
@@ -776,7 +793,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
             if ( slash )
             {
                 std::ofstream o;
-                if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                if (sn_OpenLoginErrorLog(o))
                 {
                     o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                     o << tOutput( "$login_error_invalidurl_slash", authority ) << "\n";
@@ -787,7 +804,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
             if ( port == 80 )
             {
                 std::ofstream o;
-                if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                if (sn_OpenLoginErrorLog(o))
                 {
                     o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                     o << tOutput( "$login_error_invalidurl_defaultport", authority ) << "\n";
@@ -799,7 +816,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
             if ( rawIP )
             {
                 std::ofstream o;
-                if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                if (sn_OpenLoginErrorLog(o))
                 {
                     o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                     o << tOutput( "$login_error_invalidurl_rawip", authority ) << "\n";
@@ -848,7 +865,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
 
         // try yo find a better method, fetch method list
         std::stringstream answer;
-        int rc = nKrawall::FetchURL( fullAuthority, "?query=methods", answer );
+        int rc = nKrawall::FetchURL( fullAuthority, "?query=methods", answer, 10000, &fetchError );
         bool CustomShorthandTest = false;
         bool CustomAuthorityTest = false;
 
@@ -870,7 +887,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                     if (response == -1)
                     {
                         std::ofstream o;
-                        if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                        if (sn_OpenLoginErrorLog(o))
                         {
                             o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                             o << displayError << "\n";
@@ -882,7 +899,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                     else if (response == 1)
                     {
                         fullAuthority = newAuthority;
-                        rc = nKrawall::FetchURL( fullAuthority, "?query=methods", answer );
+                        rc = nKrawall::FetchURL( fullAuthority, "?query=methods", answer, 10000, &fetchError );
                     }
                     break;
                 }
@@ -901,7 +918,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                     if (response == -1)
                     {
                         std::ofstream o;
-                        if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                        if (sn_OpenLoginErrorLog(o))
                         {
                             o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                             o << displayError << "\n";
@@ -913,7 +930,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                     else if (response == 1)
                     {
                         fullAuthority = newAuthority;
-                        rc = nKrawall::FetchURL( fullAuthority, "?query=methods", answer );
+                        rc = nKrawall::FetchURL( fullAuthority, "?query=methods", answer, 10000, &fetchError );
                     }
 
                     break;
@@ -924,7 +941,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
         if (rc < 0)
         {
             std::ofstream o;
-            if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+            if (sn_OpenLoginErrorLog(o))
             {
                 o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                 o << tOutput( "$login_error_invalidurl_notfound", authority ) << "\n";
@@ -960,7 +977,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                         if (!nKrawall::CustomShorthandMethods(userID, authority, fullAuthority, displayError, rc, id, methods))
                         {
                             std::ofstream o;
-                            if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                            if (sn_OpenLoginErrorLog(o))
                             {
                                 o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                                 o << displayError << "\n";
@@ -986,7 +1003,7 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                         if (!nKrawall::CustomAuthorityMethods(userID, authority, fullAuthority, displayError, rc, id, methods))
                         {
                             std::ofstream o;
-                            if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                            if (sn_OpenLoginErrorLog(o))
                             {
                                 o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                                 o << displayError << "\n";
@@ -1004,13 +1021,13 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
         if ( rc != 200 || id != "methods" )
         {
             std::ofstream o;
-            if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+            if (sn_OpenLoginErrorLog(o))
             {
                 o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
-                o << tOutput( "$login_error_nomethodlist", authority, rc, id + " " + methods ) << "\n";
+                o << tOutput( "$login_error_authority_methods", authority, rc ) << "\n";
                 o << "\n";
             }
-            return ReportAuthorityError( tOutput( "$login_error_nomethodlist", authority, rc, id + " " + methods ) );
+            return ReportAuthorityError( tOutput( "$login_error_authority_methods", authority, rc ) );
         }
 
 
@@ -1037,14 +1054,14 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
         query << "?query=params";
         query << "&method=" << nKrawall::EncodeString( method.method );
         std::ostringstream data;
-        int rc = nKrawall::FetchURL( fullAuthority, query.str().c_str(), data );
+        int rc = nKrawall::FetchURL( fullAuthority, query.str().c_str(), data, 10000, &fetchError );
 
         if ( rc != 200 )
         {
             if (rc < 0)
             {
                 std::ofstream o;
-                if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+                if (sn_OpenLoginErrorLog(o))
                 {
                     o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
                     o << tOutput( "$login_error_invalidurl_notfound", authority ) << "\n";
@@ -1053,13 +1070,13 @@ bool nLoginProcess::FetchInfoFromAuthorityRemote()
                 return ReportAuthorityError( tOutput( "$login_error_invalidurl_notfound", authority ) );
             }
             std::ofstream o;
-            if (tDirectories::Var().Open(o, loginErrorLogFile, std::ios::app))
+            if (sn_OpenLoginErrorLog(o))
             {
                 o << st_GetCurrentTime("[ %Y/%m/%d-%H:%M:%S ] ");
-                o << tOutput( "$login_error_nomethodproperties", authority, rc, data.str().c_str() ) << "\n";
+                o << tOutput( "$login_error_authority_params", authority, rc ) << "\n";
                 o << "\n";
             }
-            return ReportAuthorityError( tOutput( "$login_error_nomethodproperties", authority, rc, data.str().c_str() ) );
+            return ReportAuthorityError( tOutput( "$login_error_authority_params", authority, rc ) );
         }
 
         // read the properties
@@ -1350,6 +1367,12 @@ void nLoginProcess::Finish()
 
     // decorate console with correct sender ID
     nCurrentSenderID currentSender( userID );
+
+    // the reason of a failed authority fetch, for the server's console (the fetch ran on the login thread)
+    if ( !success && fetchError.Len() > 1 )
+    {
+        con << tOutput( "$login_error_fetch_log", authority, fetchError );
+    }
 
     // store success for next time
     nLoginPersistence::Find( userID ).userAuthFailedLastTime = !success;

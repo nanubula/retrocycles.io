@@ -78,6 +78,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tResourceManager.h"
 #include "nAuthentication.h"
 #include "gPlatformEvents.h"
+#include "gMatchPause.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -123,6 +124,8 @@ static tSettingItem<REAL> sg_lastChatBreakTimeConf( "LAST_CHAT_BREAK_TIME", sg_l
 
 static tString mapuri("0");
 static nSettingItem<tString> conf_mapuri("MAP_URI",mapuri);
+// a download address: the owner only
+static tAccessLevelSetter conf_mapuriLevel( conf_mapuri, tAccessLevel_Owner );
 
 #define DEFAULT_MAP "Anonymous/polygon/regular/square-1.0.1.aamap.xml"
 tString mapfile(DEFAULT_MAP);
@@ -1415,6 +1418,12 @@ void check_hs(){
 
 
 static tCONTROLLED_PTR(gGame) sg_currentGame;
+
+void sg_ShiftMatchClock( double seconds )
+{
+    if ( sg_currentGame )
+        sg_currentGame->ShiftMatchClock( seconds );
+}
 
 void sg_OutputOnlinePlayers()
 {
@@ -3769,6 +3778,12 @@ void gGame::StateUpdate(){
             static tString lastMapfile( DEFAULT_MAP );
             if ( nCLIENT != sn_GetNetState() && mapfile != lastMapfile )
             {
+                // a map with its own download address, "name(url)", needs the owner
+                if ( mapfile.StrPos( "(" ) >= 0 && conf_mapfile.GetSetting().GetSetLevel() > tAccessLevel_Owner )
+                {
+                    con << tOutput( "$map_file_url_refused", mapfile, lastMapfile );
+                    conf_mapfile.Set( lastMapfile );
+                }
                 if(sg_mapOnChangeInclude != "") st_Include(sg_mapOnChangeInclude);
                 try
                 {
@@ -4034,6 +4049,7 @@ void gGame::StateUpdate(){
             //con << ePlayerNetID::Ranking();
 
             se_PauseGameTimer(false, eTIMER_PAUSE_GAME);
+            sg_MatchPauseRoundStarted( rounds == 0, -PREPARE_TIME + 1 );
             sg_SoundPause( false, false );
             se_SyncGameTimer();
             sr_con.fullscreen=false;
@@ -5760,7 +5776,10 @@ bool gGame::GameLoop(bool input){
             }
 
             gPlatformEvents::Playing();
-            Analysis(gtime);
+            // a held match (MATCH_PAUSE, ready check) decides nothing
+            sg_MatchPauseTimestep(gtime);
+            if ( !sg_MatchHeld() )
+                Analysis(gtime);
 
             // wait for chatting players
             if ( sn_GetNetState()==nSERVER && gtime < sg_lastChatBreakTime + 1 )
@@ -6378,6 +6397,8 @@ static void sg_DeclareRoundWinner(std::istream &s)
     if (!winningTeam) return;
 
     sg_DeclareWinner(winningTeam, tOutput("$player_win_command"));
+    // a held match decides nothing: the organizer's winner ends the hold
+    sg_MatchPauseEnd();
 }
 
 static tConfItemFunc sg_DeclareRoundWinner_conf("DECLARE_ROUND_WINNER",&sg_DeclareRoundWinner);
@@ -6395,6 +6416,8 @@ static void sg_KillAllPlayers(std::istream &s)
             }
         }
     }
+    // a held match decides nothing: KILL_ALL ends the hold, so the round can end
+    sg_MatchPauseEnd();
 }
 
 static tConfItemFunc sg_KillAllPlayers_conf("KILL_ALL", &sg_KillAllPlayers);

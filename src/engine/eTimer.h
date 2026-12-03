@@ -106,6 +106,7 @@ enum eTimerPauseSource
     eTIMER_PAUSE_MENU = 2, // pause from opening the menu
     eTIMER_PAUSE_INACTIVE = 4, // pause from losing application focus
     eTIMER_PAUSE_GAME = 8, // pause by game control flow
+    eTIMER_PAUSE_MATCH = 16, // MATCH_PAUSE and ready checks on a server (gMatchPause.cpp)
     eTIMER_PAUSE_NONE = 0
 };
 

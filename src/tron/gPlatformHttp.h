@@ -195,6 +195,15 @@ private:
 };
 
 // what a heartbeat reports
+// what a command did, for the command_result event
+struct gPlatformCommandResult
+{
+    std::int64_t commandId{};
+    std::string type{};
+    bool ok{};
+    std::string note{};        // left out when empty
+};
+
 struct gPlatformHeartbeat
 {
     std::string bootId{};
@@ -211,6 +220,7 @@ struct gPlatformHeartbeat
     int protocolMin{};    // the network protocol versions a new client may speak
     int protocolMax{};    // (sn_CurrentVersion(): it overlaps the client's or the login is refused)
     bool platformLogin{}; // PLATFORM_LOGIN: login tokens are accepted
+    double rubber{-1};    // CYCLE_RUBBER now, for server browsers; below 0: left out
     struct Moderation     // the moderation in force (contract section 5)
     {
         bool chatFilter{}; // PLATFORM_CHAT_FILTER: chat is checked with the platform
@@ -289,6 +299,7 @@ struct gPlatformHttpConfig
     std::function<std::vector<ePlatformRosterPlayer>()> rosterPlayers{}; // default: ePlatform::RosterPlayers()
     std::function<std::pair<int, int>()> protocolVersions{}; // default: sn_CurrentVersion() min, max
     std::function<std::string()> serverMode{}; // default: SERVER_MODE, read at each heartbeat
+    std::function<double()> rubber{}; // default: CYCLE_RUBBER (the server info's settings digest)
     std::function<std::string(int userID)> roomTicketOf{}; // default: sn_PeerTicket(), the signalling URL's ?ticket=
     gPlatformRoomEffects room{};
     gPlatformModerationEffects moderation{}; // empty members: the running server (report: the event stream)
@@ -408,6 +419,7 @@ public:
     static std::string SocialUrl(std::string const& apiUrl, std::string const& serverId);
     static std::string ReportJson(std::int64_t seq, std::int64_t time, std::string const& data);
     static std::string PlayersMovedJson(std::int64_t seq, std::int64_t time, std::string const& data);
+    static std::string CommandResultJson(std::int64_t seq, std::int64_t time, gPlatformCommandResult const& result);
 
     // the answer of a command poll: commands sorted by id (at most MaxCommandsPerPoll) and
     // the cursor for the next poll; false and a reason if it is unusable
@@ -420,6 +432,8 @@ public:
 private:
     void OnServerStarted() override;
     void OnPlayerAuthenticated(ePlayerNetID& player, tString const& gid, char const* method) override;
+    void OnPlayerLoggedOut(ePlayerNetID& player) override;
+    bool OnChatMuted(ePlayerNetID& player) override;
     void OnRoundEnded(ePlatformRoundResult const& result) override;
     void OnMatchStarted(ePlatformMatchStart const& start) override;
     void OnDeath(ePlatformDeath const& death) override;
@@ -443,6 +457,8 @@ private:
     void ApplyCommands(std::vector<gPlatformCommand> const& commands);
     void ApplyModerationCommand(gPlatformCommand const& command);
     void ApplyMoveCommand(gPlatformCommand const& command);
+    void ApplyNoticeCommand(gPlatformCommand const& command); // player_notice: a staff warning, answered with command_result
+    void Report(gPlatformCommandResult result); // a command_result event
     void HandOverChat();
     void RunKicks();
 
@@ -505,6 +521,7 @@ private:
         bool refreshRequested{};
         bool verified{};
         std::string gid{};
+        std::string playAs{}; // the linked old id the platform vouches for
         std::string sub{};
         std::string roles{};
     };

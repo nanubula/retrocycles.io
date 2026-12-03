@@ -175,6 +175,14 @@ void ePlatform::PlayerAuthenticated(ePlayerNetID* player, tString const& gid)
     platform->OnPlayerAuthenticated(*player, gid, se_platformLoginMethod);
 }
 
+void ePlatform::PlayerLoggedOut(ePlayerNetID* player)
+{
+    ePlatform* platform = s_instance_;
+    if (!platform || !player)
+        return;
+    platform->OnPlayerLoggedOut(*player);
+}
+
 void ePlatform::RoundEnded(ePlatformRoundResult const& result)
 {
     if (s_instance_)
@@ -222,6 +230,14 @@ bool ePlatform::ChatSubmitted(ePlayerNetID* player, tColoredString const& line)
     if (!platform || !player || sn_GetNetState() != nSERVER)
         return false;
     return platform->OnChatSubmitted(*player, line);
+}
+
+bool ePlatform::ChatMuted(ePlayerNetID* player)
+{
+    ePlatform* platform = s_instance_;
+    if (!platform || !player || sn_GetNetState() != nSERVER)
+        return false;
+    return platform->OnChatMuted(*player);
 }
 
 bool ePlatform::NameAllowed(tString const& name)

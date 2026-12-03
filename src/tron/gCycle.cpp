@@ -57,6 +57,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "gRace.h"
 #include "gGame.h"
+#include "gMatchPause.h"
 
 #include "tMath.h"
 #include <stdlib.h>
@@ -6695,7 +6696,9 @@ bool gCycle::ActionOnQuit()
     if ( sn_GetNetState() == nSERVER )
     {
         TakeOwnership();
-        Kill("RAGEQUIT");
+        // a held match keeps the cycle where it stands (gMatchPause.h)
+        if ( !sg_MatchPauseKeepLeaver( player ) )
+            Kill("RAGEQUIT");
         return false;
     }
     else

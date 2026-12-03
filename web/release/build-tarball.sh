@@ -26,8 +26,8 @@ LDC_VERSION="${LDC_VERSION:-v0.24.5}"
 # the commit that tag names; a moved tag stops the build
 LDC_COMMIT="${LDC_COMMIT:-443f6934d9007eb7076ab7825ba330f355fcbead}"
 
-# libxml2, static. 2.14 is the last series with the HTTP client (xmlNanoHTTP), which the
-# server uses for authentication and resource downloads; 2.15 removed it.
+# libxml2, static (map and DTD parsing). Downloads and authority queries go through libcurl,
+# so libxml2's HTTP client is not needed.
 # The sum is from download.gnome.org (libxml2-<version>.sha256sum).
 LIBXML2_VERSION="2.14.6"
 LIBXML2_SHA256="7ce458a0affeb83f0b55f1f4f9e0e55735dbfc1a9de124ee86fb4a66b597203a"
@@ -36,7 +36,7 @@ LIBXML2_SHA256="7ce458a0affeb83f0b55f1f4f9e0e55735dbfc1a9de124ee86fb4a66b597203a
 CONFIGURE_FLAGS=(
     --disable-glout --enable-authentication --with-zthread
     --disable-sysinstall --disable-useradd --disable-etc --disable-desktop --disable-uninstall
-    --enable-webrtc --enable-platform --enable-binreloc
+    --enable-webrtc --enable-platform --enable-curl --enable-binreloc
 )
 
 # --- inside the build container ----------------------------------------------------------
@@ -49,8 +49,8 @@ in_container() {
         cmake ninja-build libssl-dev libcurl4-openssl-dev patchelf
     local jobs="${JOBS:-$(nproc)}"
 
-    # libxml2, static only, with the HTTP client; no Python, ICU, zlib or lzma (the server
-    # reads plain map files and DTDs)
+    # libxml2, static only, without the HTTP client (libcurl fetches); no Python, ICU, zlib or
+    # lzma (the server reads plain map files and DTDs)
     local xml_series="${LIBXML2_VERSION%.*}"
     curl -fsSL -o /tmp/libxml2.tar.xz \
         "https://download.gnome.org/sources/libxml2/$xml_series/libxml2-$LIBXML2_VERSION.tar.xz"
@@ -61,7 +61,7 @@ in_container() {
     tar -C /tmp -xJf /tmp/libxml2.tar.xz
     (cd "/tmp/libxml2-$LIBXML2_VERSION" &&
         ./configure --prefix=/opt/libxml2 --disable-shared --enable-static --with-pic \
-            --with-http --without-python --without-icu --without-zlib --without-lzma \
+            --without-http --without-python --without-icu --without-zlib --without-lzma \
             --without-readline --without-history &&
         make -j"$jobs" && make install)
 
@@ -108,6 +108,11 @@ in_container() {
     if readelf -d "$prefix/bin/armagetronad-dedicated" | grep -F NEEDED | grep -q libxml2; then
         readelf -d "$prefix/bin/armagetronad-dedicated" | grep -F NEEDED
         echo "the server links libxml2 dynamically; stopping." >&2
+        exit 1
+    fi
+    if ! readelf -d "$prefix/bin/armagetronad-dedicated" | grep -F NEEDED | grep -q libcurl; then
+        readelf -d "$prefix/bin/armagetronad-dedicated" | grep -F NEEDED
+        echo "the server does not link libcurl; stopping." >&2
         exit 1
     fi
 

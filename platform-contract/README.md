@@ -920,6 +920,7 @@ Payload (a flat object: every member is a string or an integer, no nesting):
 | `exp` | integer | expiry, `iat + 60` |
 | `jti` | string | random, 128 bits, base64url |
 | `roles` | string | comma-separated platform roles, `""` for none (e.g. `"moderator"`); see below |
+| `play_as` | string, optional | "Play as": the old global id linked to the account that the player shows on this server, e.g. `cycler@forums`. Only when the account chose one. The platform checked the link, so it vouches for the id. A server that knows the member authenticates the player as this id (`gid` keeps naming the account and rule 7 still applies to it); a server that does not know it ignores it and uses `gid`. `name` is the handle for a server that is not official |
 
 A server accepts a token only if **all** hold:
 1. total length ≤ 2048 bytes; exactly three base64url parts (strict: no padding, no
@@ -1020,7 +1021,8 @@ must match the key's server.
 
 v0 event types: `server_started`, `player_authenticated`, `match_started`, `round_ended`, `death`,
 `match_ended`, `report` (a player's `/report`, section 5), `players_moved` (a `move_players` command
-ran, "Moving players" below), `client_connected` ("Clients" below), `player_left` ("Matches" below). Later versions add more; platforms must accept and store unknown types, and must not
+ran, "Moving players" below), `client_connected` ("Clients" below), `player_left` ("Matches" below),
+`command_result` (below). Later versions add more; platforms must accept and store unknown types, and must not
 require members a server may not send yet (`match`, `seconds`, `bot` and `place` in `round_ended` came
 with the match events; a server before them sends rounds only).
 
@@ -1030,6 +1032,11 @@ client logs in (before its players join, logged in or not). `client` is `"browse
 17: 0.2.9; the page speaks 17). `connection` is the connection's number (not a player's `netId`), reused after it closes. `ip`: the client's address without the port (left out when unknown); a platform
 should not keep it as is (Retrocycles stores a rough location in its place and drops the address). The platform counts
 connections by client with it.
+
+**command_result** (added later in v0): the answer to a `player_notice` command (section "GET .../commands"):
+`{"commandId": 41, "type": "player_notice", "ok": true, "note": "shown to 1 connection"}`. `ok`: the command did
+what it asked for. `note` (left out when empty): what it did, or why it did nothing. An older server sends no
+`command_result`.
 
 **Players in events.** A player is named the same way everywhere: `name` (without colour codes), `gid`
 (the authenticated global id, `null` if the player is not authenticated; never set for a bot), `bot`
@@ -1104,6 +1111,7 @@ promptly, at most once per second, when its player counts change or it applied a
   "protocolMin": 0,
   "protocolMax": 17,
   "platformLogin": true,
+  "rubber": 5,
   "moderation": { "chatFilter": true, "sanctions": true, "reports": true },
   "players": [
     { "netId": 12, "gid": "g-7f3a9c01@retrocycles", "ping": 42, "spectator": false, "client": "browser" },
@@ -1138,6 +1146,10 @@ promptly, at most once per second, when its player counts change or it applied a
   overlap it is refused at login ("incompatible"). The program `version` string says nothing
   about this; compatibility is decided on these.
 - `platformLogin`: the `PLATFORM_LOGIN` setting (the server accepts login tokens).
+- `rubber`: the `CYCLE_RUBBER` setting now (a number, 0 or more), for server browsers. Added
+  later in v0: a heartbeat without it comes from an older server, whose rubber is unknown. The
+  same number is in the server's big server info, after the settings digest's walls length,
+  behind the marker word `0x7263` (stock clients stop reading before it).
 - `moderation`: the moderation of section 5 in force on this server, each a boolean:
   `chatFilter` (`PLATFORM_CHAT_FILTER`: chat lines are checked with the platform before
   delivery; it follows the setting while the server runs, but a filter off at start stays
@@ -1220,6 +1232,7 @@ ones are cut):
 | `rename` | `gid`, `name`, `reason` | renames the player logged in as `gid` to `name` (the server's `RENAME`: the client cannot change it back until it reconnects) and tells them `reason`. |
 | `move_players` | `moveId`, `target`, `gids`, `when`, `reason`, `expiresAt` | sends players to another room ("Moving players" below) and reports it with a `players_moved` event. |
 | `player_message` | `gid`, `kind` (`message`/`notice`), `text` | prints `text` (UTF-8, at most 400 characters) on the console of the desktop players logged in as `gid`, a `message` in the whisper's pink; never to a browser client ("Friends in the rooms" below). Only with `PLATFORM_SOCIAL 1`. |
+| `player_notice` | `id`, `text`, `target` (`{type: "account", userId, gids}` or `{type: "connection", bootId, conn, ip, name}`) | a staff warning for one player (the platform's report `warn` action): `text` ("Warning from the Retrocycles staff: <reason>", colour codes removed) as a console line and a centre message in red (`0xff4040`) to that player's connections only, any client (browser, desktop, stock). A connection matches only in its own boot, with the same address (else the same name). A text over 64 characters centres only its heading. Answered with a `command_result`: `ok` true and `note` `shown to N connections`, or `ok` false and `not in this room`. Independent of `PLATFORM_SANCTIONS`. An older room ignores it (no answer): the platform then keeps the warning on the account for the page. |
 
 The moderation commands (`sanction`, `unsanction`, `moderation_config`, `rename`) are only
 applied by a server whose sanctions are on (`PLATFORM_SANCTIONS 1`); otherwise they are
@@ -1469,11 +1482,11 @@ that address.
   - `{"type": "connection", "serverId", "bootId", "conn", "name"}`: the player on network
     connection `conn` of that server run (from a chat line or a report: section "Chat lines"). It ends
     when that connection does. For players who are not logged in. `mute` and `kick` only.
-  - `{"type": "address", "ip"}`: players **not logged in** from this IP address. `ban` only, and only
+  - `{"type": "address", "ip"}`: players from this IP address **without a login token** (not logged in, or logged in through an authority). `ban` only, and only
     short (Retrocycles: at most 24 hours; longer only after review). A new connection from the
-    address gets `PLATFORM_IP_BAN_GRACE` seconds to log in (a browser's token login, armathentication);
+    address gets `PLATFORM_IP_BAN_GRACE` seconds to log in with a login token (a guest's too);
     if it has not, it ends with the reason (the ban arriving again, or in a refreshed list, does not
-    cut that time short). Logged-in players from the address are never affected.
+    cut that time short). Players with a token login from the address are not affected; when one logs out, the grace starts again.
 - `until`: Unix seconds when it ends, `null` for never (`ban` only). A server drops sanctions whose
   time is over (by its own clock) and never enforces them. A `kick` has no duration (its `until` is
   its `createdAt`): a server applies it when it arrives and keeps nothing.

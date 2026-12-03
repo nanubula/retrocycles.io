@@ -30,9 +30,7 @@ the server. Its settings, logs and state live in `/home/arma/servers/default`. (
 keep theirs in `~/.armagetronad-dedicated`; read that path for
 `~/servers/default` in this guide.) Running `ap.sh` again updates.
 `sudo AP_USER=arma bash ap.sh --from-source` builds the source instead (10-20 minutes; also what
-it does on other architectures). Do not build from source on Ubuntu 26.04: its libxml2 (2.15)
-has no HTTP client, so such a server cannot download maps or check global logins. The release
-has its own libxml2 and works there.
+it does on other architectures).
 
 One machine can run several servers: `sudo retrocycles-server add <name>` adds one with its own
 settings and ports (section 7, "Several servers on one machine"). To start the servers with your
@@ -64,7 +62,8 @@ cmake --build libdatachannel/build -j"$(nproc)" && sudo cmake --install libdatac
 ```
 
 (Debian/Ubuntu build packages: `cmake ninja-build libssl-dev` plus the game's usual
-`autoconf automake libtool pkg-config bison g++ make libxml2-dev libzthread-dev`.)
+`autoconf automake libtool pkg-config bison g++ make libxml2-dev libzthread-dev
+libcurl4-openssl-dev`.)
 
 Then the server, as usual; `configure` turns browser support on by itself when it finds the library:
 
@@ -74,6 +73,11 @@ mkdir -p build && cd build
 ../configure --enable-dedicated --disable-glout --with-libdatachannel=/opt/libdatachannel
 make -j"$(nproc)" && sudo make install
 ```
+
+The server downloads maps and checks global logins with libcurl (`libcurl4-openssl-dev`):
+`configure` uses it when it finds it and prints `Fetch URLs with libcurl: true`. Without libcurl
+it falls back to libxml2's HTTP client, which libxml2 2.15 and newer (Ubuntu 26.04) no longer
+have; `--enable-curl` makes a missing libcurl an error.
 
 `configure` prints `Browser clients (WebRTC): yes`. If it says `no`, it also printed a
 `WARNING: Building WITHOUT browser support` saying why. `--enable-webrtc` makes a missing
@@ -109,6 +113,7 @@ The defaults, all overridable in `settings_custom.cfg` or `autoexec.cfg`:
 | `WEBRTC_SIGNAL_BIND` | empty = every interface | `127.0.0.1` when a local reverse proxy fronts it (section 5) |
 | `WEBRTC_PORT_MIN` / `WEBRTC_PORT_MAX` | `0` / `0` = one UDP port, `SERVER_PORT` + 1000, shared by all browser players | a range gives each player its own port from it; a single port (`MIN` = `MAX`) is shared |
 | `WEBRTC_PUBLIC_IP` | empty | your public IPv4 if the server sits behind 1:1 NAT or a port forward (the address the browser must send to) |
+| `WEBRTC_ALLOW_PRIVATE_CANDIDATES` | `0` | `1` on a LAN server: browsers may then name private and loopback addresses for the connection (with `0` the server sends its checks only to public addresses) |
 | `WEBRTC_TRUSTED_PROXIES` | `127.0.0.0/8 ::1` | proxies whose `X-Forwarded-For` is believed (section 5) |
 | `WEBRTC_WEBSOCKET_ENABLE` | `0` | game packets over the WebSocket for browsers without WebRTC (section 5) |
 | `WEBRTC_PENDING_PER_SOURCE` | `16` | connections still being set up (not yet logged in) one address (an IPv6 /48) may have; more are refused |
@@ -456,6 +461,17 @@ Old sty+ct+ap servers take desktop players only. They cannot be on the Retrocycl
 
 ## Notes
 
+- Matches with a referee: `MATCH_PAUSE [reason]` holds the game at once, also in the middle of a
+  round (chat goes on, the time limit does not count the held time). `MATCH_RESUME` starts a
+  ready check: play goes on when every player has typed `/ready` (`/unready` takes it back), then
+  `READY_CHECK_COUNTDOWN` seconds (default 3). `READY_CHECK` holds the game for a check at any
+  time, `MATCH_FORCE_START` ends a pause or a check without waiting. `READY_CHECK_NEW_MATCH 1`
+  holds each match's first round in its countdown for a check; `READY_CHECK_MIN_TEAM_PLAYERS`
+  makes a check wait for that many players in each team. A player who drops during a hold keeps
+  the place until play goes on, and gets it back on return (the same login, or the same name from
+  the same address). `SET_TEAM_SCORE <team> <score>` sets a team's match score, for example to go
+  on with a match a crash stopped. The ladder log gets `MATCH_PAUSED`, `MATCH_RESUMED`,
+  `READY_CHECK_*`, `PLAYER_READY`, `PLAYER_NOT_READY` and `MATCH_SCORE_SET`.
 - The signalling port is unauthenticated, like the game port. A connection costs almost nothing
   until it sends a valid offer (only then does the server set up WebRTC for it), silent ones are
   closed after 10 s, and the limits above cap how many can be in setup at once. If you do not want

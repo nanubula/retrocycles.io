@@ -214,6 +214,11 @@ public:
         REAL rubberHitWallRatio_;  //!< characteristic rubber number: maximum ratio of time spent sitting on walls to total time
         REAL wallsLength_;         //!< length of walls (divided by speed, so it's in seconds)
 
+        // sent after the fields above behind ExtensionMarker, so stock clients read the digest as before and ignore it
+        REAL rubber_;              //!< CYCLE_RUBBER itself, as players name it; -1: the server did not send it
+
+        static unsigned short const ExtensionMarker = 0x7263; //!< "rc": the extension fields follow
+
         SettingsDigest();
     };
 
@@ -328,6 +333,7 @@ public:
     const tString& Options()			const	{ return options_;  }
     const tString& Release()			const	{ return release_;  }
     const tString& Url()				const	{ return url_;  }
+    const SettingsDigest& Settings()	const	{ return settings_; }
 
     REAL           Score()            const	{return score;}
 

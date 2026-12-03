@@ -111,7 +111,13 @@ public:
     void StartNewMatch();
 
     void StartNewMatchNow();
+
+    //! moves the match start, so that LIMIT_TIME does not count a held match
+    void ShiftMatchClock( double seconds ){ startTime += seconds; }
 };
+
+//! the current game's ShiftMatchClock, if there is a game
+void sg_ShiftMatchClock( double seconds );
 
 void update_settings( bool const * goon = 0 );
 

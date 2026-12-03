@@ -274,6 +274,16 @@ gPlatformTokenError gPlatformLoginToken::Verify(std::string const& token,
         !sg_TryGetString(payload, "jti", read.jti) ||
         !sg_TryGetString(payload, "roles", read.roles))
         return gPlatformTokenError::Malformed;
+    // optional: name@authority of another authority; anything else counts as not there
+    if (sg_TryGetString(payload, "play_as", read.playAs))
+    {
+        std::size_t const playAt = read.playAs.rfind('@');
+        if (playAt == std::string::npos || playAt == 0 || playAt + 1 >= read.playAs.size()
+            || read.playAs.compare(playAt + 1, std::string::npos, authority) == 0)
+            read.playAs.clear();
+    }
+    else
+        read.playAs.clear();
 
     // rule 2: algorithm and key
     if (alg != "EdDSA")

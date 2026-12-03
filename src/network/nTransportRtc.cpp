@@ -79,6 +79,7 @@ static tSettingItem<tString> sn_webRtcPublicIpConf("WEBRTC_PUBLIC_IP", sn_webRtc
    the signalling server starts. The whole line counts (blanks separate entries). */
 static tString sn_webRtcTrustedProxies("127.0.0.0/8 ::1");
 static tConfItemLine sn_webRtcTrustedProxiesConf("WEBRTC_TRUSTED_PROXIES", sn_webRtcTrustedProxies);
+static tAccessLevelSetter sn_webRtcTrustedProxiesConfLevel(sn_webRtcTrustedProxiesConf, tAccessLevel_Owner);
 
 /* whether a browser may ask for its game packets on the signalling WebSocket instead of a
    data channel, for browsers that are not allowed WebRTC (a Discord Activity); off, it is
@@ -127,6 +128,13 @@ static tSettingItem<int> sn_webRtcHandshakeTimeoutConf("WEBRTC_HANDSHAKE_TIMEOUT
    for a free slot is not cut off */
 static int sn_webRtcLoginTimeout = 60;
 static tSettingItem<int> sn_webRtcLoginTimeoutConf("WEBRTC_LOGIN_TIMEOUT", sn_webRtcLoginTimeout);
+
+/* whether remote ICE candidates may name loopback, link-local, private or other
+   non-public addresses, or a host name; off (the default), the server only sends
+   connectivity checks to public address literals. A LAN server turns it on */
+static bool sn_webRtcAllowPrivateCandidates = false;
+static tSettingItem<bool> sn_webRtcAllowPrivateCandidatesConf("WEBRTC_ALLOW_PRIVATE_CANDIDATES",
+                                                              sn_webRtcAllowPrivateCandidates);
 
 //! label of the one data channel that carries the game protocol
 static char const* sn_webRtcChannelLabel = "aa";
@@ -364,22 +372,22 @@ void nTransportRtc::Shutdown()
     }
 
     std::map<unsigned short, nRtcPeerPtr> peers;
+    std::vector<nRtcPeerParts> parts;
     {
         std::lock_guard<std::mutex> lock(peerMutex_);
         peers.swap(peers_);
         // an offer still in flight on a library thread must not attach a connection now (CreateConnection)
         for (auto& entry : peers)
+        {
             entry.second->closed = true;
+            parts.push_back(TakeParts(*entry.second));
+        }
     }
 
     // drop the peers outside the lock; destroying a connection joins its threads
-    for (auto& entry : peers)
-    {
-        if (entry.second->connection)
-            entry.second->connection->resetCallbacks();
-        if (entry.second->signal)
-            entry.second->signal->resetCallbacks();
-    }
+    for (nRtcPeerParts& part : parts)
+        ReleaseParts(part);
+    parts.clear();
     peers.clear();
 
 #ifndef WIN32
@@ -492,6 +500,15 @@ void nTransportRtc::OnSignalClient(std::shared_ptr<rtc::WebSocket> const& socket
         return;
     }
 
+    // the request target is known once the upgrade is done: a trusted proxy's client is
+    // counted from then on, before it says anything (OnSignalOpen)
+    socket->onOpen(
+        [this, weak]()
+        {
+            if (nRtcPeerPtr strong = weak.lock())
+                OnSignalOpen(strong);
+        });
+
     socket->onMessage(
         [this, weak](rtc::binary data)
         {
@@ -532,7 +549,30 @@ void nTransportRtc::OnSignalClient(std::shared_ptr<rtc::WebSocket> const& socket
             }
         });
 
+    if (socket->isOpen())
+        OnSignalOpen(peer);
+
     // the watchdog gives up on this socket if nothing useful comes of it (ExpirePending)
+}
+
+// *******************************************************************************************
+// *
+// *	OnSignalOpen
+// *
+// *******************************************************************************************
+//!
+//!		@param	peer	the peer whose signalling socket just finished its WebSocket upgrade
+//!
+//!     Finds the client now (ResolveClient), so a trusted proxy's sockets count against
+//!     the client they forward from the start; one over WEBRTC_PENDING_PER_SOURCE is
+//!     refused and closed at once.
+// *******************************************************************************************
+
+void nTransportRtc::OnSignalOpen(nRtcPeerPtr const& peer)
+{
+    peer->opened = true;
+    if (!peer->clientResolved.exchange(true))
+        ResolveClient(peer);
 }
 
 // *******************************************************************************************
@@ -550,7 +590,7 @@ void nTransportRtc::OnSignalClient(std::shared_ptr<rtc::WebSocket> const& socket
 
 bool nTransportRtc::CreateConnection(nRtcPeerPtr const& peer)
 {
-    if (peer->connection)
+    if (GetConnection(peer))
         return true;
 
     rtc::Configuration config;
@@ -615,13 +655,17 @@ bool nTransportRtc::CreateConnection(nRtcPeerPtr const& peer)
                 OnChannel(strong, channel);
         });
 
+    bool attached = false;
     {
         // a peer the game thread gave up on meanwhile (ExpirePending) gets none
         std::lock_guard<std::mutex> lock(peerMutex_);
         if (!peer->closed && peer->signal)
+        {
             peer->connection = connection;
+            attached = true;
+        }
     }
-    if (!peer->connection)
+    if (!attached)
     {
         connection->resetCallbacks();
         return false;
@@ -725,7 +769,7 @@ void nTransportRtc::ExpirePending()
                 long long const age =
                     std::chrono::duration_cast<std::chrono::milliseconds>(now - peer->accepted).count();
                 expiry = nRtcPendingExpired(age, peer->gotMessage, 1000LL * sn_webRtcSignalTimeout,
-                                            1000LL * sn_webRtcHandshakeTimeout);
+                                            1000LL * sn_webRtcHandshakeTimeout, peer->opened);
             }
             if (expiry == nRtcPending_Alive)
                 continue;
@@ -808,6 +852,47 @@ std::shared_ptr<rtc::WebSocket> nTransportRtc::GetSignal(nRtcPeerPtr const& peer
     return peer->signal;
 }
 
+//! its peer connection, NULL if it has none (yet, or any more)
+std::shared_ptr<rtc::PeerConnection> nTransportRtc::GetConnection(nRtcPeerPtr const& peer)
+{
+    std::lock_guard<std::mutex> lock(peerMutex_);
+    return peer->connection;
+}
+
+// *******************************************************************************************
+// *
+// *	TakeParts
+// *
+// *******************************************************************************************
+//!
+//!		@param	peer	a peer that is closed; the caller holds peerMutex_
+//!		@return			its connection, channel and socket, which the peer no longer holds
+//!
+// *******************************************************************************************
+
+nTransportRtc::nRtcPeerParts nTransportRtc::TakeParts(nRtcPeer& peer)
+{
+    nRtcPeerParts parts;
+    parts.connection.swap(peer.connection);
+    parts.channel.swap(peer.channel);
+    parts.signal.swap(peer.signal);
+    return parts;
+}
+
+//! clears the callbacks and lets the parts go; never under peerMutex_ (a connection joins its threads)
+void nTransportRtc::ReleaseParts(nRtcPeerParts& parts)
+{
+    if (parts.connection)
+        parts.connection->resetCallbacks();
+    if (parts.channel)
+        parts.channel->resetCallbacks();
+    if (parts.signal)
+        parts.signal->resetCallbacks();
+    parts.signal.reset();
+    parts.channel.reset();
+    parts.connection.reset();
+}
+
 // *******************************************************************************************
 // *
 // *	OnSignalMessage
@@ -822,14 +907,21 @@ std::shared_ptr<rtc::WebSocket> nTransportRtc::GetSignal(nRtcPeerPtr const& peer
 void nTransportRtc::OnSignalMessage(nRtcPeerPtr const& peer, std::string const& text)
 {
     // the handshake is over once a message arrives, so the request target is known
+    // (normally OnSignalOpen resolved the client already)
+    peer->opened = true;
     if (!peer->clientResolved.exchange(true) && !ResolveClient(peer))
         return; // refused: its forwarded client has too many handshakes in flight
     if (peer->closed)
         return;
 
-    nRtcSignal signal;
-    if (!nRtcTryParseSignal(text, signal) || peer->websocket)
+    if (peer->websocket)
         return;
+    nRtcSignal signal;
+    if (!nRtcTryParseSignal(text, signal))
+    {
+        OnBadSignal(peer, std::string());
+        return;
+    }
     peer->gotMessage = true;
 
     if (signal.type == "websocket")
@@ -841,20 +933,61 @@ void nTransportRtc::OnSignalMessage(nRtcPeerPtr const& peer, std::string const& 
     // the peer connection exists from the offer on; anything before it is ignored
     if (signal.type == "offer" && !CreateConnection(peer))
         return;
-    if (!peer->connection)
+    std::shared_ptr<rtc::PeerConnection> const connection = GetConnection(peer);
+    if (!connection)
+        return;
+
+    // only public addresses get connectivity checks (WEBRTC_ALLOW_PRIVATE_CANDIDATES)
+    bool const allowPrivate = sn_webRtcAllowPrivateCandidates;
+    if (signal.type == "candidate" && !nRtcRemoteCandidateAllowed(signal.candidate, allowPrivate))
         return;
 
     try
     {
         if (signal.type == "offer" || signal.type == "answer")
-            peer->connection->setRemoteDescription(rtc::Description(signal.sdp, signal.type));
+            connection->setRemoteDescription(
+                rtc::Description(nRtcFilterRemoteCandidates(signal.sdp, allowPrivate), signal.type));
         else if (signal.type == "candidate")
-            peer->connection->addRemoteCandidate(rtc::Candidate(signal.candidate, signal.mid));
+            connection->addRemoteCandidate(rtc::Candidate(signal.candidate, signal.mid));
     }
     catch (std::exception const& e)
     {
-        Report("WebRTC: bad " + signal.type + ": " + e.what());
+        OnBadSignal(peer, "WebRTC: connection " + std::to_string(peer->id) + ": bad " + signal.type + ": " + e.what());
     }
+}
+
+// *******************************************************************************************
+// *
+// *	OnBadSignal
+// *
+// *******************************************************************************************
+//!
+//!		@param	peer	the peer that sent a bad signalling message
+//!		@param	report	the console line for it, empty for none
+//!
+//!     Reports the first few bad messages of a peer and closes it at nRtcBadSignalClose.
+// *******************************************************************************************
+
+void nTransportRtc::OnBadSignal(nRtcPeerPtr const& peer, std::string const& report)
+{
+    nRtcBadSignalAction const action = nRtcOnBadSignal(++peer->badMessages);
+    if (action == nRtcBadSignal_Report && !report.empty())
+        Report(report);
+    if (action != nRtcBadSignal_Close || peer->closed.exchange(true))
+        return;
+
+    Report("WebRTC: connection " + std::to_string(peer->id) + " closed: too many bad signalling messages.");
+    if (std::shared_ptr<rtc::WebSocket> signal = GetSignal(peer))
+    {
+        try
+        {
+            signal->close();
+        }
+        catch (std::exception const&)
+        {
+        }
+    }
+    Wake();
 }
 
 // *******************************************************************************************
@@ -863,7 +996,7 @@ void nTransportRtc::OnSignalMessage(nRtcPeerPtr const& peer, std::string const& 
 // *
 // *******************************************************************************************
 //!
-//!		@param	peer	the peer whose signalling connection just delivered its first message
+//!		@param	peer	the peer whose signalling socket is open (upgrade done, or a first message)
 //!
 //!     Finds what the signalling connection says about the client: the client a trusted
 //!     proxy names, else the signalling socket's peer. Stored in peer->clientIp and
@@ -965,10 +1098,11 @@ bool nTransportRtc::ResolveClient(nRtcPeerPtr const& peer)
 void nTransportRtc::OnLocalDescription(nRtcPeerPtr const& peer)
 {
     std::shared_ptr<rtc::WebSocket> signal = GetSignal(peer);
-    if (!peer->connection || !signal || !signal->isOpen())
+    std::shared_ptr<rtc::PeerConnection> const connection = GetConnection(peer);
+    if (!connection || !signal || !signal->isOpen())
         return;
 
-    auto description = peer->connection->localDescription();
+    auto description = connection->localDescription();
     if (!description)
         return;
 
@@ -1019,7 +1153,8 @@ void nTransportRtc::OnChannel(nRtcPeerPtr const& peer, std::shared_ptr<rtc::Data
     try
     {
         rtc::Candidate local, remote;
-        if (peer->connection->getSelectedCandidatePair(&local, &remote))
+        std::shared_ptr<rtc::PeerConnection> const connection = GetConnection(peer);
+        if (connection && connection->getSelectedCandidatePair(&local, &remote))
         {
             nRtcIp parsed;
             auto address = remote.address();
@@ -1222,8 +1357,9 @@ void nTransportRtc::OnPayload(nRtcPeerPtr const& peer, int8 const* data, int len
 
 void nTransportRtc::Report(std::string const& message)
 {
+    // bounded: the game thread may be busy while the library threads have a lot to say
     std::lock_guard<std::mutex> lock(peerMutex_);
-    reports_.push_back(message);
+    nRtcQueueReport(reports_, reportsDropped_, message);
 }
 
 // *******************************************************************************************
@@ -1234,17 +1370,18 @@ void nTransportRtc::Report(std::string const& message)
 
 void nTransportRtc::Expire()
 {
-    std::vector<nRtcPeerPtr> gone;
+    std::vector<nRtcPeerParts> gone;
     std::vector<nAddress> addresses;
 
     {
+        // library threads still holding the peer see its members empty from here on
         std::lock_guard<std::mutex> lock(peerMutex_);
         for (auto i = peers_.begin(); i != peers_.end();)
         {
             if (i->second->closed)
             {
                 ids_.Release(i->first);
-                gone.push_back(i->second);
+                gone.push_back(TakeParts(*i->second));
                 addresses.push_back(i->second->address);
                 i = peers_.erase(i);
             }
@@ -1256,13 +1393,9 @@ void nTransportRtc::Expire()
     }
 
     // destroying a peer connection joins its threads; never do that under the lock
-    for (nRtcPeerPtr const& peer : gone)
-    {
-        if (peer->connection)
-            peer->connection->resetCallbacks();
-        if (peer->signal)
-            peer->signal->resetCallbacks();
-    }
+    for (nRtcPeerParts& parts : gone)
+        ReleaseParts(parts);
+    gone.clear();
 
     // the browser is gone: free its slot as soon as the transport knows, not after the game timeout
     for (nAddress const& address : addresses)
@@ -1404,13 +1537,17 @@ void nTransportRtc::OnDrainWakeFd()
     // the game thread is here, so this is the place to bury closed peers and to
     // say out loud what the library threads had to report
     std::vector<std::string> reports;
+    size_t dropped = 0;
     {
         std::lock_guard<std::mutex> lock(peerMutex_);
         reports.swap(reports_);
+        std::swap(dropped, reportsDropped_);
     }
 
     for (std::string const& report : reports)
         con << report.c_str() << "\n";
+    if (dropped)
+        con << "WebRTC: " << static_cast<int>(dropped) << " more console lines were not shown (too many at once).\n";
 
     ExpirePending();
     Expire();

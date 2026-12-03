@@ -12,12 +12,48 @@ public:
         ERROR_Unknown = -1,    // unknown error
         ERROR_Uri = -2,        // URI not well formed
         ERROR_FileAccess = -3, // target file not writable
+        ERROR_TooLarge = -4,   // the answer is larger than the limit
+        ERROR_Refused = -5,    // scheme, address or redirect not allowed
         ERROR_NotFound = 404,  // URI not found
         ERROR_NoAccess = 401   // Access denied
     };
 
-    // fetches an URI and stores it in the provided stream
-    static Result FetchURI(const char* URI, std::ostream& o);
+    //! the largest resource (map, configuration) a download may write
+    static const size_t MaxResourceBytes = 16 * 1024 * 1024;
+
+    //! how FetchURI may fetch
+    struct FetchOptions
+    {
+        explicit FetchOptions( size_t maxBytes_ )
+        : maxBytes( maxBytes_ ), followRedirects( true ), publicAddressesOnly( false ), allowPrivateAddresses( false ) {}
+
+        size_t maxBytes;            //!< the fetch fails when the answer has more bytes
+        bool followRedirects;       //!< follow redirects (to http and https only)
+        bool publicAddressesOnly;   //!< connect only to public addresses (checked on each connection, after name resolution)
+        bool allowPrivateAddresses; //!< with publicAddressesOnly: loopback and private networks are allowed too
+    };
+
+    //! fetches an URI (http:// or https:// only) and stores it in the provided stream.
+    //! Writes nothing to the console (it can run on a background thread): on failure,
+    //! error (if given) gets a short reason.
+    static Result FetchURI(const char* URI, std::ostream& o, FetchOptions const & options, tString * error = NULL);
+
+    //! true if the URI starts with http:// or https:// (any case)
+    static bool AllowedScheme( char const * URI );
+
+    //! the kinds of addresses a fetch can connect to
+    enum AddressKind
+    {
+        Address_Public,  //!< ordinary internet address
+        Address_Private, //!< loopback, private network, carrier grade NAT, unique local
+        Address_Refused  //!< unspecified, link-local, multicast, reserved, broadcast
+    };
+    //! classifies an IPv4 address (4 bytes, network order)
+    static AddressKind ClassifyIPv4( unsigned char const * address );
+    //! classifies an IPv6 address (16 bytes, network order); mapped and NAT64 IPv4 addresses as their IPv4
+    static AddressKind ClassifyIPv6( unsigned char const * address );
+    //! true if a fetch with the options may connect to an address of this kind
+    static bool AddressAllowed( AddressKind kind, FetchOptions const & options );
 
     //! Return the position of the resource in the cache
     static tString locateResource(const char *uri, const char *file);

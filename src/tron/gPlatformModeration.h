@@ -46,6 +46,10 @@ struct gPlatformChatPlayer
     std::string team{};   // team name without colour codes, empty if none
 
     bool LoggedIn() const noexcept { return !gid.empty(); }
+
+    // logged in with a platform login token (a guest's too): the platform vouches for the id, so
+    // sanctions on the connection's address no longer apply to it; a login through an authority is not
+    bool Vouched() const noexcept { return LoggedIn() && !userId.empty(); }
 };
 
 /* The local word filter (contract section 5, "The local word filter"). */
@@ -122,6 +126,24 @@ struct gPlatformSanction
     static bool TryParse(std::string const& json, gPlatformSanction& out, std::string& error);
 };
 
+/* A staff warning for one player (the player_notice command, contract section 3): its text, and who
+   (an account by userId or gids, or a connection of this boot by conn, checked by its address or name). */
+struct gPlatformNotice
+{
+    std::string id{};
+    std::string text{};       // "Warning from the Retrocycles staff: <reason>", UTF-8
+    std::string targetType{}; // account, connection
+    std::string userId{};
+    std::vector<std::string> gids{}; // lowercase
+    std::string bootId{};
+    int conn{};
+    std::string ip{};
+    std::string name{};
+
+    // parses the command's data (JSON text); false if unusable
+    static bool TryParse(std::string const& json, gPlatformNotice& out, std::string& error);
+};
+
 // what a chat line came to
 enum class gPlatformChatOutcome
 {
@@ -156,6 +178,7 @@ struct gPlatformModerationEffects
 {
     std::function<std::vector<gPlatformChatPlayer>()> players{};                // the human players now
     std::function<void(int conn, std::string const& text)> tell{};               // a console line to one connection
+    std::function<void(int conn, std::string const& text)> center{};             // a centre message to one connection
     std::function<void(int conn, std::string const& reason)> kick{};             // end a connection, logged like KICK
     std::function<bool(std::string const& gid, std::string const& name)> rename{}; // RENAME the player logged in as gid
     std::function<bool(std::string const& name, int requesterPlayerId, gPlatformChatPlayer& found)> find{}; // /msg-style lookup
@@ -262,12 +285,21 @@ public:
     void PlayerAuthenticated(gPlatformChatPlayer const& player);
 
     void ConnectionOpened(int conn, std::string const& ip, Clock::time_point now);
+    // a player of the connection logged out: its address counts again, as for a new connection
+    void PlayerLoggedOut(int conn, std::string const& ip, Clock::time_point now);
     // also ends the sanctions that name the connection (they never pass to its next player)
     void ConnectionClosed(int conn);
 
     /* Other commands. */
 
     bool Rename(std::string const& gid, std::string const& name, std::string const& reason);
+
+    // shows a staff warning to the players it names: a console line and a centre message in
+    // NoticeColor, to every client (browser, desktop, stock); returns the connections it reached
+    // (with sanctions off too: a warning is no sanction)
+    int Notify(gPlatformNotice const& notice);
+    static char const* const NoticeColor; // "0xff4040"
+    static std::size_t const MaxCenterNotice = 64; // longer: the centre says only the first words, the console has it all
 
     // ends a connection with a reason (through the effects)
     void EndConnection(int conn, std::string const& reason) { effects_.kick(conn, reason); }

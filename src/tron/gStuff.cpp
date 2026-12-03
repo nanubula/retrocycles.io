@@ -46,6 +46,8 @@ bool pp_tess_deb=0;
 // network setting item for the reesource repository from tResourceManager.cpp
 // may be dangerous, so it's disabled for now.
 static nSettingItem<tString> conf_res_repo("RESOURCE_REPOSITORY_SERVER", tResourceManager::resRepoServer);
+// where the server downloads from: the owner only
+static tAccessLevelSetter conf_res_repoLevel( conf_res_repo, tAccessLevel_Owner );
 
 static tConfItem<bool> grab("MOUSE_GRAB",su_mouseGrab);
 

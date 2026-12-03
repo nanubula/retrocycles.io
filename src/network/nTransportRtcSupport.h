@@ -22,6 +22,7 @@ GNU General Public License for more details.
 #ifndef ArmageTron_NTRANSPORTRTCSUPPORT_H
 #define ArmageTron_NTRANSPORTRTCSUPPORT_H
 
+#include <algorithm>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -489,7 +490,7 @@ private:
    `?X-Forwarded-For=<list>` or `?X-Real-IP=<address>`. That value is believed only
    when the socket peer is a trusted proxy (WEBRTC_TRUSTED_PROXIES). The virtual
    nAddress has room for IPv4 only; an IPv6 client is counted as a stable
-   pseudo-address in 240.0.0.0/4 derived from its /64. */
+   pseudo-address in 240.0.0.0/4 derived from its /56. */
 
 //! an IPv4 or IPv6 address; an IPv4-mapped IPv6 address is stored as IPv4
 struct nRtcIp
@@ -1095,6 +1096,112 @@ inline std::string nRtcDescribeIcePorts(nRtcIcePorts const& ports)
     return "UDP " + std::to_string(ports.begin) + "-" + std::to_string(ports.end);
 }
 
+/* Remote ICE candidates. The server sends connectivity checks to every address a client
+   names, so a candidate could point it at its own loopback, the cloud's link-local
+   metadata address or the private network of the host. Unless WEBRTC_ALLOW_PRIVATE_CANDIDATES
+   is set (a LAN server), only candidates with a public address literal are used; a client
+   behind NAT still connects through the checks it sends itself (peer reflexive) and its
+   public (srflx or relay) candidates. */
+
+//! true if the address is reachable on the public Internet: not loopback, link-local, private, shared, multicast or reserved
+inline bool nRtcIsPublicIp(nRtcIp const& ip)
+{
+    unsigned char const* b = ip.bytes;
+    if (!ip.v6)
+    {
+        if (b[0] == 0 || b[0] == 10 || b[0] == 127 || b[0] >= 224)
+            return false;                                  // this network, private, loopback, multicast, reserved
+        if (b[0] == 100 && (b[1] & 0xc0) == 64)
+            return false;                                  // 100.64.0.0/10, carrier-grade NAT
+        if (b[0] == 169 && b[1] == 254)
+            return false;                                  // link-local
+        if (b[0] == 172 && (b[1] & 0xf0) == 16)
+            return false;                                  // 172.16.0.0/12
+        if (b[0] == 192 && b[1] == 168)
+            return false;                                  // 192.168.0.0/16
+        if (b[0] == 192 && b[1] == 0 && b[2] == 0)
+            return false;                                  // 192.0.0.0/24, protocol assignments
+        if (b[0] == 198 && (b[1] & 0xfe) == 18)
+            return false;                                  // 198.18.0.0/15, benchmarking
+        return true;
+    }
+
+    bool zero96 = true;                                    // ::/96: unspecified, loopback, IPv4-compatible
+    for (int i = 0; i < 12; ++i)
+        zero96 = zero96 && b[i] == 0;
+    if (zero96)
+        return false;
+    if (b[0] == 0xff)
+        return false;                                      // multicast
+    if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80)
+        return false;                                      // fe80::/10, link-local
+    if ((b[0] & 0xfe) == 0xfc)
+        return false;                                      // fc00::/7, unique local
+    if (b[0] == 0xfe && (b[1] & 0xc0) == 0xc0)
+        return false;                                      // fec0::/10, old site-local
+    return true;
+}
+
+//! whether a remote "candidate:..." or "a=candidate:..." line may be used; other lines are not candidates and pass
+inline bool nRtcRemoteCandidateAllowed(std::string const& line, bool allowPrivate)
+{
+    size_t const start = line.compare(0, 2, "a=") == 0 ? 2 : 0;
+    if (allowPrivate || line.compare(start, 10, "candidate:") != 0)
+        return true;
+
+    // foundation component transport priority address port "typ" type ...
+    std::vector<std::string> fields;
+    size_t pos = start;
+    while (pos < line.size() && fields.size() < 8)
+    {
+        size_t const end = line.find(' ', pos);
+        fields.push_back(line.substr(pos, end == std::string::npos ? std::string::npos : end - pos));
+        if (end == std::string::npos)
+            break;
+        pos = end + 1;
+    }
+    if (fields.size() < 8 || fields[6] != "typ")
+        return false;
+
+    // a name (an mDNS ".local" one, or any other) is never looked up
+    nRtcIp ip;
+    if (!nRtcTryParseIp(fields[4], ip))
+        return false;
+    return nRtcIsPublicIp(ip);
+}
+
+//! the SDP without the candidate lines nRtcRemoteCandidateAllowed() refuses; *dropped counts them
+inline std::string nRtcFilterRemoteCandidates(std::string const& sdp, bool allowPrivate, int* dropped = nullptr)
+{
+    if (dropped)
+        *dropped = 0;
+    if (allowPrivate)
+        return sdp;
+
+    std::string out;
+    out.reserve(sdp.size());
+    size_t pos = 0;
+    while (pos < sdp.size())
+    {
+        size_t end = sdp.find('\n', pos);
+        end = end == std::string::npos ? sdp.size() : end + 1;
+
+        // the line without its ending, which stays exactly as it was
+        size_t lineEnd = end;
+        if (lineEnd > pos && sdp[lineEnd - 1] == '\n')
+            --lineEnd;
+        if (lineEnd > pos && sdp[lineEnd - 1] == '\r')
+            --lineEnd;
+
+        if (nRtcRemoteCandidateAllowed(sdp.substr(pos, lineEnd - pos), false))
+            out.append(sdp, pos, end - pos);
+        else if (dropped)
+            ++*dropped;
+        pos = end;
+    }
+    return out;
+}
+
 /* Handshakes in flight. A peer is
    pending from the accepted socket until its data channel opens or it agreed on the
    WebSocket path, and after that until the game has a logged in connection at its
@@ -1170,11 +1277,18 @@ enum nRtcPendingExpiry
     nRtcPending_Login      //!< established, but no logged in game connection in time
 };
 
-/* ageMs: since the socket was accepted; gotMessage: a valid signalling message arrived.
+//! milliseconds an accepted socket may take to finish its WebSocket upgrade, at most the silent timeout
+static long long const nRtcOpenTimeoutMs = 5000;
+
+/* ageMs: since the socket was accepted; gotMessage: a valid signalling message arrived;
+   opened: the WebSocket upgrade is done. A socket that is not open after
+   nRtcOpenTimeoutMs (or the silent timeout, if that is shorter) counts as silent.
    A timeout of 0 or less never expires. */
 inline nRtcPendingExpiry nRtcPendingExpired(long long ageMs, bool gotMessage, long long silentTimeoutMs,
-                                            long long handshakeTimeoutMs)
+                                            long long handshakeTimeoutMs, bool opened = true)
 {
+    if (!opened && silentTimeoutMs > 0 && ageMs >= std::min(silentTimeoutMs, nRtcOpenTimeoutMs))
+        return nRtcPending_Silent;
     if (!gotMessage && silentTimeoutMs > 0 && ageMs >= silentTimeoutMs)
         return nRtcPending_Silent;
     if (handshakeTimeoutMs > 0 && ageMs >= handshakeTimeoutMs)
@@ -1189,6 +1303,46 @@ inline nRtcPendingExpiry nRtcUnclaimedExpired(long long unclaimedMs, long long l
     if (loginTimeoutMs > 0 && unclaimedMs >= loginTimeoutMs)
         return nRtcPending_Login;
     return nRtcPending_Alive;
+}
+
+/* Bad signalling messages (unparsable, or refused by the library). Each one the library
+   refuses is a console line; a peer gets only the first few, and a peer that sends too
+   many bad messages is closed. */
+static int const nRtcBadSignalReports = 3; //!< bad messages per peer that are reported
+static int const nRtcBadSignalClose = 10;  //!< the bad message that closes the peer
+
+//! what to do with a peer's bad signalling message
+enum nRtcBadSignalAction
+{
+    nRtcBadSignal_Report, //!< say it on the console
+    nRtcBadSignal_Quiet,  //!< ignore it
+    nRtcBadSignal_Close   //!< close the peer
+};
+
+//! count: the peer's bad messages so far, this one included
+inline nRtcBadSignalAction nRtcOnBadSignal(int count)
+{
+    if (count >= nRtcBadSignalClose)
+        return nRtcBadSignal_Close;
+    if (count <= nRtcBadSignalReports)
+        return nRtcBadSignal_Report;
+    return nRtcBadSignal_Quiet;
+}
+
+//! console lines the library threads may queue before the game thread prints them
+static size_t const nRtcReportQueueMax = 256;
+
+//! queues line unless the queue holds cap lines already; then counts it in dropped and returns false
+inline bool nRtcQueueReport(std::vector<std::string>& queue, size_t& dropped, std::string const& line,
+                            size_t cap = nRtcReportQueueMax)
+{
+    if (queue.size() >= cap)
+    {
+        ++dropped;
+        return false;
+    }
+    queue.push_back(line);
+    return true;
 }
 
 //! whether a candidate type ("host", "srflx", "prflx", "relay", as in SDP) means packets come straight from the client
@@ -1219,11 +1373,13 @@ inline char const* nRtcAddressSourceName(nRtcAddressSource source)
 
 /* The IPv4 (network byte order) a virtual nAddress carries for this client.
    IPv4 is itself. IPv6 becomes 240.0.0.0/4 plus 28 bits of an FNV-1a hash of
-   the /64 prefix: the reserved block never holds a real client, one /64 is one
-   subscriber the way one IPv4 behind NAT is, and the same prefix always gets the
-   same value, so bans and per-IP limits keep working across sessions. prefixBytes is
-   how much of an IPv6 address is hashed; the default 8 is the /64. */
-inline unsigned int nRtcAttributionIPv4(nRtcIp const& ip, int prefixBytes = 8)
+   the /56 prefix: the reserved block never holds a real client, one /56 is one
+   subscriber the way one IPv4 behind NAT is (a subscriber commonly gets a /56 of
+   256 /64s, and each /64 would otherwise be a machine of its own for per-IP limits,
+   spam scoring and bans), and the same prefix always gets the same value, so bans
+   and per-IP limits keep working across sessions. prefixBytes is how much of an
+   IPv6 address is hashed; the default 7 is the /56. */
+inline unsigned int nRtcAttributionIPv4(nRtcIp const& ip, int prefixBytes = 7)
 {
     unsigned char out[4];
     if (!ip.v6)
@@ -1254,8 +1410,8 @@ inline unsigned int nRtcAttributionIPv4(nRtcIp const& ip, int prefixBytes = 8)
 
 /* The source a handshake counts against for WEBRTC_PENDING_PER_SOURCE
    (nRtcPendingSourceKey). IPv4 is the address itself. IPv6 is grouped by its /48, not
-   the /64 the player is attributed to: a subscriber commonly holds a /56 or a /48,
-   that is hundreds of /64s, each of which would get a cap of its own. Only ever
+   the /56 the player is attributed to: a subscriber may hold a /48, that is
+   256 /56s, each of which would get a cap of its own. Only ever
    compared with other source keys. */
 inline unsigned int nRtcPendingSourceIPv4(nRtcIp const& ip)
 {

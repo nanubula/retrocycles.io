@@ -144,6 +144,7 @@ public:												// public methods
     void			AddScore		( int s );
     void			ResetScore		(		);
     void			SetScore		( int s );
+    void			SetMatchScore	( int s );	// SetScore that leaves this round's score difference alone
 
     void 			AddScore		( int points,
                         const tOutput& reasonwin,

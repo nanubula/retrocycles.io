@@ -136,17 +136,6 @@ AC_ARG_ENABLE(glout,
        *) AC_MSG_ERROR(bad value ${enableval} for --enable-glout) ;;
      esac],)
 
-use_curl=auto
-AC_ARG_ENABLE(curl,
-     AC_HELP_STRING([--enable-curl],
-        [Use libcurl for http requests]),
-     [case "${enableval}" in
-       yes) use_curl=true ;;
-       no)  use_curl=false ;;
-       *) AC_MSG_ERROR(bad value ${enableval} for --enable-main) ;;
-     esac],[use_curl=auto])
-
-
 # consistency check of the three build flags	 
 test x$armamain = xfalse && build_dedicated=false build_regular=false
 test x$build_dedicated = xfalse && test x$build_regular = xfalse && armamain=false
@@ -185,6 +174,17 @@ AC_ARG_ENABLE(respawn,
 	AC_HELP_STRING([--enable-respawn],
 		[enable unsupported, hacky, impossible to deactivate at runtime, deathmatch mode. Use at your own risk. (default=disabled)]),,
 enable_respawn=no)
+
+use_curl=auto
+AC_ARG_ENABLE(curl,
+	AC_HELP_STRING([--enable-curl],
+		[use libcurl for downloads (maps, resources) and authority queries (default=auto: used when found, required when libxml2 has no HTTP client)]),
+	[case "${enableval}" in
+	  yes) use_curl=true ;;
+	  no)  use_curl=false ;;
+	  auto) use_curl=auto ;;
+	  *) AC_MSG_ERROR(bad value ${enableval} for --enable-curl) ;;
+	esac],[use_curl=auto])
 
 AC_ARG_ENABLE(platform,
 	AC_HELP_STRING([--enable-platform],
@@ -674,12 +674,38 @@ dnl *************************************************
 
 if test x$armamain = xtrue; then
 
-dnl gPlatform layer: its own libcurl check, so it does not depend on --enable-curl
+dnl *************************************************
+dnl         curl
+dnl *************************************************
+
+dnl libcurl downloads maps and resources and queries authorities (https,
+dnl redirects, byte limits, address checks). libxml2's nanoHTTP is the
+dnl fallback with --disable-curl; libxml2 2.15 and later have no HTTP client.
+have_curl=no
+if test x$use_curl != xfalse; then
+  PKG_CHECK_MODULES([LIBCURL], [libcurl >= 7], [have_curl=yes], [
+    if test x$use_curl = xtrue; then
+      AC_MSG_ERROR([libcurl not found (development files, found via pkg-config libcurl). Install it or configure with --disable-curl.])
+    fi
+    ])
+fi
+if test x$have_curl = xyes; then
+  AC_DEFINE(LIBCURL_PROTOCOL_HTTP, 1, [Define to fetch URLs with libcurl])
+  CPPFLAGS="$CPPFLAGS $LIBCURL_CFLAGS"
+  LIBS="$LIBS $LIBCURL_LIBS"
+  use_curl=true
+else
+  use_curl=false
+fi
+
+dnl gPlatform layer: needs libcurl even with --disable-curl
 if test x$enable_platform = xyes; then
+  if test x$have_curl != xyes; then
   PKG_CHECK_MODULES([PLATFORM_CURL], [libcurl >= 7], [
     CPPFLAGS="$CPPFLAGS $PLATFORM_CURL_CFLAGS"
     LIBS="$LIBS $PLATFORM_CURL_LIBS"
     ], [AC_MSG_ERROR([--enable-platform needs libcurl (development files, found via pkg-config libcurl). Install it or configure without --enable-platform.])])
+  fi
   AC_DEFINE(ENABLE_PLATFORM, 1, [Define to build the gPlatform layer (--enable-platform)])
   AC_DEFINE_UNQUOTED(PLATFORM_CONTRACT_DIR, "`cd $srcdir && pwd`/platform-contract", [platform contract and its test vectors])
   dnl the platform worker is a std::thread
@@ -694,28 +720,11 @@ fi
   LIBS="$LIBS $XML2_LIBS"
   AC_DEFINE(HAVE_LIBXML2, 1, [Define if you have the libxml2 library])
 
-  AC_CHECK_DECL(LIBXML_HTTP_ENABLED,,
-               dnl no nanoHTTP, auto-enable curl (if not explicitly disabled)
-               if test x$use_curl = xfalse; then
-                   AC_MSG_ERROR([[libxml2 does not have the http client compiled in. Curl replacement needed, do not disable it.]])
-               else
-                   use_curl=true
-               fi
-               ,
-               [[#include "libxml/nanohttp.h"]])
-
-dnl *************************************************
-dnl         curl
-dnl *************************************************
-
-if test x$use_curl = xtrue; then
-    PKG_CHECK_MODULES([LIBCURL], [libcurl >= 7],
-    AC_DEFINE(LIBCURL_PROTOCOL_HTTP, 1, [Define if you have libcurl and it supports http]) dnl not technically accurate... but we are using that define in the source.
-    CPPFLAGS="$CPPFLAGS $LIBCURL_CFLAGS"
-    LIBS=$"$LIBS $LIBCURL_LIBS",
-    AC_MSG_ERROR([libcurl not found. Either provide it or disable it (with `configure --disable-curl`)])
-    )
-fi
+  if test x$use_curl = xfalse; then
+    AC_CHECK_DECL(LIBXML_HTTP_ENABLED,,
+      [AC_MSG_ERROR([libxml2 has no HTTP client (libxml2 2.15 and later), and libcurl is not used. Install libcurl (development files) and configure without --disable-curl.])],
+      [[#include <libxml/nanohttp.h>]])
+  fi
 
 dnl *************************************************
 dnl         Armathentication Threading
@@ -1252,6 +1261,7 @@ fi
 echo "     Allow multiple versions: $enable_multiver$multiver_info"
 echo "     Use custom memory manager: $enable_memmanager"
 echo "     Build the gPlatform layer: $enable_platform"
+echo "     Fetch URLs with libcurl:   $use_curl"
 echo "     Browser clients (WebRTC): $enable_webrtc"
 echo "     Debug level : $DEBUGLEVEL"
 echo "     Code level  : $CODELEVEL"

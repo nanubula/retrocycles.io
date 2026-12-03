@@ -87,7 +87,9 @@ private:
         std::atomic<bool> websocket{false};//!< game packets travel on the signalling socket, no data channel
         std::string ticket{};              //!< ?ticket= of the signalling URL (private rooms); under peerMutex_
         std::chrono::steady_clock::time_point accepted{}; //!< when the socket was accepted; fixed
+        std::atomic<bool> opened{false};      //!< the WebSocket upgrade is done (the request target is known)
         std::atomic<bool> gotMessage{false};  //!< a valid signalling message arrived
+        std::atomic<int> badMessages{0};      //!< signalling messages that were unparsable or refused by the library
         std::atomic<bool> established{false}; //!< data channel open or WebSocket path agreed
         std::atomic<bool> claimed{false};     //!< the game has a logged in connection at its address: no longer pending
         std::chrono::steady_clock::time_point unclaimedSince{}; //!< established without a game connection since; game thread, epoch = not seen so
@@ -99,6 +101,16 @@ private:
 
     typedef std::shared_ptr<nRtcPeer> nRtcPeerPtr;
 
+    //! what a closed peer holds of the library: taken out under peerMutex_, let go outside it
+    struct nRtcPeerParts
+    {
+        std::shared_ptr<rtc::PeerConnection> connection{};
+        std::shared_ptr<rtc::DataChannel> channel{};
+        std::shared_ptr<rtc::WebSocket> signal{};
+    };
+    static nRtcPeerParts TakeParts(nRtcPeer& peer);
+    static void ReleaseParts(nRtcPeerParts& parts);
+
     bool TryListen();
     void Shutdown();
 
@@ -108,7 +120,10 @@ private:
     void ExpirePending();
     void Watchdog();
     std::shared_ptr<rtc::WebSocket> GetSignal(nRtcPeerPtr const& peer);
+    std::shared_ptr<rtc::PeerConnection> GetConnection(nRtcPeerPtr const& peer);
+    void OnSignalOpen(nRtcPeerPtr const& peer);
     void OnSignalMessage(nRtcPeerPtr const& peer, std::string const& text);
+    void OnBadSignal(nRtcPeerPtr const& peer, std::string const& report);
     bool ResolveClient(nRtcPeerPtr const& peer);
     int CountPendingFrom(unsigned int key, nRtcPeer const* except, int* total) const;
     void OnLocalDescription(nRtcPeerPtr const& peer);
@@ -137,7 +152,8 @@ private:
     mutable std::mutex peerMutex_{};
     std::map<unsigned short, nRtcPeerPtr> peers_{};
     nRtcConnectionIds ids_{};
-    std::vector<std::string> reports_{}; //!< console lines waiting for the game thread
+    std::vector<std::string> reports_{}; //!< console lines waiting for the game thread (at most nRtcReportQueueMax)
+    size_t reportsDropped_ = 0;          //!< lines Report() dropped since the last print; under peerMutex_
     std::vector<nRtcIpRange> trustedProxies_{}; //!< WEBRTC_TRUSTED_PROXIES, fixed while listening
     std::vector<nRtcIpRange> sharedProxies_{};  //!< WEBRTC_SHARED_PROXIES, fixed while listening
     unsigned int sharedSalt_ = 0;               //!< per start: shared-proxy addresses differ between runs
