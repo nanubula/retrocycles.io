@@ -228,6 +228,27 @@ TEST_SUITE( "eTimer sync" )
         CHECK( sim.worstError < .8 );
     }
 
+    // "turns claimed 100-500 ms ahead at round start": a short hitch while the round loads (under the break limit)
+    // makes a few late acks, and the ping estimate jumps for some seconds. The clock took that ping and stayed ahead
+    // for 20-40 s. Now it is normal after 5 s (TIMER_SYNC_PING, TIMER_SYNC_PING_LIVE)
+    TEST_CASE( "a ping spike does not put the clock ahead" )
+    {
+        SyncSimSetup setup;
+        SyncSim sim;
+        sim.print = getenv( "TIMER_SYNC_PRINT" );
+        // the round's first second, then the late acks of the hitch
+        sim.Run( 1 );
+        for ( int i = 0; i < 8; ++i )
+            sn_Connections[0].ping.Add( .4 );
+        // the old clock: 0.38 s ahead at 3 s, 0.13 s at 10 s, normal (the one way delay, 30 ms) after 20 s
+        sim.worstFrom = 3;
+        sim.Run( 6 );
+        CHECK( sim.worstError < .1 );
+        sim.worstError = 0;
+        sim.Run( 60 );
+        CHECK( sim.worstError < .045 );
+    }
+
     // what the rate correction is for: it still follows a clock that runs fast
     TEST_CASE( "an OS clock 2 % fast" )
     {

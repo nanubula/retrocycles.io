@@ -335,6 +335,23 @@ static tSettingItem< REAL > se_cullDelayEndConf( "CULL_DELAY_END", se_cullDelayE
 static tSettingItem< REAL > se_cullDelayPerSecondConf( "CULL_DELAY_PER_SECOND", se_cullDelayPerSecond );
 static tSettingItem< REAL > se_cullDelayMinConf( "CULL_DELAY_MIN", se_cullDelayMin );
 
+// A client that stalls while it loads a round sends its acks late, and its ping estimate jumps for some seconds
+// (GetPing() prefers the slow average and adds 1.5 sigma). The clock adds that ping to the server's time, and the
+// first syncs of the round set the clock ahead by the extra ping. The delay cull below then gives each correct sync
+// after it less weight, and the clock comes back only after 20-40 s.
+
+// TIMER_SYNC_PING 1: the clock uses the lowest of the three ping averages, with no 1.5 sigma margin. A ping that is
+// too high puts the clock ahead, and the cull keeps it there. A ping that is too low puts the clock behind, and the
+// next syncs correct it at once. 0: GetPing(), as before.
+static int se_timerSyncPing = 1;
+static tSettingItem< int > se_timerSyncPingConf( "TIMER_SYNC_PING", se_timerSyncPing );
+
+// TIMER_SYNC_PING_LIVE 1: the offset average keeps the offsets without the ping share (the time added to the
+// server's stamp for the trip). The share of the latest sync is applied when the average is used, so a new ping
+// estimate moves the clock at once. 0: each offset keeps the ping of its own time, as before.
+static bool se_timerSyncPingLive = true;
+static tSettingItem< bool > se_timerSyncPingLiveConf( "TIMER_SYNC_PING_LIVE", se_timerSyncPingLive );
+
 void eTimer::ProcessSync()
 {
     sync_ = false;
@@ -362,6 +379,12 @@ void eTimer::ProcessSync()
     // determine ping
     nPingAverager & pingAverager = sn_Connections[0].ping;
     REAL ping = pingAverager.GetPing();
+    if ( se_timerSyncPing == 1 )
+    {
+        REAL low = std::min( pingAverager.GetPingSnail(), std::min( pingAverager.GetPingSlow(), pingAverager.GetPingFast() ) );
+        if ( low > 0 && low < ping )
+            ping = low;
+    }
     REAL pingVariance = pingAverager.GetFastAverager().GetAverageVariance();
 
     {
@@ -395,6 +418,9 @@ void eTimer::ProcessSync()
             remote_currentTime=min_remoteTime;
         else
             remote_currentTime=real_remoteTime;
+
+        // the share of the trip this sync was given (TIMER_SYNC_PING_LIVE)
+        pingShare_ = se_timerSyncPingLive ? REAL( remote_currentTime - rawRemoteTime ) : 0;
 
         // determine quality from ping variance
         remoteTimeNonQuality = pingVariance;
@@ -433,6 +459,9 @@ void eTimer::ProcessSync()
             startTimeOffset_.Timestep( .2 );
         }
     }
+
+    // TIMER_SYNC_PING_LIVE: from here on, the offset without the ping share (pingShare_ is 0 without it)
+    remoteStartTimeOffset += pingShare_;
 
     // try to get independend quality measure: get the variance of the received start times
     qualityTester_.Add( remoteStartTimeOffset );
@@ -479,7 +508,7 @@ void eTimer::ProcessSync()
 
     // and after a break, the game clock goes straight to it
     if ( resync )
-        startTimeSmoothedOffset_ = startTimeOffset_.GetAverage();
+        startTimeSmoothedOffset_ = OffsetAverage();
 }
 
 // a frame longer than this on a client (a stall, or the OS clock jumping on) is a break in its clock (seconds)
@@ -605,7 +634,7 @@ void eTimer::SyncTime(){
 
     // smooth time offset
     {
-        REAL startTimeOffset = startTimeOffset_.GetAverage();
+        REAL startTimeOffset = OffsetAverage();
 
         // correct huge deviations (compared to variance) faster
         REAL deviation = startTimeSmoothedOffset_ - startTimeOffset;
@@ -648,6 +677,7 @@ void eTimer::Reset(REAL t){
 
     // reset averagers
     startTimeOffset_.Reset();
+    pingShare_ = 0;
     startTimeOffset_.Add(100,EPS);
     startTimeOffset_.Add(-100,EPS);
 
@@ -669,7 +699,7 @@ void eTimer::Reset(REAL t){
 eTimer::Diag eTimer::GetDiag() const
 {
     Diag d;
-    d.offset = startTimeOffset_.GetAverage();
+    d.offset = OffsetAverage();
     d.offsetVariance = startTimeOffset_.GetAverageVariance();
     d.smoothedOffset = startTimeSmoothedOffset_;
     d.drift = startTimeDrift_.GetAverage();
@@ -702,7 +732,7 @@ bool eTimer::IsSynced() const
 
     // the quality of the start time offset needs to be good enough (to .1 s, variance is the square of the expected)
     bool synced = startTimeOffset_.GetAverageVariance() < .01 &&
-                  fabs( startTimeOffset_.GetAverage() - startTimeSmoothedOffset_ ) < .01;
+                  fabs( OffsetAverage() - startTimeSmoothedOffset_ ) < .01;
 
     static char const * section = "TIMER_SYNCED";
 

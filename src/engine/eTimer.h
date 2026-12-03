@@ -94,6 +94,12 @@ private:
     
     REAL lastStartTime_;                //!< last received start time
     REAL lastRemoteTime_;               //!< last received time
+
+    // TIMER_SYNC_PING_LIVE: startTimeOffset_ averages the offsets without the ping share (the time ProcessSync adds
+    // to the server's stamp for the trip). The share of the latest sync is applied when the average is used, so a
+    // new ping estimate moves the clock at once.
+    REAL pingShare_ = 0;
+    REAL OffsetAverage() const { return startTimeOffset_.GetAverage() - pingShare_; }
     REAL lastRawStartTime_ = 0;         //!< the start the last sync gave without the ping (the clock rate)
     REAL lastRawRemoteTime_ = 0;        //!< the last received time without the ping
     int syncCount_ = 0;                 //!< syncs processed (GetDiag)
