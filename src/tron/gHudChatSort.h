@@ -84,7 +84,7 @@ std::vector< size_t > gChatAtRest( std::vector< gChatLine > const & list, double
 
 //! the console's scroll keys at rest page through the kept lines (ChatOverlay.tsx page): `backTo` is the id of the last
 //! line held on screen (0: not paged back, the newest lines as they come and go), and the lines up to `putAway` stay off
-//! at rest (a PageDown at the newest page put them away)
+//! at rest (none since PageDown brings lines into view: kept at 0)
 struct gChatPaging
 {
     int backTo = 0;

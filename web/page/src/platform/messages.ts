@@ -59,11 +59,25 @@ export function newFromOthers(before: readonly ConversationInfo[], after: readon
 // the conversations were read once (the first read finds history, not news)
 let conversationsRead = false;
 
+// the conversations' last messages newer than `seen`, oldest first: what a read of the conversations brings that the
+// stream would have handed on (a bearer session has no stream: the desktop client, a Discord Activity)
+export function newLastMessages(list: readonly ConversationInfo[], seen: number): MessageInfo[] {
+  return list
+    .map((c) => c.last)
+    .filter((m): m is MessageInfo => !!m && m.id > seen)
+    .sort((a, b) => a.id - b.id);
+}
+
 function setConversations(list: ConversationInfo[]) {
   if (conversationsRead && newFromOthers(conversations, list)) refreshFriendsSoon();
+  // the first read is history, not news; after it a new last message is handed on as the stream's would be (once:
+  // deliver keeps the newest id).
+  const fresh = conversationsRead ? newLastMessages(list, newest) : [];
+  if (!conversationsRead) newest = Math.max(newest, ...list.map((c) => c.last?.id ?? 0));
   conversationsRead = true;
   conversations = list;
   for (const l of conversationListeners) l();
+  for (const m of fresh) deliver(m);
 }
 
 // the conversations with their unread counts (the dock's tabs, the Friends rows)
@@ -171,7 +185,8 @@ export function useEventStream(): void {
     const startPolling = () => {
       if (poll) return;
       void refreshUnread();
-      poll = window.setInterval(() => void refreshUnread(), 30000);
+      // a bearer session has no stream at all: its messages come by this read, so more often
+      poll = window.setInterval(() => void refreshUnread(), api.hasBearer() ? 10000 : 30000);
     };
     const stopPolling = () => {
       window.clearInterval(poll);

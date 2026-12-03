@@ -974,6 +974,9 @@ static std::string PageFolder();
 
 static void ApplyInterface()
 {
+    // the chat, menu and scores hooks follow the INTERFACE_ settings however they changed: the page, the classic System
+    // Setup > Interface menu or the console
+    gBrowserApiApplyParts();
     double const now = tRealSysTimeFloat();
     bool const eager = now < sg.eagerUntil;
     bool const inGame = InGame();

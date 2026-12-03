@@ -17,7 +17,7 @@
 // any other way (a click on the game) closes it too. Out of a game it is CONSOLE alone.
 // At rest the game's console scroll keys (MESS_UP/MESS_DOWN/MESS_END, PageUp/PageDown/End; the API's
 // `chatScroll`) page through the older lines, held on screen for PAGED_MS after the last key
-// (then they fade as the other lines do); PageDown at the newest page puts the lines away, and End
+// (then they fade as the other lines do); PageDown at the newest brings the newest page into view, and End
 // goes back to the newest lines as they come.
 // On a touch device (the touch controls' chat cell opens it, the keyboard already
 // up: softKeyboard.ts) the panel stands in what the phone's keyboard leaves of the screen
@@ -287,9 +287,8 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   following.current = follow;
   const [seen, setSeen] = useState(0);
   // the lines at rest paged back: the id of the last one held on screen (null: the newest, as they
-  // come and go); and the lines put away (ids up to this one stay off at rest)
+  // come and go)
   const [backTo, setBackTo] = useState<number | null>(null);
-  const [putAway, setPutAway] = useState(0);
   // the time of the last page key: paged lines go back to the newest PAGED_MS after it
   const [pagedAt, setPagedAt] = useState(0);
   useEffect(() => {
@@ -414,7 +413,7 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   const chatShown = !open
     ? backTo !== null
       ? restAll.slice(Math.max(0, heldEnd - restLines), heldEnd)
-      : restAll.filter((e) => e.id > putAway && !(chatHidden && isPlayerChat(e)) && now - e.at < (e.kind === "team" ? TEAM_LINE_MS : LINE_MS)).slice(-restLines)
+      : restAll.filter((e) => !(chatHidden && isPlayerChat(e)) && now - e.at < (e.kind === "team" ? TEAM_LINE_MS : LINE_MS)).slice(-restLines)
     : isConsole
       ? []
       : needle
@@ -461,7 +460,6 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   const page = (dir: "up" | "down" | "end") => {
     if (open) return;
     setPagedAt(performance.now());
-    const newestId = restAll.length ? restAll[restAll.length - 1].id : 0;
     const held = (end: number) => setBackTo(restAll[Math.max(0, Math.min(restAll.length, end) - 1)].id);
     const end = backTo === null ? restAll.length : heldEnd;
     if (dir === "end") {
@@ -472,10 +470,10 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
       held(backTo === null && chatShown.length < Math.min(restLines, restAll.length) ? end : Math.max(restLines, end - (restLines - 1)));
     } else if (backTo !== null && end < restAll.length) {
       held(end + restLines - 1);
-    } else {
-      // at the newest: the lines go away
-      setBackTo(null);
-      setPutAway(newestId);
+    } else if (backTo === null && restAll.length && chatShown.length < Math.min(restLines, restAll.length)) {
+      // at the newest with less than a page on screen (the older lines gone): the newest page comes into view. PageDown
+      // brings lines into view, never takes them away
+      held(restAll.length);
     }
   };
 

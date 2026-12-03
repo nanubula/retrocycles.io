@@ -410,10 +410,22 @@ TEST_SUITE("gHudChatSort")
         held = gChatHeld( paging, list, pageable, 8 );
         CHECK( held.front() == 12 );
         CHECK( held.back() == 19 );
-        // PageDown at the newest page puts the lines away
+        // PageDown at the newest page keeps it
         gChatPage( paging, list, pageable, 8, 8, 1 );
-        CHECK( paging.backTo == 0 );
-        CHECK( paging.putAway == list[19].id );
+        held = gChatHeld( paging, list, pageable, 8 );
+        CHECK( held.front() == 12 );
+        CHECK( held.back() == 19 );
+        CHECK( paging.putAway == 0 );
+        // at rest with the older lines gone, PageDown brings the newest page into view; a full page on screen stays
+        gChatPaging rest;
+        gChatPage( rest, list, pageable, 2, 8, 1 );
+        held = gChatHeld( rest, list, pageable, 8 );
+        CHECK( held.front() == 12 );
+        CHECK( held.back() == 19 );
+        gChatPaging full;
+        gChatPage( full, list, pageable, 8, 8, 1 );
+        CHECK( full.backTo == 0 );
+        CHECK( full.putAway == 0 );
 
         // no lines: nothing to page
         gChatPaging none;

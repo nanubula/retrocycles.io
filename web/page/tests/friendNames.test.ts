@@ -43,3 +43,11 @@ test("at most one read in FRIENDS_SOON_MS: the window's focus and a message at o
   assert.ok(!friendsSoonDue(10_000, 10_000 - FRIENDS_SOON_MS + 1));
   assert.ok(friendsSoonDue(10_000, 10_000 - FRIENDS_SOON_MS));
 });
+
+// a bearer session (the desktop client) has no stream: a read of the conversations hands on their new last messages
+test("new last messages: newer than the one seen, oldest first", async () => {
+  const { newLastMessages } = await import("../src/platform/messages.ts");
+  const list = [conv("tove", 9, "tove"), conv("sleet", 6, "sleet"), conv("vexa", 3, "vexa")];
+  assert.deepEqual(newLastMessages(list, 4).map((m) => m.id), [6, 9]);
+  assert.deepEqual(newLastMessages(list, 9), []);
+});

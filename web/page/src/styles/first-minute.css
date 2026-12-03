@@ -262,6 +262,9 @@ body.is-game.is-menu-game { --scene-a: 0.45; }
   min-height: 0;
 }
 .gm-row > * { pointer-events: auto; max-height: 100%; }
+/* the login prompt (AuthPrompt.tsx) has its card straight in the box, no row: the card takes the mouse (a press on it
+   fell through to the game, and the prompt could only be typed in) */
+.gm-auth > .gm-panel { pointer-events: auto; }
 
 /* in the menu over a game a pointer that moves gives a lane the focus (GameMenu.tsx hover), as the game-drawn menu
    does; one that only rests where the menu opened (often on LEAVE THE GAME) leaves it at rest, so only the focused

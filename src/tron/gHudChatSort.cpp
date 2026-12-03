@@ -476,13 +476,10 @@ void gChatPage( gChatPaging & paging, std::vector< gChatLine > const & list, std
     }
     else if ( paging.backTo != 0 && end < n )
         held( end + count - 1 );
-    else
-    {
-        // at the newest: the lines go away
-        paging.backTo = 0;
-        if ( n > 0 )
-            paging.putAway = list[ pageable[ n - 1 ] ].id;
-    }
+    // at the newest with less than a page on screen (the older lines gone): the newest page comes into view. PageDown
+    // brings lines into view, never takes them away
+    else if ( paging.backTo == 0 && n > 0 && shown < std::min( count, n ) )
+        held( n );
 }
 
 std::vector< size_t > gChatHeld( gChatPaging const & paging, std::vector< gChatLine > const & list, std::vector< size_t > const & pageable, size_t count )
