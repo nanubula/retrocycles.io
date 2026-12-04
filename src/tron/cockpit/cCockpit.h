@@ -77,6 +77,9 @@ tString const &cCockpitCurrentFile();
 void cCockpitSetFile(tString const &name);
 //! true when the 0.4 HUD draws instead of the classic one
 bool cCockpitActive();
+//! where SHOW_MAP's map sits (MINIMAP_X, MINIMAP_Y, MINIMAP_SIZE): its center x, y and its half size size, in 0.4's
+//! coordinates, the size 0.05 to 0.5 and the center so that all of the map is in the window
+void cCockpitMinimapPlace(float &x, float &y, float &size);
 
 #ifndef DEDICATED
 

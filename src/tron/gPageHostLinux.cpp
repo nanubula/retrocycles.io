@@ -339,8 +339,10 @@ int sg_viewWidth = 0, sg_viewHeight = 0;
 GLuint sg_texture = 0;
 bool sg_hasFrame = false;
 
-// which side saw each key go down
-std::set< int > sg_gameKeys, sg_pageKeys;
+// which side saw each key go down; the page's keys that type go as their text (sg_Tap)
+std::set< int > sg_gameKeys, sg_pageKeys, sg_textKeys;
+// the hardware code of the last key that types: its text goes with it
+uint16_t sg_textHardware = 0;
 // key presses the page got since the input became its own (the log, for tests)
 int sg_keysToPage = 0;
 }
@@ -489,6 +491,7 @@ static int sg_Close()
     sg_hasFrame = false;
     sg_gameKeys.clear();
     sg_pageKeys.clear();
+    sg_textKeys.clear();
     if ( !h )
         return -1;
     shutdown( h->fd, SHUT_RDWR );
@@ -778,6 +781,29 @@ static void sg_PagePoint( float x, float y, int32_t & px, int32_t & py )
     py = static_cast< int32_t >( h > 0 ? y * sg_viewHeight / h : y );
 }
 
+// a key that types a character with the player's layout, not a command (Ctrl, Alt, Super)
+static bool sg_Types( SDL_KeyboardEvent const & k )
+{
+    bool modifier = false;
+    uint32_t const keyval = sg_Keyval( k, modifier );
+    bool const named = keyval >= 0xfe00 && keyval <= 0xffff;
+    return keyval && !named && !modifier && !( k.mod & ( SDL_KMOD_CTRL | SDL_KMOD_LALT | SDL_KMOD_GUI ) );
+}
+
+// a character of the system's typed text as a key press and release: GTK's input method types it in the page
+static void sg_SendCharacter( uint32_t codePoint )
+{
+    gPageWireKey w;
+    memset( &w, 0, sizeof( w ) );
+    w.keyval = codePoint < 0x100 ? codePoint : 0x01000000 | codePoint;
+    w.time = static_cast< uint32_t >( SDL_GetTicks() );
+    w.hardware = sg_textHardware;
+    w.down = true;
+    sg_Send( gPageWire_Key, &w, sizeof( w ) );
+    w.down = false;
+    sg_Send( gPageWire_Key, &w, sizeof( w ) );
+}
+
 static bool sg_Tap( void const * event )
 {
     SDL_Event const & e = *static_cast< SDL_Event const * >( event );
@@ -793,13 +819,24 @@ static bool sg_Tap( void const * event )
             sg_gameKeys.insert( e.key.scancode );
             return false;
         }
-        sg_pageKeys.insert( e.key.scancode );
         ++sg_keysToPage;
+        // a key that types, with the system's text input on (gBrowserDesktop.cpp SetInput): its text goes instead
+        // (SDL_EVENT_TEXT_INPUT, made by the system), so a dead key and the letter after it make one accented letter.
+        // GTK would type the dead key's own character
+        if ( SDL_TextInputActive( sg_window ) && sg_Types( e.key ) )
+        {
+            sg_textKeys.insert( e.key.scancode );
+            sg_textHardware = e.key.raw;
+            return true;
+        }
+        sg_pageKeys.insert( e.key.scancode );
         sg_SendKey( e.key, true );
         return true;
     case SDL_EVENT_KEY_UP:
         if ( sg_gameKeys.erase( e.key.scancode ) )
             return false;
+        if ( sg_textKeys.erase( e.key.scancode ) )
+            return true;
         if ( sg_pageKeys.erase( e.key.scancode ) || page )
         {
             sg_SendKey( e.key, false );
@@ -807,8 +844,29 @@ static bool sg_Tap( void const * event )
         }
         return false;
     case SDL_EVENT_TEXT_INPUT:
+        if ( !page )
+            return false;
+        for ( char const * c = e.text.text; c && *c; )
+        {
+            // UTF-8 to code points; a broken sequence goes
+            unsigned char const lead = static_cast< unsigned char >( *c );
+            if ( lead >= 0x80 && lead < 0xc0 )
+            {
+                ++c;
+                continue;
+            }
+            int const length = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+            uint32_t code = length == 1 ? lead : lead & ( 0x3f >> ( length - 1 ) );
+            int k = 1;
+            for ( ; k < length && ( static_cast< unsigned char >( c[k] ) & 0xc0 ) == 0x80; ++k )
+                code = ( code << 6 ) | ( c[k] & 0x3f );
+            if ( k == length && code >= 0x20 && code != 0x7f )
+                sg_SendCharacter( code );
+            c += k;
+        }
+        sg_textHardware = 0;
+        return true;
     case SDL_EVENT_TEXT_EDITING:
-        // the helper makes the text from the keys
         return page;
     case SDL_EVENT_MOUSE_MOTION:
     {

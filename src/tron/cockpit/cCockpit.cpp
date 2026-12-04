@@ -270,6 +270,27 @@ static tConfItem<bool> sc_showFpsBarConf("COCKPIT_SHOW_FPS_BAR", sc_showFpsBar);
 static tConfItem<bool> sc_showMap04Conf("COCKPIT_SHOW_MAP", sc_showMap04);
 static tConfItem<bool> sc_showMapConf("SHOW_MAP", sc_showMap);
 
+// where SHOW_MAP's map sits: its center and its half size in 0.4's coordinates (x -1 left to 1 right, y -1 bottom to
+// 0.5 top); cCockpitMinimapPlace keeps it in the window. The stock place is the right edge above the meters
+static REAL sc_minimapX = 0.78, sc_minimapY = -0.3, sc_minimapSize = 0.2;
+static tConfItem<REAL> sc_minimapXConf("MINIMAP_X", sc_minimapX);
+static tConfItem<REAL> sc_minimapYConf("MINIMAP_Y", sc_minimapY);
+static tConfItem<REAL> sc_minimapSizeConf("MINIMAP_SIZE", sc_minimapSize);
+
+namespace {
+float ClampTo(REAL value, float low, float high, float otherwise) {
+    if (!(value == value))
+        return otherwise;
+    return value < low ? low : value > high ? high : static_cast<float>(value);
+}
+}
+
+void cCockpitMinimapPlace(float &x, float &y, float &size) {
+    size = ClampTo(sc_minimapSize, 0.05f, 0.5f, 0.2f);
+    x = ClampTo(sc_minimapX, size - 1.f, 1.f - size, 0.78f);
+    y = ClampTo(sc_minimapY, size - 1.f, .5f - size, -0.3f);
+}
+
 // the sources current_pos_x and current_pos_y; off, a file that names them gets nothing (NoSourceHere)
 static bool sc_debugData = false;
 static tConfItem<bool> sc_debugDataConf("COCKPIT_DEBUG_DATA", sc_debugData);
@@ -591,9 +612,13 @@ bool cCockpit::ProcessCockpit(tString const &name) {
     for (int i = 0; i < count; ++i)
         if (name == files[i].name)
             text = files[i].text;
-    if (name == cCockpitMinimap().name)
-        text = cCockpitMinimap().text;
     std::string fromFolder;
+    if (name == cCockpitMinimapName()) {
+        float x, y, size;
+        cCockpitMinimapPlace(x, y, size);
+        fromFolder = cCockpitMinimapText(x, y, size);
+        text = fromFolder.c_str();
+    }
     if (!text)
         for (tString const &imported : cCockpitImportedFileNames())
             if (name == imported && ReadImported(name, fromFolder))
@@ -871,6 +896,7 @@ struct Cockpits {
     float factors[MAX_PLAYERS];
     tString file, forbidden;
     bool debug = false;
+    float mapX = 0, mapY = 0, mapSize = 0;
     int width = 0, height = 0;
 };
 
@@ -904,15 +930,22 @@ void Display() {
         file = sc_cockpitFile;
 #ifndef __EMSCRIPTEN__
     else if (sc_showMap)
-        file = cCockpitMinimap().name;
+        file = cCockpitMinimapName();
 #endif
     if (!*static_cast<char const *>(file))
         return;
     UpdateFastest();
 
     Cockpits &c = TheCockpits();
-    if (c.file != file || c.forbidden != sc_forbiddenSources || c.debug != sc_debugData || c.width != sr_screenWidth || c.height != sr_screenHeight) {
+    // (MINIMAP_X and the rest move the map at once: a new place builds the cockpits anew)
+    float mapX, mapY, mapSize;
+    cCockpitMinimapPlace(mapX, mapY, mapSize);
+    if (c.file != file || c.forbidden != sc_forbiddenSources || c.debug != sc_debugData || c.width != sr_screenWidth || c.height != sr_screenHeight
+            || c.mapX != mapX || c.mapY != mapY || c.mapSize != mapSize) {
         c.file = file;
+        c.mapX = mapX;
+        c.mapY = mapY;
+        c.mapSize = mapSize;
         c.forbidden = sc_forbiddenSources;
         c.debug = sc_debugData;
         c.width = sr_screenWidth;

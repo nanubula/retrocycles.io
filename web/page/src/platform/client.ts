@@ -1073,7 +1073,7 @@ export function postDeviceClip(apiUrl: string, clip: Record<string, unknown>, ro
   const form = new FormData();
   form.append("clip", new Blob([JSON.stringify(clip)], { type: "application/json" }), "clip.json");
   form.append("round", new Blob([round], { type: "application/octet-stream" }), "round.rcgr");
-  // the player's own view of the round: the platform keeps it only while their setting is on
+  // the player's own view of the round: the platform keeps it and shows it to others only with their setting on
   if (view && view.byteLength) form.append("view", new Blob([view], { type: "application/octet-stream" }), "round.view");
   return call(apiUrl, "POST", "/v1/clips", { form, csrf: true, timeoutMs: 30000 });
 }

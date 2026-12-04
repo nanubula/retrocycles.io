@@ -4,6 +4,7 @@
 #if defined(AA_SDL3) && !defined(DEDICATED)
 
 #include "cockpit/cCockpit.h"
+#include "eSound.h"
 #include "tConfiguration.h"
 #include "tDirectories.h"
 #include "tSettingsImport.h"
@@ -282,6 +283,21 @@ static void RunLines( std::vector< std::string > const & lines )
     }
 }
 
+// the sound device settings as they are now (SOUND_QUALITY 0 is the sound off)
+static std::string SoundDevice()
+{
+    std::ostringstream out;
+    tConfItemBase::tConfItemMap const & map = tConfItemBase::GetConfItemMap();
+    for ( char const * name : { "SOUND_QUALITY", "SOUND_CHANNELS" } )
+    {
+        auto const item = map.find( tString( name ) );
+        if ( item != map.end() )
+            item->second->WriteVal( out );
+        out << " ";
+    }
+    return out.str();
+}
+
 static std::string DateOf( long long time )
 {
     std::time_t const t = static_cast< std::time_t >( time );
@@ -328,6 +344,7 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
     for ( gImportKept const & kept : sg_kept )
         tSettingsImport::KeepBefore( VarPath( kept.file ), VarPath( kept.backup ), VarPath( kept.absent ) );
 
+    std::string const soundBefore = SoundDevice();
     {
         tCurrentAccessLevel level( tAccessLevel_Owner, true );
         bool const printChange = tConfItemBase::printChange;
@@ -371,6 +388,14 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
         sg_importKeepOnSync = true;
 
         tConfItemBase::printChange = printChange;
+    }
+
+    // the sound device takes a new SOUND_QUALITY or SOUND_CHANNELS only when it opens again, as the sound menu and the
+    // page's setConfig do it: else an imported "sound off" showed off while the sound played on
+    if ( SoundDevice() != soundBefore )
+    {
+        se_SoundExit();
+        se_SoundInit();
     }
 
     // user.cfg does not keep these; our own autoexec.cfg does

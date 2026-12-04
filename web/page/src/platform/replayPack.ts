@@ -38,6 +38,7 @@ export interface PackRound {
   endedAt: number;
   players: { recordId: number; name: string; team: string | null; score: number | null; nick?: string | null }[];
   views?: number[]; // the record ids whose own view this viewer may load
+  you?: number | null; // the signed-in player's record id in the round; null: not theirs (or a link's pack)
 }
 
 export interface PackSide {
@@ -147,7 +148,8 @@ function packPlayed(text: string): PackRound[] | null {
           score: n(p?.score),
           nick: str(p?.nick)?.trim() || null
         })),
-        views: Array.isArray(r.views) ? r.views.filter((v): v is number => Number.isInteger(v) && v >= 0) : []
+        views: Array.isArray(r.views) ? r.views.filter((v): v is number => Number.isInteger(v) && v >= 0) : [],
+        you: Number.isInteger(r.you) && (r.you as number) >= 0 ? (r.you as number) : null
       }));
   } catch {
     return null;

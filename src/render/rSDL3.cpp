@@ -215,20 +215,49 @@ bool sr_TranslateEvent( sr_Event & )
 // and the letter after it give one accented letter, and a key the input method takes gives none. Text that comes
 // alone (an input method's result, an on-screen keyboard) is a key press of its own with no key (sym 0), one for each
 // Latin-1 character. Text with anything outside Latin-1 is one SDL_EVENT_TEXT_INPUT event (sr_TextOf).
+// It is also on while the keys are the page's (sr_TextInputForPage): a key the window still gets then goes on to the page
+// as the character it typed (gDesktopTakeKey), a dead key and its letter as the one accented letter.
+static bool sr_textLine = false;
+static bool sr_textPage = false;
+// on in the window now (sr_PollEvent checks it again: a new window starts without)
 static bool sr_textOn = false;
+
+static void sr_TextInputApply()
+{
+    bool const on = sr_textLine || sr_textPage;
+    if ( !sr_window )
+    {
+        sr_textOn = false;
+        return;
+    }
+    if ( on != SDL_TextInputActive( sr_window ) )
+    {
+        if ( on )
+            SDL_StartTextInput( sr_window );
+        else
+            SDL_StopTextInput( sr_window );
+    }
+    sr_textOn = on && SDL_TextInputActive( sr_window );
+}
 
 void sr_TextInput( bool on )
 {
-    if ( on == sr_textOn || !sr_window )
-        return;
-    sr_textOn = on;
-    if ( on )
-        SDL_StartTextInput( sr_window );
-    else
-        SDL_StopTextInput( sr_window );
+    sr_textLine = on;
+    sr_TextInputApply();
 }
 
 bool sr_TextInputOn()
+{
+    return sr_textLine;
+}
+
+void sr_TextInputForPage( bool on )
+{
+    sr_textPage = on;
+    sr_TextInputApply();
+}
+
+bool sr_TextInputNow()
 {
     return sr_textOn;
 }
@@ -332,12 +361,15 @@ static void * sr_eventFilterData = NULL;
 // sees them here, on the game's thread
 static SDL_ThreadID sr_gameThread = 0;
 static Uint32 const sr_filterLater = 0x52415721;
+// a key queued while the system's text input was on: the client's filter sees it in sr_PollEvent too (sr_SDL3EventFilter)
+static Uint32 const sr_filterAtPoll = 0x54585421;
 
 int sr_PollEvent( sr_Event * event )
 {
     if ( !event )
         return SDL_PollEvent( NULL );
 
+    sr_TextInputApply();
     if ( !sr_pending.empty() )
     {
         *event = sr_pending.front();
@@ -376,7 +408,8 @@ int sr_PollEvent( sr_Event * event )
             continue;
         if ( keyEvent )
             event->key.origin = origin;
-        if ( filterLater && sr_eventFilter && !sr_eventFilter( sr_eventFilterData, event ) )
+        bool const filterAtPoll = keyEvent && in.key.reserved == sr_filterAtPoll;
+        if ( ( filterLater || filterAtPoll ) && sr_eventFilter && !sr_eventFilter( sr_eventFilterData, event ) )
             continue;
 
         if ( sr_textOn && in.type == SDL_EVENT_KEY_DOWN )
@@ -455,6 +488,15 @@ static bool SDLCALL sr_SDL3EventFilter( void *, SDL_Event * event )
     // typed text, and the system's repeats of a held key with the text they type: sr_PollEvent sorts them out
     if ( sr_textOn && ( event->type == SDL_EVENT_TEXT_INPUT || ( event->type == SDL_EVENT_KEY_DOWN && event->key.repeat ) ) )
         return true;
+    // a key while the system's text input is on: the client's filter sees it in sr_PollEvent, with the character its text
+    // typed. Here it would see the layout's character, and during a game it keeps what SDL queues between the game's polls
+    // in its own queue (gArmagetron.cpp, su_StoreSDLEvent; Linux pumps in the middle of a frame): the key went on with that
+    // character, its text after it as a second key press
+    if ( sr_textOn && ( event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP ) )
+    {
+        event->key.reserved = sr_filterAtPoll;
+        return true;
+    }
 
     sr_Event translated;
     if ( !sr_FromSDL3( *event, translated ) )

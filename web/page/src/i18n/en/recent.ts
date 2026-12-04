@@ -270,6 +270,7 @@ export const recent = {
   "clip.cam.free": "free",
   "clip.cam.view": "view",
   "clip.viewSay": "The clip shows what this player saw: the camera and the glances. Other viewers see this view only if the player turns on “Show my view in replays”. If not, they see FOLLOW.",
+  "clip.viewOwnSay": "This is your own view. If you publish this clip, everyone with the link sees your view in this clip: your camera and your glances. Your replays and your other clips do not change.",
   "clip.player": "Player to follow",
   "clip.fly.move": "move",
   "clip.fly.up": "up and down",

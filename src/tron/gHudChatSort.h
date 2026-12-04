@@ -82,12 +82,13 @@ void gChatAppend( std::vector< gChatLine > & list, gChatLine const & line, size_
 //! (CHAT_ONLY_WHEN_TYPING: the server's lines, the votes and the events still show)
 std::vector< size_t > gChatAtRest( std::vector< gChatLine > const & list, double now, double life, size_t count, bool events, double teamLife = 0, bool chat = true );
 
-//! the console's scroll keys at rest page through the kept lines (ChatOverlay.tsx page): `backTo` is the id of the last
-//! line held on screen (0: not paged back, the newest lines as they come and go), and the lines up to `putAway` stay off
-//! at rest (none since PageDown brings lines into view: kept at 0)
+//! the console's scroll keys at rest page through the kept lines as the classic console's do (rConsole::Scroll): `from`
+//! is the id of the oldest line held on screen (0: not paged back, the newest lines as they come and go), and the lines
+//! up to `putAway` stay off at rest (a PageDown at the newest page or at rest put them away, as the classic console's
+//! does)
 struct gChatPaging
 {
-    int backTo = 0;
+    int from = 0;
     int putAway = 0;
 };
 
@@ -95,13 +96,13 @@ struct gChatPaging
 //! restAll)
 std::vector< size_t > gChatPageable( std::vector< gChatLine > const & list, bool events );
 
-//! a scroll key: `dir` -1 a page older, 1 a page newer (at the newest page the lines go away), 0 back to the newest.
-//! `pageable` from gChatPageable, `shown` the lines at rest on screen now, `count` the lines of a page. A page keeps one
-//! line of the one before in view
-void gChatPage( gChatPaging & paging, std::vector< gChatLine > const & list, std::vector< size_t > const & pageable, size_t shown, size_t count, int dir );
+//! a scroll key: `dir` -1 the oldest line held `step` lines older, 1 `step` lines newer (past the newest line, or at
+//! rest, the lines go away), 0 back to the newest. `pageable` from gChatPageable, `shown` the lines at rest on screen
+//! now: the first PageUp starts from the oldest of them, as the classic console's moves its top line 10 back
+void gChatPage( gChatPaging & paging, std::vector< gChatLine > const & list, std::vector< size_t > const & pageable, size_t shown, size_t step, int dir );
 
-//! the page held on screen, oldest first (indices into list): always a full one when there are lines enough; empty when
-//! not paged back
+//! the lines held on screen, oldest first (indices into list): from the oldest one held, at most `count`, so the chat
+//! grows taller paged back and shorter near the newest line, as the classic console does; empty when not paged back
 std::vector< size_t > gChatHeld( gChatPaging const & paging, std::vector< gChatLine > const & list, std::vector< size_t > const & pageable, size_t count );
 
 //! a player's chat line: say, team or whisper (onlyWhenTyping.ts isPlayerChat)

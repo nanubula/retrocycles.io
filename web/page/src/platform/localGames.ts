@@ -329,6 +329,10 @@ export function useLocalRecorder(aa: Aa | null, ready: boolean, ctx: RecorderCon
     if (!aa || !ready) return;
     try {
       if (aa.getConfig("RECORD_LOCAL")) aa.setConfig("RECORD_LOCAL", on ? "1" : "0");
+      // the player's own view (camera mode, settings, glances and camera keys) in a view file beside each
+      // recorded round: the viewer's PLAYER'S VIEW and a clip's VIEW. Without it a device round had no view at all. The
+      // view stays on the device; an upload keeps it private to the player unless they show it
+      if (aa.getConfig("RECORD_LOCAL_VIEW")) aa.setConfig("RECORD_LOCAL_VIEW", "1");
     } catch {
       // an older client: nothing records
     }

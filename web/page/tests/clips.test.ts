@@ -2,7 +2,7 @@
 // (src/platform/clipsModel.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clipTrack, recordLead, LIMIT_BYTES, RES_SPEC, VIDEO_RES, VIDEO_USE, betterRes, offeredRes, videoBytes, legacyVideo, clipBody, draftWindow, readDrafts, roundAtPress, clipCameraOf, clipLastRound, clipSay, clipSeconds, cleanTitle, pressNames, defaultWindow, fileStem, fitWindow, loopSeek, moveEdge, readClipInfo, readClips, readTronstats, shiftWindow, videoBitrate, readView, viewOfSettings, viewSetting, type ClipView } from "../src/platform/clipsModel.ts";
+import { clipTrack, recordLead, LIMIT_BYTES, RES_SPEC, VIDEO_RES, VIDEO_USE, betterRes, offeredRes, videoBytes, legacyVideo, clipBody, draftWindow, readDrafts, roundAtPress, clipCameraOf, clipLastRound, clipSay, clipSeconds, cleanTitle, pressNames, defaultWindow, fileStem, fitWindow, loopSeek, moveEdge, readClipInfo, readClips, readTronstats, shiftWindow, videoBitrate, readView, viewOfSettings, viewSetting, isOwnPov, type ClipView } from "../src/platform/clipsModel.ts";
 
 test("defaultWindow is the last seconds up to now, inside the round", () => {
   assert.deepEqual(defaultWindow(40, 100, 12), { from: 28, to: 40 });
@@ -408,4 +408,21 @@ test("a player's own view: the camera VIEW, its views in a clip's answer, a devi
   const device = { kind: "device" as const, mode: null, server: "Room", startedAt: 100, bytes: () => Promise.resolve(null) };
   assert.deepEqual(clipBody({ ...device, recordId: 528 }, w, { cam: "view", player: 528 }, "").device, { mode: null, server: "Room", startedAt: 100, recordId: 528 });
   assert.deepEqual(clipBody({ ...device, recordId: null }, w, { cam: "auto" }, "").device, { mode: null, server: "Room", startedAt: 100 });
+});
+
+test("My POV: PLAYER'S VIEW on the maker's own record id, in a room or a device round", () => {
+  const room = { kind: "room" as const, roundId: 901, recordId: 3 };
+  const device = { kind: "device" as const, mode: null, server: "Room", startedAt: 100, bytes: () => Promise.resolve(null), recordId: 3 };
+  assert.equal(isOwnPov("view", 3, room), true);
+  assert.equal(isOwnPov("view", 3, device), true);
+  // another player's view, FOLLOW on themself, no record id, a round not known yet, a pickup round: not their own view
+  assert.equal(isOwnPov("view", 4, room), false);
+  assert.equal(isOwnPov("follow", 3, room), false);
+  assert.equal(isOwnPov("view", 3, { kind: "room", roundId: 901, recordId: null }), false);
+  assert.equal(isOwnPov("view", 3, { kind: "room", roundId: 901 }), false);
+  assert.equal(isOwnPov("view", 3, undefined), false);
+  assert.equal(isOwnPov("view", null, room), false);
+  assert.equal(isOwnPov("view", 3, { kind: "pickup", matchId: "7", round: 1 }), false);
+  // the record id is the page's own: a room clip's body never sends it
+  assert.deepEqual(clipBody(room, { from: 1, to: 2 }, { cam: "view", player: 3 }, ""), { room: { roundId: 901 }, from: 1, to: 2, camera: { cam: "view", player: 3 }, title: "" });
 });

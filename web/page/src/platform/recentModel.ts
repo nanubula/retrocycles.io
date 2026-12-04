@@ -128,6 +128,18 @@ export function sameGame(server: ServerSession, local: LocalSession): boolean {
   return overlap >= Math.max(SLACK_MS, shorter / 2);
 }
 
+// The device's own round under a round of the room's copy (its view file, when the platform gives none): a round of
+// a device session of the same game with the round file's own serial and start (replayInfo). A saved copy is this device's
+// own file, so it matches; a room's recording counts its rounds apart
+export function deviceRoundOf(server: ServerSession, local: LocalSession[], round: { serial: number; unixTime: number }): { session: string; serial: number } | null {
+  for (const l of local) {
+    if (!sameGame(server, l)) continue;
+    const r = l.rounds.find((x) => x.serial === round.serial && x.hasView && Math.abs(x.unixTime - round.unixTime) <= 1);
+    if (r) return { session: l.id, serial: r.serial };
+  }
+  return null;
+}
+
 // The one list, newest first: each server session, each device session that no server session holds, each
 // pickup match. A device session goes to the server session it overlaps most.
 export function mergeSessions(server: ServerSession[], local: LocalSession[], pickup: MinePickup[] = []): RecentEntry[] {

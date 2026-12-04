@@ -92,7 +92,9 @@ export type ClipKind = "room" | "pickup" | "device" | "tournament";
 
 // where a clip comes from, as POST /v1/clips takes it
 export type ClipOrigin =
-  | { kind: "room"; roundId: number }
+  // recordId (room and device): the player's own record id in the round, never sent; a PLAYER'S VIEW clip on it is their
+  // own view, which publishing shares in that clip
+  | { kind: "room"; roundId: number; recordId?: number | null }
   | { kind: "pickup"; matchId: string; round: number }
   | { kind: "tournament"; file: string } // the round's fileUrl (tournamentOrigin)
   // recordId: the player's own record id in the round; view: the round's view file on this device, uploaded
@@ -323,6 +325,12 @@ export function clipCameraOf(cam: string, o: { player?: number | null; name?: st
     return out;
   }
   return { cam: "auto" };
+}
+
+// PLAYER'S VIEW on the maker's own cycle ("My POV"): publishing the clip shares their view in it with anyone who has
+// the link (the platform's ReplayViews gives it for the clip's window only)
+export function isOwnPov(cam: ClipCam, follow: number | null, origin: ClipOrigin | null | undefined): boolean {
+  return cam === "view" && follow !== null && (origin?.kind === "room" || origin?.kind === "device") && origin.recordId === follow;
 }
 
 // ---- the requests ---------------------------------------------------------------------------------

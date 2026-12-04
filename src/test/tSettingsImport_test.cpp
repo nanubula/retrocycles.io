@@ -973,4 +973,38 @@ TEST_SUITE("tSettingsImport")
         rmdir( root.c_str() );
     }
 #endif
+
+    TEST_CASE("Steam: the library folders and the app's folder name")
+    {
+        // libraryfolders.vdf now: numbered blocks with "path"; before 2021: the number and the path on one line
+        // the files write a \ as \\ ; R"(...)" keeps them as they are in the file
+        std::string const vdf = R"("libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Program Files (x86)\\Steam"
+		"label"		""
+		"apps"
+		{
+			"1306180"		"123"
+		}
+	}
+	"1"
+	{
+		"path"		"D:\\SteamLibrary"
+	}
+}
+)";
+        std::vector< std::string > const libraries = SteamLibraries( vdf );
+        REQUIRE( libraries.size() == 2 );
+        CHECK( libraries[0] == R"(C:\Program Files (x86)\Steam)" );
+        CHECK( libraries[1] == R"(D:\SteamLibrary)" );
+        std::vector< std::string > const old = SteamLibraries( "\"LibraryFolders\"\r\n{\r\n\t\"TimeNextStatsReport\"\t\t\"1\"\r\n\t\"1\"\t\t\"E:" R"(\\Games\\Steam)" "\"\r\n}\r\n" );
+        REQUIRE( old.size() == 1 );
+        CHECK( old[0] == R"(E:\Games\Steam)" );
+        CHECK( SteamLibraries( "" ).empty() );
+
+        CHECK( SteamInstallDir( "\"AppState\"\n{\n\t\"appid\"\t\t\"1306180\"\n\t\"name\"\t\t\"Retrocycles\"\n\t\"installdir\"\t\t\"Retroycles\"\n}\n" ) == "Retroycles" );
+        CHECK( SteamInstallDir( "\"AppState\"\n{\n}\n" ).empty() );
+    }
 }

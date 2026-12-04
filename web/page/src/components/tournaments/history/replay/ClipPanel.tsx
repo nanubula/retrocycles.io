@@ -6,7 +6,9 @@
 //   team (the cycle on camera when the panel opened, else the first); AUTO, the viewer's auto camera; FREE, the free
 //   camera flown to a view (its keys in one line) that is saved as it stands. FOLLOW with "Use my own camera" on says
 //   in one line that the clip keeps the maker's camera settings (clipsModel.ts ClipView). PLAYER'S VIEW: a
-//   player's own camera, only offered where the round has a view; the list then has only the players with one.
+//   player's own camera, only offered where the round has a view; the list then has only the players with one. On the
+//   maker themself, the line says that publishing shares their view in this clip (the platform gives it to anyone
+//   with the link, for the clip's window only).
 // The preview loops the window while the panel is open (Replay.tsx). Nothing here talks to the platform.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { clockText } from "../../../../platform/history";
@@ -52,6 +54,7 @@ interface ClipPanelProps {
   follow: number | null; // FOLLOW's or PLAYER'S VIEW's player
   viewIds?: readonly number[]; // the players whose own view the round has (PLAYER'S VIEW lists only them)
   ownCam?: boolean; // FOLLOW keeps the maker's own camera settings
+  ownPov?: boolean; // PLAYER'S VIEW on the maker themself: publishing shares their view in this clip
   onFollow(id: number): void;
   title: string;
   onTitle(v: string): void;
@@ -134,7 +137,7 @@ export function ClipPanel(p: ClipPanelProps) {
             </div>
           )}
           {p.cam === "follow" && p.ownCam && <p className="rp-msay">{t("clip.ownCam")}</p>}
-          {p.cam === "view" && <p className="rp-msay">{t("clip.viewSay")}</p>}
+          {p.cam === "view" && <p className="rp-msay">{t(p.ownPov ? "clip.viewOwnSay" : "clip.viewSay")}</p>}
           {p.cam === "spot" && (
             <p className="rp-clip-fly">
               <span className="rp-kc">W A S D</span>

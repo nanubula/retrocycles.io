@@ -61,17 +61,21 @@ using namespace gHudDraw;
 // was read in a fight)
 double const LINE_SECONDS = 12, TEAM_LINE_SECONDS = 20;
 size_t const REST_LINES = 8;
-// the lines kept: more than are shown, so the events left out still leave enough
-size_t const KEEP = 40;
+// the lines kept: as many as the classic console keeps (rConsole.cpp MAXBACK), so PageUp goes back as far as there
+size_t const KEEP = 300;
+// paged back the chat grows taller, as the classic console does: it shows up to CONSOLE_ROWS_MAX + 1 lines from its top
+// line (19 + 1, rConsoleGraph.cpp Render) and a scroll key moves that line 10 (rConsole::Scroll)
+size_t const PAGE_LINES = 20, PAGE_STEP = 10;
 // the lines come in over 160 ms (chat.css chat-in), in these steps; the drawing is made again at each
 double const FADE_SECONDS = .16;
 int const FADE_STEPS = 4;
 
 std::vector< gChatLine > sg_lines;
-// the scroll keys' page (ChatOverlay.tsx PAGED_MS): held this long after the last key
+// the scroll keys' lines: held this long after the last key, as the classic console's (rConsole::ScrolledBack, 15 s;
+// the page's ChatOverlay.tsx PAGED_MS is 6 s, short for 20 lines)
 gChatPaging sg_paging;
 double sg_pagedAt = -1;
-double const PAGED_SECONDS = 6;
+double const PAGED_SECONDS = 15;
 
 //! the game feed shows the events (gHudFeed.cpp)
 bool FeedUp()
@@ -100,13 +104,14 @@ Text RunOf( gChatSpan const & span, REAL size )
 //! what shows now: the lines and their fade steps, and the window. The drawing is made again when it changes
 struct Shown
 {
-    int ids[REST_LINES], fades[REST_LINES];
+    int ids[PAGE_LINES], fades[PAGE_LINES];
     size_t count;
     int width, height;
+    bool paged;
 
     bool operator==( Shown const & o ) const
     {
-        if ( count != o.count || width != o.width || height != o.height )
+        if ( count != o.count || width != o.width || height != o.height || paged != o.paged )
             return false;
         for ( size_t i = 0; i < count; ++i )
             if ( ids[i] != o.ids[i] || fades[i] != o.fades[i] )
@@ -133,8 +138,23 @@ REAL LinesTop( REAL H, REAL u )
     return .034f * H + 1 + 12 * u;
 }
 
-//! draws the lines; returns the foot of the last one
-REAL Draw( Shown const & shown, gChatLine const * const * lines )
+//! the lowest the lines go paged back, from the window's top: clear of the HUD's rail and gauges at the foot
+REAL PagedFoot( REAL H )
+{
+    return .7f * H;
+}
+
+//! the lines paged back that fit above PagedFoot, a line of one row each (Draw stops at a line that goes past it)
+size_t PagedLines( REAL W, REAL H )
+{
+    REAL const u = Unit( W );
+    REAL const line = ( 1.32f * 20 + 2 + 1 + 3 ) * u;
+    REAL const fit = ( PagedFoot( H ) - LinesTop( H, u ) ) / line;
+    return std::max( size_t( 1 ), std::min( PAGE_LINES, size_t( fit > 1 ? fit : 1 ) ) );
+}
+
+//! draws the lines, up to the one that goes past `foot`; returns the foot of the last one drawn
+REAL Draw( Shown const & shown, gChatLine const * const * lines, REAL foot )
 {
     Canvas const canvas = { REAL( shown.width ), REAL( shown.height ) };
     REAL const W = canvas.width, H = canvas.height;
@@ -174,6 +194,8 @@ REAL Draw( Shown const & shown, gChatLine const * const * lines )
         for ( size_t s = 0; s < spans.size(); ++s )
             runs.push_back( RunOf( spans[s], size ) );
         std::vector< gChatRow > const rows = gChatWrap( spans, inner - 2 * padX, [&runs]( size_t s, unsigned char c ) { return float( runs[s].Advance( c ) ); }, 4 * u );
+        if ( l > 0 && y + padTop + rows.size() * lineHeight + padBottom > foot )
+            break;
 
         y += padTop;
         for ( size_t r = 0; r < rows.size(); ++r )
@@ -786,9 +808,9 @@ std::vector< size_t > AtRest( double now, bool typing )
 // paged back, and still held
 bool Paged( double now )
 {
-    if ( sg_paging.backTo != 0 && now - sg_pagedAt > PAGED_SECONDS )
-        sg_paging.backTo = 0;
-    return sg_paging.backTo != 0;
+    if ( sg_paging.from != 0 && now - sg_pagedAt > PAGED_SECONDS )
+        sg_paging.from = 0;
+    return sg_paging.from != 0;
 }
 }
 
@@ -800,7 +822,7 @@ void gHudChatScroll( int dir )
     double const now = tRealSysTimeFloat();
     Paged( now );
     sg_pagedAt = now;
-    gChatPage( sg_paging, sg_lines, gChatPageable( sg_lines, !FeedUp() ), AtRest( now, false ).size(), REST_LINES, dir );
+    gChatPage( sg_paging, sg_lines, gChatPageable( sg_lines, !FeedUp() ), AtRest( now, false ).size(), PAGE_STEP, dir );
 }
 
 void gHudChatDraw( int width, int height )
@@ -825,17 +847,18 @@ void gHudChatDraw( int width, int height )
     // while a line is typed the lines stay and the events show, as in the page's open panel (it keeps every line)
     bool const typing = sg_typed.text != NULL;
     // the players' chat shows only while a line is typed (CHAT_ONLY_WHEN_TYPING); the other lines still show
-    // paged back by the scroll keys: the page held, at full strength
+    // paged back by the scroll keys: the lines held, at full strength, as many as fit
     bool const paged = !typing && Paged( now );
-    std::vector< size_t > const rest = paged ? gChatHeld( sg_paging, sg_lines, gChatPageable( sg_lines, !FeedUp() ), REST_LINES ) : AtRest( now, typing );
+    std::vector< size_t > const rest = paged ? gChatHeld( sg_paging, sg_lines, gChatPageable( sg_lines, !FeedUp() ), PagedLines( REAL( width ), REAL( height ) ) ) : AtRest( now, typing );
     if ( rest.empty() )
         return;
 
     Shown shown;
-    gChatLine const * lines[REST_LINES];
+    gChatLine const * lines[PAGE_LINES];
     shown.count = rest.size();
     shown.width = width;
     shown.height = height;
+    shown.paged = paged;
     for ( size_t i = 0; i < rest.size(); ++i )
     {
         gChatLine const & line = sg_lines[ rest[i] ];
@@ -852,7 +875,7 @@ void gHudChatDraw( int width, int height )
     if ( !list.Call() )
     {
         rDisplayListFiller filler( list );
-        sg_shownFoot = Draw( shown, lines );
+        sg_shownFoot = Draw( shown, lines, shown.paged ? PagedFoot( REAL( height ) ) : REAL( 1e30 ) );
     }
     sg_linesFoot = sg_shownFoot;
 }

@@ -230,6 +230,7 @@ struct gDesktopState
     bool visible = false;
     bool input = false;
     bool refocus = false;       // the window got the system's focus while the keys are the page's (gDesktopWindowFocused)
+    double composeUntil = -1;   // the window got a dead key for the page: its letter comes to the window too (gDesktopTakeKey)
     bool pointer = false;       // the mouse to the page, the keys to the game
     // what the page holds over a running game without the keys (host_show): 0 nothing, 1 a screen (the login at a
     // join), 2 a choice for the mouse (the team bar)
@@ -562,6 +563,11 @@ static void SetInput( bool input )
         return;
     sg.input = input;
     gPageHostSetInput( input );
+#ifndef __APPLE__
+    // the keys the window still gets go to the page as what they typed (gDesktopTakeKey). Not on macOS: the system's
+    // text input would make the game window's text field the first responder, and the webview takes the keys itself there
+    sr_TextInputForPage( input );
+#endif
     ShowCursor();
 }
 
@@ -702,17 +708,57 @@ void gBrowserHostPersist( std::string const & settings )
         file << "# written by the page on every save: settings that are not part of user.cfg\n" << settings;
 }
 
-// a key press the game window still gets while the keys are the page's (the focus is on its way): the page's
+// a key press the game window still gets while the keys are the page's (the focus is on its way): the page's,
+// as the character the key typed with the player's layout (the system's text input is on meanwhile, sr_TextInputForPage):
+// an accented letter of the layout, the one letter a dead key and the key after it make. The dead key itself goes nowhere,
+// and the window keeps the focus until its letter came (ApplyInterface), so the two still make one letter
 bool gDesktopTakeKey( SDL_Event const & event )
 {
-    if ( sg.run != Run_Page || !sg.input || event.type != SDL_KEYDOWN )
+    if ( sg.run != Run_Page || !sg.input )
+        return false;
+    auto const send = []( std::string const & key, char const * code ) {
+        sg.composeUntil = -1;
+        std::string const json = nlohmann::json( { { "key", key }, { "code", code } } ).dump();
+        if ( sg.appReady && sg.waiting.empty() )
+            Post( "_key", json );
+        else
+            sg.waiting.emplace_back( "_key", json );
+    };
+#if SDL_VERSION_ATLEAST(3,0,0)
+    // text outside Latin-1 (an input method's): a key for each character
+    if ( event.type == SDL_EVENT_TEXT_INPUT )
+    {
+        std::string const text = sr_TextOf( event );
+        for ( std::size_t at = 0; at < text.size(); )
+        {
+            std::uint32_t codePoint = 0;
+            int const length = tUtf8Sequence( text, at, codePoint );
+            // (a broken byte goes: the JSON takes UTF-8 only)
+            unsigned char const byte = static_cast< unsigned char >( text[at] );
+            if ( length > 0 || ( byte >= 32 && byte < 127 ) )
+                send( text.substr( at, length > 0 ? length : 1 ), "" );
+            at += length > 0 ? length : 1;
+        }
+        return true;
+    }
+#endif
+    if ( event.type != SDL_KEYDOWN )
         return false;
     int const sym = event.key.keysym.sym;
     char const * code = su_KeyCodeFromSym( sym );
     Uint16 const unicode = sr_KeysymUnicode( event.key.keysym );
+    bool const command = ( event.key.keysym.mod & ( KMOD_CTRL | KMOD_LALT | KMOD_GUI ) ) != 0;
+    if ( unicode == 0 && sr_TextInputNow() && !command && sym >= 32 && sym < 256 && sym != 127 )
+    {
+        // a key of the layout that typed nothing (yet): a dead key
+        sg.composeUntil = tRealSysTimeFloat() + 2;
+        return true;
+    }
     std::string key;
     if ( unicode >= 32 && unicode < 127 )
         key = std::string( 1, static_cast< char >( unicode ) );
+    else if ( unicode >= 160 && unicode < 256 )
+        key = { static_cast< char >( 0xc0 | ( unicode >> 6 ) ), static_cast< char >( 0x80 | ( unicode & 0x3f ) ) };
     else if ( sym == 27 )
         key = "Escape";
     else if ( sym == 13 )
@@ -723,11 +769,7 @@ bool gDesktopTakeKey( SDL_Event const & event )
         key = "Backspace";
     else
         key = code;
-    std::string const json = nlohmann::json( { { "key", key }, { "code", code } } ).dump();
-    if ( sg.appReady && sg.waiting.empty() )
-        Post( "_key", json );
-    else
-        sg.waiting.emplace_back( "_key", json );
+    send( key, code );
     return true;
 }
 
@@ -937,6 +979,7 @@ static void ForgetPage()
     sg.pageWantsKeys = false;
     sg.visible = false;
     sg.input = false;
+    sr_TextInputForPage( false );
     sg.pointer = false;
     sg.pageShows = 0;
     sg.closeAt = -1;
@@ -1071,7 +1114,9 @@ static void ApplyInterface()
     SetInput( input );
     // the window took the system's focus back (it came to the front, a key reached it): the keys are the page's, so its
     // webview takes the focus again. SetInput moves it only on a change, and the page's keys would go to the window
-    if ( sg.refocus )
+    // Not between a dead key and its letter (gDesktopTakeKey): the system makes the accented letter for the window that
+    // has the focus, so the letter must come to the window too
+    if ( sg.refocus && now >= sg.composeUntil )
     {
         sg.refocus = false;
         if ( sg.input && gPageHostGetState() == gPageHost_Up )
@@ -2459,6 +2504,7 @@ bool gDesktopRun()
             sg.lost = false;
             sg.losses = 0;
             sg.run = Run_None;
+            sr_TextInputForPage( false );
             sn_pollSyncs = false;
             gBrowserApiApplyParts();
             tConsole::RegisterMessageCallback( &uMenu::Message );
@@ -2493,6 +2539,7 @@ bool gDesktopRun()
     sg.signIn.Stop();
     gPageHostStop();
     sg.run = Run_None;
+    sr_TextInputForPage( false );
     sn_pollSyncs = false;
     return true;
 }

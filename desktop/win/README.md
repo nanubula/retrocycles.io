@@ -68,6 +68,11 @@ opens: a file put there by hand shows then. A file there under the name in anoth
 `COCKPIT_FILE` names a 0.4 HUD this game does not have (0.4's own files other than the standard one), the standard HUD
 shows, and the import report says which HUD it replaced.
 
+`SHOW_MAP 1` draws the 0.4 map alone over the HUDs that have no map (the classic 0.2.9 HUD and the page's). `MINIMAP_X` and
+`MINIMAP_Y` are its center and `MINIMAP_SIZE` its half size, in the coordinates above (stock 0.78, -0.3 and 0.2: the right
+edge above the meters). The size stays 0.05 to 0.5 and the center keeps all of the map in the window; a change moves the
+map at once. A 0.4 HUD file with its own map keeps that map where the file puts it (`COCKPIT_SHOW_MAP`). They are set in the console.
+
 A 0.3 or 0.4 file (`user_3_1_utf8.cfg`) keeps its own lines. For the settings in `tSettingsImport::Defaults04` that neither it
 nor its `autoexec.cfg` files have, the import of a 0.4 file (`SAVED_IN_VERSION` 0.4..., or none) writes 0.4's default; a 0.3
 file gets the same defaults (0.3 has them too) without `FADEOUT_NAME_OPACITY`, and a file of another version none: `CAMERA_GLANCE_MODE 2` (0.4's glance) and

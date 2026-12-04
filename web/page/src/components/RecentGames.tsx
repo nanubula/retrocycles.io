@@ -59,7 +59,7 @@ import { deleteAll, deleteSession, roundBytes, roundView, setKeep, setRecordOn, 
 import { platformState, subscribePlatform } from "../platform/session";
 import { Switch } from "./settings/controls";
 import { localMatches, oneRoundEach, summaryOf, youWon, type SessionMatch } from "../platform/localGamesModel";
-import { mergeSessions, pickupKey, recentRows, roundResult, serverMatches, serverModeOf, serverSeconds, type PickupVisit, type RecentEntry, type RecentRow, type ReplayShare, type ServerRound, type ServerSession, type ServerSessionDetail, type RoundResult } from "../platform/recentModel";
+import { deviceRoundOf, mergeSessions, pickupKey, recentRows, roundResult, serverMatches, serverModeOf, serverSeconds, type PickupVisit, type RecentEntry, type RecentRow, type ReplayShare, type ServerRound, type ServerSession, type ServerSessionDetail, type RoundResult } from "../platform/recentModel";
 import { PlatformError } from "../platform/client";
 import { isGone, loadShared, roundViews, shareLink, useServerGames, useSessionDetails, type ServerGames, type SessionDetails } from "../platform/playerReplays";
 import { clipViewer, laterViewer, oneRecording, packViewer, viewerEvent, viewerSource } from "../platform/recentViewer";
@@ -999,7 +999,16 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
       if (!s) return null;
       const id = "server-" + s.id;
       const pack = server.load({ session: s.id });
-      return { key: id, views: roundViews(pack), ...viewerEvent(id, stripColors(s.server), s.mode, s.startedAt * 1000), source: laterViewer(pack, id, true), title: [stripColors(s.server), modeWord(serverModeOf(s.mode))], round: watch.round, clip: hostOf(roomOrigin(pack), stripColors(s.server), s.mode, s.startedAt, []) };
+      // the player's own view of a round this device recorded, when the platform gives none
+      const device =
+        !engine
+          ? undefined
+          : async (bytes: ArrayBuffer) => {
+              const info = await engine.info(bytes);
+              const d = info && typeof info.unixTime === "number" ? deviceRoundOf(s, local, { serial: info.serial, unixTime: info.unixTime }) : null;
+              return d ? roundView(d.session, d.serial) : null;
+            };
+      return { key: id, views: roundViews(pack, undefined, device), ...viewerEvent(id, stripColors(s.server), s.mode, s.startedAt * 1000), source: laterViewer(pack, id, true), title: [stripColors(s.server), modeWord(serverModeOf(s.mode))], round: watch.round, clip: hostOf(roomOrigin(pack), stripColors(s.server), s.mode, s.startedAt, []) };
     }
     const l = shares.find((x) => x.token === watch.token);
     if (!l) return null;
@@ -1486,13 +1495,13 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
   );
 });
 
-// a room's round in a loaded pack: its round id (the pack's rounds info)
+// a room's round in a loaded pack: its round id and the player's own record id in it (the pack's rounds info)
 function roomOrigin(pack: Promise<ReplayPack>) {
   return async (fileUrl: string): Promise<ClipOrigin | null> => {
     const p = await pack.catch(() => null);
     const file = fileUrl.slice(fileUrl.lastIndexOf("/") + 1);
     const r = p?.played?.find((x) => x.file === file);
-    return r && r.id ? { kind: "room", roundId: r.id } : null;
+    return r && r.id ? { kind: "room", roundId: r.id, recordId: r.you ?? null } : null;
   };
 }
 

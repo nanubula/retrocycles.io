@@ -37,7 +37,7 @@ struct Install
     std::vector< std::string > autoexecs; //!< its autoexec.cfg files, read after the settings file
     std::vector< ConfigFile > extraConfigs; //!< the player's own .cfg files where the old version's INCLUDE finds them (FindConfigs), copied, never run
     std::vector< std::string > includeFolders; //!< the folders the old version's INCLUDE reads, in its order, then the user folder itself
-    std::vector< std::string > textures; //!< the program folder's textures a player changes (cycle, walls, floor), Windows 0.2.8 only
+    std::vector< std::string > textures; //!< the program folder's textures a player changes (cycle, walls, floor), Windows 0.2.8 and the Steam client only
     std::vector< CockpitFile > cockpits; //!< the player's own 0.4 HUD files in resource/ (FindCockpits), copied, never run
     std::string version;                //!< "0.2.8", "0.4" or the file's SAVED_IN_VERSION
     std::string player;                 //!< first player's name, without colour codes
@@ -79,6 +79,12 @@ std::vector< std::string > KnownRoots();
 
 //! the texture names the import copies from an old program folder
 std::vector< std::string > const & TextureNames();
+
+//! the library folders that a Steam libraryfolders.vdf names, in its order
+std::vector< std::string > SteamLibraries( std::string const & vdf );
+
+//! the "installdir" of a Steam appmanifest_<id>.acf, or empty
+std::string SteamInstallDir( std::string const & acf );
 
 //! the most HUD files FindCockpits gives, and the largest file it takes
 int const cockpitFilesMax = 64;

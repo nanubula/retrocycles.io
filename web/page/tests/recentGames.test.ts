@@ -2,7 +2,7 @@
 // shown once, the mode words, a round's place (src/platform/recentModel.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PICKUP_GAP_S, mergeSessions, nameKey, placeOf, recentRows, roundResult, sameGame, serverMatches, serverModeOf, heldCount, type MinePickup, type ServerRound, type ServerSession } from "../src/platform/recentModel.ts";
+import { PICKUP_GAP_S, deviceRoundOf, mergeSessions, nameKey, placeOf, recentRows, roundResult, sameGame, serverMatches, serverModeOf, heldCount, type MinePickup, type ServerRound, type ServerSession } from "../src/platform/recentModel.ts";
 import type { LocalSession } from "../src/platform/localGamesModel.ts";
 import type { PickupMatch } from "../src/platform/pickupModel.ts";
 
@@ -120,4 +120,17 @@ test("a room's session is cut into its matches by the room's numbers; in Quick P
   // the room restarted into a match of the same number
   assert.equal(serverMatches([r(0, 1, 3), r(1, 1, 1)], "qp-fort").length, 2);
   assert.equal(serverMatches([r(0, 1, 1), r(1, 1, 2)], "qp-ffa").length, 2);
+});
+
+test("deviceRoundOf finds the device's own round, with its view, under a round of the same game", () => {
+  const round = (serial: number, unixTime: number, hasView = true) => ({ serial, unixTime, map: "m", length: 60, winner: null, score: 0, team: null, spectating: false, players: 4, size: 100, hasView });
+  const mine = { ...loc("a", T0 + 30, T0 + 1100), rounds: [round(3, T0 + 40), round(4, T0 + 120, false), round(5, T0 + 200)] };
+  const elsewhere = { ...loc("b", T0 + 5000, T0 + 6000), rounds: [round(5, T0 + 200)] };
+  assert.deepEqual(deviceRoundOf(srv(1), [elsewhere, mine], { serial: 5, unixTime: T0 + 200 }), { session: "a", serial: 5 });
+  // no view kept, another serial, or another start: none
+  assert.equal(deviceRoundOf(srv(1), [mine], { serial: 4, unixTime: T0 + 120 }), null);
+  assert.equal(deviceRoundOf(srv(1), [mine], { serial: 6, unixTime: T0 + 200 }), null);
+  assert.equal(deviceRoundOf(srv(1), [mine], { serial: 3, unixTime: T0 + 52 }), null);
+  // a device session of another game
+  assert.equal(deviceRoundOf(srv(1), [elsewhere], { serial: 5, unixTime: T0 + 200 }), null);
 });

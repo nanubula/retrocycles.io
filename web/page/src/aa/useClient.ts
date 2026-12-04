@@ -5,7 +5,7 @@
 import { startTransition, useEffect, useRef, useState } from "react";
 import { attachLog } from "../chat/log";
 import { loadClient } from "./loader";
-import { ARENA_TEST, installArenaTest } from "../arenaTest";
+import { ARENA_TEST, installArenaTest, installCompetitiveArena } from "../arenaTest";
 import { applyClassicLook } from "../settings/classicLook";
 import { applyFrameRate, followInterfaceHud } from "../settings/hudStyle";
 import { toggleFullscreen } from "../fullscreen";
@@ -127,7 +127,7 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
         setView((v) => ({ ...v, aa, phase: "ready", loadFraction: 1, state: first, audio: aa.getAudioState() }));
         unsubscribe = [
           // games in the stadium arena (arenaTest.ts): first, so its state handler runs before the page reacts
-          ...(ARENA_TEST && !competitiveDesktop(aa) ? [installArenaTest(aa)] : []),
+          ...(ARENA_TEST ? [competitiveDesktop(aa) ? installCompetitiveArena(aa) : installArenaTest(aa)] : []),
           // a request ends with its answer or with the session (state.authPending goes false)
           aa.on("state", (s: AaState) => setView((v) => ({ ...v, state: s, auth: s.authPending ? v.auth : null }))),
           aa.on("authRequest", (e: AaAuthRequestEvent) => setView((v) => ({ ...v, auth: e }))),

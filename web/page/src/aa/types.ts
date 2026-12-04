@@ -108,6 +108,7 @@ export interface ReplayState {
 // API.md "replayInfo": a round file's facts, read without playing it; times in seconds from the round's start
 export interface RoundInfo {
   serial: number;
+  unixTime?: number; // the round's start (the recording's clock); absent on older bundles
   length: number;
   start: number;
   ended: boolean;

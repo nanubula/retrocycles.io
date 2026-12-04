@@ -31,6 +31,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "cockpit/cCockpitFiles.h"
 
+#include <locale>
+#include <sstream>
+
 namespace {
 
 // cockpit.dtd of 0.4 (resource/proto) with resource.dtd and its parameter entities written out, so it can stand inside a document
@@ -994,21 +997,18 @@ char const sc_file1[] = R"aacockpit(<?xml version="1.0" encoding="ISO-8859-1" st
 </Resource>
 )aacockpit";
 
-// the map alone (SHOW_MAP): the standard file's map, at the right edge above the meters
-char const sc_minimap[] = R"aacockpit(<?xml version="1.0" encoding="ISO-8859-1" standalone="no"?>
+// the map alone (SHOW_MAP): the standard file's map, at the place cCockpitMinimapText puts in
+char const sc_minimapHead[] = R"aacockpit(<?xml version="1.0" encoding="ISO-8859-1" standalone="no"?>
 <!DOCTYPE Resource SYSTEM "cockpit.dtd">
 
 <Resource type="aacockpit" name="minimap" version="0.0.1" author="Retrocycles" category="">
     <Cockpit version="0.0.1">
         <Map part="minimap">
-            <Position x="0.78" y="-0.3" />
-            <Size height="0.2" width="0.2" />
-        </Map>
+)aacockpit";
+char const sc_minimapTail[] = R"aacockpit(        </Map>
     </Cockpit>
 </Resource>
 )aacockpit";
-
-cCockpitFile const sc_minimapFile = { "minimap", sc_minimap };
 
 cCockpitFile const sc_files[] = {
     { "Anonymous/standard-0.0.1.aacockpit.xml", sc_file0 },
@@ -1026,6 +1026,16 @@ char const *cCockpitDtd() {
     return sc_dtd;
 }
 
-cCockpitFile const &cCockpitMinimap() {
-    return sc_minimapFile;
+char const *cCockpitMinimapName() {
+    return "minimap";
+}
+
+std::string cCockpitMinimapText(float x, float y, float size) {
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text << sc_minimapHead
+         << "            <Position x=\"" << x << "\" y=\"" << y << "\" />\n"
+         << "            <Size height=\"" << size << "\" width=\"" << size << "\" />\n"
+         << sc_minimapTail;
+    return text.str();
 }

@@ -255,7 +255,7 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/gDesktopHeld_test.cpp tron/gDesktopHeld.cpp tron/gDesktopHeld.h \
 	test/gDesktopLink_test.cpp tron/gDesktopLink.c tron/gDesktopLink.h \
 	test/gPageHostLinux_test.cpp tron/gPageHostLinuxWire.cpp tron/gPageHostLinux.h \
-	test/tConsole_test.cpp \
+	test/tConsole_test.cpp test/rSDL3_text_test.cpp test/rSDL3_prefetch_test.cpp \
 	test/tLocale_test.cpp \
 	test/tResourceManager_test.cpp \
 	test/nPriorizing_test.cpp \

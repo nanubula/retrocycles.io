@@ -951,8 +951,14 @@ static char const * sg_browserSettingNames[] =
     // the quality tiers (gBrowserQuality.cpp)
     "BROWSER_QUALITY", "BROWSER_RENDER_SCALE", "BROWSER_QUALITY_LEVEL",
     // a tier's own, the player's while the quality is Custom (after the tier lines: a fixed
-    // tier writes it again on its first frame, Custom keeps it)
+    // tier writes it again on its first frame, Custom keeps it). All of gBrowserQuality.cpp's
+    // tier values that user.cfg does not keep: without them a restart in Custom (a change of one
+    // of them, the page's CLASSIC look) went back to the game's defaults, with the cycle lighting on
     "TRAIL_GLASS",
+    "BROWSER_BLOOM_WIDE", "BROWSER_BLOOM_SPILL", "BROWSER_WALL_GLOW", "CYCLE_LIGHTING",
+    "WALL_STYLE", "WALL_EMIT", "WALL_CONTACT_GLOW", "WALL_CONTACT_HEIGHT",
+    "FLOOR_REFLECT", "FLOOR_REFLECT_SPREAD", "FLOOR_REFLECT_FADE",
+    "STADIUM_CONE_WALLS", "STADIUM_GAME_LIGHTS", "NATIVE_FRAME_DIRECT",
     0
 };
 
@@ -992,11 +998,13 @@ void gBrowserPersistSave()
 {
     // the attract scene forces TEXT_OUT, SHOW_HUD, the sky and the overlays off
     // while it is the backdrop; user.cfg gets the player's values, not those
+    // (FLOOR_REFLECT among the page's own settings is one of those)
     gSceneSuspendLook();
     st_SaveConfig();
+    std::string const settings = gBrowserSettingsText();
     gSceneResumeLook();
 
-    gBrowserHostPersist( gBrowserSettingsText() );
+    gBrowserHostPersist( settings );
 }
 
 #endif // AA_PAGE_HOST

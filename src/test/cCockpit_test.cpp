@@ -162,7 +162,57 @@ TEST_SUITE("cCockpit")
         CHECK( Value( "COCKPIT_SHOW_FPS_BAR" ) == "1" );
         CHECK( Value( "COCKPIT_SHOW_MAP" ) == "1" );
         CHECK( Value( "SHOW_MAP" ) == "0" );
+        CHECK( Value( "MINIMAP_X" ) == "0.78" );
+        CHECK( Value( "MINIMAP_Y" ) == "-0.3" );
+        CHECK( Value( "MINIMAP_SIZE" ) == "0.2" );
         CHECK_FALSE( cCockpitActive() );
+    }
+
+    TEST_CASE("the map alone sits where MINIMAP_X, MINIMAP_Y and MINIMAP_SIZE say, all of it in the window")
+    {
+        float x, y, size;
+        cCockpitMinimapPlace( x, y, size );
+        CHECK( x == doctest::Approx( 0.78 ) );
+        CHECK( y == doctest::Approx( -0.3 ) );
+        CHECK( size == doctest::Approx( 0.2 ) );
+        std::string const stock = cCockpitMinimapText( x, y, size );
+        CHECK( stock.find( "<Position x=\"0.78\" y=\"-0.3\" />" ) != std::string::npos );
+        CHECK( stock.find( "<Size height=\"0.2\" width=\"0.2\" />" ) != std::string::npos );
+
+        Run( "MINIMAP_X -0.5" );
+        Run( "MINIMAP_Y 0.1" );
+        Run( "MINIMAP_SIZE 0.3" );
+        cCockpitMinimapPlace( x, y, size );
+        CHECK( x == doctest::Approx( -0.5 ) );
+        CHECK( y == doctest::Approx( 0.1 ) );
+        CHECK( size == doctest::Approx( 0.3 ) );
+        cCockpit map( cCockpit::VIEWPORT_ALL );
+        CHECK( map.ProcessCockpit( tString( cCockpitMinimapName() ) ) );
+        CHECK( map.WidgetCount() == 1 );
+
+        // past the edges: the map stops at them; the size stays 0.05 to 0.5
+        Run( "MINIMAP_X 5" );
+        Run( "MINIMAP_Y -5" );
+        Run( "MINIMAP_SIZE 0.01" );
+        cCockpitMinimapPlace( x, y, size );
+        CHECK( size == doctest::Approx( 0.05 ) );
+        CHECK( x == doctest::Approx( 0.95 ) );
+        CHECK( y == doctest::Approx( -0.95 ) );
+        Run( "MINIMAP_X -5" );
+        Run( "MINIMAP_Y 5" );
+        Run( "MINIMAP_SIZE 3" );
+        cCockpitMinimapPlace( x, y, size );
+        CHECK( size == doctest::Approx( 0.5 ) );
+        CHECK( x == doctest::Approx( -0.5 ) );
+        CHECK( y == doctest::Approx( 0 ) );
+        // at the stock size, the top edge
+        Run( "MINIMAP_SIZE 0.2" );
+        cCockpitMinimapPlace( x, y, size );
+        CHECK( y == doctest::Approx( 0.3 ) );
+
+        Run( "MINIMAP_X 0.78" );
+        Run( "MINIMAP_Y -0.3" );
+        Run( "MINIMAP_SIZE 0.2" );
     }
 
     TEST_CASE("the HUD files that come with the game are valid cockpit files")
@@ -458,7 +508,7 @@ TEST_SUITE("cCockpit")
         }
 
         cCockpit map( cCockpit::VIEWPORT_ALL );
-        CHECK( map.ProcessCockpit( tString( cCockpitMinimap().name ) ) );
+        CHECK( map.ProcessCockpit( tString( cCockpitMinimapName() ) ) );
         CHECK( map.WidgetCount() == 1 );
         Run( "COCKPIT_FILE minimap" );
         CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );

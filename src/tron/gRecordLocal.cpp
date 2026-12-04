@@ -116,7 +116,7 @@ tString s_dir;
 #if !defined(AA_SDL3) || defined(AA_DESKTOP_TEST_BUILD)
 tSettingItem< tString > s_dirConf( "RECORD_LOCAL_DIR", s_dir );
 #endif
-// the local players' own views in a view file of each round; off until the privacy line is approved. Never saved
+// the local players' own views in a view file of each round; off by default, the page turns it on. Never saved
 bool s_viewSetting = false;
 tSettingItem< bool > s_viewConf( "RECORD_LOCAL_VIEW", s_viewSetting );
 

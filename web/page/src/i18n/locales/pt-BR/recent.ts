@@ -268,6 +268,7 @@ export const recent = {
   "clip.cam.free": "livre",
   "clip.cam.view": "visão",
   "clip.viewSay": "O clipe mostra o que este jogador viu: a câmera e as olhadas. Outros espectadores veem esta visão só se o jogador ativar “Mostrar minha visão nos replays”. Se não, eles veem SEGUIR.",
+  "clip.viewOwnSay": "Esta é a sua própria visão. Se você publicar este clipe, todos com o link veem a sua visão neste clipe: a sua câmera e as suas olhadas. Os seus replays e os seus outros clipes não mudam.",
   "clip.player": "Jogador a seguir",
   "clip.fly.move": "mover",
   "clip.fly.up": "subir e descer",

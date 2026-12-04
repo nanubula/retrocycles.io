@@ -1397,6 +1397,7 @@ EMSCRIPTEN_KEEPALIVE char const * aa_export_config()
     // the player's values, not the attract scene's overrides (gBrowserPersistSave)
     gSceneSuspendLook();
     st_SaveConfig();
+    std::string const pageSettings = gBrowserSettingsText();
     gSceneResumeLook();
     std::string text;
     tString const path = tDirectories::Var().GetReadPath( "user.cfg" );
@@ -1415,7 +1416,7 @@ EMSCRIPTEN_KEEPALIVE char const * aa_export_config()
         }
     }
     // the var/autoexec.cfg settings (custom camera; not in user.cfg)
-    text += gBrowserSettingsText();
+    text += pageSettings;
     return Return( text );
 }
 

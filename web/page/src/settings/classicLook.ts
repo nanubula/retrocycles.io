@@ -2,12 +2,12 @@
 // game's own look for players who knew it before the browser fork: no bloom or wall glow, the
 // stock textured trails and per vertex cycle shading, the high rim, and the classic arena
 // (arenaTest.ts). CLASSIC takes the quality to CUSTOM, which is what keeps a
-// tier from writing its values back. Some of those values are not saved by the game
+// tier from writing its values back. Older games did not save some of those values
 // (CYCLE_LIGHTING, BROWSER_WALL_GLOW, WALL_CONTACT_GLOW: not in user.cfg nor in the browser's
-// autoexec list), so the choice is kept here (localStorage) and applied again on every load
-// while the quality is still CUSTOM; picking a quality tier ends it.
+// autoexec list), so the choice is kept here (localStorage) and the values the game does not save
+// are applied again on every load while the quality is still CUSTOM; picking a quality tier ends it.
 import type { Aa } from "../aa/types";
-import { ARENA_TEST } from "../arenaTest";
+import { ARENA_TEST, arenaChosen, noteArena } from "../arenaTest";
 
 const KEY = "rc.look";
 
@@ -82,6 +82,14 @@ export function applyClassicLook(aa: Aa): void {
   }
   for (const [name, value] of Object.entries(CLASSIC_VALUES)) {
     const item = aa.getConfig(name);
-    if (item && item.writable && item.value !== value) aa.setConfig(name, value);
+    if (!item || !item.writable || item.value === value) continue;
+    // a value the game saves is the player's: one they changed after CLASSIC stays (the high rim came back on at every
+    // start). The arena is the arena choice's (arenaTest.ts): CLASSIC's only while the player made none
+    if (item.savable) continue;
+    if (name === "STADIUM") {
+      if (arenaChosen()) continue;
+      noteArena(name, value);
+    }
+    aa.setConfig(name, value);
   }
 }

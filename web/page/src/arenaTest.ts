@@ -10,6 +10,11 @@
 // localStorage because the game saves neither: the arena (STADIUM: 1 stadium, the default; 0
 // classic, the player's own look untouched) and the arena lights (STADIUM_INTENSITY 1/0, with
 // the floor's reflection of them, STADIUM_REFLECT; they light the home screen's stadium too).
+//
+// A page that goes away during a session cannot put the player's values back: a quit in a game (the game saves
+// user.cfg before it closes the page), the desktop client's page closed in a game (DESKTOP_CLOSE_PAGE_IN_GAME). The
+// game then saved the look as the player's own (the high rim came back off after a restart). So the player's values
+// are kept in localStorage while the look is in force, and the next page load out of a session puts them back.
 import type { Aa, AaState } from "./aa/types";
 
 // games use the stadium arena unless the player picks the classic one
@@ -18,7 +23,11 @@ export const ARENA_TEST = true;
 const IN_SESSION = new Set(["connecting", "syncing", "playing", "fetching", "local", "replay"]);
 const KEY_ARENA = "rc.arena"; // "stadium" | "classic"
 const KEY_LIGHTS = "rc.arenaLights"; // "on" | "off"
+const KEY_OWN = "rc.arenaOwn"; // the player's values while the look is in force (JSON), else not set
 const REFLECT_ON = "0.5"; // STADIUM_REFLECT's default
+// the items the attract scene keeps its own values of while it runs (settings/store.ts SCENE_MASKED): a value set
+// during the scene is lost when it stops, so they are set with the scene stopped
+const SCENE_KEEPS = new Set(["UPPER_SKY", "LOWER_SKY"]);
 
 // [game setting, the scene setting it takes its value from, or a fixed value]. Not the floor:
 // games keep the player's FLOOR_DETAIL and the tiers' FLOOR_REFLECT (no trail mirror in play)
@@ -45,41 +54,115 @@ function write(key: string, value: string) {
   }
 }
 
+function readOwn(): Record<string, string> | null {
+  const text = read(KEY_OWN);
+  if (!text) return null;
+  try {
+    const data = JSON.parse(text) as unknown;
+    if (!data || typeof data !== "object") return null;
+    const out: Record<string, string> = {};
+    for (const [name] of LOOK) {
+      const v = (data as Record<string, unknown>)[name];
+      if (typeof v === "string" && v.length <= 64) out[name] = v;
+    }
+    return Object.keys(out).length ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeOwn(own: Record<string, string> | null) {
+  try {
+    if (own && Object.keys(own).length) localStorage.setItem(KEY_OWN, JSON.stringify(own));
+    else localStorage.removeItem(KEY_OWN);
+  } catch {
+    // blocked storage: as before, a page that goes away in a session leaves the look saved
+  }
+}
+
+function sessionNow(aa: Aa): boolean {
+  try {
+    return IN_SESSION.has(aa.getState().state);
+  } catch {
+    return false;
+  }
+}
+
+// the player's values back into the game, and saved
+function putBack(aa: Aa, values: Record<string, string>) {
+  let k = 0;
+  if (Object.keys(values).some((name) => SCENE_KEEPS.has(name))) {
+    try {
+      const st = aa.getState();
+      k = st.state === "scene" ? st.sceneState || 1 : 0;
+    } catch {
+      k = 0;
+    }
+  }
+  if (k) aa.sceneStop();
+  for (const [name, v] of Object.entries(values)) aa.setConfig(name, v);
+  if (k) aa.scene(k);
+  aa.saveConfig();
+}
+
+// the arena choices into the game (the game saves neither); `fallback`: the arena while the player chose none
+function applyChoices(aa: Aa, fallback: "stadium" | "classic") {
+  const lights = read(KEY_LIGHTS) !== "off";
+  aa.setConfig("STADIUM", (read(KEY_ARENA) ?? fallback) === "classic" ? "0" : "1");
+  aa.setConfig("STADIUM_INTENSITY", lights ? "1" : "0");
+  aa.setConfig("STADIUM_REFLECT", lights ? REFLECT_ON : "0");
+}
+
+// the look of a session this page did not see end (see the top): the player's values back. Not during a session: the
+// page came back in a game, and its restore() puts them back at the end
+function leftOver(aa: Aa): Record<string, string> | null {
+  const own = readOwn();
+  if (!own || sessionNow(aa)) return own;
+  putBack(aa, own);
+  writeOwn(null);
+  return null;
+}
+
+// The desktop client's COMPETITIVE tier has no stadium game (aa/useClient.ts competitiveDesktop): its arena is the
+// classic one. That arena is kept as the player's choice unless they made one, so the stadium does not come by itself
+// when they leave the tier (it did after a restart, with the default stadium). A choice made here is kept too
+export function installCompetitiveArena(aa: Aa): () => void {
+  leftOver(aa);
+  if (read(KEY_ARENA) === null) write(KEY_ARENA, "classic");
+  applyChoices(aa, "classic");
+  return () => {};
+}
+
 // the running build's hooks (installArenaTest), for the Settings store's noteArena
-let current: { aa: Aa; stadium(): boolean; apply(): void; restore(): void; inSession(): boolean } | null = null;
+let current: { aa: Aa; stadium(): boolean; apply(): void; restore(): void; inSession(): boolean; player(name: string, value: string): void } | null = null;
 
 export function installArenaTest(aa: Aa): () => void {
   // the player's values, each read the first time the look sets it: at the start of a session (the scene has stopped
-  // by then, so getConfig answers with them, not with the scene's), HIGH_RIM before a game or a replay starts (rimNow)
-  let own: Record<string, string> | null = null;
-  let applied = false; // any of the look is set: restore() puts the player's values back
+  // by then, so getConfig answers with them, not with the scene's), HIGH_RIM before a game or a replay starts (rimNow).
+  // A page that came back during a session takes the ones the page before it kept
+  let own: Record<string, string> | null = leftOver(aa);
+  let applied = own !== null; // any of the look is set: restore() puts the player's values back
   let whole = false; // all of it
 
-  const lights = read(KEY_LIGHTS) !== "off";
-  aa.setConfig("STADIUM", read(KEY_ARENA) === "classic" ? "0" : "1");
-  aa.setConfig("STADIUM_INTENSITY", lights ? "1" : "0");
-  aa.setConfig("STADIUM_REFLECT", lights ? REFLECT_ON : "0");
+  applyChoices(aa, "stadium");
 
   const stadium = () => aa.getConfig("STADIUM")?.value !== "0";
-  const inSession = () => {
-    try {
-      return IN_SESSION.has(aa.getState().state);
-    } catch {
-      return false;
-    }
-  };
+  const inSession = () => sessionNow(aa);
 
   const value = (from: string): string | null => {
     if (from.startsWith("=")) return from.slice(1);
     return aa.getConfig(from)?.value ?? null;
   };
 
-  // the player's value of a setting, read the first time the look sets it
+  // the player's value of a setting, read the first time the look sets it, and kept (see the top)
   const take = (name: string): boolean => {
     own ??= {};
     if (!(name in own)) {
       const item = aa.getConfig(name);
-      if (item) own[name] = item.value;
+      if (item) {
+        own[name] = item.value;
+        writeOwn(own);
+      }
     }
     return name in own;
   };
@@ -110,6 +193,23 @@ export function installArenaTest(aa: Aa): () => void {
     whole = false;
     for (const [name, v] of Object.entries(own)) aa.setConfig(name, v);
     aa.saveConfig();
+    writeOwn(null);
+  };
+  // a page that goes away: the values back as well as it can, but kept for the next load. The desktop client saved
+  // user.cfg before it closed the page, and a game may still run (the page closed in a game)
+  const leaving = () => {
+    if (!applied || !own) return;
+    const kept = own;
+    restore();
+    writeOwn(kept);
+  };
+
+  // the player set one of the look's settings themselves (the Settings sheet) while the look is in force: that value
+  // is theirs, and the end of the session keeps it
+  const player = (name: string, value: string) => {
+    if (!applied || !own || !(name in own)) return;
+    own[name] = value;
+    writeOwn(own);
   };
 
   const off = aa.on("state", (s: AaState) => {
@@ -140,32 +240,37 @@ export function installArenaTest(aa: Aa): () => void {
     };
   }
   // a closed tab: the player's values first (the leave's disconnect ends the session after this)
-  window.addEventListener("pagehide", restore);
-  current = { aa, stadium, apply, restore, inSession };
+  window.addEventListener("pagehide", leaving);
+  current = { aa, stadium, apply, restore, inSession, player };
   console.info("arena: games use the home screen's arena (STADIUM)");
   return () => {
     for (const [name, call] of plain) calls[name] = call;
     off();
     offRound();
-    window.removeEventListener("pagehide", restore);
+    window.removeEventListener("pagehide", leaving);
     current = null;
   };
 }
 
-// the Settings store tells us about every value it writes: the arena choices are remembered,
-// and a change of arena during a game takes effect at once
+// the player chose an arena (or the COMPETITIVE tier's classic one was kept for them)
+export function arenaChosen(): boolean {
+  return read(KEY_ARENA) !== null;
+}
+
+// the Settings store tells us about every value it writes: the arena choices are remembered (also in the desktop
+// client's COMPETITIVE tier, which has no stadium game), and a change of arena during a game takes effect at once
 export function noteArena(name: string, value: string): void {
-  if (!ARENA_TEST || !current) return;
+  if (!ARENA_TEST) return;
   const n = name.toUpperCase();
   if (n === "STADIUM") {
     write(KEY_ARENA, value === "0" ? "classic" : "stadium");
-    if (current.inSession()) {
+    if (current?.inSession()) {
       if (current.stadium()) current.apply();
       else current.restore();
     }
   } else if (n === "STADIUM_INTENSITY") {
     const on = Number(value) > 0;
     write(KEY_LIGHTS, on ? "on" : "off");
-    current.aa.setConfig("STADIUM_REFLECT", on ? REFLECT_ON : "0");
-  }
+    current?.aa.setConfig("STADIUM_REFLECT", on ? REFLECT_ON : "0");
+  } else current?.player(n, value);
 }

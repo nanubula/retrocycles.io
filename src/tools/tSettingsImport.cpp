@@ -824,6 +824,128 @@ static std::string FileText( std::string const & path )
     return text.str();
 }
 
+// the quoted strings of a line of a Steam .vdf or .acf file, with their \\ and \" escapes undone
+static std::vector< std::string > VdfStrings( std::string const & line )
+{
+    std::vector< std::string > strings;
+    std::size_t i = 0;
+    while ( ( i = line.find( '"', i ) ) != std::string::npos )
+    {
+        std::string text;
+        ++i;
+        while ( i < line.size() && line[i] != '"' )
+        {
+            if ( line[i] == '\\' && i + 1 < line.size() )
+                ++i;
+            text += line[i++];
+        }
+        if ( i >= line.size() )
+            break;
+        ++i;
+        strings.push_back( text );
+    }
+    return strings;
+}
+
+std::vector< std::string > SteamLibraries( std::string const & vdf )
+{
+    std::vector< std::string > libraries;
+    std::istringstream in( vdf );
+    std::string line;
+    int depth = 0;
+    while ( std::getline( in, line ) )
+    {
+        // Steam writes each { and } on a line of its own
+        std::size_t const first = line.find_first_not_of( " \t\r" );
+        if ( first != std::string::npos && line[first] == '{' )
+            ++depth;
+        if ( first != std::string::npos && line[first] == '}' )
+            --depth;
+        std::vector< std::string > const strings = VdfStrings( line );
+        if ( strings.size() < 2 || strings[1].empty() )
+            continue;
+        // now: "path" "D:\\SteamLibrary" in a numbered block (its "apps" block: app id and size); before 2021: "1"
+        // "D:\\SteamLibrary" in the top block
+        std::string const & key = strings[0];
+        bool const numbered = !key.empty() && std::all_of( key.begin(), key.end(), []( char c ) { return std::isdigit( static_cast< unsigned char >( c ) ) != 0; } );
+        if ( Lower( key ) == "path" || ( numbered && depth == 1 ) )
+            libraries.push_back( strings[1] );
+    }
+    return libraries;
+}
+
+std::string SteamInstallDir( std::string const & acf )
+{
+    std::istringstream in( acf );
+    std::string line;
+    while ( std::getline( in, line ) )
+    {
+        std::vector< std::string > const strings = VdfStrings( line );
+        if ( strings.size() >= 2 && Lower( strings[0] ) == "installdir" )
+            return strings[1];
+    }
+    return std::string();
+}
+
+#ifdef WIN32
+// the Steam client's folder of the Retrocycles app: in the library that has its appmanifest, under steamapps/common/ by the
+// name the manifest gives ("Retroycles" since its first release), or none
+static std::string SteamProgramFolder()
+{
+    std::vector< std::string > steams;
+    char path[MAX_PATH * 2];
+    DWORD size = sizeof( path );
+    if ( RegGetValueA( HKEY_CURRENT_USER, "Software\\Valve\\Steam", "SteamPath", RRF_RT_REG_SZ, nullptr, path, &size ) == ERROR_SUCCESS && path[0] )
+        steams.push_back( path );
+    for ( char const * variable : { "ProgramFiles(x86)", "ProgramFiles" } )
+    {
+        char const * const programs = std::getenv( variable );
+        if ( programs && *programs )
+            steams.push_back( std::string( programs ) + "/Steam" );
+    }
+
+    std::vector< std::string > libraries;
+    for ( std::string const & steam : steams )
+    {
+        libraries.push_back( steam );
+        for ( std::string const & library : SteamLibraries( FileText( steam + "/steamapps/libraryfolders.vdf" ) ) )
+            libraries.push_back( library );
+    }
+    for ( std::string const & library : libraries )
+    {
+        std::string const apps = library + "/steamapps/";
+        std::string const manifest = apps + "appmanifest_1306180.acf";
+        if ( FileTime( manifest ) <= 0 )
+            continue;
+        std::string const name = SteamInstallDir( FileText( manifest ) );
+        if ( !name.empty() && name.find_first_of( "/\\" ) == std::string::npos && name != "." && name != ".." && IsFolder( apps + "common/" + name ) )
+            return apps + "common/" + name;
+    }
+    return std::string();
+}
+
+// the program folder of the install whose user folder has this name, or none. The installer's folder is "Armagetron Advanced"
+// under Program Files (32 bit builds: Program Files (x86)), its user folder "Armagetron"; the Steam client's user folder is
+// "Retrocycles" (SteamProgramFolder).
+static std::string ProgramFolder( std::string const & userFolderName )
+{
+    if ( userFolderName == "Retrocycles" )
+        return SteamProgramFolder();
+    if ( userFolderName != "Armagetron" )
+        return std::string();
+    for ( char const * variable : { "ProgramFiles(x86)", "ProgramFiles" } )
+    {
+        char const * const programs = std::getenv( variable );
+        if ( !programs || !*programs )
+            continue;
+        std::string const program = std::string( programs ) + "/Armagetron Advanced";
+        if ( IsFolder( program ) )
+            return program;
+    }
+    return std::string();
+}
+#endif
+
 void IncludedConfigs( Install const & install, Result const & result, std::vector< ConfigFile > & found, std::vector< std::string > & missing )
 {
     std::vector< std::string > wanted;
@@ -908,25 +1030,15 @@ bool Inspect( std::string const & root, Install & install )
 
 #ifdef WIN32
     // 0.2.8 and 0.2.9 read their textures from the program folder, and players put their own there, their .cfg files in its
-    // config/ too. The installer's folder is "Armagetron Advanced" under Program Files (32 bit builds: Program Files (x86));
-    // the user folder is "Armagetron".
-    if ( FileName( root ) == "Armagetron" )
+    // config/ too (ProgramFolder)
+    std::string const program = ProgramFolder( FileName( root ) );
+    if ( !program.empty() )
     {
-        for ( char const * variable : { "ProgramFiles(x86)", "ProgramFiles" } )
-        {
-            char const * const programs = std::getenv( variable );
-            if ( !programs || !*programs )
-                continue;
-            std::string const program = std::string( programs ) + "/Armagetron Advanced";
-            if ( !IsFolder( program ) )
-                continue;
-            std::string const folder = program + "/textures/";
-            for ( std::string const & name : TextureNames() )
-                if ( FileTime( folder + name ) > 0 )
-                    install.textures.push_back( folder + name );
-            programFolders = { program + "/var", program + "/config" };
-            break;
-        }
+        std::string const folder = program + "/textures/";
+        for ( std::string const & name : TextureNames() )
+            if ( FileTime( folder + name ) > 0 )
+                install.textures.push_back( folder + name );
+        programFolders = { program + "/var", program + "/config" };
     }
 #endif
 

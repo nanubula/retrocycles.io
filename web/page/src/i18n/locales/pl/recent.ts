@@ -268,6 +268,7 @@ export const recent = {
   "clip.cam.free": "wolna",
   "clip.cam.view": "widok",
   "clip.viewSay": "Klip pokazuje, co widział ten gracz: kamerę i spojrzenia. Inni widzowie widzą ten widok tylko wtedy, gdy gracz włączy „Pokazuj mój widok w powtórkach”. W przeciwnym razie widzą ŚLEDZENIE.",
+  "clip.viewOwnSay": "To jest twój własny widok. Jeśli opublikujesz ten klip, każdy, kto ma link, zobaczy twój widok w tym klipie: twoją kamerę i twoje spojrzenia. Twoje powtórki i inne klipy się nie zmieniają.",
   "clip.player": "Gracz do śledzenia",
   "clip.fly.move": "ruch",
   "clip.fly.up": "góra i dół",

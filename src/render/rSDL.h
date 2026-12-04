@@ -102,11 +102,18 @@ inline void sr_SetKeysymUnicode( SDL_keysym & k, Uint16 unicode ){ k.unicode = u
 //! key press of its own, with no key), text outside Latin-1 as an SDL_EVENT_TEXT_INPUT event (sr_TextOf)
 void sr_TextInput( bool on );
 bool sr_TextInputOn();
+//! the same typed text while the keys are the page's (gBrowserDesktop.cpp): the keys the window gets before the
+//! page has the focus go on as the characters they typed (gDesktopTakeKey)
+void sr_TextInputForPage( bool on );
+//! the system's text input is on in the window now (for the line or the page)
+bool sr_TextInputNow();
 //! the UTF-8 text of an SDL_EVENT_TEXT_INPUT event that sr_PollEvent gave; "" for another event
 char const * sr_TextOf( SDL_Event const & event );
 #else
 inline void sr_TextInput( bool ) {}
 inline bool sr_TextInputOn() { return false; }
+inline void sr_TextInputForPage( bool ) {}
+inline bool sr_TextInputNow() { return false; }
 #endif
 
 #else // DEDICATED
@@ -120,6 +127,8 @@ typedef unsigned int Uint32;
 typedef int SDL_AudioSpec;
 inline void sr_TextInput( bool ) {}
 inline bool sr_TextInputOn() { return false; }
+inline void sr_TextInputForPage( bool ) {}
+inline bool sr_TextInputNow() { return false; }
 #endif
 
 #endif

@@ -80,6 +80,9 @@ test("a player replay's pack gives each recorded name its tronstats nickname", a
   );
   assert.deepEqual(p.nicks, { "ct|kestrel": "Kestrel", Rider: "Ridey" });
   assert.equal(p.played?.[0].players[1].nick, null);
+  // `you`: the signed-in player's record id in each round (absent or not a record id: null)
+  const you = await readPack(pack({ kind: "player-replay", rounds: [{ file: "a", you: 2, players: [] }, { file: "b", you: -1, players: [] }, { file: "c", players: [] }] }));
+  assert.deepEqual(you.played?.map((r) => r.you), [2, null, null]);
   assert.equal((await readPack(pack({ kind: "player-replay", rounds: [{ file: "r", players: [{ recordId: 1, name: "Wren" }] }] }))).nicks, null);
 });
 

@@ -64,7 +64,7 @@ import { ClipEmbed } from "../../ClipEmbed";
 
 import { ClipCopy, ClipTitle, ClipVideo } from "./replay/ClipTools";
 import { ClipPanel, type ClipSave, type ClipTeam, type VideoState } from "./replay/ClipPanel";
-import { CLIP_CAMS, VIDEO_FPS, clipCameraOf, clipTrack, defaultWindow, recordLead, draftWindow, fileStem, loopSeek, VIDEO_RES, type VideoChoice, type VideoRes, type ClipCam, type ClipCamera, type ClipMatch, type ClipOrigin, type ClipView, type ClipWindow, viewSetting } from "../../../platform/clipsModel";
+import { CLIP_CAMS, VIDEO_FPS, clipCameraOf, isOwnPov, clipTrack, defaultWindow, recordLead, draftWindow, fileStem, loopSeek, VIDEO_RES, type VideoChoice, type VideoRes, type ClipCam, type ClipCamera, type ClipMatch, type ClipOrigin, type ClipView, type ClipWindow, viewSetting } from "../../../platform/clipsModel";
 import { stripColors } from "../../Colored";
 import { NoVideoHere, VideoCancelled, canRenderVideo, recordCanvas, renderVideo, videoFormat, videoSupport as videoSupport_, type CanvasRecorder } from "../../../platform/clipVideo";
 import { DesktopVideoCancelled, DesktopVideoFailed, cancelDesktopVideo, desktopVideo, renderDesktopVideo, saveDesktopVideo } from "../../../platform/desktopVideo";
@@ -2091,6 +2091,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
             follow={clipCamera.cam === "follow" || clipCamera.cam === "view" ? clipFollowId : null}
             viewIds={rs?.views ?? []}
             ownCam={clipCamera.cam === "follow" && !!ownView}
+            ownPov={isOwnPov(clipCamera.cam, clipFollowId, clipOrigin)}
             onFollow={(id) => setClipCamera(clipCamera.cam === "view" ? viewCamOf(id) : followOf(id))}
             title={clipTitle}
             onTitle={setClipTitle}

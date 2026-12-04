@@ -168,18 +168,24 @@ const live: Omit<ServerGames, "status" | "sessions" | "shares"> = {
 
 // a round's view file of a loaded pack: only for a round whose info names views this viewer may load
 // (rounds[].views); with token, through the share link. null: none, or the platform said no
-export function roundViews(pack: Promise<ReplayPack>, token?: string) {
+// `device`: the view file this device keeps of the round (its file's bytes), when the platform gives none (a saved copy whose
+// view the platform did not keep)
+export function roundViews(pack: Promise<ReplayPack>, token?: string, device?: (bytes: ArrayBuffer) => Promise<ArrayBuffer | null>) {
   return async (fileUrl: string): Promise<ArrayBuffer | null> => {
     const url = apiUrl();
     const p = await pack.catch(() => null);
     const file = fileUrl.slice(fileUrl.lastIndexOf("/") + 1);
     const r = p?.played?.find((x) => x.file === file);
-    if (!url || !r || !r.id || !r.views?.length) return null;
-    try {
-      return await (token ? api.getSharedRoundViews(url, token, r.id) : api.getRoundViews(url, r.id));
-    } catch {
-      return null;
-    }
+    if (!r) return null;
+    let got: ArrayBuffer | null = null;
+    if (url && r.id && r.views?.length)
+      try {
+        got = await (token ? api.getSharedRoundViews(url, token, r.id) : api.getRoundViews(url, r.id));
+      } catch {
+        got = null;
+      }
+    const bytes = p?.rounds.get(file);
+    return got ?? (device && bytes ? device(bytes).catch(() => null) : null);
   };
 }
 
