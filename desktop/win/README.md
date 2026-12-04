@@ -49,7 +49,7 @@ package that `app/release.txt` names. Both packages are named Retrocycles (progr
 installing one replaces the other.
 
 The user folder of the SDL3 client is `%APPDATA%\Retrocycles Desktop`, `~/.retrocycles` or
-`~/Library/Application Support/Retrocycles`. The import looks at `%APPDATA%\Armagetron`, `%APPDATA%\Armagetron Experimental` and
+`~/Library/Application Support/Retrocycles`. The import looks at `%APPDATA%\Armagetron`, `%APPDATA%\Armagetron Experimental`, `%APPDATA%\Retrocycles` (the Steam client) and
 their relatives, or at the `~/.armagetronad*` folders (the `APPDATA` and `HOME` variables decide, so tests point them at copies).
 It only reads them. For a test run, always give `--userdatadir`, `--userconfigdir` and `--vardir`, and point `APPDATA` at copies.
 

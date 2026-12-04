@@ -988,8 +988,11 @@ std::vector< std::string > KnownRoots()
     {
         // 0.2.8 and 0.2.9: Armagetron; 0.4: Armagetron Experimental (both seen on a real PC). The others
         // follow the same naming: from what the installers call the program, not seen on a machine yet.
+        // Retrocycles: the Steam client (0.2.9, var/user.cfg; seen on a real PC). This game's own folder is
+        // "Retrocycles Desktop", so the import never reads its own settings.
         for ( char const * name : { "Armagetron", "Armagetron Experimental", "Armagetron Advanced",
-                                    "Armagetron Advanced Experimental", "Armagetron Beta", "Armagetron Alpha" } )
+                                    "Armagetron Advanced Experimental", "Armagetron Beta", "Armagetron Alpha",
+                                    "Retrocycles" } )
             roots.push_back( std::string( appdata ) + "/" + name );
     }
 #else
