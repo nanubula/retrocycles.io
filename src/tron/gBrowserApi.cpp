@@ -62,11 +62,22 @@ GNU General Public License for more details.
 #include "uInput.h"
 
 #include "uKeyCodes.h"
+#include "gKeyLayout.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #else
 #define EMSCRIPTEN_KEEPALIVE
+#endif
+
+// the page's key names and the game's numbers: the desktop client's follow the player's layout as its key events do
+// (gKeyLayout.h), the browser's are the US table on both sides
+#if !defined( __EMSCRIPTEN__ ) && defined( AA_SDL3 )
+#define PAGE_KEY_SYM( code ) gKeyLayoutSymFromCode( code )
+#define PAGE_KEY_CODE( sym ) gKeyLayoutCodeFromSym( sym )
+#else
+#define PAGE_KEY_SYM( code ) su_KeySymFromCode( code )
+#define PAGE_KEY_CODE( sym ) su_KeyCodeFromSym( sym )
 #endif
 
 #include <algorithm>
@@ -1118,7 +1129,7 @@ static char const * BrowserKeyName( int sym )
 #ifdef __EMSCRIPTEN__
     return SDL_GetKeyName( static_cast< SDLKey >( sym ) );
 #else
-    return su_KeyCodeFromSym( sym );
+    return PAGE_KEY_CODE( sym );
 #endif
 }
 
@@ -1203,12 +1214,12 @@ EMSCRIPTEN_KEEPALIVE int aa_unbind( int sym )
 
 EMSCRIPTEN_KEEPALIVE int aa_keysym_from_code( char const * code )
 {
-    return su_KeySymFromCode( code ? code : "" );
+    return PAGE_KEY_SYM( code ? code : "" );
 }
 
 EMSCRIPTEN_KEEPALIVE char const * aa_code_from_keysym( int sym )
 {
-    return Return( su_KeyCodeFromSym( sym ) );
+    return Return( PAGE_KEY_CODE( sym ) );
 }
 
 EMSCRIPTEN_KEEPALIVE char const * aa_get_votes()
@@ -1521,9 +1532,11 @@ std::string gBrowserApiConfigChanges( std::string const & alsoName )
     return json;
 }
 
-std::string gBrowserApiBootJson()
+std::string gBrowserApiKeysJson()
 {
-    gBrowserApiConfigChanges(); // the baseline for later changes
+#if !defined( __EMSCRIPTEN__ ) && defined( AA_SDL3 )
+    return gKeyLayoutKeysJson();
+#else
     std::string keys = "[";
     for ( int sym = 1; sym < SDLK_LAST; ++sym )
     {
@@ -1535,6 +1548,14 @@ std::string gBrowserApiBootJson()
         keys += "[" + JsonString( code ) + "," + std::to_string( sym ) + "]";
     }
     keys += "]";
+    return keys;
+#endif
+}
+
+std::string gBrowserApiBootJson()
+{
+    gBrowserApiConfigChanges(); // the baseline for later changes
+    std::string const keys = gBrowserApiKeysJson();
     std::string json = "{\"state\":" + StateJson();
     json += ",\"config\":" + std::string( aa_list_config( "" ) );
     json += ",\"bindings\":" + std::string( aa_get_bindings() );

@@ -59,6 +59,87 @@ static Uint32 sr_SDLLayoutKey( SDL_Scancode scancode, SDL_Keymod mod )
 
 Uint32 ( *sr_layoutKey )( SDL_Scancode scancode, SDL_Keymod mod ) = &sr_SDLLayoutKey;
 
+static Uint32 sr_SDLEventKey( SDL_Scancode scancode )
+{
+    return SDL_GetKeyFromScancode( scancode, SDL_KMOD_NONE, true );
+}
+
+Uint32 ( *sr_eventKey )( SDL_Scancode scancode ) = &sr_SDLEventKey;
+
+// the key without modifiers, as SDL 1.2 and SDL2 reported it (SDL_HINT_KEYCODE_OPTIONS applies, see sr_SDL3Init)
+int sr_KeysymOfScancode( SDL_Scancode scancode )
+{
+    Uint32 const keycode = sr_eventKey( scancode );
+    int sym = 0;
+    if ( keycode & SDLK_SCANCODE_MASK )
+        sym = sr_KeysymFromScancode( scancode );
+    else if ( keycode < 256 )
+        sym = static_cast< int >( keycode );  // ASCII and Latin-1 exist in SDL 1.2, nothing above
+    if ( sym == 0 && scancode != SDL_SCANCODE_UNKNOWN )
+        sym = sr_KeysymFromScancode( scancode );
+    return sym;
+}
+
+namespace
+{
+struct sr_LayoutKey
+{
+    char const * code;
+    SDL_Scancode scancode;
+};
+
+// the page's names of the keys that type the layout's characters; every other key (F keys, arrows, the numpad,
+// modifiers, Enter, Space...) is the same on every layout
+sr_LayoutKey const sr_layoutKeys[] = {
+    { "KeyA", SDL_SCANCODE_A }, { "KeyB", SDL_SCANCODE_B }, { "KeyC", SDL_SCANCODE_C }, { "KeyD", SDL_SCANCODE_D },
+    { "KeyE", SDL_SCANCODE_E }, { "KeyF", SDL_SCANCODE_F }, { "KeyG", SDL_SCANCODE_G }, { "KeyH", SDL_SCANCODE_H },
+    { "KeyI", SDL_SCANCODE_I }, { "KeyJ", SDL_SCANCODE_J }, { "KeyK", SDL_SCANCODE_K }, { "KeyL", SDL_SCANCODE_L },
+    { "KeyM", SDL_SCANCODE_M }, { "KeyN", SDL_SCANCODE_N }, { "KeyO", SDL_SCANCODE_O }, { "KeyP", SDL_SCANCODE_P },
+    { "KeyQ", SDL_SCANCODE_Q }, { "KeyR", SDL_SCANCODE_R }, { "KeyS", SDL_SCANCODE_S }, { "KeyT", SDL_SCANCODE_T },
+    { "KeyU", SDL_SCANCODE_U }, { "KeyV", SDL_SCANCODE_V }, { "KeyW", SDL_SCANCODE_W }, { "KeyX", SDL_SCANCODE_X },
+    { "KeyY", SDL_SCANCODE_Y }, { "KeyZ", SDL_SCANCODE_Z },
+    { "Digit1", SDL_SCANCODE_1 }, { "Digit2", SDL_SCANCODE_2 }, { "Digit3", SDL_SCANCODE_3 }, { "Digit4", SDL_SCANCODE_4 },
+    { "Digit5", SDL_SCANCODE_5 }, { "Digit6", SDL_SCANCODE_6 }, { "Digit7", SDL_SCANCODE_7 }, { "Digit8", SDL_SCANCODE_8 },
+    { "Digit9", SDL_SCANCODE_9 }, { "Digit0", SDL_SCANCODE_0 },
+    { "Backquote", SDL_SCANCODE_GRAVE }, { "Minus", SDL_SCANCODE_MINUS }, { "Equal", SDL_SCANCODE_EQUALS },
+    { "BracketLeft", SDL_SCANCODE_LEFTBRACKET }, { "BracketRight", SDL_SCANCODE_RIGHTBRACKET },
+    { "Backslash", SDL_SCANCODE_BACKSLASH }, { "Semicolon", SDL_SCANCODE_SEMICOLON }, { "Quote", SDL_SCANCODE_APOSTROPHE },
+    { "Comma", SDL_SCANCODE_COMMA }, { "Period", SDL_SCANCODE_PERIOD }, { "Slash", SDL_SCANCODE_SLASH },
+    { "IntlBackslash", SDL_SCANCODE_NONUSBACKSLASH }, { "IntlRo", SDL_SCANCODE_INTERNATIONAL1 },
+    { "IntlYen", SDL_SCANCODE_INTERNATIONAL3 },
+};
+} // namespace
+
+SDL_Scancode sr_ScancodeOfLayoutCode( char const * code )
+{
+    if ( code )
+        for ( sr_LayoutKey const & key : sr_layoutKeys )
+            if ( strcmp( key.code, code ) == 0 )
+                return key.scancode;
+    return SDL_SCANCODE_UNKNOWN;
+}
+
+char const * sr_LayoutCode( int index )
+{
+    int const count = static_cast< int >( sizeof( sr_layoutKeys ) / sizeof( sr_layoutKeys[0] ) );
+    return index >= 0 && index < count ? sr_layoutKeys[index].code : NULL;
+}
+
+static SDL_AtomicInt sr_keymapChanges;
+
+// sees every event as SDL queues it, whatever the client's filter does with it
+static bool SDLCALL sr_KeymapWatch( void *, SDL_Event * event )
+{
+    if ( event->type == SDL_EVENT_KEYMAP_CHANGED )
+        SDL_AddAtomicInt( &sr_keymapChanges, 1 );
+    return true;
+}
+
+unsigned sr_KeymapChanges()
+{
+    return static_cast< unsigned >( SDL_GetAtomicInt( &sr_keymapChanges ) );
+}
+
 #ifdef _WIN32
 bool sr_altGrIsRightAlt = true;
 #else
@@ -127,16 +208,8 @@ static bool sr_FromSDL3( SDL_Event const & in, sr_Event & out )
             return false;
 
         // the key without modifiers, as SDL 1.2 and SDL2 reported it
-        // (SDL_HINT_KEYCODE_OPTIONS applies, see sr_SDL3Init)
         SDL_Scancode const scancode = in.key.scancode;
-        Uint32 const keycode = SDL_GetKeyFromScancode( scancode, SDL_KMOD_NONE, true );
-        int sym = 0;
-        if ( keycode & SDLK_SCANCODE_MASK )
-            sym = sr_KeysymFromScancode( scancode );
-        else if ( keycode < 256 )
-            sym = static_cast< int >( keycode );  // ASCII and Latin-1 exist in SDL 1.2, nothing above
-        if ( sym == 0 && scancode != SDL_SCANCODE_UNKNOWN )
-            sym = sr_KeysymFromScancode( scancode );
+        int const sym = sr_KeysymOfScancode( scancode );
 
         sr_KeyboardEvent & key = out.key;
         key.type = in.type;
@@ -594,6 +667,9 @@ int sr_SDL3Init( SDL_InitFlags flags )
 
     if ( !SDL_Init( flags ) )
         return -1;
+    // the page names the keys with the layout too (sr_KeymapChanges); once, also after another init
+    SDL_RemoveEventWatch( &sr_KeymapWatch, NULL );
+    SDL_AddEventWatch( &sr_KeymapWatch, NULL );
 #ifdef __APPLE__
     // ANGLE's default display on macOS is its OpenGL back end, on Apple's deprecated OpenGL (a virtual Mac gets the software
     // renderer there). The Metal back end, as Chrome asks for it. RC_ANGLE_BACKEND=gl keeps the default, for comparison.

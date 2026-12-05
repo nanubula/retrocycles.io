@@ -109,7 +109,7 @@ endif
 
 if ENABLE_GLES
 render_gles=render/rGLES2.cpp render/rGLES2.h render/rGLES2Native.h render/rGLES2Frame.cpp
-tron_gles=tron/gScene.cpp tron/gScene.h tron/gLook.cpp tron/gLook.h tron/gBrowserQuality.cpp tron/gBrowserQuality.h tron/gNative.cpp tron/gBrowser.cpp tron/gBrowser.h tron/gBrowserApi.cpp tron/gBrowserDesktop.cpp tron/gPageHost.h tron/gPageHostWin32.cpp tron/gPageHostLinux.h tron/gPageHostLinux.cpp tron/gPageHostLinuxWire.cpp tron/gPageInstallLinux.cpp tron/gDesktopSignIn.cpp tron/gDesktopSignIn.h tron/gDesktopHeld.cpp tron/gDesktopHeld.h tron/gVideoExport.cpp tron/gVideoExport.h tron/gVideoEncoder.h tron/gVideoEncoderMF.cpp tron/gVideoEncoderPipe.cpp tron/gDesktopLink.c tron/gDesktopLink.h tron/gDesktopLinkWin32.cpp tron/gClipViewer.cpp tron/gClipViewer.h tron/gClipViewerCore.cpp tron/gClipViewerCore.h
+tron_gles=tron/gScene.cpp tron/gScene.h tron/gLook.cpp tron/gLook.h tron/gBrowserQuality.cpp tron/gBrowserQuality.h tron/gNative.cpp tron/gBrowser.cpp tron/gBrowser.h tron/gBrowserApi.cpp tron/gBrowserDesktop.cpp tron/gPageHost.h tron/gPageHostWin32.cpp tron/gPageHostLinux.h tron/gPageHostLinux.cpp tron/gPageHostLinuxWire.cpp tron/gPageInstallLinux.cpp tron/gDesktopSignIn.cpp tron/gDesktopSignIn.h tron/gDesktopHeld.cpp tron/gDesktopHeld.h tron/gVideoExport.cpp tron/gVideoExport.h tron/gVideoEncoder.h tron/gVideoEncoderMF.cpp tron/gVideoEncoderPipe.cpp tron/gDesktopLink.c tron/gDesktopLink.h tron/gDesktopLinkWin32.cpp tron/gClipViewer.cpp tron/gClipViewer.h tron/gClipViewerCore.cpp tron/gClipViewerCore.h tron/gKeyLayout.cpp tron/gKeyLayout.h
 else
 render_gles=
 tron_gles=
@@ -258,6 +258,7 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/gClipViewerCore_test.cpp tron/gClipViewerCore.cpp tron/gClipViewerCore.h \
 	test/gPageHostLinux_test.cpp tron/gPageHostLinuxWire.cpp tron/gPageHostLinux.h \
 	test/tConsole_test.cpp test/rSDL3_text_test.cpp test/rSDL3_prefetch_test.cpp \
+	test/gKeyLayout_test.cpp tron/gKeyLayout.cpp tron/gKeyLayout.h \
 	test/tLocale_test.cpp \
 	test/tResourceManager_test.cpp \
 	test/nPriorizing_test.cpp \

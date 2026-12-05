@@ -2053,21 +2053,16 @@ int sr_ScancodeFromKeysym( int sym )
         SDL_Scancode const code = static_cast< SDL_Scancode >( scancode );
         // the translation of the key events: rSDL3.cpp sr_PollEvent's, sr_TranslateEvent's
 #if SDL_VERSION_ATLEAST(3,0,0)
-        Uint32 const keycode = SDL_GetKeyFromScancode( code, SDL_KMOD_NONE, true );
-        int got = 0;
-        if ( keycode & SDLK_SCANCODE_MASK )
-            got = sr_KeysymFromScancode( code );
-        else if ( keycode < 256 )
-            got = static_cast< int >( keycode );
+        int const got = sr_KeysymOfScancode( code );
 #else
         int got = SDL_GetKeyFromScancode( code );
         if ( got & SDLK_SCANCODE_MASK )
             got = sr_KeysymFromScancode( code );
         else if ( got >= 128 )
             got = ( got < 256 ) ? got : 0;
-#endif
         if ( got == 0 )
             got = sr_KeysymFromScancode( code );
+#endif
         if ( got == sym )
             return scancode;
     }

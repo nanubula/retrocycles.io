@@ -189,9 +189,21 @@ export const HINT_ACTIONS: ActionWords[] = [
   actionSay("INGAME_MENU", "game.keys.menu")
 ];
 
+// the character a key types, when its number is one (the desktop client's numbers follow the player's layout: on a
+// French keyboard the key right of L is ù, 249): letters as the keyboard prints them, upper case
+function printedChar(sym: number): string | null {
+  if (!((sym >= 33 && sym <= 126) || (sym >= 160 && sym <= 255))) return null;
+  const c = String.fromCharCode(sym);
+  const upper = c.toUpperCase();
+  // ß stays ß (not SS), µ and ÿ stay as they are (their capitals are outside Latin-1)
+  return upper.length === 1 && upper.charCodeAt(0) <= 255 ? upper : c;
+}
+
 // a key as the keys line shows it: the game's face is ASCII only, so the arrows are words. The
 // names stay English (a keyboard's own labels; KeyCaps draws the arrows by these names)
 export function keyLabel(b: AaBinding): string {
+  const printed = printedChar(b.keysym);
+  if (printed) return printed;
   const code = b.code ?? "";
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit\d$/.test(code)) return code.slice(5);

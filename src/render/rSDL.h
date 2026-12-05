@@ -117,6 +117,19 @@ bool sr_TextInputNow();
 char const * sr_TextOf( SDL_Event const & event );
 //! the character a key types with the player's layout and these modifiers (SDL's keymap; a test sets its own layout)
 extern Uint32 ( *sr_layoutKey )( SDL_Scancode scancode, SDL_Keymod mod );
+//! the keycode of a key in key events, without modifiers, with the player's layout (SDL's keymap with
+//! SDL_HINT_KEYCODE_OPTIONS, see sr_SDL3Init; a test sets its own layout)
+extern Uint32 ( *sr_eventKey )( SDL_Scancode scancode );
+//! the SDL 1.2 keysym a key's events carry with the player's layout: the key's character up to Latin-1, else the US
+//! layout's number of the key (sr_KeysymFromScancode); 0 if none
+int sr_KeysymOfScancode( SDL_Scancode scancode );
+//! the keys whose character depends on the layout, by the page's name (KeyboardEvent.code; SDL scancodes are the same
+//! USB HID positions): their scancode, SDL_SCANCODE_UNKNOWN for any other name
+SDL_Scancode sr_ScancodeOfLayoutCode( char const * code );
+//! the index'th of those names, NULL past the last
+char const * sr_LayoutCode( int index );
+//! how many times the player's layout changed since the start (SDL_EVENT_KEYMAP_CHANGED)
+unsigned sr_KeymapChanges();
 //! Right Alt, and Ctrl with Alt, are AltGr: the key's character is the layout's at SDL_KMOD_MODE (Windows, where SDL
 //! never reports SDL_KMOD_MODE)
 extern bool sr_altGrIsRightAlt;

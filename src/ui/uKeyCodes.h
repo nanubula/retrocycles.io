@@ -104,8 +104,9 @@ struct uKeyCombo
     bool ctrl = false, alt = false, shift = false;
 };
 
-//! the combination read; false (and combo empty) for text that is none, or a key the game has no number for
-inline bool su_KeyComboFromText(char const* text, uKeyCombo& combo)
+//! the combination read; false (and combo empty) for text that is none, or a key the game has no number for. symOfCode
+//! names the key (the desktop client: the player's layout)
+inline bool su_KeyComboFromText(char const* text, uKeyCombo& combo, int (*symOfCode)(char const*) = su_KeySymFromCode)
 {
     combo = uKeyCombo();
     uKeyCombo read;
@@ -120,7 +121,7 @@ inline bool su_KeyComboFromText(char const* text, uKeyCombo& combo)
         part[len] = 0;
         if (!end)
         {
-            read.sym = su_KeySymFromCode(part);
+            read.sym = symOfCode(part);
             if (read.sym == 0)
                 return false;
             combo = read;

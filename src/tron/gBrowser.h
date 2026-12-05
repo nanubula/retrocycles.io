@@ -190,6 +190,8 @@ void gBrowserApiApplyParts();
 void gBrowserApiCall( std::string const & name, std::vector< std::string > const & args, std::vector< bool > const & isNumber );
 //! the mirror the page's desktop host keeps (web/page/src/aa/host/desktop.ts)
 std::string gBrowserApiBootJson();
+//! the page's key names with the game's numbers, [[code, sym], ...]: the boot's keys, and _keys after a layout change
+std::string gBrowserApiKeysJson();
 std::string gBrowserApiStateJson();
 std::string gBrowserApiBindingsJson();
 std::string gBrowserApiTeamsJson();

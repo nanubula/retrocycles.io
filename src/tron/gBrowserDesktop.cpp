@@ -49,6 +49,7 @@ GNU General Public License for more details.
 #include "gDesktopLink.h"
 #include "gCrashReport.h"
 #include "gClipViewer.h"
+#include "gKeyLayout.h"
 #include "gDesktopNet.h"
 #include "gDesktopUpdate.h"
 #include "gSettingsImport.h"
@@ -257,6 +258,8 @@ struct gDesktopState
     std::string lastBindings, lastTeams;
     std::string lastCockpits; // the HUD files the page has (_cockpits)
     std::string lastDisplays; // the displays the page has (_displays)
+    std::string lastKeys;     // the key names the page has (_boot, _keys)
+    unsigned keymapChanges = 0; // sr_KeymapChanges when lastKeys was made
     std::string lastReplay = "null"; // the replay state the page has (_replay)
     double nextReplay = 0;
     std::deque< std::string > inbox;
@@ -718,6 +721,25 @@ void gBrowserHostPersist( std::string const & settings )
         file << "# written by the page on every save: settings that are not part of user.cfg\n" << settings;
 }
 
+// the page's key names and the game's numbers with the player's layout, as the key events have them (gKeyLayout.h)
+static int PageKeySym( char const * code )
+{
+#if SDL_VERSION_ATLEAST(3,0,0)
+    return gKeyLayoutSymFromCode( code );
+#else
+    return su_KeySymFromCode( code ? code : "" );
+#endif
+}
+
+static char const * PageKeyCode( int sym )
+{
+#if SDL_VERSION_ATLEAST(3,0,0)
+    return gKeyLayoutCodeFromSym( sym );
+#else
+    return su_KeyCodeFromSym( sym );
+#endif
+}
+
 // a key press the game window still gets while the keys are the page's (the focus is on its way): the page's,
 // as the character the key typed with the player's layout (the system's text input is on meanwhile, sr_TextInputForPage):
 // an accented letter of the layout, the one letter a dead key and the key after it make. The dead key itself goes nowhere,
@@ -755,7 +777,7 @@ bool gDesktopTakeKey( SDL_Event const & event )
     if ( event.type != SDL_KEYDOWN )
         return false;
     int const sym = event.key.keysym.sym;
-    char const * code = su_KeyCodeFromSym( sym );
+    char const * code = PageKeyCode( sym );
     Uint16 const unicode = sr_KeysymUnicode( event.key.keysym );
     bool const command = ( event.key.keysym.mod & ( KMOD_CTRL | KMOD_LALT | KMOD_GUI ) ) != 0;
     if ( unicode == 0 && sr_TextInputNow() && !command && sym >= 32 && sym < 256 && sym != 127 )
@@ -788,9 +810,21 @@ bool gDesktopTakeKey( SDL_Event const & event )
 // before the game: an instant chat on the same key does not go out. The page says the key while a game it can clip
 // plays, and none after; its answer comes back as a line (host_clip_note).
 static uKeyCombo sg_clipKey;
+static std::string sg_clipKeyText; // as the page wrote it: read again when the layout changes
 static bool sg_clipKeyDown = false;
 static double sg_clipMarkAt = -1e9; // the wall clock of the last mark, in ms
 static unsigned sg_clipMarks = 0;
+
+// the key is named by its place ("Ctrl+Shift+KeyZ"): the number its press gives with the player's layout
+static void SetClipKey( std::string const & text )
+{
+    uKeyCombo combo;
+    su_KeyComboFromText( text.c_str(), combo, &PageKeySym );
+    if ( combo.sym != sg_clipKey.sym )
+        sg_clipKeyDown = false;
+    sg_clipKey = combo;
+    sg_clipKeyText = text;
+}
 
 // a press with no page: what the page reads at a press (_state: the game time, the recording, the names) and what it
 // said of the game (sg_clipGame) wait as a mark, and the page turns it into a draft as it does a press
@@ -1173,6 +1207,10 @@ static void Boot()
     // clipViewer: the Esc menu may offer CLIPS (gClipViewer.h); viewer: this page is the clip viewer's
     PostNow( "_caps", std::string( "{\"sharedBuffers\":" ) + ( gPageHostSharedBuffers() ? "true" : "false" ) + ",\"masterList\":true,\"masterPing\":true" +
                           ",\"clipViewer\":" + ( gClipViewer::Supported() ? "true" : "false" ) + ",\"viewer\":" + ( gClipViewer::Viewer() ? "true" : "false" ) + "}" );
+#if SDL_VERSION_ATLEAST( 3, 0, 0 )
+    sg.keymapChanges = sr_KeymapChanges();
+#endif
+    sg.lastKeys = gBrowserApiKeysJson();
     Post( "_boot", gBrowserApiBootJson() );
     if ( !sg.context.empty() )
         PostNow( "_context", sg.context );
@@ -1656,13 +1694,9 @@ static void Receive( std::string const & text )
     else if ( name == "host_clip_key" )
     {
         // the clip key while a game the page can clip plays; none ("") the rest of the time (gDesktopClipKey)
-        uKeyCombo combo;
-        su_KeyComboFromText( args.empty() ? "" : args[0].c_str(), combo );
-        if ( combo.sym != sg_clipKey.sym )
-            sg_clipKeyDown = false;
-        sg_clipKey = combo;
+        SetClipKey( args.empty() ? "" : args[0] );
         // and what it knows of the game for a press with no page (ClipMark): kept after the page closes
-        sg_clipGame = combo.sym && args.size() > 1 ? nlohmann::json::parse( args[1], nullptr, false ) : nlohmann::json();
+        sg_clipGame = sg_clipKey.sym && args.size() > 1 ? nlohmann::json::parse( args[1], nullptr, false ) : nlohmann::json();
         if ( !sg_clipGame.is_object() )
             sg_clipGame = nlohmann::json();
     }
@@ -2193,6 +2227,28 @@ static void DisplaysFrame()
 #endif
 }
 
+// the player switched the keyboard layout: the page's key names (_keys, as the boot's keys) and the clip key follow it,
+// so a key bound in Settings is still the key the game fires on
+static void KeysFrame()
+{
+#if SDL_VERSION_ATLEAST( 3, 0, 0 )
+    unsigned const changes = sr_KeymapChanges();
+    if ( changes == sg.keymapChanges )
+        return;
+    sg.keymapChanges = changes;
+    if ( !sg_clipKeyText.empty() )
+        SetClipKey( sg_clipKeyText );
+    if ( !sg.pageReady )
+        return;
+    std::string const json = gBrowserApiKeysJson();
+    if ( json == sg.lastKeys )
+        return;
+    sg.lastKeys = json;
+    gBrowserLog( "keyboard layout changed" );
+    Post( "_keys", json );
+#endif
+}
+
 // *******************************************************************************************
 // the frame
 // *******************************************************************************************
@@ -2288,6 +2344,7 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
     CrashAskFrame();
     CockpitsFrame();
     DisplaysFrame();
+    KeysFrame();
 
     double const now = tRealSysTimeFloat();
     bool const session = gBrowserSessionRunning();

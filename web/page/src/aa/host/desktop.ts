@@ -5,7 +5,7 @@
 // The messages are strings: to the game a JSON array ["aa_set_config", "NAME", "1"]; from the game "<type>\n<json>".
 // Nothing blocks, so the queries that must answer at once (getConfig, getBindings, getState...) answer from a mirror:
 // the game sends all of it at the start (_boot) and what changes after that (_state, _config, _bindings, _teams,
-// _cycle, _replay), and a call the page makes changes the mirror right away. Arguments can hold passwords and login
+// _cycle, _replay, _keys), and a call the page makes changes the mirror right away. Arguments can hold passwords and login
 // tokens: they are never logged here.
 //
 // A replay's record file goes to the game as bytes (Module.__aaBytes, aa_api.js): on Windows through a WebView2 shared
@@ -133,8 +133,18 @@ export function startDesktop(module: EmscriptenModule): void {
   const config = new Map<string, ConfigItem>();
   // the values holdConfig keeps for the export (the account sync's copy) while the page changes them for a while
   const heldConfig = new Map<string, string>();
+  // the key names with the player's layout (gKeyLayout.h): from the boot, and again when the layout changes (_keys). Two
+  // names with one number keep the first for the number
   const symOfCode = new Map<string, number>();
   const codeOfSym = new Map<number, string>();
+  const setKeys = (keys: Array<[string, number]>) => {
+    symOfCode.clear();
+    codeOfSym.clear();
+    for (const [code, sym] of keys) {
+      symOfCode.set(code, sym);
+      if (!codeOfSym.has(sym)) codeOfSym.set(sym, code);
+    }
+  };
 
   const setState = (text: string) => {
     stateText = text;
@@ -545,13 +555,13 @@ export function startDesktop(module: EmscriptenModule): void {
         bindings = boot.bindings;
         actionsText = JSON.stringify(boot.actions);
         votesText = JSON.stringify(boot.votes);
-        for (const [code, sym] of boot.keys as Array<[string, number]>) {
-          symOfCode.set(code, sym);
-          codeOfSym.set(sym, code);
-        }
+        setKeys(boot.keys);
         module.onRuntimeInitialized?.();
         return;
       }
+      case "_keys":
+        setKeys(JSON.parse(json));
+        return;
       case "_state":
         setState(json);
         return;
