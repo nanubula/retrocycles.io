@@ -196,3 +196,28 @@ test("CLASSIC at a start: the arena is the player's choice; with none, CLASSIC's
   assert.equal(none.live.get("STADIUM"), "0");
   assert.equal(saved.get("rc.arena"), "classic");
 });
+
+test("the arena lights' level is kept, with the floor's reflection of them; the older on and off still read", () => {
+  fresh();
+  const g = fakeGame(PLAYER);
+  installCompetitiveArena(g.aa);
+  noteArena("STADIUM_INTENSITY", "0.6");
+  assert.equal(saved.get("rc.arenaLights"), "0.6");
+  const next = fakeGame(PLAYER);
+  installCompetitiveArena(next.aa);
+  assert.equal(next.live.get("STADIUM_INTENSITY"), "0.6");
+  assert.equal(next.live.get("STADIUM_REFLECT"), "0.3");
+
+  noteArena("STADIUM_INTENSITY", "1");
+  assert.equal(saved.get("rc.arenaLights"), "on");
+  saved.set("rc.arenaLights", "off");
+  const off = fakeGame(PLAYER);
+  installCompetitiveArena(off.aa);
+  assert.equal(off.live.get("STADIUM_INTENSITY"), "0");
+  assert.equal(off.live.get("STADIUM_REFLECT"), "0");
+  saved.delete("rc.arenaLights");
+  const none = fakeGame(PLAYER);
+  installCompetitiveArena(none.aa);
+  assert.equal(none.live.get("STADIUM_INTENSITY"), "1");
+  assert.equal(none.live.get("STADIUM_REFLECT"), "0.5");
+});

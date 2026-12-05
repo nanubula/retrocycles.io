@@ -21,7 +21,8 @@ export interface AaTeam {
   color: [number, number, number];
   players: number;
   humans: number;
-  joinable: boolean;
+  locked?: boolean; // only invited players may join; absent from older bundles
+  joinable: boolean; // the player may join now (not full, the teams' balance allows it, not locked)
   current: boolean;
   next: boolean;
 }

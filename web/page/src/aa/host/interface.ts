@@ -51,6 +51,9 @@ let hostDisplays: HostDisplay[] | null = null;
 const displayListeners = new Set<(displays: HostDisplay[]) => void>();
 let clipListener: (() => void) | null = null;
 let heldMarksListener: ((msg: unknown) => void) | null = null;
+let clipViewerCaps = false;
+let viewerState: HostViewerState = { shown: false, autoClose: true };
+const viewerListeners = new Set<(state: HostViewerState) => void>();
 
 if (isDesktop()) {
   hostBridge().addEventListener("message", (e) => {
@@ -83,7 +86,58 @@ if (isDesktop()) {
       for (const fn of displayListeners) fn(hostDisplays);
     } else if (type === "_clip") clipListener?.();
     else if (type === "_heldMarks") heldMarksListener?.(JSON.parse(json));
+    else if (type === "_caps") clipViewerCaps = !!(JSON.parse(json) as { clipViewer?: boolean }).clipViewer;
+    else if (type === "_viewer") {
+      const v = JSON.parse(json) as { shown?: boolean; autoClose?: boolean };
+      viewerState = {
+        shown: typeof v.shown === "boolean" ? v.shown : viewerState.shown,
+        autoClose: typeof v.autoClose === "boolean" ? v.autoClose : viewerState.autoClose
+      };
+      for (const fn of viewerListeners) fn(viewerState);
+    }
   });
+}
+
+// ---- clips in a game: a second copy of the game, the clip viewer, plays the real replay
+// over the running game. The game's page offers CLIPS in its Esc menu where the game has the viewer (_caps clipViewer:
+// Windows); the viewer's page (ClipViewerApp.tsx) is marked by the webview (__rcDesktop.viewer) and is the viewer alone.
+
+export interface HostViewerState {
+  shown: boolean; // over the game now
+  autoClose: boolean; // the player's choice: it closes when the round ends
+}
+
+export function isClipViewer(): boolean {
+  return isDesktop() && !!(window as unknown as { __rcDesktop?: { viewer?: boolean } }).__rcDesktop?.viewer;
+}
+
+// the game can open the clip viewer (Windows); false elsewhere and before the game said so
+export function hostHasClipViewer(): boolean {
+  return clipViewerCaps;
+}
+
+// CLIPS in the page's own Esc menu: the game opens the viewer (it checks that the player has no live cycle)
+export function hostOpenClips(): void {
+  if (isDesktop()) hostSend("host_clips");
+}
+
+// the viewer's BACK TO GAME and Esc: it hides and gives the game the keys at once
+export function hostViewerBack(): void {
+  if (isClipViewer()) hostSend("host_viewer_back");
+}
+
+// the viewer's auto close switch: the game keeps the choice (CLIP_VIEWER_AUTO_CLOSE)
+export function hostViewerAutoClose(on: boolean): void {
+  if (isClipViewer()) hostSend("host_viewer_auto", on ? "1" : "0");
+}
+
+export function hostViewerState(): HostViewerState {
+  return viewerState;
+}
+
+export function onHostViewer(fn: (state: HostViewerState) => void): () => void {
+  viewerListeners.add(fn);
+  return () => viewerListeners.delete(fn);
 }
 
 // The clip key in a game (platform/liveClips.ts): the game window has the keys there, so the game takes the key for the

@@ -72,6 +72,7 @@ export function viewerSource(parts: Pick<TourSource, "replays" | "file" | "chat"
     changeRequest: no,
     checkIn: no,
     releaseClaim: no,
+    setManager: no,
     addPlayer: no,
     searchPlayers: no,
     previousTeam: no,

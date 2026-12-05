@@ -632,8 +632,118 @@ static void Views()
     }
 }
 
+// the map file the client loaded goes into the round's setup, right after its start; none past the limit; zones of a
+// zone setup (a death zone and a win zone at the start, a zone that moves) all come back, with their colours and kinds
+static void MapFileAndZones()
+{
+    BuildStats stats;
+    std::vector< uint8_t > file;
+    bool ok = false;
+    std::string why;
+    std::string const xml = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\" standalone=\"no\"?>\n<Resource type=\"aamap\"/>\n";
+    std::string big;
+    while ( big.size() < 150000 )
+        big += xml;
+
+    for ( int pass = 0; pass < 3; ++pass )
+    {
+        RoundBuilder r( 9, 1763500000 );
+        Player a;
+        a.id = 11;
+        a.name = "alpha";
+        r.Player( -2, a );
+        int const la = r.NewLife( 11 );
+        r.LifeSync( la, MakeSync( -1, 0, 0, 1, 0, 0, 0, Vec( 0, 0 ) ) );
+        r.SetInfo( "Someone/race/track-1.0.aamap.xml", "CYCLE_SPEED 10\n" );
+        r.SetMapFile( pass == 0 ? big : pass == 1 ? std::string() : std::string( Limits::kMaxMap + 1, 'x' ) );
+        // the zones the server made with the round: they come in the setup
+        Zone death;
+        death.id = 40;
+        death.t = -1;
+        death.r = 1;
+        death.radiusOffset = 8;
+        death.effect = "death";
+        r.Zone( death );
+        Zone win;
+        win.id = 41;
+        win.t = -1;
+        win.g = 1;
+        win.posOffset[0] = 100;
+        win.radiusOffset = 0;    // it grows from nothing
+        win.radiusSlope = 2;
+        win.effect = "win";
+        r.Zone( win );
+        r.SetupDone( -1 );
+        r.LifeSync( la, MakeSync( 1, 10, 0, 1, 0, 10, 0, Vec( 0, 0 ) ) );
+        // a zone that moves, made in play, then moved on
+        Zone moving;
+        moving.id = 42;
+        moving.t = .5f;
+        moving.r = 1;
+        moving.g = 10.5f / 15;
+        moving.b = 3.f / 15;
+        moving.posSlope[0] = 3;
+        moving.radiusOffset = 4;
+        moving.effect = "rubber";
+        r.Zone( moving );
+        moving.t = 1.5f;
+        moving.posOffset[0] = 4.5f;
+        moving.posSlope[0] = -3;
+        r.Zone( moving );
+        ok = r.Finish( 2, 0, file, why, 0, 0, &stats );
+        CHECK( ok );
+
+        // the map file right after the round's start, in the setup
+        std::vector< Event > const & ev = r.Events();
+        size_t begin = ev.size(), firstPart = ev.size(), setupDone = ev.size();
+        int parts = 0;
+        for ( size_t i = 0; i < ev.size(); ++i )
+        {
+            if ( ev[i].type == Ev_RoundBegin )
+                begin = i;
+            if ( ev[i].type == Ev_MapFile && !parts++ )
+                firstPart = i;
+            if ( ev[i].type == Ev_SetupDone )
+                setupDone = i;
+        }
+        if ( pass == 0 )
+            CHECK( parts == 3 && firstPart == begin + 1 && firstPart + 3 < setupDone );
+        else
+            CHECK( parts == 0 );
+
+        gReplay::Round round;
+        std::string error;
+        CHECK( gReplay::ReadRound( file.data(), file.size(), round, error ) );
+        CHECK( round.mapFile == ( pass == 0 ? big : std::string() ) && round.begin.map == "Someone/race/track-1.0.aamap.xml" );
+        // every zone: two in the setup, the moving one in play with both states
+        std::map< int, int > states;
+        bool setup = true, inSetup40 = false, inSetup41 = false;
+        for ( Event const & e : round.events )
+        {
+            if ( e.type == Ev_SetupDone )
+                setup = false;
+            if ( e.type != Ev_Zone )
+                continue;
+            ++states[ e.zone.id ];
+            inSetup40 = inSetup40 || ( setup && e.zone.id == 40 && e.zone.r == 1 && e.zone.effect == "death" );
+            inSetup41 = inSetup41 || ( setup && e.zone.id == 41 && e.zone.g == 1 && e.zone.radiusSlope == 2 && e.zone.effect == "win" );
+            if ( e.zone.id == 42 )
+                CHECK( !setup && e.zone.effect == "rubber" && Near( e.zone.g, .7f ) );
+        }
+        CHECK( inSetup40 && inSetup41 && states[40] == 1 && states[41] == 1 && states[42] == 2 && round.zones == 3 );
+    }
+
+    // the kinds a zone's colour tells (gRecordLocal.cpp): only our types with a colour of their own
+    CHECK( std::string( ZoneKindOfColor( 1, 10.5f / 15, 3.f / 15 ) ) == "rubber" );
+    CHECK( std::string( ZoneKindOfColor( 0, .5f, 1 ) ) == "blast" );
+    CHECK( std::string( ZoneKindOfColor( 0, 1.5f, 1 ) ) == "speed" );
+    CHECK( std::string( ZoneKindOfColor( 1, .5f, .5f ) ) == "soccer" );
+    CHECK( !ZoneKindOfColor( 0, 1, 0 ) && !ZoneKindOfColor( 1, 0, 0 ) && !ZoneKindOfColor( 1, 0, .5f ) && !ZoneKindOfColor( .5f, .5f, .5f ) );
+}
+
 int main()
 {
+    MapFileAndZones();
     Views();
     AuthTable();
     Joined();

@@ -121,6 +121,8 @@ class ePlayerNetID;
 //! whether the player's dead cycle comes back this round, and in how many seconds (below 0
 //! while the new one is on its way); false when alive, spectating or between rounds
 bool sg_RespawnIn( ePlayerNetID const * player, REAL & seconds );
+//! the round is in play now (GS_PLAY): the clip viewer closes when it leaves play (gClipViewer.cpp)
+bool sg_InPlay();
 //! once per frame in a browser client: says client_ready to a server that listens (it sent
 //! RESPAWN_JOIN_READY) the first time the game timer is in sync, once per connection
 void sg_ReadyFrame();

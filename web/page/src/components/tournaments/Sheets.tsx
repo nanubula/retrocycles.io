@@ -1,11 +1,12 @@
 // The tournament sheets: over the event page at the right edge, full height, the Profile
 // sheet's grammar (square wells inside the cell line, the close cell at the head's right end).
 // - Register a team: name, mark (the tag: 1 to 4 characters, symbols allowed, with a preview as a card
-//   and the score bug show it), colour (taken colours out of reach), the captain (you, the name you
-//   play under), the players (6 with the captain; ADD PLAYER adds subs), the Discord name (optional),
-//   the rules box. The platform's refusals stand under their fields. After it: the team link with COPY,
+//   and the score bug show it), colour (taken colours out of reach), row 1 (you, the name you play under:
+//   you manage the team), the players (6 with you; ADD PLAYER adds subs), the crown on one row (the captain,
+//   row 1 by default), the Discord name (optional), the rules box. The platform's refusals stand under their fields. After it: the team link with COPY,
 //   and for a guest the save prompt.
-// - Edit the team (the captain, until check-in closes): the same form, filled, with the team link.
+// - Edit the team (the captain or a manager, until check-in closes): the same form, filled, with the team link;
+//   row 1 is my own entry.
 // - Join as a free agent: name, global ID, Discord name, role, "show me to captains".
 // - Request a change (the captain, after check-in closed): one sentence to the organiser.
 // Returning players: SIGN UP A TEAM offers the captain's last event's roster (GET .../teams/previous)
@@ -23,7 +24,7 @@ import { MARK_MAX, markChars, markOk } from "../../platform/tournamentRules";
 import { t, type PlainKey } from "../../i18n";
 import { AddPlayerForm } from "./AddPlayer";
 import { PlayerFind, type PlayerSearchFn } from "./PlayerFind";
-import { EMPTY_ROW, fillFromPrevious, pickInto, playerInput, removeRow, rosterBody, type RosterRow } from "../../platform/rosterLink";
+import { EMPTY_ROW, captainAfterRemove, captainRowOf, fillFromPrevious, pickInto, playerInput, removeRow, rosterBody, type RosterRow } from "../../platform/rosterLink";
 
 export interface Player {
   name: string; // the name the player plays under
@@ -134,6 +135,10 @@ const ERR: Record<string, PlainKey> = {
   required_rules: "tour.err.rules",
   required_agent: "tour.err.agentName",
   roster_on_team: "tour.err.rosterOnTeam",
+  self_link: "tour.err.selfLink",
+  bad_captain: "tour.err.badCaptain",
+  last_manager: "tour.err.lastManager",
+  not_claimed: "tour.err.notClaimed",
   already_signed_up: "f4a.err.alreadySignedUp",
   not_your_turn: "f4a.err.notYourTurn",
   stale: "f4a.err.stale",
@@ -167,6 +172,8 @@ const FIELD: Record<string, string> = {
   duplicate_player: "players",
   too_many_players: "players",
   unknown_player: "players",
+  self_link: "players",
+  bad_captain: "players",
   bad_contact: "contact",
   rules_not_accepted: "rules"
 };
@@ -204,6 +211,7 @@ interface Draft {
   players: Row[];
   contact: string;
   captainName: string;
+  captain: number;
   rules: boolean;
 }
 const drafts = new Map<string, Draft>();
@@ -213,8 +221,11 @@ export function RegisterSheet({ e, player, source, edit, onClose, onDone, onSave
   const drafted = !!edit && e.entry === "players"; // a drafted team: its roster is the draft's
   const maxRows = Math.max(target, e.teamSize.max);
   const draft = edit ? undefined : drafts.get(e.slug);
+  // row 1: my own entry (I sign up the team, or I manage it), else the captain's (a team the organizer made)
+  const mine = edit ? (edit.team.roster.find((r) => r.id === e.me?.rosterEntryId) ?? edit.team.roster.find((r) => r.isCaptain)) : undefined;
+  const rest = edit ? edit.team.roster.filter((r) => r !== mine) : [];
   // each row: the name as the player plays under it, and an optional name@forums (the captain's view has it)
-  const others: Row[] = edit ? edit.team.roster.filter((r) => !r.isCaptain).map((r) => ({ name: r.name, gid: r.gid ?? "", link: null, id: r.id })) : [];
+  const others: Row[] = edit ? rest.map((r) => ({ name: r.name, gid: r.gid ?? "", link: null, id: r.id })) : [];
   const [name, setName] = useState(edit?.team.name ?? draft?.name ?? "");
   const [tag, setTag] = useState(edit?.team.tag ?? draft?.tag ?? "");
   const [colour, setColour] = useState(edit?.team.colour ?? draft?.colour ?? "");
@@ -245,9 +256,11 @@ export function RegisterSheet({ e, player, source, edit, onClose, onDone, onSave
   }, [edit, source, e.slug]);
   const setRow = (i: number, change: (r: Row) => Row) => setPlayers((list) => list.map((v, j) => (j === i ? change(v) : v)));
   const [contact, setContact] = useState(edit?.contact ?? draft?.contact ?? "");
-  // the captain's own row: the name the captain plays under (the session's name by default, which a desktop
-  // player's account name or a guest's made-up name often is not)
-  const [captainName, setCaptainName] = useState(edit?.team.roster.find((r) => r.isCaptain)?.name ?? edit?.team.captainName ?? draft?.captainName ?? player.name);
+  // my own row (row 1): the name I play under (the session's name by default, which a desktop player's account
+  // name or a guest's made-up name often is not)
+  const [captainName, setCaptainName] = useState(mine?.name ?? edit?.team.captainName ?? draft?.captainName ?? player.name);
+  // the captain's row among the players (the crown); -1: row 1
+  const [captain, setCaptain] = useState(() => (edit ? rest.findIndex((r) => r.isCaptain) : (draft?.captain ?? -1)));
   const [rules, setRules] = useState(!!edit || !!draft?.rules);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -259,13 +272,16 @@ export function RegisterSheet({ e, player, source, edit, onClose, onDone, onSave
   useEffect(() => {
     if (edit) return;
     if (done) drafts.delete(e.slug);
-    else if (name.trim() || tag.trim() || contact.trim() || players.some((p) => playerInput(p))) drafts.set(e.slug, { name, tag, colour, players, contact, captainName, rules });
+    else if (name.trim() || tag.trim() || contact.trim() || players.some((p) => playerInput(p))) drafts.set(e.slug, { name, tag, colour, players, contact, captainName, captain, rules });
     else drafts.delete(e.slug);
-  }, [edit, done, e.slug, name, tag, colour, players, contact, captainName, rules]);
+  }, [edit, done, e.slug, name, tag, colour, players, contact, captainName, captain, rules]);
 
   const taken = new Set(e.teams.filter((x) => x.id !== edit?.team.id).map((x) => x.colour.toLowerCase()));
   const tagOk = markOk(tag);
   const filled = 1 + players.filter((p) => playerInput(p)).length;
+  // the crown as the platform takes it: a row with nothing in it gives the captaincy back to row 1
+  const captainRow = captainRowOf(players, captain);
+  const crownAt = captainRow === null ? -1 : captain;
 
   const takePrevious = (p: PreviousTeam) => {
     const fill = fillFromPrevious(p, { rows: target - 1, maxRows: maxRows - 1, colours: TEAM_COLOURS, taken });
@@ -274,6 +290,7 @@ export function RegisterSheet({ e, player, source, edit, onClose, onDone, onSave
     setColour(fill.colour);
     setCaptainName(fill.captainName || player.name);
     setPlayers(fill.players);
+    setCaptain(fill.captain);
     setErrors({});
     setFilledFrom(p.from.title);
     first.current?.focus({ preventScroll: true });
@@ -297,7 +314,8 @@ export function RegisterSheet({ e, player, source, edit, onClose, onDone, onSave
       captainName: captainName.trim() || player.name,
       players: rosterBody(players),
       contact: contact.trim(),
-      acceptRules: rules
+      acceptRules: rules,
+      captainRow
     };
     setBusy(true);
     try {
@@ -440,8 +458,12 @@ export function RegisterSheet({ e, player, source, edit, onClose, onDone, onSave
         ) : (
         <div className={"tn-field" + (errors.players ? " is-bad" : "")}>
           <span className="tn-field-key">{t("tour.reg.players")}</span>
+          <p className="tn-hint">
+            {t("tour.reg.selfHint")}
+            {crownAt >= 0 && " " + t("tour.reg.captainLater")}
+          </p>
           <ol className="tn-roster-form">
-            <li className="tn-pl is-captain">
+            <li className={"tn-pl is-self" + (crownAt < 0 ? " is-captain" : "")}>
               <span className="tn-pl-n">1</span>
               <input
                 className="tn-well"
@@ -454,11 +476,12 @@ export function RegisterSheet({ e, player, source, edit, onClose, onDone, onSave
                 onChange={(x) => setCaptainName(x.target.value)}
               />
               <span className="tn-pl-gid" aria-hidden="true" />
-              <span className="tn-pl-mark">{t("tour.roster.captain")}</span>
+              <CaptainPick on={crownAt < 0} n={1} onPick={() => setCaptain(-1)} />
+              <span className="tn-pl-mark">{t("tour.reg.you")}</span>
               <span className="tn-pl-x" aria-hidden="true" />
             </li>
             {players.map((p, i) => (
-              <li key={i} className="tn-pl">
+              <li key={i} className={"tn-pl" + (crownAt === i ? " is-captain" : "")}>
                 <span className="tn-pl-n">{i + 2}</span>
                 <input
                   className="tn-well"
@@ -481,14 +504,18 @@ export function RegisterSheet({ e, player, source, edit, onClose, onDone, onSave
                   onPick={(hit) => setRow(i, (r) => pickInto(r, hit))}
                   onUnlink={() => setRow(i, (r) => ({ ...r, link: null }))}
                 />
-                <span className="tn-pl-mark">{i + 2 > target ? t("tour.roster.sub") : ""}</span>
+                <CaptainPick on={crownAt === i} n={i + 2} off={!playerInput(p)} onPick={() => setCaptain(i)} />
+                <span className="tn-pl-mark">{crownAt === i ? t("tour.roster.captain") : i + 2 > target ? t("tour.roster.sub") : ""}</span>
                 <button
                   type="button"
                   className="tn-pl-x"
                   aria-label={t("tour.reg.removePlayer", { n: i + 2 })}
                   data-tip={t("tour.reg.removePlayer", { n: i + 2 })}
                   disabled={!p.name.trim() && !p.gid.trim() && !p.link && players.length <= target - 1}
-                  onClick={() => setPlayers((list) => removeRow(list, i, target - 1))}
+                  onClick={() => {
+                    setPlayers((list) => removeRow(list, i, target - 1));
+                    setCaptain((c) => captainAfterRemove(c, i));
+                  }}
                 >
                   <Icon name="x" />
                 </button>
@@ -535,6 +562,17 @@ export function RegisterSheet({ e, player, source, edit, onClose, onDone, onSave
         )}
       </form>
     </SheetShell>
+  );
+}
+
+// the crown of a roster row: that row is the team's captain (one row at a time; row 1 by default). A row with
+// nothing in it cannot take it
+function CaptainPick({ on, n, off = false, onPick }: { on: boolean; n: number; off?: boolean; onPick(): void }) {
+  const say = on ? t("tour.roster.captain") : t("tour.reg.captainPick", { n });
+  return (
+    <button type="button" className={"tn-pl-cap" + (on ? " is-on" : "")} aria-pressed={on} aria-label={say} data-tip={say} disabled={off && !on} onClick={onPick}>
+      <Icon name="crown" />
+    </button>
   );
 }
 

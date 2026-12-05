@@ -7,7 +7,14 @@
 //   two play one match to 100 (the playoff, a match labelled "Playoff") for the last place, and
 //   the rest are out. Equal scores at a cut: the organiser decides. The platform works it out and
 //   sends it as the stage's tieBreak; the pages only show it.
-import type { Match, Stage, TournamentDetail } from "./tournamentTypes";
+import type { Match, Me, Stage, TournamentDetail } from "./tournamentTypes";
+
+// ---- team rights -------------------------------------------------------------------------------
+
+// I have the team's rights: the captain, or a manager (the same rights, not the captain shown)
+export function managesTeam(me: Pick<Me, "role"> | null | undefined): boolean {
+  return me?.role === "captain" || me?.role === "manager";
+}
 
 // ---- team marks --------------------------------------------------------------------------------
 

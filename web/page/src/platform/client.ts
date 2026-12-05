@@ -844,6 +844,12 @@ export function releaseClaim(apiUrl: string, slug: string, teamId: string, entry
   return call<null>(apiUrl, "DELETE", teamPath(slug, teamId) + "/claims/" + encodeURIComponent(entryId), { csrf: true });
 }
 
+// team managers: the captain or a manager makes a claimed teammate a manager, or takes it back
+// (409 not_claimed, last_manager: nobody else would keep the team's rights)
+export function setManager(apiUrl: string, slug: string, teamId: string, entryId: string, on: boolean): Promise<null> {
+  return call<null>(apiUrl, on ? "POST" : "DELETE", teamPath(slug, teamId) + "/managers/" + encodeURIComponent(entryId), { csrf: true });
+}
+
 export function joinFreeAgents(apiUrl: string, slug: string, body: FreeAgentBody): Promise<Me> {
   return call<Me>(apiUrl, "POST", tourPath(slug) + "/free-agents", { body, csrf: true });
 }

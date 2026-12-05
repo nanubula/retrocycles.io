@@ -66,7 +66,7 @@ TRON_SOURCES := \
 	gStadium.cpp \
 	gPlatformEvents.cpp \
 	gRecordFormat.cpp gReplayRound.cpp gReplayView.cpp gReplay.cpp gArenaNames.cpp gText.cpp \
-	gRecordLocal.cpp gRecordLocalRound.cpp gRecordLocalText.cpp gViewReport.cpp gViewCapture.cpp
+	gRecordLocal.cpp gRecordLocalRound.cpp gRecordLocalText.cpp gViewReport.cpp gViewCapture.cpp gLineup.cpp
 
 # relative to $(BUILD)/<variant>/
 CLIENT_OBJECTS := \

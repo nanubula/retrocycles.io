@@ -1,6 +1,6 @@
 // Unit tests of the camera report's protocol (tron/gViewReport): the messages both ways, strict decoding of bad
-// and short input, the room's rate limit, the pose filter and the client's collector (nothing before a request). No
-// game code: `view_report_test` exits 0 when all pass.
+// and short input, the room's rate limit, the pose filter and the client's collector (nothing before a request); version 2
+// with the inputs and bindings, and version 1 bytes as before. No game code: `view_report_test` exits 0 when all pass.
 
 #include "../tron/gViewReport.h"
 
@@ -144,7 +144,8 @@ static void BadInput()
         // nothing is taken from a bad message
         return !ok && out.player == 1 && out.views.empty();
     };
-    CHECK( bad( 0, 2 ) );                       // version
+    CHECK( bad( 0, 0 ) );                       // version
+    CHECK( bad( 0, 3 ) );
     CHECK( bad( 7, 0 ) );                       // no views
     CHECK( bad( 7, 6 ) );                       // more views than there are
     CHECK( bad( 7, 61 ) );                      // past the most
@@ -325,6 +326,295 @@ static void Collect()
     CHECK( !c.On() && c.Held() == 0 );
 }
 
+static View Input( float t, int action, bool down, int slot, int device, int trust )
+{
+    View v;
+    v.t = t;
+    v.kind = ViewKind_Input;
+    v.action = uint8_t( action );
+    v.down = down ? 1 : 0;
+    v.eventClock = 1;
+    v.taken = 1;
+    v.slot = uint8_t( slot );
+    v.device = uint8_t( device );
+    v.trust = uint8_t( trust );
+    return v;
+}
+
+static View Binding( float t, int action, int slot, int slots, int device, int row, int col )
+{
+    View v;
+    v.t = t;
+    v.kind = ViewKind_Binding;
+    v.action = uint8_t( action );
+    v.slot = uint8_t( slot );
+    v.slots = uint8_t( slots );
+    v.device = uint8_t( device );
+    v.row = uint8_t( row );
+    v.col = uint8_t( col );
+    return v;
+}
+
+static std::vector< uint8_t > SampleInputs()
+{
+    gView::Report r;
+    r.version = gView::kVersionInput;
+    r.player = 517;
+    r.views.push_back( Key( 10.5f, ViewKey_GlanceRight, true ) );
+    r.views.push_back( Input( 10.6f, ViewAction_TurnLeft, true, 1, ViewDevice_Keyboard, ViewTrust_Hardware ) );
+    View api = Input( 10.7f, ViewAction_TurnRight, true, kNoSlot, ViewDevice_None, ViewTrust_Unknown );
+    api.eventClock = 0;
+    r.views.push_back( api );
+    View up = Input( 10.8f, ViewAction_Brake, false, 0, ViewDevice_Keyboard, ViewTrust_Injected );
+    up.taken = 0;
+    r.views.push_back( up );
+    r.views.push_back( Binding( 10.9f, ViewAction_TurnLeft, 1, 2, ViewDevice_Keyboard, ViewRow_Home, 3 ) );
+    r.views.push_back( Binding( 10.9f, ViewAction_Brake, 0, 1, ViewDevice_Mouse, 2, 0 ) );
+    r.views.push_back( Binding( 10.9f, ViewAction_BrakeToggle, kNoSlot, 0, ViewDevice_None, 0, 0 ) );
+    std::vector< uint8_t > out;
+    CHECK( gView::EncodeReport( r, out ) );
+    return out;
+}
+
+// version 2: requests and reports both ways; version 1 stays byte for byte what it was
+static void Version2()
+{
+    // the requests: version 1 is the old four bytes, version 2 adds the flags
+    gView::Request q;
+    q.periodMs = 250;
+    q.poseRate = 10;
+    std::vector< uint8_t > rb;
+    gView::EncodeRequest( q, rb );
+    CHECK( rb == std::vector< uint8_t >( { 1, 0xfa, 0, 10 } ) );
+    gView::Request back;
+    CHECK( gView::DecodeRequest( rb.data(), rb.size(), back ) && back.version == 1 && back.flags == 0 );
+    q.version = gView::kVersionInput;
+    q.flags = gView::kFlagInputs;
+    rb.clear();
+    gView::EncodeRequest( q, rb );
+    CHECK( rb == std::vector< uint8_t >( { 2, 0xfa, 0, 10, 1 } ) );
+    CHECK( gView::DecodeRequest( rb.data(), rb.size(), back ) && back.version == 2 && back.flags == gView::kFlagInputs && back.periodMs == 250 );
+    // flags a newer room sets are not taken; a version 2 request without its flags, or with more, is bad
+    rb[4] = 0xff;
+    CHECK( gView::DecodeRequest( rb.data(), rb.size(), back ) && back.flags == gView::kFlagInputs );
+    rb.pop_back();
+    CHECK( !gView::DecodeRequest( rb.data(), rb.size(), back ) );
+    rb.push_back( 1 );
+    rb.push_back( 0 );
+    CHECK( !gView::DecodeRequest( rb.data(), rb.size(), back ) );
+
+    // a version 1 report: the bytes of before (a glance right, down, the key event's own time, at 10.5 for player 517)
+    gView::Report one;
+    one.player = 517;
+    one.views.push_back( Key( 10.5f, ViewKey_GlanceRight, true ) );
+    std::vector< uint8_t > oneBytes;
+    CHECK( gView::EncodeReport( one, oneBytes ) );
+    CHECK( oneBytes == std::vector< uint8_t >( { 1, 5, 2, 0, 0, 0x28, 0x41, 1, 0, 0, 0, 0xc2 } ) );
+    // version 1 cannot say an input or a binding
+    one.views.push_back( Input( 10.6f, ViewAction_TurnLeft, true, 0, ViewDevice_Keyboard, ViewTrust_Hardware ) );
+    std::vector< uint8_t > none;
+    CHECK( !gView::EncodeReport( one, none ) && none.empty() );
+
+    // version 2 both ways
+    std::vector< uint8_t > const bytes = SampleInputs();
+    // a key 4, an input 6, a binding 9: 8 + 4 + 3 * 6 + 3 * 9
+    CHECK( bytes.size() == 57 && bytes[0] == 2 );
+    gView::Report r;
+    CHECK( gView::DecodeReport( bytes.data(), bytes.size(), r ) && r.version == 2 && r.player == 517 && r.views.size() == 7 );
+    if ( r.views.size() != 7 )
+        return;
+    View const & a = r.views[1];
+    CHECK( a.kind == ViewKind_Input && a.action == ViewAction_TurnLeft && a.down == 1 && a.eventClock == 1 && a.taken == 1 && a.slot == 1 &&
+           a.device == ViewDevice_Keyboard && a.trust == ViewTrust_Hardware && a.player == 517 );
+    CHECK( std::fabs( a.t - 10.6f ) < 1e-3f );
+    CHECK( r.views[2].slot == kNoSlot && r.views[2].device == ViewDevice_None && r.views[2].eventClock == 0 && r.views[2].action == ViewAction_TurnRight );
+    CHECK( r.views[3].down == 0 && r.views[3].taken == 0 && r.views[3].trust == ViewTrust_Injected && r.views[3].action == ViewAction_Brake );
+    View const & b = r.views[4];
+    CHECK( b.kind == ViewKind_Binding && b.action == ViewAction_TurnLeft && b.slot == 1 && b.slots == 2 && b.device == ViewDevice_Keyboard &&
+           b.row == ViewRow_Home && b.col == 3 );
+    CHECK( r.views[5].device == ViewDevice_Mouse && r.views[5].row == 2 && r.views[5].col == 0 );
+    CHECK( r.views[6].slots == 0 && r.views[6].slot == kNoSlot && r.views[6].action == ViewAction_BrakeToggle );
+    // the camera's views decode the same in version 2
+    std::vector< uint8_t > camera = Sample();
+    camera[0] = 2;
+    gView::Report rc;
+    CHECK( gView::DecodeReport( camera.data(), camera.size(), rc ) && rc.version == 2 && rc.views.size() == 5 );
+
+    // bad input: whole message dropped
+    auto bad = [&]( std::vector< uint8_t > const & from, size_t at, uint8_t value ) {
+        std::vector< uint8_t > x = from;
+        x[ at ] = value;
+        gView::Report out;
+        out.player = 1;
+        bool const ok = gView::DecodeReport( x.data(), x.size(), out );
+        return !ok && out.player == 1 && out.views.empty();
+    };
+    // the first input is at 12: u16 ms, kind, flags, slot, device
+    size_t const in = 12 + 3;
+    CHECK( bytes[ 12 + 2 ] == ViewKind_Input );
+    CHECK( bad( bytes, 0, 1 ) );                    // an input in a version 1 message
+    CHECK( bad( bytes, in, 0x80 | 0x08 ) );         // a flag bit nobody knows
+    CHECK( bad( bytes, in, 0x80 | 0x10 ) );
+    CHECK( bad( bytes, in + 1, 16 ) );              // a slot past the most
+    CHECK( bad( bytes, in + 2, 5 ) );               // a device nobody knows
+    CHECK( bad( bytes, in + 2, 0x81 ) );            // device byte bits nobody knows
+    CHECK( bad( bytes, in + 2, 0x08 | 1 ) );
+    // the first binding is at 12 + 3 * 6: u16 ms, kind, action, slot, slots, device, row, col
+    size_t const bi = 12 + 3 * 6 + 3;
+    CHECK( bytes[ bi - 1 ] == ViewKind_Binding );
+    CHECK( bad( bytes, bi, ViewAction_Count ) );    // an action nobody knows
+    CHECK( bad( bytes, bi + 1, 2 ) );               // slot 2 of 2
+    CHECK( bad( bytes, bi + 2, 17 ) );              // more slots than one action has
+    CHECK( bad( bytes, bi + 3, 0 ) );               // a binding with no device
+    CHECK( bad( bytes, bi + 4, ViewRow_Count ) );   // a row nobody knows
+    // every shorter message: bad
+    for ( size_t n = 0; n < bytes.size(); ++n )
+        CHECK( !gView::DecodeReport( bytes.data(), n, r ) );
+    // every single byte changed to every value: never a crash, and what decodes stays inside the limits
+    for ( size_t at = 0; at < bytes.size(); ++at )
+        for ( int value = 0; value < 256; ++value )
+        {
+            std::vector< uint8_t > x = bytes;
+            x[ at ] = uint8_t( value );
+            gView::Report out;
+            if ( gView::DecodeReport( x.data(), x.size(), out ) )
+                for ( View const & v : out.views )
+                {
+                    CHECK( std::isfinite( v.t ) && v.kind <= ViewKind_Binding && v.action < ViewAction_Count && v.device < ViewDevice_Count &&
+                           v.trust < ViewTrust_Count && ( v.slot < gView::kMaxSlots || v.slot == kNoSlot ) && v.slots <= gView::kMaxSlots );
+                    if ( out.version == 1 )
+                        CHECK( v.kind <= ViewKind_Pose );
+                }
+        }
+    // a glance: its key view as before, its input and binding beside it
+    gView::Report g;
+    g.version = gView::kVersionInput;
+    g.player = 9;
+    g.views.push_back( Key( 3, ViewKey_GlanceLeft, true ) );
+    g.views.push_back( Input( 3, ViewAction_GlanceLeft, true, 1, ViewDevice_Keyboard, ViewTrust_Hardware ) );
+    g.views.push_back( Binding( 3, ViewAction_GlanceForward, 0, 1, ViewDevice_Keyboard, ViewRow_Home, 1 ) );
+    g.views.push_back( Binding( 3, ViewAction_GlanceBack, kNoSlot, 0, ViewDevice_None, 0, 0 ) );
+    std::vector< uint8_t > gb;
+    CHECK( gView::EncodeReport( g, gb ) );
+    // the glance's input byte: action 7 | taken | own time | down
+    CHECK( gb.size() == 8 + 4 + 6 + 9 + 9 && gb[ 12 + 3 ] == ( 7 | 0x20 | 0x40 | 0x80 ) );
+    gView::Report gr;
+    CHECK( gView::DecodeReport( gb.data(), gb.size(), gr ) && gr.views.size() == 4 );
+    if ( gr.views.size() == 4 )
+    {
+        CHECK( gr.views[0].kind == ViewKind_Key && gr.views[0].key == ViewKey_GlanceLeft && gr.views[0].down == 1 );
+        CHECK( gr.views[1].kind == ViewKind_Input && gr.views[1].action == ViewAction_GlanceLeft && gr.views[1].slot == 1 &&
+               gr.views[1].trust == ViewTrust_Hardware && gr.views[1].down == 1 );
+        CHECK( gr.views[2].kind == ViewKind_Binding && gr.views[2].action == ViewAction_GlanceForward && gr.views[2].row == ViewRow_Home &&
+               gr.views[2].col == 1 );
+        CHECK( gr.views[3].action == ViewAction_GlanceBack && gr.views[3].slots == 0 );
+    }
+    // a glance input or binding in version 1: not encoded, not decoded
+    g.version = gView::kVersion;
+    std::vector< uint8_t > none1;
+    CHECK( !gView::EncodeReport( g, none1 ) && none1.empty() );
+    gb[0] = 1;
+    CHECK( !gView::DecodeReport( gb.data(), gb.size(), gr ) );
+    // the glance's key view alone in version 1: the bytes of before
+    g.views.resize( 1 );
+    CHECK( gView::EncodeReport( g, none1 ) && none1.size() == 12 && none1[0] == 1 && none1[11] == ( ViewKey_GlanceLeft | 0x40 | 0x80 ) );
+
+    // the encoder takes nothing outside the limits
+    gView::Report e;
+    e.version = gView::kVersionInput;
+    e.views.push_back( Input( 1, ViewAction_Count, true, 0, ViewDevice_Keyboard, 0 ) );
+    std::vector< uint8_t > out;
+    CHECK( !gView::EncodeReport( e, out ) );
+    e.views[0] = Binding( 1, ViewAction_Brake, 1, 1, ViewDevice_Keyboard, 2, 3 );
+    CHECK( !gView::EncodeReport( e, out ) && out.empty() );
+    e.version = 3;
+    e.views[0] = Key( 1, 0, true );
+    CHECK( !gView::EncodeReport( e, out ) );
+}
+
+// the collector: a version 1 room never gets an input or binding, and gets the bytes of before; a version 2 room that
+// asked for the inputs gets them
+static void CollectInputs()
+{
+    gView::Collector c;
+    gView::Request q;
+    q.periodMs = 250;
+    q.poseRate = 0;
+    c.SetRequest( q );
+    CHECK( c.On() && !c.InputsWanted() );
+    c.Add( Key( 10.5f, ViewKey_GlanceRight, true ) );
+    c.Add( Input( 10.6f, ViewAction_TurnLeft, true, 0, ViewDevice_Keyboard, ViewTrust_Hardware ) );
+    c.Add( Binding( 10.6f, ViewAction_TurnLeft, 0, 1, ViewDevice_Keyboard, 2, 3 ) );
+    CHECK( c.Held() == 1 );
+    std::vector< uint8_t > out;
+    CHECK( c.Take( 517, 20, out ) );
+    CHECK( out == std::vector< uint8_t >( { 1, 5, 2, 0, 0, 0x28, 0x41, 1, 0, 0, 0, 0xc2 } ) );
+
+    // version 2 without the flag: still the camera only, in version 2
+    q.version = gView::kVersionInput;
+    c.SetRequest( q );
+    CHECK( !c.InputsWanted() );
+    c.Add( Input( 11, ViewAction_TurnLeft, true, 0, ViewDevice_Keyboard, ViewTrust_Hardware ) );
+    CHECK( c.Held() == 0 );
+    q.flags = gView::kFlagInputs;
+    c.SetRequest( q );
+    CHECK( c.InputsWanted() );
+    for ( int i = 0; i < 40; ++i )
+        c.Add( Input( 11 + i * .1f, i % 4, i % 2 == 0, 0, ViewDevice_Keyboard, ViewTrust_Hardware ) );
+    c.Add( Binding( 15, ViewAction_TurnLeft, 0, 1, ViewDevice_Keyboard, 2, 3 ) );
+    CHECK( c.Held() == 41 );
+    out.clear();
+    CHECK( c.Take( 517, 30, out ) && c.Held() == 0 && out[0] == 2 );
+    gView::Report r;
+    CHECK( gView::DecodeReport( out.data(), out.size(), r ) && r.views.size() == 41 && r.views[40].kind == ViewKind_Binding );
+    // ten seconds at 20 inputs a second, with poses: one report a period never drops one
+    unsigned long long const lost = c.Lost();
+    q.poseRate = 10;
+    c.SetRequest( q );
+    size_t sent = 0;
+    for ( int frame = 0; frame < 1000; ++frame )
+    {
+        double const now = 100 + frame * .01;
+        if ( frame % 5 == 0 )
+            c.Add( Input( float( now ), ViewAction_TurnLeft, frame % 10 == 0, 0, ViewDevice_Keyboard, ViewTrust_Hardware ) );
+        c.AddPose( Pose( float( now ), float( frame ), 0 ), now );
+        if ( c.Due( now, false ) )
+        {
+            out.clear();
+            if ( c.Take( 517, now, out ) && gView::DecodeReport( out.data(), out.size(), r ) )
+                for ( View const & v : r.views )
+                    sent += v.kind == ViewKind_Input;
+        }
+    }
+    out.clear();
+    if ( c.Take( 517, 200, out ) && gView::DecodeReport( out.data(), out.size(), r ) )
+        for ( View const & v : r.views )
+            sent += v.kind == ViewKind_Input;
+    CHECK( sent == 200 && c.Lost() == lost );
+}
+
+// a key's place from its physical key, as the bindings summary gives it
+static void Places()
+{
+    uint8_t row = 0, col = 0;
+    auto place = [&]( char const * code, int wantRow, int wantCol ) {
+        return gView::KeyPlace( gView::UsageOfCode( code ), row, col ) && row == wantRow && col == wantCol;
+    };
+    CHECK( place( "KeyD", ViewRow_Home, 3 ) && place( "KeyF", ViewRow_Home, 4 ) && place( "KeyJ", ViewRow_Home, 7 ) && place( "KeyK", ViewRow_Home, 8 ) );
+    CHECK( place( "KeyQ", ViewRow_Top, 1 ) && place( "KeyP", ViewRow_Top, 10 ) && place( "KeyZ", ViewRow_Bottom, 2 ) && place( "IntlBackslash", ViewRow_Bottom, 1 ) );
+    CHECK( place( "Backquote", ViewRow_Number, 0 ) && place( "Digit1", ViewRow_Number, 1 ) && place( "Digit0", ViewRow_Number, 10 ) );
+    CHECK( place( "Space", ViewRow_Space, 3 ) && place( "ControlLeft", ViewRow_Space, 0 ) && place( "ControlRight", ViewRow_Space, 7 ) );
+    CHECK( place( "Escape", ViewRow_Function, 0 ) && place( "F1", ViewRow_Function, 1 ) && place( "F12", ViewRow_Function, 12 ) );
+    CHECK( place( "ArrowLeft", ViewRow_Arrows, 0 ) && place( "ArrowUp", ViewRow_Arrows, 1 ) && place( "ArrowDown", ViewRow_Arrows, 2 ) &&
+           place( "ArrowRight", ViewRow_Arrows, 3 ) );
+    CHECK( place( "Insert", ViewRow_Navigation, 3 ) && place( "PageDown", ViewRow_Navigation, 8 ) );
+    CHECK( place( "NumLock", ViewRow_Numpad, 0 ) && place( "Numpad1", ViewRow_Numpad, 6 ) && place( "Numpad0", ViewRow_Numpad, 15 ) );
+    CHECK( gView::UsageOfCode( "KeyA" ) == 0x04 && gView::UsageOfCode( "Digit1" ) == 0x1e && gView::UsageOfCode( "F13" ) == -1 );
+    CHECK( gView::UsageOfCode( "Nothing" ) == -1 && gView::UsageOfCode( "" ) == -1 && gView::UsageOfCode( nullptr ) == -1 && gView::UsageOfCode( "Key" ) == -1 );
+    CHECK( !gView::KeyPlace( -1, row, col ) && row == ViewRow_Unknown && col == ViewRow_Unknown );
+    CHECK( !gView::KeyPlace( 0x80, row, col ) );
+}
+
 int main()
 {
     RoundTrip();
@@ -332,6 +622,9 @@ int main()
     Rate();
     Filter();
     Collect();
+    Version2();
+    CollectInputs();
+    Places();
     std::printf( "view_report_test: %d checks, %d failed\n", checks, failures );
     return failures ? 1 : 0;
 }

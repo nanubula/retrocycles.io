@@ -578,10 +578,23 @@ export const TAB_ROWS: Record<TabId, Tab> = {
                   hint: "settings.row.arena.hint",
                   keywords: ["stadium", "crowd", "stands", "rim", "map look"]
                 },
-                yes("arena-lights", "STADIUM_INTENSITY", "1", {
+                // the lights' level, 0 % off; 100 % is the stadium's look
+                {
+                  kind: "slider",
+                  id: "arena-lights",
+                  label: "settings.row.arena-lights",
+                  name: "STADIUM_INTENSITY",
+                  def: 100,
+                  min: 0,
+                  max: 150,
+                  step: 10,
+                  unit: "%",
+                  fromGame: percentFromGame,
+                  toGame: percentToGame,
+                  showWhen: { name: "STADIUM", value: "1" },
                   hint: "settings.row.arena-lights.hint",
-                  keywords: ["stadium", "floodlights", "lights", "glare"]
-                })
+                  keywords: ["stadium", "floodlights", "lights", "glare", "brightness", "bright", "stadium_intensity"]
+                }
               ]
             } satisfies Group
           ]
@@ -867,7 +880,9 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           { kind: "segment", id: "interface-menu", label: "settings.row.interface-menu", hint: "settings.row.interface-menu.hint", name: "INTERFACE_MENU", def: "1", options: INTERFACE_OPTIONS },
           { kind: "segment", id: "interface-chat", label: "settings.row.interface-chat", hint: "settings.row.interface-chat.hint", name: "INTERFACE_CHAT", def: "0", deskDef: "2", options: INTERFACE_CHAT_OPTIONS },
           { kind: "segment", id: "interface-scores", label: "settings.row.interface-scores", hint: "settings.row.interface-play.hint", name: "INTERFACE_SCORES", def: "0", deskDef: "2", options: INTERFACE_SCORES_OPTIONS },
-          yes("interface-close-page", "DESKTOP_CLOSE_PAGE_IN_GAME", "0", { hint: "settings.row.interface-close-page.hint" })
+          yes("interface-close-page", "DESKTOP_CLOSE_PAGE_IN_GAME", "0", { hint: "settings.row.interface-close-page.hint" }),
+          // the clip viewer over a game: the game knows the setting on Windows only
+          yes("interface-clip-auto", "CLIP_VIEWER_AUTO_CLOSE", "1", { hint: "settings.row.interface-clip-auto.hint", keywords: ["clips", "replay", "round", "close"] })
         ]
       },
       {

@@ -138,6 +138,9 @@ void GameEnded();
 void BeginRound();
 //! the singlePlayer flag of the room that recorded the round
 bool SinglePlayer();
+//! the map file the round's recording game loaded (gRecordFormat.h Ev_MapFile) if the round's map is at this path;
+//! empty: none, the map by its path
+std::string const & MapFile( std::string const & path );
 //! init_game_objects: teams, players, zones and cycles of the round's setup.
 void SetupRound( eGrid * grid );
 //! once a frame while the round is played. True: the next round should start.
@@ -173,6 +176,7 @@ inline void GameStarted() {}
 inline void GameEnded() {}
 inline void BeginRound() {}
 inline bool SinglePlayer() { return false; }
+inline std::string const & MapFile( std::string const & ) { static std::string const none; return none; }
 inline void SetupRound( eGrid * ) {}
 inline bool PlayFrame( gGame * ) { return false; }
 inline bool HandleKey( Key ) { return false; }

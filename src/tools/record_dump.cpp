@@ -1,6 +1,7 @@
 // Prints game record files (tron/gRecordFormat.h) as text, one event a line. Usage: record_dump <file>...
 // With -s it adds each settings line. Exits 1 if a file was bad or truncated (all it could read is printed).
-// record_dump -c <in> <out> writes the compact public form (version 2) of a record file instead.
+// record_dump -c <in> <out> writes the compact public form (version 2) of a record file instead; -n <in> <out> the same
+// without the round's map file (Ev_MapFile), as an older writer had it (the test runs compare the two replays).
 
 #include "../tron/gRecordFormat.h"
 
@@ -13,12 +14,21 @@
 
 int main( int argc, char ** argv )
 {
-    if ( argc == 4 && std::strcmp( argv[1], "-c" ) == 0 )
+    bool const noMap = argc == 4 && std::strcmp( argv[1], "-n" ) == 0;
+    if ( argc == 4 && ( std::strcmp( argv[1], "-c" ) == 0 || noMap ) )
     {
         std::ifstream in( argv[2], std::ios::binary );
         std::string bytes( ( std::istreambuf_iterator< char >( in ) ), std::istreambuf_iterator< char >() );
         std::vector< gRecord::Event > events;
         gRecord::FileResult r = gRecord::ReadFile( reinterpret_cast< uint8_t const * >( bytes.data() ), bytes.size(), events );
+        if ( noMap )
+        {
+            std::vector< gRecord::Event > kept;
+            for ( gRecord::Event & e : events )
+                if ( e.type != gRecord::Ev_MapFile )
+                    kept.push_back( std::move( e ) );
+            events.swap( kept );
+        }
         std::vector< uint8_t > out;
         if ( !r.headerOk || r.bad || r.truncated || !gRecord::WriteCompactFile( out, events ) )
             return 1;

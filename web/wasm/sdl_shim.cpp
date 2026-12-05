@@ -73,6 +73,23 @@ EM_JS(int, TextFieldFocused, (), {
     return (element.closest && element.closest('[data-aa-keys="page"]')) ? 1 : 0;
 });
 
+// KeyboardEvent.isTrusted, which emscripten's key event leaves out: a listener of the window's capture phase, added before
+// emscripten's own (so it runs first), notes it for each key event; OnKey reads it for the same event (its code)
+EM_JS(void, sdlshim_InstallKeyTrust, (), {
+    var note = function(e) { Module["sdlshimKeyTrust"] = { code: e.code, trusted: e.isTrusted }; };
+    window.addEventListener("keydown", note, true);
+    window.addEventListener("keyup", note, true);
+});
+
+// 0: isTrusted true, 1: isTrusted false, 3 unknown (no note for this key)
+EM_JS(int, sdlshim_KeyOrigin, (char const* code), {
+    var trust = Module["sdlshimKeyTrust"];
+    Module["sdlshimKeyTrust"] = null;
+    if (!trust || trust.code !== UTF8ToString(code))
+        return 3;
+    return trust.trusted ? 0 : 1;
+});
+
 // true while an element of the page is fullscreen (Fullscreen API): Escape
 // then belongs to the browser (it leaves fullscreen) and never reaches the game
 EM_JS(int, InFullscreen, (), {
@@ -521,6 +538,7 @@ void ReleaseKeys()
         event.type = SDL_KEYUP;
         event.key.state = SDL_RELEASED;
         event.key.keysym.sym = sym;
+        event.key.origin = 2;
         Push(event);
     }
 }
@@ -528,6 +546,8 @@ void ReleaseKeys()
 EM_BOOL OnKey(int type, EmscriptenKeyboardEvent const* e, void*)
 {
     bool const down = type == EMSCRIPTEN_EVENT_KEYDOWN;
+    // read at once: the note is of this event only
+    Uint8 const origin = static_cast<Uint8>(sdlshim_KeyOrigin(e->code));
     SDLKey const sym = SymFromCode(e->code);
     if (BrowserKey(e, sym))
         return EM_FALSE;
@@ -562,6 +582,7 @@ EM_BOOL OnKey(int type, EmscriptenKeyboardEvent const* e, void*)
     event.key.keysym.mod = Modifiers(e);
     event.key.keysym.unicode = down ? UnicodeFromKey(e->key, sym) : 0;
     event.key.time = e->timestamp;
+    event.key.origin = origin;
     Push(event);
     if (down && s_inputCallback)
         s_inputCallback();
@@ -648,6 +669,7 @@ void InstallCallbacks()
         return;
     s_callbacksInstalled = true;
 
+    sdlshim_InstallKeyTrust();
     emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, NULL, EM_TRUE, &OnKey);
     emscripten_set_keyup_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, NULL, EM_TRUE, &OnKey);
     emscripten_set_mousemove_callback(s_canvas, NULL, EM_TRUE, &OnMouseMove);

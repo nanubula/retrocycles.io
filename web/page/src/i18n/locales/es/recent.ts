@@ -383,5 +383,8 @@ export const recent = {
   "clips.ts.unpublished": "no publicado",
   "clips.ts.open": "abrir en tronstats",
   "clips.ts.site": "tronstats.gg",
-  "clips.ts.failed": "Tus clips de tronstats no cargaron."
+  "clips.ts.failed": "Tus clips de tronstats no cargaron.",
+  "viewer.back": "volver al juego",
+  "viewer.autoClose": "cerrar al terminar la ronda",
+  "viewer.soundOff": "El sonido de la repetición está apagado. El sonido del juego sigue."
 } satisfies Translation<typeof En>;

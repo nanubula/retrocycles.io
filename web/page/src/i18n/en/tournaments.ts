@@ -194,7 +194,7 @@ export const tournaments = {
 
   // the rules
   "tour.rules.none": "The organizer has not posted the rules yet.",
-  "tour.rules.clients": "Play in the browser or in the Retrocycles desktop client.",
+  "tour.rules.clients": "Play in the Retrocycles desktop client, or in a classic client logged in with your @forums account. In the browser you can watch.",
 
   // register a team
   "tour.reg.title": "Sign up for {name}",
@@ -202,7 +202,7 @@ export const tournaments = {
   "tour.reg.name": "Team name",
   "tour.reg.namePlaceholder": "Your team",
   "tour.reg.tag": "Tag",
-  "tour.reg.tagHint": "1 to 4 characters, no spaces. Symbols are allowed, for example Rd, /% or /%Rd. It shows on your team's mark.",
+  "tour.reg.tagHint": "1 to 4 characters, no spaces. It shows on your team's mark.",
   "tour.reg.colour": "Color",
   "tour.reg.colourTaken": "{colour}, taken by another team",
   "tour.reg.players": "Players",
@@ -281,7 +281,7 @@ export const tournaments = {
   "tour.err.conflict": "Someone changed this at the same time. Try again.",
   "tour.err.notSignedIn": "You have no session now. Reload the page and try again.",
   "tour.err.notSignedInDesktop": "Sign in first: open your profile at the top right. Tournaments in the desktop client need an account.",
-  "tour.err.notCaptain": "Only the team's captain can do this.",
+  "tour.err.notCaptain": "Only the team's captain or a manager can do this.",
   "tour.err.notFreeAgent": "You are not on the free agent list.",
   "tour.err.notFound": "This no longer exists. Reload the page.",
   "tour.err.failed": "That did not work. Try again.",
@@ -484,7 +484,7 @@ export const tournaments = {
   "tour.added.stay": "Stay on team",
   "tour.err.unknownPlayer": "No player has this handle or ID. Find the player by nickname, or check the spelling.",
   "tour.err.playerOnTeam": "This player is already on a team in this event.",
-  "tour.err.rosterOnTeam": "You or a linked player are already on a team in this event. Unlink the player or remove the row.",
+  "tour.err.rosterOnTeam": "A linked player is already on a team in this event. Unlink the player or remove the row.",
 
   // the estimate of a match's start (Match.waitingOn, expectedAt)
   "tour.eta.waitLive": "Waiting for {a} vs {b}: {sa} to {sb}, first to {limit}.",
@@ -544,10 +544,10 @@ export const tournaments = {
   "tour.panel.lateSignUpSay": "Sign-up is still open. A team that signs up now is checked in at once. Players without a team can join as free agents and check in.",
 
   // desktop-only events in a browser, the desktop client's sign-in on a team link
-  "tour.desktop.say": "This tournament is played in the Retrocycles desktop client.",
+  "tour.desktop.say": "This tournament is played in the Retrocycles desktop client or in a classic client.",
   "tour.desktop.how": "Sign up and claim your name here. To play, sign in to the desktop client with the same account.",
   "tour.desktop.download": "Download the desktop client",
-  "tour.desktop.panel": "Play this match in the Retrocycles desktop client. Sign in there with the same account.",
+  "tour.desktop.panel": "Play this match in the Retrocycles desktop client (sign in there with the same account), or in a classic client logged in with your @forums account.",
   "tour.ym.err.desktopRequired": "This tournament is played in the Retrocycles desktop client. Open the desktop client and sign in with the same account.",
   "tour.claim.signInFirst": "Sign in to claim your name",
   "tour.claim.deviceDesktop": "Tournaments in the desktop client need an account. Your claim is saved to your account, so it also works on the website.",
@@ -556,5 +556,24 @@ export const tournaments = {
   "tour.claim.deviceGuestDesktop": "You play as a guest now. Save your account, claim your name, then sign in to the desktop client with that account.",
   "tour.claim.deviceAccountDesktop": "Sign in with this same account in the desktop client to play.",
 
-  "tour.reg.captainName": "Player 1 (captain): your in-game name"
+  "tour.reg.captainName": "Player 1 (you): your in-game name",
+
+  // team managers
+  "tour.reg.you": "You",
+  "tour.reg.selfHint": "Row 1 is you. You sign up the team and you manage it: you can change the roster and check in. Select the crown to choose the captain.",
+  "tour.reg.captainLater": "The captain gets the same rights when they claim their name with the team link.",
+  "tour.reg.captainPick": "Make player {n} the captain",
+  "tour.me.manager": "You manage {team}.",
+  "tour.panel.youManage": "You manage this team",
+  "tour.roster.manager": "Manager",
+  "tour.roster.managerSay": "This player has the same team rights as the captain.",
+  "tour.roster.managerOn": "Make manager",
+  "tour.roster.managerOnSay": "Give {name} the same team rights as the captain.",
+  "tour.roster.managerOff": "Remove manager",
+  "tour.roster.managerOffSay": "Remove the team rights from {name}. The captain keeps the rights.",
+  "tour.err.selfLink": "Row 1 is you. Do not link your own account on a different row.",
+  "tour.err.badCaptain": "The captain's row is empty. Type a name in it or choose a different captain.",
+  "tour.err.lastManager": "Nobody else can manage this team. First, make a different player a manager.",
+  "tour.err.notClaimed": "Only a player who claimed their name can be a manager.",
+  "tour.err.selfAdd": "You are on this team already. Find a different player."
 } as const;

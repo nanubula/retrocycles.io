@@ -81,6 +81,7 @@ bool ReadRoundCore( uint8_t const * data, size_t size, Round & round, std::strin
     }
 
     std::set< uint16_t > players, teams, zones;
+    std::vector< MapPart > mapParts;
     bool begun = false, setupDone = false, haveClock = false;
     float last = 0;
     bool haveLast = false;
@@ -158,6 +159,12 @@ bool ReadRoundCore( uint8_t const * data, size_t size, Round & round, std::strin
         case Ev_RoundEnd:
             ok = Time( e.roundEnd.t );
             break;
+        case Ev_MapFile:
+            // the setup's map file: kept apart, never an event of the world. One part too many and the parts do not
+            // join (the round plays with the map by its path)
+            if ( !setupDone && mapParts.size() <= size_t( Limits::kMaxMapParts ) )
+                mapParts.push_back( std::move( e.mapPart ) );
+            continue;
         default:
             break;
         }
@@ -230,6 +237,8 @@ bool ReadRoundCore( uint8_t const * data, size_t size, Round & round, std::strin
         }
     }
 
+    if ( !mapParts.empty() && !JoinMapParts( mapParts, round.mapFile ) )
+        round.mapFile.clear();
     round.partial = file.bad || file.truncated;
     round.players = int( players.size() );
     round.teams = int( teams.size() );

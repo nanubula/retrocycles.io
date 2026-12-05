@@ -55,6 +55,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gArena.h"
 #include "gReplay.h"
 #include "gRecordLocal.h"
+#include "gRecordFormat.h"
+#include "gViewCapture.h"
 #include "gTrailEndFade.h"
 
 #include "tMath.h"
@@ -3793,6 +3795,19 @@ REAL gCycle::PathfindingModifier( const eWall *w ) const
 
 
 bool gCycle::Act(uActionPlayer *Act, REAL x){
+    bool const taken = ActNow( Act, x );
+    // the camera report's inputs (gViewCapture.h): every turn and brake command of a local player, also one no key made
+    if ( sn_GetNetState() == nCLIENT )
+    {
+        int const action = se_turnLeft == *Act ? gRecord::ViewAction_TurnLeft : se_turnRight == *Act ? gRecord::ViewAction_TurnRight :
+                           s_brake == *Act ? gRecord::ViewAction_Brake : s_brakeToggle == *Act ? gRecord::ViewAction_BrakeToggle : -1;
+        if ( action >= 0 )
+            gViewCapture::Input( Player(), action, x > 0, taken );
+    }
+    return taken;
+}
+
+bool gCycle::ActNow(uActionPlayer *Act, REAL x){
     // don't accept premature input
     if (se_mainGameTimer && ( se_mainGameTimer->speed <= 0 || se_mainGameTimer->Time() < -1 ) )
         return false;

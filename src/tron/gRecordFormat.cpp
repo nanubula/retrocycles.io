@@ -356,6 +356,59 @@ bool Write( std::vector< uint8_t > & out, PingCharity const & p )
     return o.Done();
 }
 
+bool Write( std::vector< uint8_t > & out, MapPart const & m )
+{
+    if ( m.parts == 0 || m.parts > Limits::kMaxMapParts || m.part >= m.parts )
+        return false;
+    Out o( out, Ev_MapFile );
+    o.U16( m.part );
+    o.U16( m.parts );
+    o.Str( m.bytes, Limits::kMaxMapPart );
+    return o.Done();
+}
+
+std::vector< MapPart > SplitMap( std::string const & bytes )
+{
+    std::vector< MapPart > parts;
+    if ( bytes.empty() || bytes.size() > size_t( Limits::kMaxMap ) )
+        return parts;
+    size_t const n = ( bytes.size() + Limits::kMaxMapPart - 1 ) / Limits::kMaxMapPart;
+    for ( size_t i = 0; i < n; ++i )
+    {
+        MapPart m;
+        m.part = uint16_t( i );
+        m.parts = uint16_t( n );
+        m.bytes = bytes.substr( i * Limits::kMaxMapPart, Limits::kMaxMapPart );
+        parts.push_back( std::move( m ) );
+    }
+    return parts;
+}
+
+bool JoinMapParts( std::vector< MapPart > const & parts, std::string & bytes )
+{
+    bytes.clear();
+    if ( parts.empty() || parts.size() > size_t( Limits::kMaxMapParts ) )
+        return false;
+    size_t const n = parts.front().parts;
+    if ( n != parts.size() )
+        return false;
+    std::vector< MapPart const * > at( n, nullptr );
+    size_t total = 0;
+    for ( MapPart const & m : parts )
+    {
+        if ( m.parts != n || m.part >= n || at[ m.part ] )
+            return false;
+        at[ m.part ] = &m;
+        total += m.bytes.size();
+    }
+    if ( total == 0 || total > size_t( Limits::kMaxMap ) )
+        return false;
+    bytes.reserve( total );
+    for ( MapPart const * m : at )
+        bytes += m->bytes;
+    return true;
+}
+
 bool Write( std::vector< uint8_t > & out, View const & v )
 {
     Out o( out, Ev_View );
@@ -382,6 +435,21 @@ bool Write( std::vector< uint8_t > & out, View const & v )
         o.F32( v.yaw );
         o.F32( v.pitch );
         o.F32( v.fov );
+        break;
+    case ViewKind_Input:
+        o.U8( v.action );
+        o.U8( uint8_t( ( v.down ? 1 : 0 ) | ( v.eventClock ? 2 : 0 ) | ( v.taken ? 4 : 0 ) ) );
+        o.U8( v.slot );
+        o.U8( v.device );
+        o.U8( v.trust );
+        break;
+    case ViewKind_Binding:
+        o.U8( v.action );
+        o.U8( v.slot );
+        o.U8( v.slots );
+        o.U8( v.device );
+        o.U8( v.row );
+        o.U8( v.col );
         break;
     default:
         // a kind from a newer writer: its kind only
@@ -522,6 +590,26 @@ bool EventReader::Next( Event & e )
                 e.view.pitch = in.F32( kAngle );
                 e.view.fov = in.F32( kFov );
                 break;
+            case ViewKind_Input:
+            {
+                e.view.action = in.U8();
+                uint8_t const flags = in.U8();
+                e.view.down = flags & 1;
+                e.view.eventClock = ( flags >> 1 ) & 1;
+                e.view.taken = ( flags >> 2 ) & 1;
+                e.view.slot = in.U8();
+                e.view.device = in.U8();
+                e.view.trust = in.U8();
+                break;
+            }
+            case ViewKind_Binding:
+                e.view.action = in.U8();
+                e.view.slot = in.U8();
+                e.view.slots = in.U8();
+                e.view.device = in.U8();
+                e.view.row = in.U8();
+                e.view.col = in.U8();
+                break;
             default:
                 // a kind from a newer writer: the event keeps its kind only
                 break;
@@ -533,6 +621,12 @@ bool EventReader::Next( Event & e )
             e.pingCharity.t = in.F32( kTime );
             e.pingCharity.value = int32_t( in.U32() );
             ok = e.pingCharity.of <= 1;
+            break;
+        case Ev_MapFile:
+            e.mapPart.part = in.U16();
+            e.mapPart.parts = in.U16();
+            e.mapPart.bytes = in.Str( Limits::kMaxMapPart );
+            ok = e.mapPart.parts > 0 && e.mapPart.parts <= Limits::kMaxMapParts && e.mapPart.part < e.mapPart.parts;
             break;
         case Ev_Text:
             e.text.kind = in.U8();
@@ -993,7 +1087,8 @@ bool WriteCompactFile( std::vector< uint8_t > & out, std::vector< Event > const 
             haveStart = true;
             start = e.clock.t;
         }
-        if ( e.type == Ev_Clock || e.type == Ev_Text || e.type == Ev_PingCharity )
+        // the inputs and bindings are for the full record only
+        if ( e.type == Ev_Clock || e.type == Ev_Text || e.type == Ev_PingCharity || ( e.type == Ev_View && ( e.view.kind == ViewKind_Input || e.view.kind == ViewKind_Binding ) ) )
             continue;
         if ( e.type != Ev_Cycle )
         {
@@ -1029,6 +1124,7 @@ bool WriteCompactFile( std::vector< uint8_t > & out, std::vector< Event > const 
             case Ev_Auths: ok = WriteAuths( other, e.auths ); break;
             // the view stays: a public file never gets it (PublicCopy), the round's view file is made of it
             case Ev_View: ok = Write( other, e.view ); break;
+            case Ev_MapFile: ok = Write( other, e.mapPart ); break;
             default: ok = false; break;
             }
             if ( !ok )
@@ -1530,6 +1626,27 @@ bool EventQueue::FrontDue( float now ) const
 
 // *** text
 
+namespace
+{
+char const * ViewActionName( int action )
+{
+    static char const * const names[] = { "left", "right", "brake", "brake_toggle", "glance_forward", "glance_back", "glance_right", "glance_left" };
+    return action >= 0 && action < ViewAction_Count ? names[ action ] : "?";
+}
+
+char const * ViewDeviceName( int device )
+{
+    static char const * const names[] = { "none", "keyboard", "mouse", "gamepad", "touch" };
+    return device >= 0 && device < ViewDevice_Count ? names[ device ] : "?";
+}
+
+char const * ViewTrustName( int trust )
+{
+    static char const * const names[] = { "unknown", "hw", "injected", "other" };
+    return trust >= 0 && trust < ViewTrust_Count ? names[ trust ] : "?";
+}
+}
+
 std::string ToText( Event const & e )
 {
     char b[ 512 ];
@@ -1598,6 +1715,25 @@ std::string ToText( Event const & e )
         else if ( v.kind == ViewKind_Pose )
             std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d pose=%.2f,%.2f,%.2f yaw=%.3f pitch=%.3f fov=%.1f", v.t, v.player, v.x, v.y, v.z, v.yaw,
                            v.pitch, v.fov );
+        else if ( v.kind == ViewKind_Input )
+        {
+            char slot[ 8 ];
+            std::snprintf( slot, sizeof slot, v.slot == kNoSlot ? "none" : "%d", v.slot );
+            std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d input=%s %s slot=%s device=%s trust=%s%s%s", v.t, v.player, ViewActionName( v.action ),
+                           v.down ? "down" : "up", slot, ViewDeviceName( v.device ), ViewTrustName( v.trust ), v.eventClock ? "" : " frame_clock",
+                           v.taken ? "" : " not_taken" );
+        }
+        else if ( v.kind == ViewKind_Binding )
+        {
+            if ( v.slots == 0 )
+                std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d binding action=%s none", v.t, v.player, ViewActionName( v.action ) );
+            else if ( v.device == ViewDevice_Keyboard )
+                std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d binding action=%s slot=%d of=%d device=keyboard row=%d col=%d", v.t, v.player,
+                               ViewActionName( v.action ), v.slot, v.slots, v.row, v.col );
+            else
+                std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d binding action=%s slot=%d of=%d device=%s button=%d", v.t, v.player,
+                               ViewActionName( v.action ), v.slot, v.slots, ViewDeviceName( v.device ), v.row );
+        }
         else
             std::snprintf( b, sizeof b, "VIEW t=%.4f id=%d kind=%d", v.t, v.player, v.kind );
         return b;
@@ -1605,6 +1741,9 @@ std::string ToText( Event const & e )
     case Ev_PingCharity:
         std::snprintf( b, sizeof b, "PING_CHARITY t=%.4f %s id=%d value=%d", e.pingCharity.t, e.pingCharity.of ? "server" : "player",
                        e.pingCharity.player, int( e.pingCharity.value ) );
+        return b;
+    case Ev_MapFile:
+        std::snprintf( b, sizeof b, "MAP_FILE part=%d/%d bytes=%d", e.mapPart.part, e.mapPart.parts, int( e.mapPart.bytes.size() ) );
         return b;
     case Ev_Text:
         std::snprintf( b, sizeof b, "TEXT t=%.4f kind=%d player=%d text=%.300s", e.text.t, e.text.kind, e.text.player, e.text.text.c_str() );

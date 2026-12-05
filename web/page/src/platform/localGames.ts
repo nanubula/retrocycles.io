@@ -13,6 +13,8 @@
 //   small) and store `rounds` (the round files, key "<session id>/<serial>").
 // - After each round the oldest sessions go until the whole fits in the cap; a kept session (KEEP)
 //   and the one being recorded never go.
+// - A write tells the other pages of this browser profile (BroadcastChannel rc.localGames): the desktop client's clip
+//   viewer, a second copy of the game that shares the page's storage, lists a round as soon as it ends.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Aa } from "../aa/types";
 import type { ChatLine } from "./tournamentTypes";
@@ -134,9 +136,23 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
 
 const listeners = new Set<() => void>();
 let version = 0;
-function changed() {
+function bump() {
   version++;
   for (const fn of listeners) fn();
+}
+
+// the other pages' writes (made once a page lists or writes; never in tests without a window)
+let channel: BroadcastChannel | null | undefined;
+function otherPages(): BroadcastChannel | null {
+  if (channel !== undefined) return channel;
+  channel = typeof window !== "undefined" && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("rc.localGames") : null;
+  channel?.addEventListener("message", bump);
+  return channel;
+}
+
+function changed() {
+  bump();
+  otherPages()?.postMessage(version);
 }
 
 // the session of the last round recorded in this page load: the cap never deletes it
@@ -269,6 +285,7 @@ export function keepRound(e: RecordRoundEvent, chat: ChatLine[], pageMode: strin
 export function useLocalSessions(): LocalSession[] | null | "failed" {
   const v = useSyncExternalStore(
     (fn) => {
+      otherPages();
       listeners.add(fn);
       return () => listeners.delete(fn);
     },

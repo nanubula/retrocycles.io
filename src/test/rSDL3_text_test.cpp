@@ -102,6 +102,59 @@ std::vector< std::string > Poll()
     return got;
 }
 
+// the French layout's number row on Windows as SDL 3.4.18's keymap has it (measured with the desktop client's SDL3.dll,
+// French layout, keys posted to its window): the key's own character, and at SDL_KMOD_MODE the AltGr one (` and ~ dead)
+Uint32 FrenchLayout( SDL_Scancode scancode, SDL_Keymod mod )
+{
+    static char const * const plain = "&\xe9\"'(-\xe8_\xe7\xe0";
+    static char const * const altGr = "\0~#{[|`\\^@";
+    if ( scancode < SDL_SCANCODE_1 || scancode > SDL_SCANCODE_0 )
+        return SDL_GetKeyFromScancode( scancode, mod, false );
+    int const i = scancode - SDL_SCANCODE_1;
+    if ( ( mod & SDL_KMOD_MODE ) && !( mod & SDL_KMOD_SHIFT ) )
+        return static_cast< unsigned char >( altGr[i] );
+    if ( mod & SDL_KMOD_SHIFT )
+        return i == 9 ? '0' : '1' + i;
+    return static_cast< unsigned char >( plain[i] );
+}
+
+struct French
+{
+    French()
+    {
+        sr_layoutKey = &FrenchLayout;
+        sr_altGrIsRightAlt = true;
+    }
+    ~French()
+    {
+        sr_layoutKey = previous;
+        sr_altGrIsRightAlt = previousAltGr;
+    }
+    Uint32 ( *previous )( SDL_Scancode, SDL_Keymod ) = sr_layoutKey;
+    bool previousAltGr = sr_altGrIsRightAlt;
+};
+
+// a key as SDL's Windows code queues it with AltGr held: Right Alt (and Left Ctrl from the raw keyboard), the key's own
+// keycode (the French number row: " for the 3), then the text the system typed, if text input is on
+void AltGrKey( SDL_Scancode scancode, SDL_Keymod mod, char const * text )
+{
+    SDL_Event e;
+    SDL_zero( e );
+    e.type = SDL_EVENT_KEY_DOWN;
+    e.key.timestamp = SDL_GetTicksNS();
+    e.key.windowID = SDL_GetWindowID( sr_window );
+    e.key.scancode = scancode;
+    e.key.key = FrenchLayout( scancode, SDL_KMOD_NONE );
+    e.key.mod = mod;
+    e.key.down = true;
+    REQUIRE( SDL_PushEvent( &e ) );
+    if ( text )
+        Text( text );
+    e.type = SDL_EVENT_KEY_UP;
+    e.key.down = false;
+    REQUIRE( SDL_PushEvent( &e ) );
+}
+
 // a dead key ([ here), then e: the system types ê with the e
 void DeadKeyThenE()
 {
@@ -155,6 +208,58 @@ TEST_SUITE( "rSDL3 typed text" )
         CHECK( sr_TextInputNow() );
         sr_TextInput( false );
         CHECK_FALSE( sr_TextInputNow() );
+    }
+
+    TEST_CASE( "AltGr on Windows (Right Alt, never SDL_KMOD_MODE): the key has the layout's AltGr character" )
+    {
+        Video video;
+        REQUIRE( video.up );
+        French french;
+        Poll();
+        CHECK_FALSE( sr_TextInputNow() );
+        // AltGr+3, AltGr+4, AltGr+0, AltGr+8, AltGr+6 as SDL's window messages give them (Left Ctrl dropped)
+        AltGrKey( SDL_SCANCODE_3, SDL_KMOD_RALT, NULL );
+        AltGrKey( SDL_SCANCODE_4, SDL_KMOD_RALT, NULL );
+        AltGrKey( SDL_SCANCODE_0, SDL_KMOD_RALT, NULL );
+        AltGrKey( SDL_SCANCODE_8, SDL_KMOD_RALT, NULL );
+        AltGrKey( SDL_SCANCODE_6, SDL_KMOD_RALT, NULL );
+        // and as the raw keyboard gives it: Left Ctrl too
+        AltGrKey( SDL_SCANCODE_3, static_cast< SDL_Keymod >( SDL_KMOD_LCTRL | SDL_KMOD_RALT ), NULL );
+        // AltGr+1 types nothing on this layout; the 3 alone its own character
+        AltGrKey( SDL_SCANCODE_1, SDL_KMOD_RALT, NULL );
+        AltGrKey( SDL_SCANCODE_3, SDL_KMOD_NONE, NULL );
+        std::vector< std::string > const want = { "k#", "k{", "k@", "k\\", "k|", "k#", "k0", "k\"" };
+        CHECK( Poll() == want );
+    }
+
+    TEST_CASE( "AltGr with the system's text input: the typed character once, a dead AltGr key nothing" )
+    {
+        Video video;
+        REQUIRE( video.up );
+        French french;
+        Poll();
+        sr_TextInputForPage( true );
+        AltGrKey( SDL_SCANCODE_3, SDL_KMOD_RALT, "#" );
+        AltGrKey( SDL_SCANCODE_4, SDL_KMOD_RALT, "{" );
+        // AltGr+7 is the dead `: no text, then e types è
+        AltGrKey( SDL_SCANCODE_7, SDL_KMOD_RALT, NULL );
+        Key( SDL_SCANCODE_E, true );
+        Text( "\xc3\xa8" );
+        Key( SDL_SCANCODE_E, false );
+        std::vector< std::string > const want = { "k#", "k{", "k0", std::string( "k" ) + "\xe8" };
+        CHECK( Poll() == want );
+    }
+
+    TEST_CASE( "off Windows Right Alt is no AltGr here: the key keeps its character" )
+    {
+        Video video;
+        REQUIRE( video.up );
+        French french;
+        sr_altGrIsRightAlt = false;
+        Poll();
+        AltGrKey( SDL_SCANCODE_3, SDL_KMOD_RALT, NULL );
+        std::vector< std::string > const want = { "k\"" };
+        CHECK( Poll() == want );
     }
 
     TEST_CASE( "without the system's text input a key has its layout's character (play)" )

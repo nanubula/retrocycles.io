@@ -72,7 +72,7 @@ export const LEGAL: LegalConfig = {
   postalAddress: "30 N Gould St, Ste R, Sheridan, WY 82801, USA",
   governingLaw: "the laws of the State of Wyoming, USA",
   effectiveDate: "17 October 2026",
-  privacyEffectiveDate: "1 December 2026",
+  privacyEffectiveDate: "6 December 2026",
 
   operatorAgreementVersion: "1",
   operatorAgreementDate: "10 November 2026",

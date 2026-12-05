@@ -12,6 +12,9 @@
 // The players' public auths (Ev_Auths) come from the host and the server's login lines (gRecordLocal.cpp): one table in
 // the setup, then an event where one changed.
 //
+// The map file the game loaded for the round goes in the setup (gRecord::Ev_MapFile), so the replay builds the arena the
+// player saw.
+//
 // Never written: pings (the compact form's defaults stay).
 
 #ifndef ArmageTron_gRecordLocalRound_H
@@ -81,6 +84,8 @@ public:
 
     //! the round's map and setting lines ("NAME value\n"), known when it comes into play
     void SetInfo( std::string const & map, std::string const & settings );
+    //! the map file the game loaded for the round (gRecord::Ev_MapFile); empty, or past gRecord::Limits::kMaxMap: none
+    void SetMapFile( std::string const & bytes ) { mapFile_ = bytes; }
 
     // the world's state, written where it changed: a team or player only when it differs from what was written, at
     // its place in the stream by game time t
@@ -151,7 +156,7 @@ private:
 
     uint32_t serial_;
     int64_t unixTime_;
-    std::string map_, settings_;
+    std::string map_, settings_, mapFile_;
     std::vector< Item > items_;
     std::vector< Life > lives_;
     std::vector< gRecord::Team > teams_;
@@ -194,6 +199,11 @@ public:
 private:
     std::map< void const *, int > lives_;
 };
+
+//! The zone types of our servers' line (sty+ct) whose default colour no other type has, by that colour (the client gets
+//! every zone as a plain zone); 0: none of them. Win, target and teleport zones are all green, object and checkpoint
+//! zones both pink: those stay unknown here.
+char const * ZoneKindOfColor( float r, float g, float b );
 
 //! A setting the recording writes: what a replay needs (gameplay, the arena's size and look), nothing else.
 bool SettingAllowed( std::string const & name );

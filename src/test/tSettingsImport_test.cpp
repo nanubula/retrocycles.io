@@ -586,6 +586,114 @@ TEST_SUITE("tSettingsImport")
         }
     }
 
+    TEST_CASE("the names of the cockpit folder: blanks, brackets and a plain .xml too")
+    {
+        for ( char const * own : { "vov/mine-0.0.1.aacockpit.xml", "mine.aacockpit.xml", "my hud.aacockpit.xml", "hud (1).aacockpit.xml",
+                                   "my folder/hud (2).xml", "mine.xml", "Mine.XML" } )
+        {
+            CAPTURE( own );
+            CHECK( IsUserCockpitName( own ) );
+        }
+        for ( char const * bad : { "", ".xml", ".aacockpit.xml", "../x.xml", "a/../x.xml", "/etc/x.xml", "a//x.xml", "a\\x.xml",
+                                   "C:x.xml", " x.xml", "x .xml/", "a /x.xml", "x.txt", "x.xml.txt", ".hidden.xml", "a\tb.xml",
+                                   "a\nb.xml", "a\"b.xml", "a'b.xml", "a;b.xml", "caf\xE9.xml" } )
+        {
+            CAPTURE( bad );
+            CHECK_FALSE( IsUserCockpitName( bad ) );
+        }
+        // the import's names stay as they were
+        CHECK_FALSE( IsCockpitName( "mine.xml" ) );
+        CHECK_FALSE( IsCockpitName( "hud (1).aacockpit.xml" ) );
+    }
+
+    TEST_CASE("a full path to a HUD file, and the name its copy gets")
+    {
+        for ( char const * path : { "C:\\Users\\x\\Documents\\mine.aacockpit.xml", "c:/Users/x/mine.xml", "/home/x/mine.xml",
+                                    "\\\\box\\share\\mine.xml" } )
+        {
+            CAPTURE( path );
+            CHECK( IsCockpitPath( path ) );
+        }
+        for ( char const * name : { "", "mine.xml", "vov/mine.aacockpit.xml", "C:mine.xml", "1:/x.xml", "my hud.xml" } )
+        {
+            CAPTURE( name );
+            CHECK_FALSE( IsCockpitPath( name ) );
+        }
+
+        CHECK( CockpitCopyName( "C:\\Users\\x\\Downloads\\hud (1).aacockpit.xml" ) == "hud (1).aacockpit.xml" );
+        CHECK( CockpitCopyName( "C:\\Users\\x\\Downloads\\Mine.XML" ) == "Mine.aacockpit.xml" );
+        CHECK( CockpitCopyName( "/home/x/my hud" ) == "my hud.aacockpit.xml" );
+        CHECK( CockpitCopyName( "/home/x/caf\xE9;'x'.xml" ) == "caf___x_.aacockpit.xml" );
+        CHECK( CockpitCopyName( "/home/x/..hidden.xml" ) == "hidden.aacockpit.xml" );
+        CHECK( CockpitCopyName( "/home/x/ .xml" ) == "hud.aacockpit.xml" );
+        CHECK( CockpitCopyName( "/home/x/.aacockpit.xml" ) == "hud.aacockpit.xml" );
+        std::string const longName = CockpitCopyName( "/home/x/" + std::string( 300, 'a' ) + ".xml" );
+        CHECK( longName.size() <= 140 );
+        for ( std::string const & path : { std::string( "C:\\a\\x y (2).xml" ), std::string( "/a/b c" ), std::string( "/a/\x01.xml" ),
+                                           longName, std::string( "/a/ . .xml" ) } )
+        {
+            CAPTURE( path );
+            CHECK( IsUserCockpitName( CockpitCopyName( path ) ) );
+        }
+    }
+
+#ifndef WIN32
+    TEST_CASE("a HUD file copied into the cockpit folder: another name for other content, the same file for the same")
+    {
+        char dir[] = "/tmp/rc-cockpit-copyXXXXXX";
+        REQUIRE( mkdtemp( dir ) != nullptr );
+        std::string const root( dir ), folder = root + "/cockpits";
+        REQUIRE( mkdir( ( root + "/a" ).c_str(), 0700 ) == 0 );
+        REQUIRE( mkdir( ( root + "/b" ).c_str(), 0700 ) == 0 );
+        std::ofstream( ( root + "/a/hud (1).xml" ).c_str() ) << "<Resource type=\"aacockpit\"/>\n";
+        std::ofstream( ( root + "/b/hud (1).xml" ).c_str() ) << "<Resource type=\"aacockpit\" name=\"b\"/>\n";
+        std::ofstream( ( root + "/b/HUD (1).aacockpit.xml" ).c_str() ) << "<Resource type=\"aacockpit\" name=\"c\"/>\n";
+        std::ofstream( ( root + "/empty.xml" ).c_str() );
+        std::ofstream( ( root + "/big.xml" ).c_str() ) << std::string( cockpitBytesMax + 1, ' ' );
+        std::ofstream( ( root + "/max.xml" ).c_str() ) << std::string( cockpitBytesMax, ' ' );
+        REQUIRE( symlink( ( root + "/a/hud (1).xml" ).c_str(), ( root + "/linked.xml" ).c_str() ) == 0 );
+
+        std::string name;
+        REQUIRE( CopyCockpitIn( root + "/a/hud (1).xml", folder, name ) );
+        CHECK( name == "hud (1).aacockpit.xml" );
+        CHECK( std::ifstream( ( folder + "/hud (1).aacockpit.xml" ).c_str() ).good() );
+        // the same content again: the file there
+        name.clear();
+        REQUIRE( CopyCockpitIn( root + "/a/hud (1).xml", folder, name ) );
+        CHECK( name == "hud (1).aacockpit.xml" );
+        // other content of that name, also in another case: the next free name
+        REQUIRE( CopyCockpitIn( root + "/b/hud (1).xml", folder, name ) );
+        CHECK( name == "hud (1)-2.aacockpit.xml" );
+        REQUIRE( CopyCockpitIn( root + "/b/HUD (1).aacockpit.xml", folder, name ) );
+        CHECK( name == "HUD (1)-3.aacockpit.xml" );
+        REQUIRE( CopyCockpitIn( root + "/b/hud (1).xml", folder, name ) );
+        CHECK( name == "hud (1)-2.aacockpit.xml" );
+        REQUIRE( CopyCockpitIn( root + "/max.xml", folder, name ) );
+        CHECK( name == "max.aacockpit.xml" );
+
+        // a folder, a link, no file, an empty file, a file too large, no folder to copy to: nothing
+        name.clear();
+        for ( std::string const & bad : { root + "/a", root + "/linked.xml", root + "/none.xml", root + "/empty.xml", root + "/big.xml" } )
+        {
+            CAPTURE( bad );
+            CHECK_FALSE( CopyCockpitIn( bad, folder, name ) );
+        }
+        CHECK_FALSE( CopyCockpitIn( root + "/a/hud (1).xml", std::string(), name ) );
+        CHECK( name.empty() );
+        CHECK( FindUserCockpits( folder ).size() == 4 );
+
+        // a link in the folder is never written through
+        REQUIRE( symlink( ( root + "/b/out.xml" ).c_str(), ( folder + "/new.aacockpit.xml" ).c_str() ) == 0 );
+        std::ofstream( ( root + "/new.xml" ).c_str() ) << "<Resource type=\"aacockpit\"/>\n";
+        REQUIRE( CopyCockpitIn( root + "/new.xml", folder, name ) );
+        CHECK( name == "new-2.aacockpit.xml" );
+        CHECK_FALSE( std::ifstream( ( root + "/b/out.xml" ).c_str() ).good() );
+
+        std::string const command = "rm -rf '" + root + "'";
+        CHECK( std::system( command.c_str() ) == 0 );
+    }
+#endif
+
 #ifndef WIN32
     TEST_CASE("the player's own HUD files in resource/ and resource/automatic/, read only")
     {

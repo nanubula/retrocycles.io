@@ -56,6 +56,10 @@ class cXmlNode;
 //! the name COCKPIT_FILE takes for name: name itself for a file that comes with the game, the folder's name of the file in the
 //! cockpit folder (the case may differ), "" for "", else the default file (Anonymous/standard-0.0.1.aacockpit.xml)
 tString cCockpitFileName(tString const &name);
+//! what COCKPIT_FILE takes for a name a player gives: as cCockpitFileName, but on the desktop a name the list has not
+//! reads the cockpit folder again first, and a full path (tSettingsImport::IsCockpitPath) is the name its file gets in the
+//! folder (tSettingsImport::CopyCockpitIn). A name that gives the default file instead says so on the console
+tString cCockpitFileNameOrCopy(tString const &name);
 //! the names of the files that come with the game, the default first, then those in the cockpit folder (folder false: none of those)
 std::vector<tString> cCockpitFileNames(bool folder = true);
 //! the cockpit folder: cockpits/ in the user data folder; "" with no user data folder

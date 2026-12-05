@@ -2,7 +2,8 @@
 // SIGN UP A TEAM form, and the rows as the platform takes them (src/platform/rosterLink.ts), `who` too.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EMPTY_ROW, fillFromPrevious, findQuery, hitView, linkLabel, pickInto, playerInput, removeRow, rosterBody, type RosterRow } from "../src/platform/rosterLink.ts";
+import { EMPTY_ROW, captainAfterRemove, captainRowOf, fillFromPrevious, findQuery, hitView, linkLabel, pickInto, playerInput, removeRow, rosterBody, type RosterRow } from "../src/platform/rosterLink.ts";
+import { managesTeam } from "../src/platform/tournamentRules.ts";
 import type { PlayerHit, PreviousTeam } from "../src/platform/tournamentTypes.ts";
 
 const hit = (over: Partial<PlayerHit> = {}): PlayerHit => ({
@@ -82,6 +83,7 @@ test("the last event's roster fills the form: name, mark, colour, captain, linke
   assert.deepEqual(fill.players[1].link, { who: "kettle_k@forums", handle: null, auths: ["kettle_k@forums"] });
   assert.deepEqual(fill.players[2], { name: "Steam", gid: "", link: null });
   assert.deepEqual(fill.players[4], EMPTY_ROW);
+  assert.equal(fill.captain, -1); // I was the captain: row 1
   // the body it makes
   assert.deepEqual(fill.players.map(playerInput).filter((p) => p !== null), [
     { name: "Simmer", who: "simmer@retrocycles.io" },
@@ -110,4 +112,36 @@ test("the sign-up body's players: rows with something in them, in order, linked 
   const link = { who: "pho@retrocycles.io", handle: "pho", auths: ["pho@retrocycles.io"] };
   const rows: RosterRow[] = [EMPTY_ROW, { name: "Pho", gid: "", link }, { name: "Miso", gid: "miso@forums", link: null }, { name: "", gid: "dashi", link: null }, { name: "Gumbo", gid: "", link: null }];
   assert.deepEqual(rosterBody(rows), [{ name: "Pho", who: "pho@retrocycles.io" }, { name: "Miso", gid: "miso@forums" }, { name: "", who: "dashi" }, { name: "Gumbo" }]);
+});
+
+// team managers: row 1 is the one who signs up; the captain can be another row
+test("a manager's last team fills the form with the captain's row marked", () => {
+  const prev: PreviousTeam = { ...PREV, captainName: "lava", players: [{ name: "Nate", who: null, handle: null, auths: [], captain: true }, ...PREV.players] };
+  const fill = fillFromPrevious(prev, { rows: 5, maxRows: 7, colours: COLOURS, taken: new Set() });
+  assert.equal(fill.captainName, "lava");
+  assert.equal(fill.captain, 0);
+  assert.equal(fill.players[0].name, "Nate");
+});
+
+test("the captain's row in the body counts only rows with something in them", () => {
+  const rows: RosterRow[] = [EMPTY_ROW, { name: "Nate", gid: "", link: null }, EMPTY_ROW, { name: "Bee", gid: "", link: null }];
+  assert.equal(captainRowOf(rows, -1), null);
+  assert.equal(captainRowOf(rows, 1), 0);
+  assert.equal(captainRowOf(rows, 3), 1);
+  assert.equal(captainRowOf(rows, 2), null); // an empty row: row 1 is the captain
+  assert.equal(captainRowOf(rows, 9), null);
+});
+
+test("a removed row moves the captain's choice with it", () => {
+  assert.equal(captainAfterRemove(2, 2), -1);
+  assert.equal(captainAfterRemove(3, 1), 2);
+  assert.equal(captainAfterRemove(1, 3), 1);
+  assert.equal(captainAfterRemove(-1, 0), -1);
+});
+
+test("the captain and a manager have the team's rights, a player does not", () => {
+  assert.equal(managesTeam({ role: "captain" }), true);
+  assert.equal(managesTeam({ role: "manager" }), true);
+  assert.equal(managesTeam({ role: "player" }), false);
+  assert.equal(managesTeam(null), false);
 });

@@ -74,7 +74,7 @@ import { DIRECT_OFFERED, directReportsOffered, isBlocked, readConnectLink, sendD
 import { addressText, signalHost } from "./directAddress";
 import { MoveAsk, type MoveAskLine } from "./components/MoveAsk";
 import { TeamBar, type TeamChoice, type TeamStep } from "./components/TeamBar";
-import { PICK_SLOW_MS, pickByLine, pickByTeams, pickDone, pickOf, teamGame, type TeamPick } from "./teamPick";
+import { PICK_SLOW_MS, pickByLine, pickByList, pickByTeams, pickDone, pickOf, teamGame, type TeamPick } from "./teamPick";
 import type { AaTeam } from "./aa/types";
 import { useRewards } from "./platform/useRewards";
 import { progressionOn, progressionOwner, refreshProgression, useProgression, xpText } from "./platform/progression";
@@ -92,7 +92,7 @@ import { DISCORD_PLATFORM, DISCORD_SHARED_LINK, DISCORD_SHARED_ROOM, discordInvi
 import { DiscordTogether, EmbedPlay, FullGameCell, FullscreenCell, fullscreenOffered } from "./components/Embed";
 import { gameDrawsFeed, pageMetersAvailable, touchPrimary, useCompact, useGameHud } from "./compact";
 import { useClassicKillFeed, useHudStyle, useKillFeed } from "./settings/hudStyle";
-import { desktopCanPlay, hostAppReady, hostClipNote, hostConsoleNote, hostMenu, hostMenuBack, hostUpdateRejoinTaken, isDesktop, isTooOldReason, keepHostContext, onHostUpdate, partIsPage, resumeHostContext } from "./aa/host/interface";
+import { desktopCanPlay, hostAppReady, hostClipNote, hostConsoleNote, hostHasClipViewer, hostMenu, hostMenuBack, hostOpenClips, hostUpdateRejoinTaken, isDesktop, isTooOldReason, keepHostContext, onHostUpdate, partIsPage, resumeHostContext } from "./aa/host/interface";
 import { DESKTOP_DEVICE_PAGE, DESKTOP_RETURN } from "./platform/desktopSignIn";
 import { DesktopDevice } from "./components/DesktopDevice";
 import { DesktopReturn } from "./components/DesktopReturn";
@@ -126,6 +126,7 @@ import { clipPress, pickupServerMode, pressNames, type ClipSay } from "./platfor
 import { refreshServerGames, roomsRecord } from "./platform/playerReplays";
 import { ClipNote, CLIP_NOTE_MS } from "./components/ClipNote";
 import { clipNoteText } from "./platform/clipNote";
+import { clipsOffered } from "./clipViewer";
 import { fold, inMatchRoom, isFolded, nextMatchHere, panelOf, pickPanel, readyKey, type Folds, type Where } from "./platform/matchDay";
 import { useMatchDay } from "./platform/useMatchDay";
 import { MatchReady, YourMatch, YourMatchChip, matchSub } from "./components/tournaments/YourMatch";
@@ -316,7 +317,7 @@ export function App() {
   useLang();
   const canvas = useMemo(() => document.getElementById("canvas") as HTMLCanvasElement | null, []);
   const client = useClient(canvas);
-  const { aa, phase, state, scene, error, menuPresses, menuBack, menuAct, chatPresses, chatPrefill, chatHandover, consolePresses, rounds, players, auth, scores } = client;
+  const { aa, phase, state, scene, error, menuPresses, menuBack, menuAct, chatPresses, chatPrefill, chatHandover, consolePresses, rounds, players, lineup, auth, scores } = client;
   const platform = usePlatform();
   // a staff warning no room showed: asked at start and at each sign-in, shown outside a game (StaffNotice.tsx)
   const staffNotice = useStaffNotices(platform);
@@ -2621,9 +2622,11 @@ export function App() {
   // the answer: the player's teams (now, next round), the server's lines, no answer for a while, then the pick goes
   useEffect(() => {
     const p = teamPick;
-    if (!p || !meNow || p.state === "refused" || p.state === "now") return;
+    if (!p || !meNow || pickDone(p.state)) return;
     const s = pickByTeams(p, meNow);
     if (s && s !== p.state) setTeamPick({ ...p, state: s });
+    // a wait for a full team: the kept wish seen as the next team, so that its end shows (pickByTeams "dropped")
+    else if (p.state === "waiting" && !p.wish && meNow.nextTeamId === p.team) setTeamPick({ ...p, wish: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meNow?.teamId, meNow?.nextTeamId, teamPick]);
   const pickOpen = !!teamPick && !pickDone(teamPick.state);
@@ -2642,7 +2645,7 @@ export function App() {
     if (!p) return;
     const at = p.at;
     const state = p.state;
-    const ms = state === "pending" ? PICK_SLOW_MS : state === "now" ? 3000 : state === "next" ? 6000 : state === "refused" ? 9000 : 0;
+    const ms = state === "pending" ? PICK_SLOW_MS : state === "now" ? 3000 : state === "next" ? 6000 : state === "refused" || state === "dropped" ? 9000 : 0;
     if (!ms) return;
     const timer = window.setTimeout(
       () => setTeamPick((x) => (!x || x.at !== at || x.state !== state ? x : state === "pending" ? { ...x, state: "slow" } : null)),
@@ -2655,19 +2658,22 @@ export function App() {
   const [teamWishTaken, setTeamWishTaken] = useState(false);
   // the room whose team panel Esc put away (menuKey)
   const [teamBarHidden, setTeamBarHidden] = useState<string | null>(null);
+  // A wait for a place on a full team keeps the panel while the player is on no team (it says so, and other teams stay a
+  // choice); once the server puts the player on a team meanwhile, the Esc menu's TEAMS keeps it
+  const waitingTeamless = teamPick?.state === "waiting" && (meNow?.teamId ?? null) === null;
   useEffect(() => {
     const state = teamPick?.state;
-    if (state === "refused" || state === "pending") return setTeamWishTaken(false);
+    if (state === "refused" || state === "dropped" || state === "pending" || waitingTeamless) return setTeamWishTaken(false);
     if (state !== "next" && state !== "waiting" && state !== "slow") return;
     const timer = window.setTimeout(() => setTeamWishTaken(true), 1500);
     return () => window.clearTimeout(timer);
-  }, [teamPick?.state, teamPick?.at]);
+  }, [teamPick?.state, teamPick?.at, waitingTeamless]);
   const nextTeamBefore = useRef<number | null>(null);
   useEffect(() => {
     const next = meNow?.nextTeamId ?? null;
     const dropped = nextTeamBefore.current !== null && next === null && (meNow?.teamId ?? null) === null;
     nextTeamBefore.current = next;
-    if (dropped || (meNow?.teamId ?? null) !== null) setTeamWishTaken(false);
+    if (dropped || ((meNow?.teamId ?? null) !== null && teamPickRef.current?.state !== "waiting")) setTeamWishTaken(false);
   }, [meNow?.teamId, meNow?.nextTeamId]);
   useEffect(() => setTeamWishTaken(false), [roomFrom?.url]);
   // the teams, read each second while the choice can show: no team, the answer awaited, or the menu open in a network game.
@@ -2685,6 +2691,12 @@ export function App() {
     const again = window.setInterval(read, 1000);
     return () => window.clearInterval(again);
   }, [teamsWanted, aa]);
+  // a wait for a team that is gone
+  useEffect(() => {
+    const p = teamPick;
+    if (p && pickByList(p, teamList)) setTeamPick({ ...p, state: "dropped" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [teamList]);
   // communityLogin.ts: a community server's request for the account's own login is answered with a one-time
   // password (the desktop client and the browser; never a guest). LOG IN (the team bar, the menu) fetches it and sends /login itself; a request the
   // player did not start asks first (AuthPrompt's account step), then this server is answered at once for the run
@@ -2918,6 +2930,15 @@ export function App() {
     setTeamPick(pickOf(team, me, performance.now()));
     aa.joinTeam(team.id);
   };
+  // STOP WAITING (a wait for a place on a full team): the wish for the player's own team, the classic menu's way to keep
+  // it. A player on no team has no such act (the game sends no wish for no team): another team or SPECTATE
+  const stopWait = () => {
+    const me = meNowRef.current;
+    if (!me || me.teamId === null || !aa?.joinTeam) return;
+    teamWanted.current = null;
+    setTeamPick(null);
+    aa.joinTeam(me.teamId);
+  };
   const teamChoice: TeamChoice | null =
     (teamless || teamPanelHold) && (teamNeedsLogin || loginRun === "running" || !!aa?.getTeams)
       ? {
@@ -2926,6 +2947,7 @@ export function App() {
           teams: teamList,
           pick: teamPick,
           onJoin: joinPick,
+          onStopWait: meNow && meNow.teamId !== null ? stopWait : null,
           onNew: () => {
             const me = meNowRef.current;
             teamWanted.current = { create: true };
@@ -2963,6 +2985,7 @@ export function App() {
           current: meNow.teamId,
           pick: teamPick,
           onJoin: joinPick,
+          onStopWait: stopWait,
           onNew: null,
           onSpectate: spectateHere,
           onLogin: () => {},
@@ -2970,6 +2993,8 @@ export function App() {
         }
       : null;
   const teamBarUp = !!teamChoice && teamBarDue && !teamWishTaken && !(roomFrom && (teamWatch.has(roomFrom.url) || teamBarHidden === roomFrom.url));
+  const teamShown = teamChoice;
+  const teamSwitchShown = teamSwitch;
   const canReport = foreignReport || (!!roomServerId && session === "playing" && platform.mode === "platform" && reportsOffered());
   const report = useCallback(
     async (target: ReportTarget, reason: ReasonId, note: string): Promise<ReportResult> => {
@@ -5039,17 +5064,24 @@ export function App() {
   // the desktop client draws its Esc menu in a game itself (src/tron/gHudMenu.h: a page over a full screen game flashes
   // black as it comes and goes). It gets this menu's lanes and words (host_menu); what only this menu shows (a
   // challenge, a server's move, the team choice) keeps the Esc key's menu here
+  // the next round's lineup: a room with LINEUP 1, in a network game
+  const lineupShown = inGame && session === "playing" && lineup.on ? lineup : null;
   const hostMenuText =
     isDesktop() && inGame
       ? JSON.stringify({
-          own: !!menuDuel || askLine?.kind === "ask" || askLine?.kind === "invite" || !!teamChoice,
-          teams: !!teamSwitch && !teamChoice,
+          own: !!menuDuel || askLine?.kind === "ask" || askLine?.kind === "invite" || !!teamShown,
+          teams: !!teamSwitchShown && !teamShown,
+          lineup: !!lineupShown,
           eventPage: !!menuEventPage,
           friends: !!friendsAccount(platform),
+          // CLIPS: the game shows it while the player has no live cycle, and opens the clip viewer itself
+          clips: hostHasClipViewer(),
           invite: menuInvite ?? "",
           words: {
             resume: t("game.menu.resume"),
+            clips: t("game.menu.clips"),
             teams: t("game.menu.teams"),
+            lineup: t("game.menu.lineup"),
             eventPage: t("game.menu.eventPage"),
             invite: t("game.menu.invite"),
             friends: t("game.menu.friends"),
@@ -5079,7 +5111,7 @@ export function App() {
     if (act === "eventPage") return menuEventPage?.();
     if (act === "settings") return openSettings();
     const view: MenuDirect | null =
-      act === "player" && id !== null ? { kind: "card", id } : act === "friends" ? { kind: "friends" } : act === "teams" ? { kind: "teams" } : null;
+      act === "player" && id !== null ? { kind: "card", id } : act === "friends" ? { kind: "friends" } : act === "teams" ? { kind: "teams" } : act === "lineup" ? { kind: "lineup" } : null;
     if (!view) return;
     if (view.kind === "friends") void refreshFriends().catch(() => {});
     menuDirect.current = view;
@@ -5477,6 +5509,15 @@ export function App() {
           onLeave={leaveGame}
           // a tournament match watched (WATCH LIVE): its event page, one step away (the game is left; the page opens on the event)
           onEventPage={menuEventPage}
+          // the clip viewer over the game: the desktop client that has it, the player with no live cycle
+          onClips={
+            hostHasClipViewer() && clipsOffered(players.length ? players : state?.players ?? [])
+              ? () => {
+                  setMenuOpen(false);
+                  hostOpenClips();
+                }
+              : null
+          }
           fullGame={EMBED ? fullPageLink("embed-menu") : null}
           onFullGame={leaveForFullGame}
           onCloseMenu={() => setMenuOpen(false)}
@@ -5504,6 +5545,8 @@ export function App() {
           teams={teamChoice}
           teamSwitch={teamSwitch}
           roomTeams={teamList}
+          lineup={lineupShown}
+          onLineupMove={(command) => !!aa && aa.chat(command)}
         >
           {pageMeters && aa && playingNow && !menuOpen && !profile && !authUp && !sheetUp && <CycleHud aa={aa} brakes={hudBrakes} players={playersNow} touch={touch} />}
           {gameFeed && aa && !menuOpen && !profile && !authUp && !sheetUp && <GameFeed aa={aa} chat={chat.store} mutes={chat.mutes} mutedIds={mutedIds} players={playersNow} compact={compact} touch={touch} />}

@@ -4,10 +4,12 @@ import { App } from "./App";
 import { Tips } from "./components/Tips";
 import { startAnalytics, watchErrors } from "./platform/analytics";
 import { startGoogleTag } from "./googleTag";
-import { isDesktop } from "./aa/host/interface";
+import { isClipViewer, isDesktop } from "./aa/host/interface";
+import { ClipViewerApp } from "./ClipViewerApp";
 import "./styles/page.css";
 import "./styles/shell.css";
 import "./styles/first-minute.css";
+import "./styles/lineup.css";
 import "./styles/chat.css";
 import "./styles/profile.css";
 import "./styles/dock.css";
@@ -25,6 +27,7 @@ import "./styles/replay.css";
 import "./styles/training.css";
 import "./styles/embed.css";
 import "./styles/tips.css";
+import "./styles/viewer.css";
 import { CLIP_EMBED, DISCORD, EMBED, dropCampaignCodes, frameAllowed, framed } from "./links";
 import { startScrollHide } from "./fullscreen";
 import { discordSdk } from "./discord";
@@ -61,6 +64,16 @@ function start() {
 
   // iPhone Safari: room to scroll, so its bars can fold away (fullscreen.ts)
   startScrollHide();
+
+  // the desktop client's clip viewer: a second copy of the game over the running one, the
+  // Replays page alone; no analytics (the game's page counts the player), no Google tag
+  if (isClipViewer()) {
+    document.documentElement.classList.add("is-desktop");
+    document.body.classList.add("is-servers", "is-clip-viewer");
+    document.getElementById("shell")?.classList.add("is-app");
+    void initLang().then(() => createRoot(document.getElementById("root")!).render(<ClipViewerApp />));
+    return;
+  }
 
   // the page_view goes first (queued until the platform says whether analytics are on)
   startAnalytics();

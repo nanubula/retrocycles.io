@@ -19,7 +19,7 @@ import { isTextField, moveFocus } from "../../keyboard";
 import { useOffline } from "../../offline";
 import { Icon } from "../Icons";
 import { FinalStage, MiniBracket, PlayoffBox, Schedule, StandingsTable, TieLine, WatchLive, WatchButton, roundRobinOf } from "./Bracket";
-import { finalMatchOf, isPlayoff, isPlayoffStage } from "../../platform/tournamentRules";
+import { finalMatchOf, isPlayoff, isPlayoffStage, managesTeam } from "../../platform/tournamentRules";
 import { watchable } from "../../platform/tourBoard";
 import { stageName } from "./history/MatchView";
 import { Hero, artCss } from "./Hero";
@@ -142,7 +142,7 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
           setFailed((x) => ({ ...x, [slug]: false }));
           // a failed read of the team keeps the one read before (an open EDIT TEAM sheet keeps its team: with none it
           // would sign up a second team)
-          if (d.me?.role === "captain")
+          if (managesTeam(d.me))
             source.myTeam(slug).then(
               (team) => newest() && setMyTeamFor({ slug, team }),
               () => undefined
@@ -425,6 +425,7 @@ interface Acts {
   invite(teamId: string, freeAgentId: string): void;
   invited: ReadonlySet<string>;
   release(teamId: string, entryId: string): void; // the captain's RELEASE of a teammate's claimed name
+  manager(teamId: string, entryId: string, on: boolean): void; // MAKE MANAGER, or REMOVE MANAGER
   confirmAdded(teamId: string): void; // a player the captain added: OK
   leave(teamId: string): void; // ... or LEAVE TEAM
   // a players event
@@ -469,6 +470,7 @@ function useActs(source: TourSource, e: TournamentDetail | null, reread: () => v
       }),
     invited,
     release: (teamId, id) => run("release-" + id, () => source.releaseClaim(slug, teamId, id)),
+    manager: (teamId, id, on) => run("manager-" + id, () => source.setManager(slug, teamId, id, on)),
     confirmAdded: (teamId) => run("added", () => source.confirmAdded(slug, teamId)),
     leave: (teamId) => run("added", () => source.leaveTeam(slug, teamId)),
     withdraw: () => run("withdraw", () => source.withdraw(slug)),
@@ -564,7 +566,7 @@ function heroActs({ e, acts, openSheet, onTab, canEdit }: HeroActsProps): { acts
   const team = myTeamOf(e);
   const live = liveFeature(e);
   let due = false;
-  const captain = me?.role === "captain" && team;
+  const captain = managesTeam(me) && team;
   const agent = !team && !!me?.freeAgentId;
   const full = e.teamCount >= e.maxTeams;
   const solid = (label: string, icon: "users" | "user" | "check" | "list" | "trophy", onClick: () => void, busy?: string) => (
@@ -595,7 +597,7 @@ function heroActs({ e, acts, openSheet, onTab, canEdit }: HeroActsProps): { acts
     case "registration_closed":
       if (captain) {
         main = canEdit ? solid(t("tour.act.editTeam"), "users", () => openSheet({ kind: "edit" })) : line(t("tour.act.viewTeam"), "users", () => onTab("teams"));
-        status = t("tour.me.captain", { team: team.name });
+        status = me?.role === "manager" ? t("tour.me.manager", { team: team.name }) : t("tour.me.captain", { team: team.name });
       } else if (team) status = t("tour.me.player", { team: team.name });
       else if (agent) status = t("tour.me.agent");
       else if (e.state === "registration")
@@ -1090,7 +1092,7 @@ interface EventProps {
 
 function EventView({ e, tab, now, act, myTeam, openSheet, setTab, go }: EventProps) {
   // a captain's EDIT TEAM waits until their team is read (else the sheet opens empty, as a sign-up)
-  const canEdit = myTeam ? myTeam.canEdit : e.me?.role !== "captain" && (e.state === "registration" || e.state === "registration_closed" || e.state === "check_in");
+  const canEdit = myTeam ? myTeam.canEdit : !managesTeam(e.me) && (e.state === "registration" || e.state === "registration_closed" || e.state === "check_in");
   // the tab shown already: the request is read at once
   const [again, setAgain] = useState(0);
   const hero = heroActs({ e, acts: act, openSheet, onTab: revealing((x) => (x === current ? setAgain((n) => n + 1) : setTab(x))), canEdit });
@@ -1413,7 +1415,7 @@ function Overview({ e, act, myTeam, canEdit, now, openSheet, setTab }: { e: Tour
         )}
       </div>
       {isPlayersEvent(e) ? (
-        <PlacePanel e={e} busy={act.busy} error={<ActError act="withdraw" acts={act} />} onWithdraw={act.withdraw} onDraft={() => setTab("draft")} onEdit={e.me?.role === "captain" && myTeam?.canEdit && e.state !== "live" ? () => openSheet({ kind: "edit" }) : undefined} onCancelClaim={act.cancelClaim} />
+        <PlacePanel e={e} busy={act.busy} error={<ActError act="withdraw" acts={act} />} onWithdraw={act.withdraw} onDraft={() => setTab("draft")} onEdit={managesTeam(e.me) && myTeam?.canEdit && e.state !== "live" ? () => openSheet({ kind: "edit" }) : undefined} onCancelClaim={act.cancelClaim} />
       ) : (
         <MyPanel e={e} act={act} myTeam={myTeam} canEdit={canEdit} now={now} openSheet={openSheet} />
       )}
@@ -1425,7 +1427,7 @@ function Overview({ e, act, myTeam, canEdit, now, openSheet, setTab }: { e: Tour
 function MyPanel({ e, act, myTeam, canEdit, now, openSheet }: { e: TournamentDetail; act: Acts; myTeam: MyTeam | null; canEdit: boolean; now: number; openSheet(s: SheetKind): void }) {
   const team = myTeamOf(e);
   const me = e.me;
-  const captain = me?.role === "captain" && !!team;
+  const captain = managesTeam(me) && !!team;
   let body: ReactNode;
   if (team) {
     body = (
@@ -1434,7 +1436,7 @@ function MyPanel({ e, act, myTeam, canEdit, now, openSheet }: { e: TournamentDet
           <TeamMark team={team} size="l" />
           <div>
             <p className="tn-panel-name">{team.name}</p>
-            <p className="tn-row-sub">{captain ? t("tour.panel.youCaptain") : t("tour.panel.youPlay")}</p>
+            <p className="tn-row-sub">{me?.role === "manager" ? t("tour.panel.youManage") : captain ? t("tour.panel.youCaptain") : t("tour.panel.youPlay")}</p>
           </div>
         </div>
         <TeamFlags team={team} e={e} />
@@ -1543,10 +1545,12 @@ function TeamFlags({ team, e }: { team: Team; e: TournamentDetail }) {
 
 function Teams({ e, act }: { e: TournamentDetail; act: Acts }) {
   const me = e.me;
-  const captainOf = me?.role === "captain" ? me.teamId : null;
+  const captainOf = managesTeam(me) ? me?.teamId ?? null : null;
   const canInvite = !!captainOf && (e.state === "registration" || e.state === "registration_closed" || e.state === "check_in");
-  // the captain frees a teammate's claimed name (a claim made on the wrong device), until the event is over
+  // the captain (or a manager) frees a teammate's claimed name (a claim made on the wrong device), and makes a
+  // claimed teammate a manager or not, until the event is over
   const canRelease = !!captainOf && e.state !== "finished" && e.state !== "cancelled";
+  const canManage = canRelease && !isPlayersEvent(e);
   const roleKey = { attack: "tour.role.attack", defence: "tour.role.defence", either: "tour.role.either" } as const;
   return (
     <div className="tn-teams-tab">
@@ -1569,6 +1573,7 @@ function Teams({ e, act }: { e: TournamentDetail; act: Acts }) {
                   <li key={r.id} className={"tn-roster-row" + (r.role === "sub" ? " is-sub" : "")}>
                     <span className="tn-roster-name">{r.name}</span>
                     {r.isCaptain && <span className="tn-roster-mark">{t("tour.roster.captain")}</span>}
+                    {r.isManager && !r.isCaptain && <span className="tn-roster-mark" data-tip={t("tour.roster.managerSay")}>{t("tour.roster.manager")}</span>}
                     {r.role === "sub" && <span className="tn-roster-mark">{t("tour.roster.sub")}</span>}
                     {r.claimed ? (
                       <span className="tn-roster-claimed" data-tip={t("tour.roster.claimedSay")}>
@@ -1579,11 +1584,19 @@ function Teams({ e, act }: { e: TournamentDetail; act: Acts }) {
                       <span className="tn-roster-claimed is-not">{t("tour.roster.unclaimed")}</span>
                     )}
                     {canRelease && x.id === captainOf && r.claimed && !r.isCaptain && (
-                      <button type="button" className="tn-text-btn is-small tn-roster-release" data-tip={t("tour.roster.releaseSay", { name: r.name })} disabled={act.busy === "release-" + r.id} onClick={() => act.release(x.id, r.id)}>
-                        {t("tour.roster.release")}
-                      </button>
+                      <span className="tn-roster-acts">
+                        <button type="button" className="tn-text-btn is-small tn-roster-release" data-tip={t("tour.roster.releaseSay", { name: r.name })} disabled={act.busy === "release-" + r.id} onClick={() => act.release(x.id, r.id)}>
+                          {t("tour.roster.release")}
+                        </button>
+                        {canManage && (
+                          <button type="button" className="tn-text-btn is-small tn-roster-release" data-tip={r.isManager ? t("tour.roster.managerOffSay", { name: r.name }) : t("tour.roster.managerOnSay", { name: r.name })} disabled={act.busy === "manager-" + r.id} onClick={() => act.manager(x.id, r.id, !r.isManager)}>
+                            {r.isManager ? t("tour.roster.managerOff") : t("tour.roster.managerOn")}
+                          </button>
+                        )}
+                      </span>
                     )}
                     <ActError act={"release-" + r.id} acts={act} />
+                    <ActError act={"manager-" + r.id} acts={act} />
                   </li>
                 ))}
               </ol>
@@ -1755,15 +1768,14 @@ function ClaimView({ token, source, now, guest, onSave, onSignIn, onEvent }: { t
         <>
           <p className="tn-say">{t("tour.claim.say")}</p>
           <ul className="tn-claim-list">
-            {/* the captain's name is the registering account's (claimed at registration); one that is
-                not claimed (a team the organiser made) is linked by the organiser, not taken here */}
+            {/* the captain's name: the player who claims it is the team's captain (the one who signs
+                up can choose another row as the captain; that player takes it here) */}
             {team.roster.map((r) => (
               <li key={r.id}>
                 <button
                   type="button"
                   className={"tn-claim-name" + (pick === r.id ? " is-on" : "")}
-                  disabled={r.claimed || r.isCaptain}
-                  data-tip={r.isCaptain && !r.claimed ? t("tour.claim.captainOnly") : undefined}
+                  disabled={r.claimed}
                   aria-pressed={pick === r.id}
                   onClick={() => setPick(r.id)}
                 >

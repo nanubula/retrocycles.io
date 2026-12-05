@@ -7,6 +7,7 @@ import type { TeamChoice } from "./TeamBar";
 import { forwardRef, type ReactNode } from "react";
 import { GameMenu, type CardSocial, type GameMenuHandle, type MenuDuel, type MenuFriends, type MenuMoveAsk } from "./GameMenu";
 import type { AaPlayer, AaTeam } from "../aa/types";
+import type { Lineup } from "../lineup";
 import type { ReasonId, ReportResult, ReportTarget } from "../platform/reports";
 import { t } from "../i18n";
 
@@ -21,6 +22,7 @@ interface GameFrameProps {
   onInvite?: (() => void) | null; // inside Discord: its own invite (GameMenu)
   onLeave(): void;
   onEventPage?: (() => void) | null; // a tournament match watched: its event page (GameMenu)
+  onClips?: (() => void) | null; // the desktop client's clip viewer (GameMenu)
   fullGame?: string | null;
   onFullGame?(): void;
   onCloseMenu(): void;
@@ -34,11 +36,13 @@ interface GameFrameProps {
   teams?: TeamChoice | null; // a server that is not ours, the player on no team (TeamBar.tsx)
   teamSwitch?: TeamChoice | null; // a team game, the player on a team: the menu's TEAMS (TeamBar.tsx)
   roomTeams?: AaTeam[]; // the room's teams: the menu's room panel groups its players by them
+  lineup?: Lineup | null; // a room with LINEUP 1: the menu's LINEUP
+  onLineupMove?(command: string): boolean;
   children?: ReactNode;
 }
 
 export const GameFrame = forwardRef<GameMenuHandle, GameFrameProps>(function GameFrame(
-  { local, serverName, menuOpen, players, canReport, level, invite, onInvite, onLeave, onEventPage, fullGame, onFullGame, onCloseMenu, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch, roomTeams, children },
+  { local, serverName, menuOpen, players, canReport, level, invite, onInvite, onLeave, onEventPage, onClips, fullGame, onFullGame, onCloseMenu, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch, roomTeams, lineup, onLineupMove, children },
   ref
 ) {
   return (
@@ -55,6 +59,7 @@ export const GameFrame = forwardRef<GameMenuHandle, GameFrameProps>(function Gam
         onInvite={onInvite}
         onLeave={onLeave}
         onEventPage={onEventPage}
+        onClips={onClips}
         fullGame={fullGame}
         onFullGame={onFullGame}
         onClose={onCloseMenu}
@@ -68,6 +73,8 @@ export const GameFrame = forwardRef<GameMenuHandle, GameFrameProps>(function Gam
         teams={teams}
         roomTeams={roomTeams}
         teamSwitch={teamSwitch}
+        lineup={lineup}
+        onLineupMove={onLineupMove}
       />
       {children}
     </section>

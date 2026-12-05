@@ -81,25 +81,26 @@ export function playerInput(row: RosterRow): PlayerInput | null {
 }
 
 // the SIGN UP A TEAM form, filled from the last event (GET .../teams/previous): the name, the mark, the
-// colour (only one of the page's colours that no team of this event has), the captain's name and the
-// players, at least `rows` of them (empty ones after) and at most `maxRows`
+// colour (only one of the page's colours that no team of this event has), my own name (row 1) and the
+// players, at least `rows` of them (empty ones after) and at most `maxRows`; the captain's row among the
+// players (-1: row 1)
 export interface FormFill {
   name: string;
   tag: string;
   colour: string;
   captainName: string;
   players: RosterRow[];
+  captain: number;
 }
 
 export function fillFromPrevious(prev: PreviousTeam, opts: { rows: number; maxRows: number; colours: readonly string[]; taken: ReadonlySet<string> }): FormFill {
   const c = prev.team.colour.toLowerCase();
   const colour = opts.colours.find((x) => x.toLowerCase() === c && !opts.taken.has(c)) ?? "";
-  const players: RosterRow[] = prev.players
-    .filter((p) => p.name.trim() || p.who)
-    .slice(0, Math.max(0, opts.maxRows))
-    .map((p) => ({ name: p.name.trim().slice(0, NAME_MAX), gid: "", link: p.who ? linkOf({ who: p.who, handle: p.handle, auths: p.auths }) : null }));
+  const kept = prev.players.filter((p) => p.name.trim() || p.who).slice(0, Math.max(0, opts.maxRows));
+  const players: RosterRow[] = kept.map((p) => ({ name: p.name.trim().slice(0, NAME_MAX), gid: "", link: p.who ? linkOf({ who: p.who, handle: p.handle, auths: p.auths }) : null }));
   while (players.length < opts.rows) players.push({ ...EMPTY_ROW });
-  return { name: prev.team.name, tag: markChars(prev.team.tag).slice(0, MARK_MAX).join(""), colour, captainName: prev.captainName.slice(0, NAME_MAX), players };
+  const captain = kept.findIndex((p) => p.captain === true);
+  return { name: prev.team.name, tag: markChars(prev.team.tag).slice(0, MARK_MAX).join(""), colour, captainName: prev.captainName.slice(0, NAME_MAX), players, captain };
 }
 
 // a row taken out of the form: the rest move up, and the form keeps at least `rows` rows
@@ -112,4 +113,16 @@ export function removeRow(list: RosterRow[], i: number, rows: number): RosterRow
 // the players of a sign-up or change body (TeamBody.players): every row with something in it, in order
 export function rosterBody(rows: RosterRow[]): PlayerInput[] {
   return rows.map(playerInput).filter((p): p is PlayerInput => p !== null);
+}
+
+// the captain's row as the body has it (TeamBody.captainRow: its place in rosterBody), or null: row 1 (a
+// `captain` of -1, or a row with nothing in it)
+export function captainRowOf(rows: RosterRow[], captain: number): number | null {
+  if (captain < 0 || captain >= rows.length || !playerInput(rows[captain])) return null;
+  return rows.slice(0, captain).filter((r) => playerInput(r) !== null).length;
+}
+
+// the captain's row after row `i` is taken out (removeRow): that row's captain goes back to row 1
+export function captainAfterRemove(captain: number, i: number): number {
+  return captain === i ? -1 : captain > i ? captain - 1 : captain;
 }

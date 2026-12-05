@@ -48,6 +48,7 @@ GNU General Public License for more details.
 #include "gVideoExport.h"
 #include "gDesktopLink.h"
 #include "gCrashReport.h"
+#include "gClipViewer.h"
 #include "gDesktopNet.h"
 #include "gDesktopUpdate.h"
 #include "gSettingsImport.h"
@@ -680,6 +681,12 @@ void gDesktopMenuAct( std::string const & act, int player )
     if ( sg.run != Run_Page )
         return;
     gBrowserLog( "game menu: " + act );
+    // CLIPS: the clip viewer over the game, the game's own (gClipViewer.h)
+    if ( act == "clips" )
+    {
+        gClipViewer::Open();
+        return;
+    }
     // no page to leave through (it did not come back): the game leaves by itself
     if ( act == "leave" && !sg.appReady )
     {
@@ -702,6 +709,9 @@ double gBrowserHostNow()
 
 void gBrowserHostPersist( std::string const & settings )
 {
+    // the clip viewer never writes the player's settings
+    if ( st_configReadOnly )
+        return;
     // not autoexec.cfg: that one is the player's own on the desktop
     std::ofstream file;
     if ( tDirectories::Var().Open( file, "page_settings.cfg", std::ios::out, true ) )
@@ -1160,7 +1170,9 @@ static void Boot()
 {
     // masterList: the page may hand the classic list over (host_master_list)
     // masterPing: P asks one server of the list again (host_master "ping host:port")
-    PostNow( "_caps", std::string( "{\"sharedBuffers\":" ) + ( gPageHostSharedBuffers() ? "true" : "false" ) + ",\"masterList\":true,\"masterPing\":true}" );
+    // clipViewer: the Esc menu may offer CLIPS (gClipViewer.h); viewer: this page is the clip viewer's
+    PostNow( "_caps", std::string( "{\"sharedBuffers\":" ) + ( gPageHostSharedBuffers() ? "true" : "false" ) + ",\"masterList\":true,\"masterPing\":true" +
+                          ",\"clipViewer\":" + ( gClipViewer::Supported() ? "true" : "false" ) + ",\"viewer\":" + ( gClipViewer::Viewer() ? "true" : "false" ) + "}" );
     Post( "_boot", gBrowserApiBootJson() );
     if ( !sg.context.empty() )
         PostNow( "_context", sg.context );
@@ -1191,6 +1203,7 @@ static void AppReady()
     sg.appReadyBy = -1;
     PostNet();
     gBrowserApiApplyParts();
+    gClipViewer::PageReady();
     if ( sg.lost )
     {
         gBrowserLog( "page back after it stopped" );
@@ -1229,6 +1242,9 @@ static void FlushWaiting()
 static std::string SessionKey()
 {
 #ifdef AA_DESKTOP_TEST_BUILD
+    // the clip viewer: the entry of the game that started it (gClipViewer.h)
+    if ( gClipViewer::Viewer() )
+        return gClipViewer::TestSessionStore().empty() ? std::string( "RetrocyclesTest/clip-viewer-none" ) : gClipViewer::TestSessionStore();
     return std::string( static_cast< char const * >( sg_sessionStoreName ) );
 #else
     return std::string( sg_sessionStoreDefault );
@@ -1316,6 +1332,11 @@ static void SessionReadFrame()
         gBrowserLog( "device session: the keychain answered" );
     PostSession();
 #endif
+}
+
+std::string gDesktopSessionStore()
+{
+    return SessionKey();
 }
 
 //! gIntegrityClient.cpp: the registration's rate limit counts per account. Empty until the page has read the session, or if nobody signed in.
@@ -1542,6 +1563,18 @@ static void Receive( std::string const & text )
         args.push_back( a.is_string() ? a.get< std::string >() : a.is_number_integer() ? std::to_string( a.get< long long >() ) : a.is_boolean() ? ( a.get< bool >() ? "1" : "0" ) : a.dump() );
         isNumber.push_back( !a.is_string() );
     }
+    // the clip viewer plays replays only: no network game, no sign-in, no change to the session, the updates or the settings
+    // the game keeps
+    if ( gClipViewer::Viewer() && ( name == "host_session_set" || name == "host_session_clear" || name == "host_signin_start" ||
+                                    name.compare( 0, 12, "host_update_" ) == 0 || name == "host_crash_answer" ||
+                                    name.compare( 0, 12, "host_import_" ) == 0 || name.compare( 0, 11, "host_master" ) == 0 ||
+                                    name == "aa_connect" || name.compare( 0, 8, "aa_start" ) == 0 || name == "aa_import_config" ) )
+    {
+        gBrowserLog( "clip viewer: " + name + " is not for the viewer" );
+        if ( name == "host_signin_start" )
+            PostNow( "_signin", "{\"phase\":\"failed\"}" );
+        return;
+    }
     if ( name == "host_ready" )
         Boot();
     else if ( name == "host_app_ready" )
@@ -1583,15 +1616,17 @@ static void Receive( std::string const & text )
     }
     else if ( name == "host_menu" && !args.empty() )
     {
-        // {own, teams, eventPage, friends, invite, words}: what the page's in-game menu has (App.tsx), for the game's
+        // {own, teams, lineup, eventPage, friends, invite, words}: what the page's in-game menu has (App.tsx), for the game's
         nlohmann::json const m = nlohmann::json::parse( args[0], nullptr, false );
         gDesktopMenu menu;
         if ( m.is_object() )
         {
             menu.own = m.value( "own", false );
             menu.teams = m.value( "teams", false );
+            menu.lineup = m.value( "lineup", false );
             menu.eventPage = m.value( "eventPage", false );
             menu.friends = m.value( "friends", false );
+            menu.clips = m.value( "clips", false );
             if ( m.contains( "invite" ) && m["invite"].is_string() )
                 menu.invite = m["invite"].get< std::string >();
             if ( m.contains( "words" ) && m["words"].is_object() )
@@ -1611,6 +1646,13 @@ static void Receive( std::string const & text )
     }
     else if ( name == "host_show" )
         sg.pageShows = args.empty() ? 0 : atoi( args[0].c_str() );
+    // CLIPS in the page's own Esc menu; the viewer's BACK TO GAME and its auto close switch (gClipViewer.h)
+    else if ( name == "host_clips" )
+        gClipViewer::Open();
+    else if ( name == "host_viewer_back" )
+        gClipViewer::Back();
+    else if ( name == "host_viewer_auto" && !args.empty() )
+        gClipViewer::SetAutoClose( args[0] == "1" );
     else if ( name == "host_clip_key" )
     {
         // the clip key while a game the page can clip plays; none ("") the rest of the time (gDesktopClipKey)
@@ -1648,6 +1690,10 @@ static void Receive( std::string const & text )
             memset( &event, 0, sizeof( event ) );
             event.type = args[1] == "1" ? SDL_KEYDOWN : SDL_KEYUP;
             event.key.keysym.sym = sym;
+#ifdef AA_SDL3
+            // the page's key, not the keyboard's (rKeyOrigin.h: 2, other)
+            event.key.origin = 2;
+#endif
             su_HandleEvent( event, false );
         }
     }
@@ -2201,7 +2247,8 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
     }
     std::string const & linked = gDesktopLinkPending();
     bool const invite = linked.compare( 0, 6, "/join/" ) == 0 || linked.compare( 0, 9, "/connect/" ) == 0;
-    if ( !linked.empty() && sg.appReady && sg.pageReady && ( invite || !gBrowserSessionRunning() ) && !gVideoExport::Running() )
+    // (the clip viewer got the game's arguments, an --open among them: the game has that link)
+    if ( !linked.empty() && !gClipViewer::Viewer() && sg.appReady && sg.pageReady && ( invite || !gBrowserSessionRunning() ) && !gVideoExport::Running() )
     {
         Post( "_route", nlohmann::json( { { "path", linked } } ).dump() );
         gDesktopLinkDone();
@@ -2232,6 +2279,7 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
             gHudMenuBack( sg.menuBackAct, sg.menuBackPlayer );
         }
     }
+    gClipViewer::Frame();
     MasterFrame();
     SignInFrame();
     SessionReadFrame();
@@ -2296,6 +2344,12 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
 
 void gBrowserHostFrameEnd()
 {
+    // the clip viewer while hidden: twenty frames a second are enough to hear the game (its replay is paused)
+    if ( gClipViewer::Idle() )
+    {
+        tDelay( 50000 );
+        return;
+    }
     gBrowserState const state = gBrowserGetState();
     bool const playing = state == gBrowser_Playing || state == gBrowser_Local || state == gBrowser_Fetching || state == gBrowser_Replay;
     if ( playing )
@@ -2481,7 +2535,10 @@ bool gDesktopRun()
     sn_pollSyncs = true;
     gBrowserApiInit();
     gVideoExport::SetSink( &Post );
-    gDesktopLinkListen();
+    gClipViewer::SetSink( &Post );
+    // the links are the game's: the clip viewer never takes them
+    if ( !gClipViewer::Viewer() )
+        gDesktopLinkListen();
     gBrowserLog( "page host starting, " + PageFolder() );
 #ifdef AA_DESKTOP_TEST_BUILD
     if ( sg_testBrowser.Len() > 1 )
@@ -2534,6 +2591,7 @@ bool gDesktopRun()
         uMenu::quickexit = uMenu::QuickExit_Total;
     }
     gVideoExport::Cancel();
+    gClipViewer::Stop();
     gBrowserSceneStop();
     gBrowserPersistSave();
     sg.signIn.Stop();

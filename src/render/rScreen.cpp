@@ -74,6 +74,7 @@ SDL_Surface *sr_screen=NULL; // our window
 
 #if !defined(DEDICATED) && SDL_VERSION_ATLEAST(2,0,0)
 SDL_Window * sr_window = NULL;              // the SDL2 window
+unsigned long long sr_windowExtraFlags = 0;
 static SDL_GLContext sr_glContext = NULL;   // and its GL context
 #endif
 
@@ -987,6 +988,12 @@ static void sr_SetGLAttributes( int rDepth, int gDepth, int bDepth, int zDepth )
     SDL_GL_SetAttribute( SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES );
     SDL_GL_SetAttribute( SDL_GL_CONTEXT_MAJOR_VERSION, 3 );
     SDL_GL_SetAttribute( SDL_GL_CONTEXT_MINOR_VERSION, 0 );
+#ifndef __EMSCRIPTEN__
+    // a test of rGLES2Frame.cpp's sr_GLES2FrameWindowLinear: an sRGB window framebuffer, as some drivers pick
+    if ( char const * srgb = getenv( "RC_GL_SRGB" ) )
+        if ( srgb[0] == '1' || srgb[0] == '2' )
+            SDL_GL_SetAttribute( SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 1 );
+#endif
 #endif
 
 #if SDL_VERSION_ATLEAST(1, 2, 10) && !SDL_VERSION_ATLEAST(2,0,0)
@@ -1170,6 +1177,7 @@ static bool lowlevel_sr_InitDisplay(){
         if ( !( flags & SDL_WINDOW_FULLSCREEN ) && sr_windowBorderless )
             flags |= SDL_WINDOW_BORDERLESS;
 #endif
+        flags |= Uint32( sr_windowExtraFlags );
         // desktop resolution selected
         if ( sr_screenWidth + sr_screenHeight == 0 )
         {
@@ -1256,6 +1264,7 @@ static bool lowlevel_sr_InitDisplay(){
             sr_window = NULL;
             return false;
         }
+        sr_GLES2FrameWindowLinear();
         sr_GLES2FrameSetup( sr_screenWidth, sr_screenHeight, 0 );
 #endif
 
@@ -2033,6 +2042,36 @@ SDL_Keycode sr_KeycodeFromKeysym( int sym )
 #endif
 
     return SDLK_UNKNOWN;
+}
+
+int sr_ScancodeFromKeysym( int sym )
+{
+    if ( sym <= 0 )
+        return -1;
+    for ( int scancode = 1; scancode < SDL_NUM_SCANCODES; ++scancode )
+    {
+        SDL_Scancode const code = static_cast< SDL_Scancode >( scancode );
+        // the translation of the key events: rSDL3.cpp sr_PollEvent's, sr_TranslateEvent's
+#if SDL_VERSION_ATLEAST(3,0,0)
+        Uint32 const keycode = SDL_GetKeyFromScancode( code, SDL_KMOD_NONE, true );
+        int got = 0;
+        if ( keycode & SDLK_SCANCODE_MASK )
+            got = sr_KeysymFromScancode( code );
+        else if ( keycode < 256 )
+            got = static_cast< int >( keycode );
+#else
+        int got = SDL_GetKeyFromScancode( code );
+        if ( got & SDLK_SCANCODE_MASK )
+            got = sr_KeysymFromScancode( code );
+        else if ( got >= 128 )
+            got = ( got < 256 ) ? got : 0;
+#endif
+        if ( got == 0 )
+            got = sr_KeysymFromScancode( code );
+        if ( got == sym )
+            return scancode;
+    }
+    return -1;
 }
 
 // the character SDL 1.2 would have reported for a US layout key press

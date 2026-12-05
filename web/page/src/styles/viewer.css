@@ -1,0 +1,69 @@
+/* The clip viewer over a running game: the Replays page fills the viewer's window, and its
+   bar sits at the top right of the page's band, in the cells of BACK (servers.css .sb-back): the auto close switch,
+   then BACK TO GAME with its key. The round's end closes the viewer at once: no countdown. */
+
+body.is-clip-viewer { background: transparent; }
+
+.cv-bar {
+  position: fixed;
+  right: 1.9%;
+  top: 3.4vh;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  justify-items: end;
+  column-gap: calc(24 * var(--u));
+  row-gap: calc(8 * var(--u));
+  font-family: var(--font-label);
+}
+
+.cv-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  height: calc(50 * var(--u));
+}
+
+.cv-auto-key {
+  font-size: calc(15 * var(--u));
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+
+.cv-back {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(16 * var(--u));
+  height: calc(50 * var(--u));
+  margin: 0;
+  padding: 0 calc(14 * var(--u)) 0 calc(18 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: rgba(8, 11, 16, 0.86);
+  color: var(--ink);
+  font-family: var(--font-label);
+  font-size: calc(17 * var(--u));
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 140ms ease-out, color 140ms ease-out, box-shadow 140ms ease-out;
+}
+.cv-back:hover,
+.cv-back:focus-visible { border-color: var(--ink-quiet); outline: none; }
+.cv-back:focus-visible { box-shadow: inset calc(4 * var(--u)) 0 0 var(--ink); }
+
+.cv-key {
+  padding: calc(3 * var(--u)) calc(8 * var(--u));
+  border: 1px solid var(--cell-line);
+  font-size: calc(13 * var(--u));
+  letter-spacing: 0.08em;
+  color: var(--ink-quiet);
+}
+
+.cv-note {
+  grid-column: 1 / -1;
+  font-family: var(--font-ui);
+  font-size: calc(14 * var(--u));
+  color: var(--dim);
+}

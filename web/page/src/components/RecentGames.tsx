@@ -92,8 +92,11 @@ interface RecentGamesProps {
   engine: ReplayEngine | null; // null: the client cannot play recordings (or is not ready)
   graphics?: GraphicsSettings | null;
   onBack(): void;
-  onSettings(): void; // the Settings sheet on REPLAYS, where the switch and the space are
-  onSignIn(): void; // the sign-in, for the room's games
+  // the Settings sheet on REPLAYS, where the switch and the space are; none (the desktop client's clip viewer:
+  // it never changes the player's settings): no SETTINGS and no save switch
+  onSettings?: (() => void) | null;
+  // the sign-in, for the room's games; none (the clip viewer): no sign-in act in the list
+  onSignIn?: (() => void) | null;
   shared?: string | null; // a share link's token: the page plays that link's game (the share view)
   clip?: string | null; // a clip link's token: the page plays that clip (ClipView)
   match?: string | null; // a pickup match link's id: the page plays that match once it is read
@@ -936,7 +939,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
     clipsShown
       ? {
           signedIn: clipSignedIn,
-          signIn: onSignIn,
+          signIn: onSignIn ?? (() => {}),
           origin,
           save: !clipsOn ? null : async (o, w, camera, title) => {
             const made = await clipsApi.save(o, w, camera, title);
@@ -1128,7 +1131,7 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
           clips={clips}
           api={clipsApi}
           canWatch={canWatch}
-          onSignIn={onSignIn}
+          onSignIn={onSignIn ?? (() => {})}
           onPlay={(c) => canWatch && setWatch({ kind: "clip", c })}
           onPlayTronstats={(c) => canWatch && c.pickup && setWatch({ kind: "tronstats", c })}
           detail={detail}
@@ -1188,16 +1191,20 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
         )}
         {!linksTab && (
           <>
-            <span className={"rg-save" + (on ? " is-on" : "")} data-tip={t("recent.sendsSay")}>
-              <span className="rg-state" id="st-rg-save-key">
-                {t("recent.save")}
-              </span>
-              <Switch id="rg-save" on={on} onChange={setOn} />
-            </span>
-            <button type="button" className="rg-line-act" onClick={onSettings}>
-              {t("recent.settings")}
-              <Icon name="arrow-right" className="rg-line-icon" />
-            </button>
+            {onSettings && (
+              <>
+                <span className={"rg-save" + (on ? " is-on" : "")} data-tip={t("recent.sendsSay")}>
+                  <span className="rg-state" id="st-rg-save-key">
+                    {t("recent.save")}
+                  </span>
+                  <Switch id="rg-save" on={on} onChange={setOn} />
+                </span>
+                <button type="button" className="rg-line-act" onClick={onSettings}>
+                  {t("recent.settings")}
+                  <Icon name="arrow-right" className="rg-line-icon" />
+                </button>
+              </>
+            )}
             {!failed && (local.length > 0 || on) && (
               <span className="rg-used">
                 <span className="rg-meter" aria-hidden="true">
@@ -1284,14 +1291,14 @@ export const RecentGames = forwardRef<RecentGamesHandle, RecentGamesProps>(funct
                 <p className={"sb-none-say" + (serverOn || signedIn === false ? " rg-none-more" : "")}>
                   {(on ? t("recent.deviceOnSay") : signedIn === false ? t("recent.deviceOffSignedOutSay") : t("recent.deviceOffSay")) + " " + t("recent.sendsSay")}
                 </p>
-                {(!on || signedIn === false) && (
+                {((!on && onSettings) || (signedIn === false && onSignIn)) && (
                   <div className="rg-none-acts">
-                    {!on && (
+                    {!on && onSettings && (
                       <button type="button" className="sb-act" onClick={() => setOn(true)}>
                         {t("recent.saveAct")}
                       </button>
                     )}
-                    {signedIn === false && (
+                    {signedIn === false && onSignIn && (
                       <button type="button" className="sb-act" onClick={onSignIn}>
                         {t("recent.signInAct")}
                       </button>

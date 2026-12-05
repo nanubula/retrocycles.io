@@ -83,11 +83,17 @@ SDL_Keycode sr_KeycodeFromKeysym( int sym );
 //! SDL 1.2 keysym number of a key without an ASCII keycode, from its scancode; 0 if unknown
 int sr_KeysymFromScancode( SDL_Scancode scancode );
 
+//! the physical key (SDL scancode = USB HID usage) that gives this SDL 1.2 keysym with the keyboard layout of now, as the
+//! key events translate it; -1 if none
+int sr_ScancodeFromKeysym( int sym );
+
 //! the character SDL 1.2 would have reported for a US layout key press
 Uint16 sr_UnicodeFromKeysym( int sym, Uint16 mod );
 
 struct SDL_Window;
 extern SDL_Window * sr_window;
+//! flags the next window is made with besides the game's own (the clip viewer's: hidden, borderless, no taskbar button)
+extern unsigned long long sr_windowExtraFlags;
 
 #else // SDL 1.2
 
@@ -109,6 +115,11 @@ void sr_TextInputForPage( bool on );
 bool sr_TextInputNow();
 //! the UTF-8 text of an SDL_EVENT_TEXT_INPUT event that sr_PollEvent gave; "" for another event
 char const * sr_TextOf( SDL_Event const & event );
+//! the character a key types with the player's layout and these modifiers (SDL's keymap; a test sets its own layout)
+extern Uint32 ( *sr_layoutKey )( SDL_Scancode scancode, SDL_Keymod mod );
+//! Right Alt, and Ctrl with Alt, are AltGr: the key's character is the layout's at SDL_KMOD_MODE (Windows, where SDL
+//! never reports SDL_KMOD_MODE)
+extern bool sr_altGrIsRightAlt;
 #else
 inline void sr_TextInput( bool ) {}
 inline bool sr_TextInputOn() { return false; }

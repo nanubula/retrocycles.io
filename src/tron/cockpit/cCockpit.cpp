@@ -159,18 +159,59 @@ std::vector<tString> cCockpitFileNames(bool folder) {
     return names;
 }
 
-tString cCockpitFileName(tString const &name) {
-    if (!*static_cast<char const *>(name))
-        return name;
-    std::vector<tString> const names = cCockpitFileNames();
-    for (tString const &known : names)
+// the listed name for name; "" when the list has none
+static tString KnownFileName(tString const &name) {
+    for (tString const &known : cCockpitFileNames())
         if (name == known)
             return name;
     std::string const lower = Lower(static_cast<char const *>(name));
     for (tString const &imported : cCockpitImportedFileNames())
         if (Lower(static_cast<char const *>(imported)) == lower)
             return imported;
-    return names.front();
+    return tString();
+}
+
+tString cCockpitFileName(tString const &name) {
+    if (!*static_cast<char const *>(name))
+        return name;
+    tString const known = KnownFileName(name);
+    return *static_cast<char const *>(known) ? known : cCockpitFileNames().front();
+}
+
+tString cCockpitFileNameOrCopy(tString const &name) {
+    if (!*static_cast<char const *>(name))
+        return name;
+    tString known = KnownFileName(name);
+#ifndef __EMSCRIPTEN__
+    if (*static_cast<char const *>(known))
+        return known;
+    std::string const text(static_cast<char const *>(name));
+    std::string const folder(static_cast<char const *>(cCockpitImportedFolder()));
+    if (tSettingsImport::IsCockpitPath(text)) {
+        std::string copied;
+        if (!tSettingsImport::CopyCockpitIn(text, folder, copied)) {
+            tOutput o;
+            o.SetTemplateParameter(1, name);
+            o << "$cockpit_file_no_copy";
+            con << o;
+            return cCockpitFileNames().front();
+        }
+        cCockpitImportedRefresh();
+        known = KnownFileName(tString(copied.c_str()));
+    } else {
+        // a file put in the folder after the list was read
+        cCockpitImportedRefresh();
+        known = KnownFileName(name);
+    }
+    if (!*static_cast<char const *>(known)) {
+        tOutput o;
+        o.SetTemplateParameter(1, name);
+        o.SetTemplateParameter(2, folder.c_str());
+        o << "$cockpit_file_missing";
+        con << o;
+    }
+#endif
+    return *static_cast<char const *>(known) ? known : cCockpitFileNames().front();
 }
 
 tString cCockpitFileTitle(tString const &name) {
@@ -219,9 +260,10 @@ std::string cCockpitFileLine(tString const &name) {
     return quoted + "\"";
 }
 
-// COCKPIT_FILE takes only the names of the files that come with the game and of those in the cockpit folder; any other
-// name gives the default file, and no name at all the classic HUD. The name is the whole rest of the line (a name with
-// a blank, from an old user.cfg without quotes too), and it is written in quotes when it needs them
+// COCKPIT_FILE takes the names of the files that come with the game and of those in the cockpit folder, and a full path
+// to a file it copies into the folder (cCockpitFileNameOrCopy); any other name gives the default file, and no name at
+// all the classic HUD. The name is the whole rest of the line (a name with a blank, from an old user.cfg without quotes
+// too), and it is written in quotes when it needs them
 class cCockpitFileConf : public tConfItem<tString> {
 public:
     cCockpitFileConf() : tConfItemBase("COCKPIT_FILE"), tConfItem<tString>("COCKPIT_FILE", sc_cockpitFile) {}
@@ -229,14 +271,14 @@ public:
         std::string rest;
         std::getline(s, rest);
         tString name = cCockpitFileFromLine(rest);
-        if (*static_cast<char const *>(name))
-            name = cCockpitFileName(name);
-        if (name == *target)
-            return;
         if (!Writable()) {
-            con << tOutput("$nconfig_error_protected", title);
+            if (cCockpitFileName(name) != *target)
+                con << tOutput("$nconfig_error_protected", title);
             return;
         }
+        name = cCockpitFileNameOrCopy(name);
+        if (name == *target)
+            return;
         if (printChange) {
             tOutput o;
             o.SetTemplateParameter(1, title);

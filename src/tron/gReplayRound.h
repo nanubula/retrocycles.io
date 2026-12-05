@@ -37,6 +37,7 @@ struct Round
     std::vector< gRecord::Event > events;   //!< from the first Ev_RoundBegin on; no clocks, no chat metadata
     std::string settings;                   //!< the setting lines that came before the round's start
     gRecord::RoundBegin begin;
+    std::string mapFile;                    //!< the map file the recording game loaded (Ev_MapFile); empty: none whole
     float start = 0;                        //!< the round's first game time (its first clock, else the setup's time)
     float end = 0;                          //!< the round's end (Ev_RoundEnd, else the last event)
     bool ended = false;                     //!< the file holds the round's end

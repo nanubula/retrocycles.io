@@ -9,6 +9,7 @@ import { ARENA_TEST, installArenaTest, installCompetitiveArena } from "../arenaT
 import { applyClassicLook } from "../settings/classicLook";
 import { applyFrameRate, followInterfaceHud } from "../settings/hudStyle";
 import { toggleFullscreen } from "../fullscreen";
+import { NO_LINEUP, readLineup, type Lineup } from "../lineup";
 import { isDesktop, partIsPage } from "./host/interface";
 import type { Aa, AaAuthRequestEvent, AaChatOpenEvent, AaErrorEvent, AaPlayer, AaRoundEvent, AaSceneEvent, AaState, AudioState } from "./types";
 
@@ -57,6 +58,8 @@ export interface ClientView {
   rounds: { started: number; ended: number };
   // the `players` event: who is in the game now (the in-game menu's list)
   players: AaPlayer[];
+  // the `lineup` event: the next round's lineup of a room with LINEUP 1 (lineup.ts); NO_LINEUP elsewhere
+  lineup: Lineup;
   // the server's password request while it waits for auth()/authCancel(): a /login in the
   // chat or the Console, or a server that asks on its own (AuthPrompt.tsx)
   auth: AaAuthRequestEvent | null;
@@ -103,6 +106,7 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
     consolePresses: 0,
     rounds: { started: 0, ended: 0 },
     players: [],
+    lineup: NO_LINEUP,
     auth: null,
     audio: "none"
   });
@@ -168,6 +172,10 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
             playersAt = at;
             // not urgent: React works on it between the game's frames
             startTransition(() => setView((v) => ({ ...v, players: list })));
+          }),
+          aa.on("lineup", (e: unknown) => {
+            const l = readLineup(e);
+            if (l) setView((v) => ({ ...v, lineup: l }));
           }),
           aa.on("round", (e: AaRoundEvent) =>
             setView((v) => ({

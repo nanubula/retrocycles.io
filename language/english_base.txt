@@ -733,7 +733,9 @@ show_brake_help                   Show the brake meter on the HUD?
 show_alive_help                   Show the number of enemies and friends left on the HUD? 
 show_fastest_help                 Show the fastest player on the HUD? 
 show_hud_help                     Show the HUD? 
-cockpit_file_help                 The 0.4 HUD to show, by its file name (for example Anonymous/standard-0.0.1.aacockpit.xml, or the name of a file in the cockpits folder of the user data). Empty: the classic HUD.
+cockpit_file_help                 The 0.4 HUD to show, by its file name (for example Anonymous/standard-0.0.1.aacockpit.xml, or the name of a file in the cockpits folder of the user data). On the desktop client, give the full path of a HUD file to copy it into that folder. Empty: the classic HUD.
+cockpit_file_missing              No HUD file "\1" in the cockpits folder (\2). The standard HUD shows instead.\n
+cockpit_file_no_copy              Cannot use the HUD file "\1". Give the full path of a file that the game can read, of 256 KB or less. The standard HUD shows instead.\n
 cockpit_debug_data_help           Let the 0.4 HUD files show the position of the cycle in view (the data current_pos_x and current_pos_y).
 forbid_cockpit_data_help          Colon- separated list of cockpit data sources clients aren't allowed to use in the cockpit
 explosion_hud_help                Show the explosion animation on the 0.4 HUD's map?
@@ -1196,6 +1198,7 @@ hud_modern_chat_key_setting         setting
 hud_modern_console_more             \1 more
 hud_modern_menu_resume              resume
 hud_modern_menu_teams               teams
+hud_modern_menu_lineup              lineup
 hud_modern_menu_event_page          event page
 hud_modern_menu_invite              invite
 hud_modern_menu_friends             friends
@@ -1206,6 +1209,10 @@ hud_modern_menu_training            training
 hud_modern_menu_esc                 esc
 hud_modern_menu_your_team           your team
 hud_modern_menu_no_team             no team
+hud_modern_menu_clips               clips
+clip_viewer_opening                 Opening your clips...\n
+clip_viewer_failed                  The clips did not open.\n
+
 hud_modern_menu_invite_copied       Link copied. Anyone with it can join this room:
 hud_modern_menu_invite_shown        Copy this link to invite others to this room:
 desktop_page_loading                Loading the Retrocycles menu...\n

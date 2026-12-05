@@ -1,0 +1,201 @@
+/* The Esc menu's LINEUP view (components/Lineup.tsx; prototype .builds/lineup/lineup.html): the room panel's
+   language (first-minute.css), a column a team and one for the spectators, 344u each. A row: place, dot, name, mark,
+   the grip on hover. The carried player's own place goes hollow and slides with the rows; the swap partner gets an ink
+   line and SWAP; a row held over fills from the left (--lu-arm); a moved row flashes once. */
+.gm-lineup {
+  --lu-slide: 240ms;
+  --lu-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --lu-arm: 320ms;
+  width: calc(var(--lu-cols, 3) * 344 * var(--u) + (var(--lu-cols, 3) - 1) * 22 * var(--u));
+  max-width: 100%;
+  box-sizing: content-box;
+}
+
+.lu-cols {
+  display: grid;
+  grid-template-columns: repeat(var(--lu-cols, 3), calc(344 * var(--u)));
+  column-gap: calc(22 * var(--u));
+  align-items: start;
+  margin-top: calc(6 * var(--u));
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cell-line) transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.lu-colwrap { position: relative; min-width: 0; }
+.lu-col { position: relative; margin: 0; padding: 0; list-style: none; }
+
+.lu-head {
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  height: calc(38 * var(--u));
+  margin-top: calc(8 * var(--u));
+  padding: 0 calc(8 * var(--u));
+  border-bottom: 1px solid var(--hairline);
+  font-family: var(--font-label);
+  font-size: calc(17 * var(--u));
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-rest);
+  white-space: nowrap;
+  transition: color 160ms, border-color 160ms, background-color 160ms;
+}
+.lu-head.is-target { color: var(--ink); border-bottom-color: var(--ink); background: rgba(242, 244, 247, 0.06); }
+.lu-team { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lu-head-note { flex: none; font-size: calc(13 * var(--u)); font-weight: 400; letter-spacing: 0.1em; color: var(--ink-quiet); }
+
+/* a place: number | dot | name | mark | grip */
+.lu-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  height: calc(38 * var(--u));
+  padding: 0 calc(8 * var(--u));
+  box-sizing: border-box;
+  border-top: 1px solid rgba(142, 156, 176, 0.12);
+  font-family: var(--font-label);
+  font-size: calc(20 * var(--u));
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ink);
+  background: transparent;
+}
+.lu-head + .lu-row { border-top-color: transparent; }
+.lu-place { flex: none; width: calc(22 * var(--u)); font-size: calc(17 * var(--u)); font-weight: 600; color: var(--ink-quiet); font-variant-numeric: tabular-nums; text-align: right; }
+.lu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lu-row .rm-mark { margin-right: auto; }
+.lu-row.is-self .lu-name { font-weight: 600; }
+.lu-row.is-self { background: rgba(242, 244, 247, 0.05); }
+.lu-grip {
+  flex: none;
+  width: calc(12 * var(--u));
+  height: calc(18 * var(--u));
+  opacity: 0;
+  transition: opacity 120ms;
+  background: radial-gradient(circle, var(--ink-quiet) 0 calc(1.6 * var(--u)), transparent calc(1.8 * var(--u))) 0 0 / calc(6 * var(--u)) calc(6 * var(--u));
+}
+.lu-row.can-move { cursor: grab; }
+.lu-row.can-move:hover { background: rgba(242, 244, 247, 0.07); }
+.lu-row.can-move:hover .lu-grip { opacity: 1; }
+body.is-lineup-dragging,
+body.is-lineup-dragging * { cursor: grabbing !important; }
+.lu-cols.is-dragging .lu-row:hover { background: transparent; }
+
+.lu-row.is-open { color: var(--ink-quiet); font-size: calc(16 * var(--u)); letter-spacing: 0.1em; text-transform: uppercase; }
+.lu-open-cell { flex: 1; height: calc(24 * var(--u)); border: 1px dashed rgba(142, 156, 176, 0.35); display: flex; align-items: center; padding-left: calc(10 * var(--u)); }
+
+/* the carried player's own place: hollow, it slides with the shuffle */
+.lu-row.is-lifted { color: transparent; background: rgba(242, 244, 247, 0.04); }
+.lu-row.is-lifted > * { visibility: hidden; }
+.lu-row.is-lifted::before { content: ""; position: absolute; inset: calc(3 * var(--u)) 0; border: 1px dashed var(--ink-rest); }
+
+/* the swap partner: an ink line round the row, SWAP at its right */
+.lu-row.is-swap { background: rgba(242, 244, 247, 0.08); outline: 1px solid var(--ink); outline-offset: -1px; }
+.lu-word {
+  flex: none;
+  height: calc(22 * var(--u));
+  padding: 0 calc(8 * var(--u));
+  display: inline-flex;
+  align-items: center;
+  background: var(--ink);
+  color: #05070a;
+  font-family: var(--font-label);
+  font-size: calc(13 * var(--u));
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* held over a player: the row fills from the left; full = swap */
+.lu-row.is-arming { outline: 1px solid var(--ink-rest); outline-offset: -1px; }
+.lu-row.is-arming::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(242, 244, 247, 0.14);
+  transform-origin: left;
+  animation: lu-arm var(--lu-arm) linear forwards;
+  pointer-events: none;
+}
+@keyframes lu-arm { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* a row that a move just changed */
+.lu-row.is-flash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(242, 244, 247, 0.22);
+  animation: lu-flash 1400ms var(--lu-ease) forwards;
+}
+@keyframes lu-flash { from { opacity: 1; } to { opacity: 0; } }
+
+.lu-spec-drop {
+  height: calc(38 * var(--u));
+  margin-top: calc(6 * var(--u));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed rgba(142, 156, 176, 0.35);
+  font-family: var(--font-label);
+  font-size: calc(14 * var(--u));
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+.lu-spec-drop.is-target { border: 1px solid var(--ink); color: var(--ink); background: rgba(242, 244, 247, 0.07); }
+
+/* the carried row, by the pointer (outside the menu: body's child) */
+.lu-carry {
+  position: fixed;
+  z-index: 60;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  width: max-content;
+  min-width: calc(150 * var(--u));
+  height: calc(40 * var(--u));
+  padding: 0 calc(10 * var(--u));
+  box-sizing: border-box;
+  background: rgba(4, 6, 9, 0.97);
+  border: 1px solid var(--ink);
+  box-shadow: inset calc(4 * var(--u)) 0 0 var(--ink), 0 calc(10 * var(--u)) calc(24 * var(--u)) rgba(0, 0, 0, 0.55);
+  font-family: var(--font-label);
+  font-size: calc(20 * var(--u));
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  pointer-events: none;
+  --lu-slide: 240ms;
+  --lu-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+.lu-carry .rm-dot { flex: none; width: calc(10 * var(--u)); height: calc(10 * var(--u)); }
+.lu-carry .lu-word { margin-left: auto; }
+.lu-carry.is-landing { transition: left var(--lu-slide) var(--lu-ease), top var(--lu-slide) var(--lu-ease), opacity var(--lu-slide); opacity: 0; }
+
+.lu-lanes { margin-top: calc(14 * var(--u)); border-top: 1px solid var(--hairline); }
+.gm .gm-lineup .lu-lanes .lane { height: calc(52 * var(--u)); font-size: calc(24 * var(--u)); border-bottom: 1px solid var(--hairline); }
+.gm .gm-lineup .lu-lanes .lane:last-child { border-bottom: 0; }
+
+@media (max-width: 760px) {
+  .gm-lineup { width: auto; }
+  .lu-cols { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gm-lineup,
+  .lu-carry { --lu-slide: 1ms; }
+  .lu-row.is-flash::after,
+  .lu-row.is-arming::after { animation-duration: 1ms; }
+}

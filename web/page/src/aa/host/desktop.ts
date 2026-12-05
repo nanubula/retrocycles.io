@@ -227,6 +227,8 @@ export function startDesktop(module: EmscriptenModule): void {
       send("aa_replay_glance", key, down);
       return 1;
     },
+    // the round being recorded as it is now: it comes back as a recordRound event (running true)
+    aa_record_flush: () => send("aa_record_flush"),
     aa_get_state: () => stateText,
     aa_get_players: () => JSON.stringify(state.players ?? []),
     aa_get_cycle: () => cycleText,
@@ -361,6 +363,8 @@ export function startDesktop(module: EmscriptenModule): void {
     }
   };
   (module as unknown as { cwrap(name: string): unknown }).cwrap = (name: string) => exports[name] ?? (() => 0);
+  // aa_api.js calls recordFlush only where the export is there (an older wasm build has none)
+  (module as unknown as { _aa_record_flush: unknown })._aa_record_flush = exports.aa_record_flush;
   // sound is the game's own: nothing to unlock
   (module as unknown as { __aaAudio: unknown }).__aaAudio = { context: { state: "running" }, unlock() {} };
 
@@ -622,6 +626,7 @@ export function startDesktop(module: EmscriptenModule): void {
       case "_context":
       case "_cockpits":
       case "_displays":
+      case "_viewer":
         return; // interface.ts
       case "state":
         setState(json);

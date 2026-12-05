@@ -24,6 +24,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <direct.h>
 #endif
 
 namespace tSettingsImport
@@ -589,10 +590,18 @@ static std::string FirstValue( Install const & install, char const * wanted )
     return std::string();
 }
 
-bool IsCockpitName( std::string const & name )
+// a character a part of a HUD file name may hold; own: a name of this game's cockpit folder
+static bool IsCockpitNameChar( unsigned char c, bool own )
+{
+    return std::isalnum( c ) || c == '-' || c == '_' || c == '+' || c == '.' || ( own && ( c == ' ' || c == '(' || c == ')' ) );
+}
+
+static bool IsCockpitName( std::string const & name, bool own )
 {
     static char const * const end = ".aacockpit.xml";
-    if ( name.size() > 160 || !EndsWith( Lower( name ), end ) || name.size() == std::strlen( end ) )
+    std::string const lower = Lower( name );
+    bool const ending = EndsWith( lower, end ) ? name.size() > std::strlen( end ) : own && EndsWith( lower, ".xml" ) && name.size() > 4;
+    if ( name.size() > 160 || !ending )
         return false;
     size_t start = 0;
     while ( start <= name.size() )
@@ -603,15 +612,24 @@ bool IsCockpitName( std::string const & name )
         // an empty part, or one that starts with a dot ("..", ".hidden")
         if ( slash == start || name[start] == '.' )
             return false;
+        if ( name[start] == ' ' || name[slash - 1] == ' ' )
+            return false;
         for ( size_t i = start; i < slash; ++i )
-        {
-            unsigned char const c = name[i];
-            if ( !std::isalnum( c ) && c != '-' && c != '_' && c != '+' && c != '.' )
+            if ( !IsCockpitNameChar( name[i], own ) )
                 return false;
-        }
         start = slash + 1;
     }
     return true;
+}
+
+bool IsCockpitName( std::string const & name )
+{
+    return IsCockpitName( name, false );
+}
+
+bool IsUserCockpitName( std::string const & name )
+{
+    return IsCockpitName( name, true );
 }
 
 bool IsStockCockpit( std::string const & name )
@@ -678,7 +696,7 @@ static void AddCockpits( std::string const & folder, std::string const & prefix,
                 AddCockpits( path, name + "/", depth + 1, resource, found );
             continue;
         }
-        if ( !IsCockpitName( name ) || ( resource && IsStockCockpit( name ) ) )
+        if ( resource ? !IsCockpitName( name ) || IsStockCockpit( name ) : !IsUserCockpitName( name ) )
             continue;
         long const size = FileSize( path );
         if ( size <= 0 || size > cockpitBytesMax )
@@ -713,6 +731,106 @@ std::vector< CockpitFile > FindUserCockpits( std::string const & folder )
     AddCockpits( folder, std::string(), 0, false, found );
     std::sort( found.begin(), found.end(), []( CockpitFile const & a, CockpitFile const & b ) { return a.name < b.name; } );
     return found;
+}
+
+static std::string FileText( std::string const & path );
+
+bool IsCockpitPath( std::string const & text )
+{
+    if ( !text.empty() && ( text[0] == '/' || text[0] == '\\' ) )
+        return true;
+    return text.size() >= 3 && std::isalpha( static_cast< unsigned char >( text[0] ) ) && text[1] == ':' && ( text[2] == '/' || text[2] == '\\' );
+}
+
+std::string CockpitCopyName( std::string const & path )
+{
+    static char const * const end = ".aacockpit.xml";
+    std::string stem = FileName( path );
+    std::string const lower = Lower( stem );
+    if ( EndsWith( lower, end ) )
+        stem.resize( stem.size() - std::strlen( end ) );
+    else if ( EndsWith( lower, ".xml" ) )
+        stem.resize( stem.size() - 4 );
+    for ( char & c : stem )
+        if ( !IsCockpitNameChar( c, true ) )
+            c = '_';
+    size_t const start = stem.find_first_not_of( ". " );
+    stem = start == std::string::npos ? std::string() : stem.substr( start );
+    // room for the ending and a "-99"
+    if ( stem.size() > 120 )
+        stem.resize( 120 );
+    size_t const last = stem.find_last_not_of( ' ' );
+    stem.resize( last == std::string::npos ? 0 : last + 1 );
+    if ( stem.empty() )
+        stem = "hud";
+    return stem + end;
+}
+
+bool CopyCockpitIn( std::string const & path, std::string const & folder, std::string & name )
+{
+    if ( folder.empty() || IsLink( path ) )
+        return false;
+    long const size = FileSize( path );
+    if ( size <= 0 || size > cockpitBytesMax )
+        return false;
+    std::string text;
+    {
+        std::ifstream in( path.c_str(), std::ios::in | std::ios::binary );
+        if ( !in.good() )
+            return false;
+        std::vector< char > buffer( cockpitBytesMax + 1 );
+        in.read( buffer.data(), static_cast< std::streamsize >( buffer.size() ) );
+        std::streamsize const got = in.gcount();
+        if ( got <= 0 || got > cockpitBytesMax )
+            return false;
+        text.assign( buffer.data(), static_cast< size_t >( got ) );
+    }
+
+    size_t const slash = folder.find_last_of( "/\\" );
+    for ( std::string const & make : { slash == std::string::npos ? std::string() : folder.substr( 0, slash ), folder } )
+        if ( !make.empty() )
+        {
+#ifdef WIN32
+            _mkdir( make.c_str() );
+#else
+            mkdir( make.c_str(), 0755 );
+#endif
+        }
+    if ( !IsFolder( folder ) || IsLink( folder ) )
+        return false;
+    // the names there in any case: foo and FOO are one HUD for COCKPIT_FILE
+    std::map< std::string, std::string > there;
+    for ( CockpitFile const & file : FindUserCockpits( folder ) )
+        there[ Lower( file.name ) ] = file.name;
+
+    std::string const first = CockpitCopyName( path );
+    std::string const stem = first.substr( 0, first.size() - std::strlen( ".aacockpit.xml" ) );
+    for ( int n = 1; n < 100; ++n )
+    {
+        std::string const candidate = n == 1 ? first : stem + "-" + std::to_string( n ) + ".aacockpit.xml";
+        auto const listed = there.find( Lower( candidate ) );
+        std::string const on = folder + "/" + ( listed == there.end() ? candidate : listed->second );
+        if ( listed != there.end() || IsLink( on ) || IsFile( on ) || IsFolder( on ) )
+        {
+            if ( !IsLink( on ) && FileSize( on ) == size && FileText( on ) == text )
+            {
+                name = listed == there.end() ? candidate : listed->second;
+                return true;
+            }
+            continue;
+        }
+        std::ofstream out( on.c_str(), std::ios::out | std::ios::binary );
+        out.write( text.data(), static_cast< std::streamsize >( text.size() ) );
+        out.close();
+        if ( !out.good() )
+        {
+            std::remove( on.c_str() );
+            return false;
+        }
+        name = candidate;
+        return true;
+    }
+    return false;
 }
 
 bool IsStockConfigName( std::string const & name )

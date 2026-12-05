@@ -6,6 +6,7 @@
 #include "tString.h"
 #include <libxml/parser.h>
 #include <libxml/tree.h>
+#include <string>
 
 class eGrid;
 class gArena;
@@ -49,10 +50,14 @@ public:
       toghether */
     ~gParser();
 
-    bool LoadAndValidateMapXML(char const *uri, FILE* docfd, char const * filepath );
+    //! bytesRead: the file's bytes as parsed, up to bytesMax; empty if the file is larger or does not load
+    bool LoadAndValidateMapXML(char const *uri, FILE* docfd, char const * filepath, std::string * bytesRead = nullptr, size_t bytesMax = 0 );
+    //! the map from bytes in memory (a replay's map file, gRecordFormat.h Ev_MapFile)
+    bool LoadAndValidateMapXML(char const *uri, std::string const & bytes, char const * filepath );
     void InstantiateMap(float sizeMultiplier);
 
 protected:
+    bool LoadAndValidateMapXMLIO(char const *uri, int (*readSome)(void *, char *, int), void * context, char const * filepath );
     bool trueOrFalse(char *str);
     gXMLCharReturn myxmlGetProp(xmlNodePtr cur, const char *name);
     int myxmlGetPropInt(xmlNodePtr cur, const char *name);

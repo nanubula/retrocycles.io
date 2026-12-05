@@ -219,6 +219,10 @@ GLuint sr_GLES2GenLists(GLsizei range);
 //! the list's, and so are the bits of touched (what the list's commands set, also to the value it had); the rest stays
 //! the caller's, as in GL
 void sr_GLES2MergeListWords(uint32_t* caller, uint32_t const* base, uint32_t const* list, uint32_t const* touched, size_t count);
+//! the winding (glFrontFace) or culled side (glCullFace) a layer list (the stadium's) draws and leaves with: its own
+//! when its commands set it, else the caller's. A list compiled in the floor mirror's pass (glFrontFace(GL_CW)) gave
+//! every later call GL_CW, and the cycles drawn after it showed their insides
+GLenum sr_GLES2ListWinding(GLenum list, GLenum caller, bool listSetIt);
 //! a color set now ends the open batch: a list is being compiled, the color is its first, and the batch has vertices.
 //! Those came before any color of the list's own and take the caller's color when the list is called
 bool sr_GLES2ColorEndsListBatch(bool recording, bool listColorSet, bool batchHasVertices);

@@ -29,6 +29,7 @@ GNU General Public License for more details.
 
 #include "gPageHost.h"
 #include "rKeyOrigin.h"
+#include "gClipViewer.h"
 
 #if defined( WIN32 ) && defined( AA_WEBVIEW2 )
 
@@ -546,9 +547,10 @@ static HRESULT sg_OnController( ICoreWebView2CompositionController * comp )
         return sg_Fail( "the WebView2 runtime is too old" ), S_OK;
     w3->SetVirtualHostNameToFolderMapping( L"desktop.retrocycles.invalid", sg_folder.c_str(), COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS );
     w3->Release();
-    // the mark for the page itself only, not for its frames
-    sg_webview->AddScriptToExecuteOnDocumentCreated(
-        L"if(window===window.top&&location.origin==='https://desktop.retrocycles.invalid')window.__rcDesktop={host:'webview2'};", nullptr );
+    // the mark for the page itself only, not for its frames; the clip viewer's page is the viewer alone (ClipViewerApp.tsx)
+    sg_webview->AddScriptToExecuteOnDocumentCreated( gClipViewer::Viewer()
+        ? L"if(window===window.top&&location.origin==='https://desktop.retrocycles.invalid')window.__rcDesktop={host:'webview2',viewer:true};"
+        : L"if(window===window.top&&location.origin==='https://desktop.retrocycles.invalid')window.__rcDesktop={host:'webview2'};", nullptr );
     if ( FAILED( sg_webview->Navigate( L"https://desktop.retrocycles.invalid/index.html" ) ) )
         return sg_Fail( "navigation refused" ), S_OK;
     sg_state = gPageHost_Up;

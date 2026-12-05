@@ -334,7 +334,7 @@ nothing is sent to the server. Players not in the list keep their names; `""` sh
 | `state` | the state object | on every transition of `state` (the diagram above); also once at startup |
 | `console` | `{line, text}` | every line the game console prints, `line` with color codes, `text` without: chat, server messages, round results, setting changes, errors. Everything the desktop console shows; the page owns the console display. The client's own `BROWSER:` diagnostics are not among them (stdout only; "Diagnostics" below) unless `BROWSER_CONSOLE_LOG` is 1. |
 | `chat` | `{line, text, playerId, name, local}` | a chat line arrived (a subset of the `console` lines, tagged): `line`/`text` are the full `name: text` line as formatted by the server (with/without colors), `playerId`/`name`/`local` identify the sender (`null`/`false` if unknown, e.g. server messages routed through chat). Own lines come back from the server too. |
-| `menuAct` | `{act, id?}` | the desktop client only: its Esc menu drawn by the game (`src/tron/gHudMenu.h`) chose a lane that is the page's. `act` is `leave` or `eventPage` (the page does them), or `settings`, `friends`, `teams` or `player` (`id` the player's network id): the page opens that part with the keys, and Esc there sends `host_menu_back` so the game's menu shows again |
+| `menuAct` | `{act, id?}` | the desktop client only: its Esc menu drawn by the game (`src/tron/gHudMenu.h`) chose a lane that is the page's. `act` is `leave` or `eventPage` (the page does them), or `settings`, `friends`, `teams`, `lineup` or `player` (`id` the player's network id): the page opens that part with the keys, and Esc there sends `host_menu_back` so the game's menu shows again |
 | `firstTurn` | `{}` | the desktop client only: the local player's first turn in a network game, once per session (the own cycle's direction changed). The page is hidden while the game runs and never sees the turn key; the play page sends its `first_turn` from this (`input: "game"`) |
 | `menuOpen` | `{}` | the player pressed the key bound to `INGAME_MENU` (Escape by default): the desktop client opened its in-game menu here; the page should open (or close) its menu overlay. A score table that is up is hidden first (a `scores` event with `show: false`), so it is not up again when the menu closes - the test page shows the team list (`getTeams`/`joinTeam`/`createTeam`), the spectator switch, a login field and disconnect |
 | `authRequest` | `{username, serverMessage, method, failed}` | the server asks for a password (after `login()`, a `/login` chat line, or on its own on servers that require it): `username` the account the server wants the password for, `serverMessage` its prompt ("Login with Authority forums", "Login with Local Account"), `method` the scrambling method, `failed` whether the previous attempt was refused. The desktop client adds `canRemember` (an OS password store is there) and `stored` (it keeps a password for this login). The page shows a password form and answers with `auth()` or `authCancel()`; `getState().authPending` is `true` meanwhile. The request is dropped when the session ends. No password material is ever part of an event. |
@@ -348,7 +348,8 @@ nothing is sent to the server. Players not in the list keep their names; `""` sh
 | `votes` | `{votes}` | the vote list changed (a new vote, one expired or was answered), checked twice per second; empty when no vote is pending |
 | `handshake` | `{step}` | a network session's handshake reached a step, each once per `connect()` and in order: `step` `"signalling"` when the server answered the offer over the signalling socket, `"ice"` when the data channel opened (ICE and DTLS done). The login comes next (`syncing` once accepted). A session that ends in `connecting` failed in the step after the last one reported: no `signalling` = the signalling socket (unreachable, refused, no answer), `signalling` without `ice` = ICE/DTLS (no UDP path, a relay needed), `ice` = the login. Timing and the route (`getState().ice`) are the page's telemetry. |
 | `round` | `{state}` | the game's round rhythm, in a network game and in the local game: `state` `"started"` when a round comes into play on this client (the game enters its play state: the round's cycles exist, the countdown runs; also the round the client joins in), `"ended"` when it leaves it while the session goes on (the server ended the round; the next one is being set up). Once per transition, in order (a standalone game that sets up the next round within one frame still gives both), so `started` and `ended` alternate, beginning with `started`; an `ended` is often followed by the next `started` at once. A session that ends (disconnect, leave, lost connection, the local game stopped) ends without an `ended` for its last round. The client does not know which match a round belongs to; a platform reports matches (`platform-contract/README.md`, "Progression"). |
-| `scene` | `{state, transitioning}` | the attract scene changed: `{state: k, transitioning: true}` when the transition towards state `k` starts, `{state: k, transitioning: false}` when `k` is reached (its pose stands still from then on, except for state 4's circling bots). A multi step jump (`scene(4)` from state 1) emits one pair per step. `scene(k)` for the state the scene already stands in emits the "reached" event again right away. |
+| `scene` | `{state, transitioning}` | the attract scene changed: `{state: k, transitioning: true}` when the transition towards state `k` starts, `{state: k, transitioning: false}` when `k` is reached (its pose stands still from then on, except for state 4's circling bots and the lab's cycles). A multi step jump (`scene(4)` from state 1) emits one pair per step. `scene(k)` for the state the scene already stands in emits the "reached" event again right away. |
+| `lineup` | `{on, canManage, revision, teams: [{id, max, players}], spectators, leaders}` | a room with LINEUP 1 (`src/tron/gLineup.h`, message 391; the client announces `lineup` in its capabilities) sent the next round's lineup: `teams` in the room's order, each with its network id, its player limit (0: none) and its players' network ids by place; `spectators` and `leaders` (the players who may move every player) by network id; `canManage` true when a player of this client is one; `revision` goes up with each change and a move names it (`/lineup move #<player> #<team>\|spec [place] @<revision>`, `/lineup swap #<a> #<b> @<revision>`, sent with `chat()`). Sent again on each change; `{on: false, ...}` when the room turns it off or the connection ends. |
 | `move` | `{moveId, serverId, name, signalUrl, reason}` | the server sends this client to another room (a platform's `move_players`, see "Moves" below): `serverId` and `signalUrl` of the target (as a Quick Play answer has them), `name` its name (may carry colour codes), `reason` `merge` / `drain` / `closer` / `admin`, `moveId` the platform's id of the move. The session goes on; the page is expected to leave (`disconnect()`) and connect to the target. |
 | `recordRound` | `{serial, unixTime, map, server, address, self, start, end, winner, players, bytes}` | with `RECORD_LOCAL 1` ("Recording my games" below): a round of a network game this client saw from its start to its end, as one game record file: `bytes` is the file in base64 (what `replayLoad()` and `replayInfo()` take once decoded) |
 | `error` | `{text}` | an API call was refused (not in a game, unknown item/action, key not bindable) |
@@ -366,8 +367,9 @@ form, version 2, about a quarter of its size) in the game's own renderer, standa
 network. The player (`src/tron/gReplay.cpp`) builds a local game from the record:
 the room's settings (network settings only, the ones a server could send; the
 player's own values come back when the replay closes, and `MAP_URI`,
-`RESOURCE_REPOSITORY_*` and `CAMERA_FORBID_*` are left out), its map (fetched by
-path from the resource repository like any map, "fetching"), its teams and players
+`RESOURCE_REPOSITORY_*` and `CAMERA_FORBID_*` are left out), its map (the map file the
+record holds, `Ev_MapFile`: the client's own recording keeps the file it loaded, up to 512 KB; else
+fetched by path from the resource repository like any map, "fetching"), its teams and players
 with their names, colours and scores, its zones, and its cycles: each spawned and
 forced to every recorded state at its time, so the walls are laid from the
 movement. Deaths explode where the record says, nothing else kills, the game's own
@@ -475,7 +477,8 @@ viewer says that the round cannot be replayed.
 
 `setConfig("RECORD_LOCAL", "1")` (default `0`; the client never saves it, the page sets it at every start)
 makes the client record each round of a network game, also as a spectator,
-from what the server sends it (`src/tron/gRecordLocal.h`): the round's map, its gameplay settings (an
+from what the server sends it (`src/tron/gRecordLocal.h`): the round's map (its path and the map file the
+client loaded, up to 512 KB, so the replay has the arena of a server's own repository), its gameplay settings (an
 allow list: the cycle, wall, zone, team, score and limit settings and the arena's size and speed factors
 `REAL_ARENA_SIZE_FACTOR` and `REAL_CYCLE_SPEED_FACTOR`; never passwords, keys, addresses,
 access levels or the server's identity), teams, players, each cycle's spawn, a turn state on each
@@ -528,7 +531,7 @@ A round joined in its middle (or the setting turned on in it) is recorded from t
 their trails from the walls the server sent, as far back as those join, and the file starts at the join. A round that
 is left, or cut by a disconnect, comes as it was at the last poll (4 a second), without a winner. Less than 2 s of
 such a round is not sent, nor is a round the client cannot write. `recordFlush()` sends what there is of the round that
-runs and lets it go on (the page asks when it hides: the tab may be closed next; on the desktop client it does nothing).
+runs and lets it go on (the page asks when it hides: the tab may be closed next; on the desktop client the game sends it the same way).
 `getState()` says `recordSince` (the game time the recording of this round began at) and `recordUnix` (its event's
 `unixTime`), both `null` while no round is recorded, and then `recordWhy`: `"off"` (`RECORD_LOCAL 0`),
 `"between"` (the next round is not in play yet) or `"dropped"` (the recording of this round stopped; it is recorded
@@ -604,7 +607,7 @@ the answer is a Promise of the same (the native game reads the file; `desktop/wi
 ```
 
 Teams and players hold their last name, colour and team in the file. A zone gives its first state
-(`t`, its place and radius then, its colour, its `effect`: `fortress`, `death`, `win`, ...).
+(`t`, its place and radius then, its colour, its `effect`: `fortress`, `death`, `win`, ...; a device recording guesses it from the colour, see `ZoneKindOfColor` in `src/tron/gRecordLocalRound.h`).
 `team` is the team of the zone's colour (a fortress zone is tinted its owner's colour; of two teams
 with one colour, the one whose cycles start nearest), `null` for grey, white, death and win zones.
 `fell` is the time a fortress zone starts to collapse (conquered: its radius shrinks by more than a

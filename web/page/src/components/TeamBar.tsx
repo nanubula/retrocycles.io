@@ -10,14 +10,17 @@
 // Every JOIN sends the game's own team wish (the classic team menu's act), so the server's rules decide. The answer shows
 // at once where the press was (not much feedback after a press on blue or gold): the pressed team marked
 // JOINING, then the server's answer in one line under the teams (teamPick.ts): on the team, on it from the next round,
-// kept until the teams allow it, or refused with the server's reason.
+// kept until the teams allow it, or refused with the server's reason. A full team is a choice too (WAIT; stock 0.2.9):
+// the server keeps the wish and moves the player on when a place opens. Meanwhile the answer says "Waiting for a place
+// on <team>", the row says WAITING, and STOP WAITING (a player on a team: the wish for their own team) or another team
+// ends it.
 // The steps: "teams" (join a team, or a new one); "account", a server that lets only logged-in players play and a
 // player with no account (one act: make an account or sign in; the login then runs by itself); "logging", the login
 // that runs by itself (desktop client); "login", a player with an account whose login did not run or went
 // wrong (one LOG IN). The chat's /login stays for players who know it; no act types it.
 import type { MouseEvent } from "react";
 import type { AaTeam } from "../aa/types";
-import type { TeamPick } from "../teamPick";
+import { mayWish, type TeamPick } from "../teamPick";
 import { KeyCap } from "./KeyCaps";
 import { Colored } from "./Colored";
 import { touchPrimary } from "../compact";
@@ -32,6 +35,7 @@ export interface TeamChoice {
   current?: number | null; // the player's team now: marked, no JOIN
   pick?: TeamPick | null; // the change asked for last, and what the server made of it
   onJoin(team: AaTeam): void;
+  onStopWait?: (() => void) | null; // STOP WAITING while the server keeps a wish for a full team; none on no team (no act clears it)
   onNew?: (() => void) | null; // NEW TEAM; none while the player is on a team (the game's act would join any team where no new one is allowed)
   onSpectate(): void;
   onLogin(): void; // "login": the account's login (in the browser, the chat line with "/login ")
@@ -44,14 +48,15 @@ function swatchOf(team: AaTeam): string {
   return `rgb(${r}, ${g}, ${b})`;
 }
 
-// the teams worth a row: the player's own team first, then the ones the player may join, the fuller first; five at most
-// in the panel (a full or locked team is no choice). A team asked for stays while the answer is awaited, joinable or not now
+// the teams worth a row: the player's own team first, then the ones the player may join, the fuller first, then the full
+// ones (a wait for a place); five at most in the panel (a locked team is no choice). A team asked for stays while the
+// answer is awaited
 function shownTeams(choice: TeamChoice, most: number): AaTeam[] {
   const asked = choice.pick && choice.pick.team !== "new" ? choice.pick.team : null;
   const own = choice.teams.filter((team) => team.id === choice.current);
   const others = choice.teams
-    .filter((team) => team.id !== choice.current && (team.joinable || team.id === asked))
-    .sort((a, b) => b.humans - a.humans || a.id - b.id);
+    .filter((team) => team.id !== choice.current && (mayWish(team, choice.current) || team.id === asked))
+    .sort((a, b) => Number(b.joinable) - Number(a.joinable) || b.humans - a.humans || a.id - b.id);
   return [...own, ...others].slice(0, most + own.length);
 }
 
@@ -78,6 +83,8 @@ export function pickSay(pick: TeamPick | null | undefined): { text: string; tone
       return { text: isNew ? t("game.teams.nextNew") : t("game.teams.next", { team }), tone: "" };
     case "waiting":
       return { text: t("game.teams.waiting", { team }), tone: "" };
+    case "dropped":
+      return { text: t("game.teams.dropped", { team }), tone: "is-failed" };
     case "refused":
       return {
         text: pick.reason ?? (isNew ? t("game.teams.refusedNew") : t("game.teams.refused", { team })),
@@ -86,20 +93,25 @@ export function pickSay(pick: TeamPick | null | undefined): { text: string; tone
   }
 }
 
-// a row's word at its end: JOIN, JOINING while the answer is awaited, YOUR TEAM, NEXT ROUND
+// a row's word at its end: JOIN (WAIT on a full team), JOINING while the answer is awaited, WAITING for a place, YOUR
+// TEAM, NEXT ROUND
 export function goOf(choice: TeamChoice, team: AaTeam): string {
   const pick = choice.pick;
   if (pick && pick.team === team.id) {
-    if (pick.state === "pending" || pick.state === "slow" || pick.state === "waiting") return t("game.teams.joiningShort");
+    if (pick.state === "waiting") return t("game.teams.waitingShort");
+    if (pick.state === "pending" || pick.state === "slow") return t("game.teams.joiningShort");
     if (pick.state === "next") return t("game.teams.nextShort");
     if (pick.state === "now") return t("game.teams.yours");
   }
   if (team.id === choice.current) return t("game.teams.yours");
-  return t("game.teams.join");
+  return team.joinable ? t("game.teams.join") : t("game.teams.wait");
 }
 
 export const chosen = (choice: TeamChoice, team: AaTeam) =>
-  !!choice.pick && choice.pick.team === team.id && choice.pick.state !== "refused";
+  !!choice.pick && choice.pick.team === team.id && choice.pick.state !== "refused" && choice.pick.state !== "dropped";
+
+// STOP WAITING is offered: the server keeps a wish for a full team and the player has a way to end it
+export const stopWaitOf = (choice: TeamChoice) => (choice.pick?.state === "waiting" && choice.onStopWait) || null;
 
 const keepFocus = (e: MouseEvent<HTMLButtonElement>) => e.preventDefault();
 
@@ -156,6 +168,11 @@ export function TeamBar({ choice }: { choice: TeamChoice }) {
         <p className={"team-step-answer " + (answer?.tone ?? "")} id="team-bar-answer" role="status">
           {answer?.text ?? ""}
         </p>
+      )}
+      {choice.step === "teams" && stopWaitOf(choice) && (
+        <button className="team-step-act" type="button" id="team-bar-stop-wait" tabIndex={-1} onMouseDown={keepFocus} onClick={stopWaitOf(choice)!}>
+          {t("game.teams.stopWait")}
+        </button>
       )}
       {choice.step === "logging" && (
         <p className="team-step-status" id="team-bar-logging">

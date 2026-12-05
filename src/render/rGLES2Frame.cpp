@@ -40,6 +40,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rGLES2Native.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 // the layer's post processing (rGLES2.cpp)
@@ -170,6 +171,49 @@ void sr_GLES2FrameSetup( int width, int height, int samples )
     }
     UpdateMultisample( samples );
     emscripten_glBindFramebuffer( GL_FRAMEBUFFER, DrawTarget() );
+}
+
+#ifndef GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING
+#define GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING 0x8210
+#endif
+#ifndef GL_SRGB
+#define GL_SRGB 0x8C40
+#endif
+#ifndef GL_FRAMEBUFFER_SRGB_EXT
+#define GL_FRAMEBUFFER_SRGB_EXT 0x8DB9
+#endif
+
+/* The game's colours are already what the display shows (sRGB), as in the browser, whose WebGL canvas is never
+   converted. A driver may give the context an sRGB window framebuffer (WGL picks the pixel format) and convert every
+   write and every blit into it (an OpenGL ES context's default, EXT_sRGB_write_control): the frame came out lighter,
+   the dark floor grey and the stands white. The conversion is turned off here.
+   RC_GL_SRGB=1 asks SDL for an sRGB framebuffer (rScreen.cpp), to test this on a driver that does not pick one;
+   RC_GL_SRGB=2 also turns the conversion on, as those drivers have it (the look without this fix). */
+void sr_GLES2FrameWindowLinear()
+{
+    while ( emscripten_glGetError() != GL_NO_ERROR )
+        ;
+    emscripten_glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+    GLint encoding = 0;
+    emscripten_glGetFramebufferAttachmentParameteriv( GL_FRAMEBUFFER, GL_BACK, GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding );
+    GLenum const error = emscripten_glGetError();
+    if ( error != GL_NO_ERROR || encoding != GL_SRGB )
+    {
+        printf( "rGLES2: the window's framebuffer is %s.\n", error != GL_NO_ERROR ? "of an unknown encoding" : "linear" );
+        return;
+    }
+    char const * test = getenv( "RC_GL_SRGB" );
+    if ( test && test[0] == '2' )
+        emscripten_glEnable( GL_FRAMEBUFFER_SRGB_EXT );
+    else
+        emscripten_glDisable( GL_FRAMEBUFFER_SRGB_EXT );
+    // no EXT_sRGB_write_control (the enum unknown): an OpenGL ES context converts always
+    GLboolean const enabled = emscripten_glIsEnabled( GL_FRAMEBUFFER_SRGB_EXT );
+    bool const converts = emscripten_glGetError() != GL_NO_ERROR || enabled;
+    while ( emscripten_glGetError() != GL_NO_ERROR )
+        ;
+    printf( converts ? "rGLES2: the window's framebuffer is sRGB and converts what is drawn: the frame looks lighter.\n"
+                     : "rGLES2: the window's framebuffer is sRGB, its conversion is off.\n" );
 }
 
 bool sr_GLES2FrameDirect = false;

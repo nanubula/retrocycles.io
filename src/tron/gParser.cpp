@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
+#include <string>
 #include <sys/types.h>
 #include<stdarg.h>
 
@@ -1103,8 +1105,75 @@ static void sg_ErrorFunc( void * ctx,
 }
 #endif
 
+namespace
+{
+//! where the map document is read from: a file (its bytes copied as they are read, if asked) or bytes in memory
+struct gMapRead
+{
+    FILE * file = nullptr;
+    std::string const * memory = nullptr;
+    size_t at = 0;
+    std::string * copy = nullptr;
+    size_t copyMax = 0;
+    bool copyOver = false;
+};
+
+int gMapReadSome( void * context, char * buffer, int len )
+{
+    gMapRead & r = *static_cast< gMapRead * >( context );
+    if ( len <= 0 )
+        return 0;
+    if ( r.memory )
+    {
+        size_t const n = std::min( size_t( len ), r.memory->size() - r.at );
+        memcpy( buffer, r.memory->data() + r.at, n );
+        r.at += n;
+        return int( n );
+    }
+    int const n = int( fread( buffer, 1, len, r.file ) );
+    if ( r.copy && n > 0 && !r.copyOver )
+    {
+        if ( r.copy->size() + size_t( n ) > r.copyMax )
+        {
+            r.copyOver = true;
+            r.copy->clear();
+        }
+        else
+            r.copy->append( buffer, size_t( n ) );
+    }
+    return n;
+}
+}
+
 bool
-gParser::LoadAndValidateMapXML(char const * uri, FILE* docfd, char const * filePath)
+gParser::LoadAndValidateMapXML(char const * uri, FILE* docfd, char const * filePath, std::string * bytesRead, size_t bytesMax)
+{
+    if ( bytesRead )
+        bytesRead->clear();
+    if (docfd == NULL) {
+        con << "LoadAndValidateMapXML passed a NULL docfd (we should really trap this somewhere else!)\n";
+        return false;
+    }
+    gMapRead read;
+    read.file = docfd;
+    read.copy = bytesRead;
+    read.copyMax = bytesMax;
+    bool const ok = LoadAndValidateMapXMLIO( uri, &gMapReadSome, &read, filePath );
+    if ( bytesRead && ( !ok || read.copyOver ) )
+        bytesRead->clear();
+    return ok;
+}
+
+bool
+gParser::LoadAndValidateMapXML(char const * uri, std::string const & bytes, char const * filePath)
+{
+    gMapRead read;
+    read.memory = &bytes;
+    return LoadAndValidateMapXMLIO( uri, &gMapReadSome, &read, filePath );
+}
+
+bool
+gParser::LoadAndValidateMapXMLIO(char const * uri, int (*readSome)(void *, char *, int), void * context, char const * filePath)
 {
 #ifndef DEDICATED
     /* register error handler */
@@ -1115,11 +1184,6 @@ gParser::LoadAndValidateMapXML(char const * uri, FILE* docfd, char const * fileP
 #endif
 
     bool validated = false;
-
-    if (docfd == NULL) {
-        con << "LoadAndValidateMapXML passed a NULL docfd (we should really trap this somewhere else!)\n";
-        return false;
-    }
 
 #ifndef HAVE_LIBXML2_WO_PIBCREATE
     //xmlSetExternalEntityLoader(myxmlResourceEntityLoader);
@@ -1148,7 +1212,7 @@ gParser::LoadAndValidateMapXML(char const * uri, FILE* docfd, char const * fileP
 #endif
 
     /* parse the file, activating the DTD validation option */
-    doc = xmlCtxtReadIO(ctxt, myxmlInputReadFILE, NULL, docfd, uri, NULL, XML_PARSE_DTDVALID);
+    doc = xmlCtxtReadIO(ctxt, readSome, NULL, context, uri, NULL, XML_PARSE_DTDVALID);
     // NOTE: Do *not* pass myxmlInputCloseFILE; we close the file *later*
 
     /* check if parsing suceeded */

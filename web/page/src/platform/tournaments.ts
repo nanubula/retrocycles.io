@@ -53,6 +53,7 @@ export interface TourSource {
   changeRequest(slug: string, teamId: string, text: string): Promise<void>;
   checkIn(slug: string, teamId: string): Promise<void>;
   releaseClaim(slug: string, teamId: string, entryId: string): Promise<void>;
+  setManager(slug: string, teamId: string, entryId: string, on: boolean): Promise<void>; // team managers
   addPlayer(slug: string, teamId: string, input: PlayerInput): Promise<{ claimUrl: string }>; // ADD A PLAYER
   // returning players: find a player by nickname (with slug: who is in that event already), the
   // caller's last team as captain (null: none), and a player the captain added: OK, or LEAVE TEAM
@@ -116,6 +117,7 @@ export const LIVE_SOURCE: TourSource = {
   changeRequest: (slug, teamId, text) => api.requestTeamChange(apiUrl(), slug, teamId, text).then(done),
   checkIn: (slug, teamId) => api.checkInTeam(apiUrl(), slug, teamId).then(done),
   releaseClaim: (slug, teamId, id) => api.releaseClaim(apiUrl(), slug, teamId, id).then(done),
+  setManager: (slug, teamId, id, on) => api.setManager(apiUrl(), slug, teamId, id, on).then(done),
   addPlayer: (slug, teamId, input) => api.addPlayer(apiUrl(), slug, teamId, input).then((r) => ({ claimUrl: r.claimUrl })),
   searchPlayers: (q, slug, signal) => api.searchPlayers(apiUrl(), q, slug, signal).then((r) => r.players ?? []),
   previousTeam: (slug) =>

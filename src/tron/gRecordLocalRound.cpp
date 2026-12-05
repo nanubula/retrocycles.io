@@ -699,6 +699,14 @@ bool RoundBuilder::Finish( float endT, uint16_t winnerTeam, std::vector< uint8_t
         e.round.map = map_;
         events_.push_back( e );
     }
+    // the map file, so a replay has the very arena (a map of a server's own repository may not be found later)
+    for ( MapPart & part : SplitMap( mapFile_ ) )
+    {
+        Event e;
+        e.type = Ev_MapFile;
+        e.mapPart = std::move( part );
+        events_.push_back( std::move( e ) );
+    }
     // teams before the players that name them, then zones, the auths in one table, then the cycles
     std::map< uint16_t, std::string > setupAuths;
     for ( Event & e : setup )
@@ -759,6 +767,25 @@ bool RoundBuilder::Finish( float endT, uint16_t winnerTeam, std::vector< uint8_t
     if ( statsOut )
         *statsOut = stats;
     return true;
+}
+
+char const * ZoneKindOfColor( float r, float g, float b )
+{
+    struct Kind
+    {
+        float r, g, b;
+        char const * name;
+    };
+    static Kind const kinds[] = {
+        { 1, 10.5f / 15, 3.f / 15, "rubber" },   // gRubberZoneHack (COLOR_RUBBERZONE_RED/GREEN/BLUE 15 10.5 3)
+        { 0, .5f, 1, "blast" },                  // gBlastZoneHack
+        { 0, 1.5f, 1, "speed" },                 // gSpeedZoneHack
+        { 1, .5f, .5f, "soccer" },               // gSoccerZoneHack
+    };
+    for ( Kind const & k : kinds )
+        if ( std::fabs( r - k.r ) < .01f && std::fabs( g - k.g ) < .01f && std::fabs( b - k.b ) < .01f )
+            return k.name;
+    return 0;
 }
 
 // A name must start with one of the prefixes or be one of the names, and must not hold one of the words of `denied`.

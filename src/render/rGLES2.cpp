@@ -3577,6 +3577,18 @@ void sr_GLES2MergeListWords(uint32_t* caller, uint32_t const* base, uint32_t con
     }
 }
 
+GLenum sr_GLES2ListWinding(GLenum list, GLenum caller, bool listSetIt)
+{
+    return listSetIt ? list : caller;
+}
+
+// a layer list's state (taken whole) with the caller's winding and culled side where the list did not set them
+static void KeepCallerWinding(FixedState& s, FixedState const& caller, FixedState const& touched)
+{
+    s.frontFace = sr_GLES2ListWinding(s.frontFace, caller.frontFace, touched.frontFace != 0);
+    s.cullFace = sr_GLES2ListWinding(s.cullFace, caller.cullFace, touched.cullFace != 0);
+}
+
 GLuint sr_GLES2GenLists(GLsizei range)
 {
     if (range <= 0)
@@ -3699,6 +3711,8 @@ void glCallList(GLuint list)
         {
             ListBatch const& b = l.batches[i];
             FixedState s = l.game ? MergeListState(s_state, l.base, b.state, b.touched) : b.state;
+            if (!l.game)
+                KeepCallerWinding(s, s_state, b.touched);
             s.matrix[MAT_MODELVIEW] = Mul(modelview, b.modelview);
             s.matrix[MAT_PROJECTION] = projection;
             unsigned const key = ProgramKeyFor(s);
@@ -3734,7 +3748,10 @@ void glCallList(GLuint list)
     // what the list's commands leave behind, minus the matrices
     for (int i = 0; i < 3; ++i)
         l.endState.matrix[i] = s_state.matrix[i];
+    FixedState const caller = s_state;
     s_state = l.game ? MergeListState(s_state, l.base, l.endState, l.endTouched) : l.endState;
+    if (!l.game)
+        KeepCallerWinding(s_state, caller, l.endTouched);
     for (int i = 0; i < 3; ++i)
         s_state.matrix[i] = l.endState.matrix[i];
     MarkStateChange();

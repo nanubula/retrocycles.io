@@ -160,6 +160,24 @@ Enter, Space, Esc); the game's own keys wait while it is open, as with the page'
 where the page is over the game already (the team bar, a page part of the HUD or the chat) or has something only it shows (a
 challenge to a duel, a server's move, the team choice). No setting: `INTERFACE_MENU 0` keeps the classic menu.
 
+**Clips in a game**. While the player has no live cycle in play (dead, watching,
+between rounds), the Esc menu has CLIPS after TEAMS. It starts a second copy of the game, the clip viewer: this exe
+with the game's own arguments and `--clip-viewer <the game's message window>`, below normal priority. The viewer shows
+the page's Replays (`web/page/src/ClipViewerApp.tsx`) with the real replay and its clip tools, in a borderless window
+with no taskbar button over 90% of the game window, and dims the rest of the game with a click-through window. The game
+stays connected and keeps drawing behind it: its loss of the focus to the viewer is not a deactivation (no minimize, no
+pause, its sound goes on). The viewer uses the same WebView2 folder (`var/webview`, the same options), so the two share
+one browser process and the page's storage: the rounds saved on this device and the clip key's drafts. It opens no
+sound device (the replay is silent), draws at most 60 frames a second, writes no settings (`st_configReadOnly`, no
+`page_settings.cfg`), and runs no update check, integrity client, crash question, link window, sign-in or network game.
+Esc (on its release), BACK TO GAME or a click on the dimmed game gives the game the foreground back at once. With
+`CLIP_VIEWER_AUTO_CLOSE 1` (the default; the switch in the viewer's bar, and Settings, Interface) the viewer closes at
+once when the round ends (the game leaves play, the match's last round too), and the game has the keys again; a
+respawn or a join in the round does not close it, and there is no countdown. It stays loaded and hidden after
+its first use (paused, 20 frames a second), so the next CLIPS shows it at once, and quits when the game leaves its
+session or quits. A game in exclusive fullscreen (its own display mode) gets no CLIPS. Messages between the two:
+a registered window message, posted only. Linux and macOS: no viewer yet, and no CLIPS.
+
 **A screen or a choice over a classic game.** The page says what it holds over a running game without the keys
 (`host_show`, from `web/page/src/aa/host/desktop.ts`): an element marked `data-aa-show="page"` (the connecting screen's
 login step) makes the game show the page; one marked `data-aa-pointer="page"` (the team bar) also gives it the mouse and

@@ -385,5 +385,9 @@ export const recent = {
   "clips.ts.unpublished": "not published",
   "clips.ts.open": "open on tronstats",
   "clips.ts.site": "tronstats.gg",
-  "clips.ts.failed": "Your clips from tronstats did not load."
+  "clips.ts.failed": "Your clips from tronstats did not load.",
+  // ---- the clip viewer over a running game: its bar; lower case, set in capitals by CSS
+  "viewer.back": "back to game",
+  "viewer.autoClose": "close when the round ends",
+  "viewer.soundOff": "Replay sound is off. The game's sound goes on."
 } as const;

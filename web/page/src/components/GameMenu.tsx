@@ -2,7 +2,8 @@
 // one view at a time over the game, which dims behind it and goes on. Square panels with the
 // cell line, the actions as lanes; the focused lane fills near-black with a short ink bar at
 // its left edge (first-minute.css; the cyan trail is the home menu's alone).
-//   home    two panels side by side: the actions (RESUME, INVITE in a room with a server
+//   home    two panels side by side: the actions (RESUME, CLIPS on the desktop client while the player has no live
+//           cycle: the clip viewer over the game; INVITE in a room with a server
 //           id: copies the link that brings a friend into this room, SETTINGS, DISCONNECT;
 //           the Console is its key's alone, ` by default), and the
 //           room panel (MenuRoom.tsx): the players in the room (the API's `players`) by team, in as many
@@ -11,6 +12,8 @@
 //           a challenge to a duel heads the actions: who, the seconds left, ACCEPT, DECLINE,
 //           NO MORE FROM <NAME>, TURN CHALLENGES OFF; the first focus stays on RESUME
 //   teams   the TEAMS lane's view: the room panel alone with JOIN, SPECTATE and BACK
+//   lineup  the LINEUP lane's view (under TEAMS, a room with LINEUP 1): the next round's
+//           lineup, the players dragged to their places (Lineup.tsx)
 //   card    one player: what the game knows (team, score, ping; the level for yourself
 //           when the platform has it), and in an official room what the platform knows of
 //           the player its server verified (their account's handle when it is not the
@@ -31,6 +34,8 @@
 // teams here directly (reset with that view): Esc on that view goes back to the game's menu (onBackOut).
 import { MenuTeams, type TeamChoice } from "./TeamBar";
 import { MenuRoom } from "./MenuRoom";
+import { LineupView } from "./Lineup";
+import type { Lineup } from "../lineup";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AaPlayer, AaTeam } from "../aa/types";
 import type { FriendInfo, FriendsList, RoomPlayerInfo } from "../platform/types";
@@ -45,16 +50,18 @@ import { Icon } from "./Icons";
 import { track } from "../platform/analytics";
 import { touchPrimary } from "../compact";
 import { t } from "../i18n";
+import { mayWish } from "../teamPick";
 
-type View = { kind: "home" } | { kind: "card"; id: number } | { kind: "report"; id: number } | { kind: "friends" } | { kind: "teams" };
+type View = { kind: "home" } | { kind: "card"; id: number } | { kind: "report"; id: number } | { kind: "friends" } | { kind: "teams" } | { kind: "lineup" };
 // a view the desktop client's own menu opens directly
-export type MenuDirect = { kind: "card"; id: number } | { kind: "friends" } | { kind: "teams" };
+export type MenuDirect = { kind: "card"; id: number } | { kind: "friends" } | { kind: "teams" } | { kind: "lineup" };
 
-// the home view's lane for a part the menu opened (menuAct names: "settings", "teams", "friends", "player" and its id):
+// the home view's lane for a part the menu opened (menuAct names: "settings", "teams", "lineup", "friends", "player" and its id):
 // the focus goes back there when the player steps back out of that part
 export function laneOf(act: string, id: number): string | null {
   if (act === "settings") return "#menu-settings";
   if (act === "teams") return "#menu-teams-lane";
+  if (act === "lineup") return "#menu-lineup-lane";
   if (act === "friends") return "#menu-friends";
   if (act === "player") return "#player-" + id;
   return null;
@@ -136,6 +143,8 @@ interface GameMenuProps {
   onLeave(): void;
   // a tournament match watched: its event page (the game is left), null otherwise
   onEventPage?: (() => void) | null;
+  // CLIPS: the desktop client's clip viewer over the game (the player dead, watching or between rounds), null otherwise
+  onClips?: (() => void) | null;
   // the embed's way to the whole page (links.ts fullPageLink), null elsewhere; onFullGame runs
   // as the link opens its tab
   fullGame?: string | null;
@@ -153,6 +162,8 @@ interface GameMenuProps {
   teams?: TeamChoice | null; // a server that is not ours, the player on no team (TeamBar.tsx)
   teamSwitch?: TeamChoice | null; // a team game, the player on a team: the TEAMS lane and its view (TeamBar.tsx)
   roomTeams?: AaTeam[]; // the room's teams (the game's list), for the room panel's groups
+  lineup?: Lineup | null; // the next round's lineup of a room with LINEUP 1: the LINEUP lane and its view
+  onLineupMove?(command: string): boolean; // the room's /lineup command for a move (false: not sent)
 }
 
 function teamText(p: AaPlayer): string {
@@ -167,7 +178,7 @@ export function swatch(p: AaPlayer): string {
 }
 
 export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameMenu(
-  { open, local, serverName, players, canReport, level, invite, onInvite, onLeave, onEventPage, fullGame, onFullGame, onClose, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch, roomTeams = [] },
+  { open, local, serverName, players, canReport, level, invite, onInvite, onLeave, onEventPage, onClips, fullGame, onFullGame, onClose, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch, roomTeams = [], lineup = null, onLineupMove },
   ref
 ) {
   const [view, setView] = useState<View>({ kind: "home" });
@@ -218,6 +229,13 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
       setView({ kind: "home" });
     }
   }, [view.kind, teamSwitch]);
+  // the same for LINEUP in a room that turned its lineup off
+  useEffect(() => {
+    if (view.kind === "lineup" && !lineup) {
+      focusNext.current = "#menu-resume";
+      setView({ kind: "home" });
+    }
+  }, [view.kind, lineup]);
 
   // after a view change: the element asked for, else the view's first focusable
   useEffect(() => {
@@ -283,6 +301,7 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
       setView({ ...view });
     } else if (view.kind === "friends") go({ kind: "home" }, "#menu-friends");
     else if (view.kind === "teams") go({ kind: "home" }, "#menu-teams-lane");
+    else if (view.kind === "lineup") go({ kind: "home" }, "#menu-lineup-lane");
     else if (view.kind === "report") go({ kind: "card", id: view.id }, "#card-report");
     else if (view.kind === "card") go({ kind: "home" }, "#player-" + view.id);
     else onClose();
@@ -295,7 +314,7 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
     go({ kind: "report", id });
   };
 
-  const current = view.kind === "home" || view.kind === "friends" || view.kind === "teams" ? null : players.find((p) => p.id === view.id) ?? lastSeen[view.id] ?? null;
+  const current = view.kind === "home" || view.kind === "friends" || view.kind === "teams" || view.kind === "lineup" ? null : players.find((p) => p.id === view.id) ?? lastSeen[view.id] ?? null;
   const present = current ? players.some((p) => p.id === current.id) : false;
   const reportable = !!current && canReport && !current.local && !current.bot;
   // another person in the room: the card's social acts
@@ -496,6 +515,16 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
                 {t("game.menu.teams")}
               </button>
             )}
+            {lineup && (
+              <button className="lane" type="button" id="menu-lineup-lane" onClick={() => go({ kind: "lineup" })}>
+                {t("game.menu.lineup")}
+              </button>
+            )}
+            {onClips && (
+              <button className="lane" type="button" id="menu-clips" onClick={onClips}>
+                {t("game.menu.clips")}
+              </button>
+            )}
             {onEventPage && (
               <button className="lane" type="button" id="menu-event-page" onClick={onEventPage}>
                 {t("game.menu.eventPage")}
@@ -571,11 +600,23 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
               <button className="lane lane-small" type="button" id="menu-teams-spectate" onClick={teamSwitch.onSpectate}>
                 {t("game.teams.spectate")}
               </button>
-              <button className="lane lane-small" type="button" id="mt-back" data-first={teamSwitch.teams.some((x) => x.joinable && x.id !== teamSwitch.current) ? undefined : ""} onClick={back}>
+              <button className="lane lane-small" type="button" id="mt-back" data-first={teamSwitch.teams.some((x) => mayWish(x, teamSwitch.current)) ? undefined : ""} onClick={back}>
                 {t("common.back")}
               </button>
             </div>
           }
+        />
+      )}
+
+      {view.kind === "lineup" && lineup && (
+        <LineupView
+          lineup={lineup}
+          players={players}
+          teams={roomTeams}
+          room={serverName}
+          onMove={(command) => !!onLineupMove && onLineupMove(command)}
+          onTeams={teamSwitch && !teams ? () => go({ kind: "teams" }) : null}
+          onBack={back}
         />
       )}
 

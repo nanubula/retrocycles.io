@@ -86,6 +86,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
     X( GenerateMipmap, void, ( GLenum ) ) \
     X( GetError, GLenum, ( void ) ) \
     X( GetFloatv, void, ( GLenum, GLfloat * ) ) \
+    X( GetFramebufferAttachmentParameteriv, void, ( GLenum, GLenum, GLenum, GLint * ) ) \
     X( GetIntegerv, void, ( GLenum, GLint * ) ) \
     X( GetProgramInfoLog, void, ( GLuint, GLsizei, GLsizei *, GLchar * ) ) \
     X( GetProgramiv, void, ( GLuint, GLenum, GLint * ) ) \
@@ -93,6 +94,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
     X( GetShaderiv, void, ( GLuint, GLenum, GLint * ) ) \
     X( GetString, GLubyte const *, ( GLenum ) ) \
     X( GetUniformLocation, GLint, ( GLuint, GLchar const * ) ) \
+    X( IsEnabled, GLboolean, ( GLenum ) ) \
     X( LineWidth, void, ( GLfloat ) ) \
     X( LinkProgram, void, ( GLuint ) ) \
     X( MapBufferRange, void *, ( GLenum, GLintptr, GLsizeiptr, GLbitfield ) ) \
@@ -131,6 +133,8 @@ bool sr_GLES2LoadNative( void * ( *getProcAddress )( char const * name ) );
 // the offscreen frame (rGLES2Frame.cpp): set up / resized with the window, presented into
 // the window's framebuffer before every swap, read back for a screenshot
 void sr_GLES2FrameSetup( int width, int height, int samples );
+//! the window's framebuffer kept linear (rGLES2Frame.cpp): call once with a new context current
+void sr_GLES2FrameWindowLinear();
 int sr_GLES2FrameSamples();
 void sr_GLES2FramePresent( GLuint window );
 //! the next presented frame, finished, into rgba (width * height * 4, bottom row first) during

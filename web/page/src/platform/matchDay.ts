@@ -28,7 +28,7 @@ export function presenceOf(e: TournamentDetail): TeamPresence | null {
     total: team.roster.length || p.total
   };
 }
-import { finalMatchOf } from "./tournamentRules.ts";
+import { finalMatchOf, managesTeam } from "./tournamentRules.ts";
 import { announcementOf } from "./announce.ts";
 
 // ---- the panel ---------------------------------------------------------------------------------
@@ -182,7 +182,7 @@ export function panelOf(e: TournamentDetail, where: Where): MatchPanel | null {
     helpId: me.helpId ?? null,
     canHelp,
     teamId,
-    canAddPlayers: me.role === "captain" && me.canAddPlayers === true,
+    canAddPlayers: managesTeam(me) && me.canAddPlayers === true,
     waitingOn: m?.waitingOn ? matches.find((x) => x.id === m.waitingOn) ?? null : null,
     desktopOnly: e.clients === "desktop",
     announcement: announcementOf(e)
@@ -204,7 +204,7 @@ export function panelOf(e: TournamentDetail, where: Where): MatchPanel | null {
       ...base,
       ...roomsOf(m),
       canJoin: me.canJoin === true,
-      captain: me.role === "captain",
+      captain: managesTeam(me),
       side,
       myVote: side === "a" ? votes.a : votes.b,
       theirVote: side === "a" ? votes.b : votes.a,

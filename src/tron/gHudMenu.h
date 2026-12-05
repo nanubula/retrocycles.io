@@ -40,7 +40,7 @@ bool gHudMenuWanted();
 void gHudMenuOpen();
 
 //! the menu again (host_menu_back): `act` and `player` say the lane the player went to the page from, which has the
-//! focus again (gMenuAct names: "teams", "friends", "settings", "player")
+//! focus again (gMenuAct names: "teams", "lineup", "friends", "settings", "player")
 void gHudMenuBack( std::string const & act, int player );
 
 //! true while it shows

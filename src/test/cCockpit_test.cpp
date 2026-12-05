@@ -610,14 +610,23 @@ TEST_SUITE("cCockpit")
         CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
         Run( "COCKPIT_FILE ../vov/mine-0.0.1.aacockpit.xml" );
         CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
-        // a name with a blank is no cockpit folder name (tSettingsImport::IsCockpitName): read whole, it gives the default
-        folder.Write( "vov/my hud.aacockpit.xml", sc_mine );
+        // a name with blanks and brackets (tSettingsImport::IsUserCockpitName), with quotes or without; written in quotes
+        folder.Write( "vov/my hud (1).aacockpit.xml", sc_mine );
         cCockpitImportedRefresh();
-        CHECK( cCockpitFileNames().size() == 8 );
-        Run( "COCKPIT_FILE \"vov/my hud.aacockpit.xml\"" );
-        CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
-        Run( "COCKPIT_FILE vov/my hud.aacockpit.xml" );
-        CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
+        CHECK( cCockpitFileNames().size() == 9 );
+        Run( "COCKPIT_FILE \"vov/my hud (1).aacockpit.xml\"" );
+        CHECK( cCockpitCurrentFile() == "vov/my hud (1).aacockpit.xml" );
+        CHECK( Value( "COCKPIT_FILE" ) == "\"vov/my hud (1).aacockpit.xml\"" );
+        Run( "COCKPIT_FILE" );
+        Run( "COCKPIT_FILE vov/my hud (1).aacockpit.xml" );
+        CHECK( cCockpitCurrentFile() == "vov/my hud (1).aacockpit.xml" );
+        Run( "COCKPIT_FILE" );
+        // a file put in the folder after the list was read: COCKPIT_FILE reads the folder again
+        folder.Write( "later.xml", sc_mine );
+        CHECK( cCockpitFileNames().size() == 9 );
+        Run( "COCKPIT_FILE later.xml" );
+        CHECK( cCockpitCurrentFile() == "later.xml" );
+        CHECK( cCockpitFileNames().size() == 10 );
         Run( "COCKPIT_FILE" );
 
         // the widgets of the viewport (not the cycle's, no camera view, no graphic); the sources this game has
@@ -647,7 +656,7 @@ TEST_SUITE("cCockpit")
         // a file too large for the list
         folder.Write( "vov/big.aacockpit.xml", std::string( tSettingsImport::cockpitBytesMax + 1, ' ' ) );
         cCockpitImportedRefresh();
-        CHECK( cCockpitFileNames().size() == 8 );
+        CHECK( cCockpitFileNames().size() == 10 );
 
         // a link to a folder is not followed
         std::string const outside = folder.root + "/outside";
@@ -655,7 +664,42 @@ TEST_SUITE("cCockpit")
         std::ofstream( ( outside + "/far.aacockpit.xml" ).c_str() ) << sc_mine;
         REQUIRE( symlink( outside.c_str(), ( folder.root + "/cockpits/linked" ).c_str() ) == 0 );
         cCockpitImportedRefresh();
-        CHECK( cCockpitFileNames().size() == 8 );
+        CHECK( cCockpitFileNames().size() == 10 );
+    }
+
+    TEST_CASE("COCKPIT_FILE with a full path copies the file into the cockpit folder")
+    {
+        UserDataFolder folder;
+        std::string const outside = folder.root + "/Downloads";
+        REQUIRE( mkdir( outside.c_str(), 0700 ) == 0 );
+        std::ofstream( ( outside + "/my hud (1).xml" ).c_str() ) << sc_mine;
+        std::ofstream( ( outside + "/big.xml" ).c_str() ) << std::string( tSettingsImport::cockpitBytesMax + 1, ' ' );
+
+        // in quotes, as Windows copies a path; the cockpit folder is made for it
+        Run( "COCKPIT_FILE \"" + outside + "/my hud (1).xml\"" );
+        CHECK( cCockpitCurrentFile() == "my hud (1).aacockpit.xml" );
+        CHECK( std::ifstream( ( folder.root + "/cockpits/my hud (1).aacockpit.xml" ).c_str() ).good() );
+        CHECK( Value( "COCKPIT_FILE" ) == "\"my hud (1).aacockpit.xml\"" );
+        cCockpit cockpit( cCockpit::VIEWPORT_ALL );
+        CHECK( cockpit.ProcessCockpit( cCockpitCurrentFile() ) );
+        CHECK( cockpit.WidgetCount() == 3 );
+        Run( "COCKPIT_FILE" );
+
+        // the same file again, without quotes: the copy there is used, no second one
+        Run( "COCKPIT_FILE " + outside + "/my hud (1).xml" );
+        CHECK( cCockpitCurrentFile() == "my hud (1).aacockpit.xml" );
+        CHECK( cCockpitFileNames().size() == 3 );
+        Run( "COCKPIT_FILE" );
+
+        // no such file, a folder, a file too large: the default file, nothing copied
+        for ( std::string const & bad : { outside + "/none.xml", outside, outside + "/big.xml" } )
+        {
+            CAPTURE( bad );
+            Run( "COCKPIT_FILE " + bad );
+            CHECK( cCockpitCurrentFile() == "Anonymous/standard-0.0.1.aacockpit.xml" );
+            Run( "COCKPIT_FILE" );
+        }
+        CHECK( cCockpitFileNames().size() == 3 );
     }
 
 #if defined(AA_SDL3) && !defined(DEDICATED)

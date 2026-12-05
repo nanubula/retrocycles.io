@@ -935,6 +935,9 @@ body.is-tours:has(.tn-home:hover) .mark { color: #fff; }
 .tn-claim-device .tn-btn { margin-top: calc(6 * var(--u)); }
 .tn-claim-done .tn-claim-device { margin-top: calc(8 * var(--u)) !important; }
 .tn-roster-release { margin-left: calc(4 * var(--u)); }
+/* the captain's (or a manager's) acts on a teammate: a line of their own under the name */
+.tn-roster-row:has(.tn-roster-acts) { flex-wrap: wrap; }
+.tn-roster-acts { display: flex; flex-basis: 100%; justify-content: flex-end; gap: calc(14 * var(--u)); margin-top: calc(-4 * var(--u)); }
 .tn-roster-row .tn-err { flex-basis: 100%; margin: 0; }
 .tn-claim-done { display: flex; flex-direction: column; align-items: flex-start; gap: calc(22 * var(--u)); }
 
@@ -1021,7 +1024,7 @@ body.is-tours:has(.tn-home:hover) .mark { color: #fff; }
 .tn-swatch-check { width: calc(24 * var(--u)); height: calc(24 * var(--u)); stroke-width: 2.5; }
 
 .tn-roster-form { display: grid; gap: calc(8 * var(--u)); }
-.tn-pl { position: relative; display: grid; grid-template-columns: calc(26 * var(--u)) minmax(0, 0.85fr) minmax(0, 1.5fr) calc(76 * var(--u)) calc(32 * var(--u)); align-items: center; gap: calc(10 * var(--u)); }
+.tn-pl { position: relative; display: grid; grid-template-columns: calc(26 * var(--u)) minmax(0, 0.85fr) minmax(0, 1.5fr) calc(32 * var(--u)) calc(76 * var(--u)) calc(32 * var(--u)); align-items: center; gap: calc(10 * var(--u)); }
 .tn-well.tn-pl-gid,
 .tn-pl-gid .tn-well { font-family: var(--font-ui); font-size: calc(16 * var(--u)); color: var(--ink-rest); }
 .tn-add-acts { display: flex; gap: calc(10 * var(--u)); margin-top: calc(4 * var(--u)); }
@@ -1031,7 +1034,26 @@ body.is-tours:has(.tn-home:hover) .mark { color: #fff; }
 div.tn-add { display: flex; flex-direction: column; gap: calc(14 * var(--u)); }
 .tn-pl-n { color: var(--ink-quiet); font-size: calc(15 * var(--u)); text-align: right; }
 .tn-pl-mark { color: var(--ink-quiet); font-size: calc(12 * var(--u)); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; }
-.tn-pl.is-captain .tn-pl-mark { color: var(--ink-rest); }
+.tn-pl.is-self .tn-pl-mark, .tn-pl.is-captain .tn-pl-mark { color: var(--ink-rest); }
+/* the crown: the captain's row; quiet until pointed at, lit on the captain */
+.tn-pl-cap {
+  display: grid;
+  place-items: center;
+  width: calc(32 * var(--u));
+  height: calc(36 * var(--u));
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--ink-quiet);
+  opacity: 0.45;
+  cursor: pointer;
+}
+.tn-pl-cap svg { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+.tn-pl-cap:hover { opacity: 1; border-color: var(--cell-line); }
+.tn-pl-cap.is-on { opacity: 1; color: var(--ink); }
+.tn-pl-cap:disabled { cursor: default; opacity: 0.15; border-color: transparent; }
+.tn-pl-cap:focus-visible { outline: 2px solid var(--trail); outline-offset: 2px; }
 .tn-roster-foot { display: flex; flex-wrap: wrap; align-items: center; gap: calc(14 * var(--u)); margin-top: calc(12 * var(--u)); padding-left: calc(36 * var(--u)); }
 .tn-count { display: inline-flex; align-items: center; gap: calc(10 * var(--u)); margin-left: auto; color: var(--ink-rest); font-size: calc(16 * var(--u)); }
 .tn-roster-form + .tn-roster-foot + .tn-hint { padding-left: calc(36 * var(--u)); }
@@ -1394,7 +1416,7 @@ div.tn-add { display: flex; flex-direction: column; gap: calc(14 * var(--u)); }
   .tn-mark-pv-tag { font-size: 14px; }
   .tn-mark-pv-score { font-size: 17px; }
   .tn-swatch { width: 40px; height: 40px; }
-  .tn-pl { grid-template-columns: 20px minmax(0, 1fr) 54px 36px; gap: 8px; }
+  .tn-pl { grid-template-columns: 20px minmax(0, 1fr) 36px 54px 36px; gap: 8px; }
   .tn-pl .tn-pl-gid { grid-column: 2 / -1; grid-row: 2; }
   .tn-pl .tn-find-pop { left: 28px; right: 0; }
   .tn-pl-x { width: 36px; height: 36px; }
@@ -1405,7 +1427,7 @@ div.tn-add { display: flex; flex-direction: column; gap: calc(14 * var(--u)); }
   .tn-hit-also, .tn-hit-handle, .tn-find-say { font-size: 14px; }
   .tn-hit-taken { font-size: 10px; }
   .tn-prev-say { font-size: 14px; }
-  .tn-pl.is-captain .tn-pl-gid { display: none; }
+  .tn-pl.is-self .tn-pl-gid { display: none; }
   .tn-pl-n { font-size: 13px; }
   .tn-pl-mark { font-size: 10px; }
   .tn-roster-foot { padding-left: 28px; }
@@ -2307,7 +2329,7 @@ a.duel-act { display: inline-flex; align-items: center; justify-content: center;
   /* every press at least 44px tall */
   .tn-btn.is-small { height: 44px; }
   .tn-swatch { width: 44px; height: 44px; }
-  .tn-pl-x { width: 44px; height: 44px; }
+  .tn-pl-x, .tn-pl-cap { width: 44px; height: 44px; }
   .tn-sheet .sheet-x { height: 44px; }
   .tn-foot a { display: inline-block; padding: 13px 8px; }
   .ym .ym-quiet { display: inline-flex; align-items: center; min-height: 44px; }

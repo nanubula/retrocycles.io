@@ -199,19 +199,23 @@ std::string gBrowserApiConfigChanges( std::string const & alsoName = std::string
 struct gDesktopMenu
 {
     bool own;            // something only the page's own menu shows: a challenge to a duel, a server's move, the team choice
-    bool teams, eventPage, friends;
+    bool teams, lineup, eventPage, friends;
+    bool clips;          // the page offers CLIPS (a client with the clip viewer); the game says when (gClipViewer::Offered)
     std::string invite;  // the room's link, "" where there is none
     std::map< std::string, std::string > words; // the menu's words in the page's language, UTF-8
 
-    gDesktopMenu(): own( false ), teams( false ), eventPage( false ), friends( false ) {}
+    gDesktopMenu(): own( false ), teams( false ), lineup( false ), eventPage( false ), friends( false ), clips( false ) {}
 };
 gDesktopMenu const & gDesktopMenuInfo();
+//! the OS password store's entry of the device session (DESKTOP_SESSION_STORE in a test build), for the clip viewer
+std::string gDesktopSessionStore();
 //! the page shows over the running game now (a screen, a choice for the mouse, a page part of the HUD or the chat)
 bool gDesktopPageOverGame();
 //! the page holds a choice for the mouse over the game (the team panel at a join): the menu key is its, to put it away
 bool gDesktopPageChoiceShown();
 //! a lane of the game's menu that is the page's: "leave", "eventPage" (the page does them, the game is left), "settings",
-//! "friends", "teams", "player" (`player` its id): that part of the page opens with the keys
+//! "friends", "teams", "lineup", "player" (`player` its id): that part of the page opens with the keys. "clips" is the game's own:
+//! the clip viewer (gClipViewer.h)
 void gDesktopMenuAct( std::string const & act, int player );
 //! the game's menu opens (true) or closes: the pointer shows while it is up, and is as the page's state says after
 void gDesktopMenuCursor( bool menu );

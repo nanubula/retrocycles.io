@@ -94,6 +94,22 @@ long const cockpitBytesMax = 256 * 1024;
 //! "."; no part that starts with "."), ending in .aacockpit.xml
 bool IsCockpitName( std::string const & name );
 
+//! a HUD file name of this game's cockpit folder: as IsCockpitName, and parts may also hold blanks, "(" and ")" (none at a
+//! part's start or end); ending in .aacockpit.xml or .xml
+bool IsUserCockpitName( std::string const & name );
+
+//! true for a full path as a player types or pastes it: "/...", "\\...", "C:\..." or "C:/..."
+bool IsCockpitPath( std::string const & text );
+
+//! the name a HUD file at path gets in the cockpit folder: its base name, each character IsUserCockpitName does not take
+//! as "_", ending in .aacockpit.xml
+std::string CockpitCopyName( std::string const & path );
+
+//! copies the HUD file at path (a file, not a link, of 1 to cockpitBytesMax bytes) into folder as CockpitCopyName, or
+//! with -2, -3 ... before the ending when a file with other content has that name; a file there with the same content
+//! is used as it is. name: the file's name in folder. False if path is no such file or the copy fails
+bool CopyCockpitIn( std::string const & path, std::string const & folder, std::string & name );
+
 //! a HUD file that comes with 0.4 (Anonymous/standard-*, AATeam/, wrtlprnft/, Lucifer/sick/Playroom-*, Z-Man/), by its name
 bool IsStockCockpit( std::string const & name );
 
@@ -102,7 +118,7 @@ bool IsStockCockpit( std::string const & name );
 std::vector< CockpitFile > FindCockpits( std::string const & resourceFolder );
 
 //! the HUD files under this game's cockpit folder (cockpits/ in the user data), by their path in it: every folder the
-//! same, IsCockpitName names only, none over cockpitBytesMax, at most cockpitFilesMax, a name in another case once.
+//! same, IsUserCockpitName names only, none over cockpitBytesMax, at most cockpitFilesMax, a name in another case once.
 //! Sorted by name. Links to folders are not followed.
 std::vector< CockpitFile > FindUserCockpits( std::string const & folder );
 

@@ -150,11 +150,14 @@ std::map< int, uint16_t > s_playerOfLife;
 struct ZoneSeen
 {
     bool neutral = false, green = false, red = false;
+    char const * other = 0;     //!< a kind only one zone type of our servers has the colour of (ZoneKindOfColor)
 };
 std::map< gZone const *, std::pair< uint16_t, ZoneSeen > > s_zones;
+std::map< gZone *, float > s_pendingZones;           // zones whose first sync came before their id, and its time
 std::set< uint16_t > s_present;                      // the players at the last poll
 float s_nextPoll = -1e9;
 std::string s_map;
+std::string s_loadedMapPath, s_loadedMap;           // the map file the client loaded last (MapLoaded); empty: too large
 Sink s_sink = 0;
 
 // what the server's text says (gRecordLocalText.h): the matchers from every bundled language, made at the first round
@@ -208,15 +211,9 @@ std::string Text( tString const & s )
     return std::string( static_cast< char const * >( s ) );
 }
 
-//! the map's path, without a download address
-std::string MapName()
+//! a map's path, without a download address
+std::string MapPath( std::string map )
 {
-    auto const item = tConfItemBase::GetConfItemMap().find( tString( "MAP_FILE" ) );
-    if ( item == tConfItemBase::GetConfItemMap().end() )
-        return std::string();
-    std::ostringstream value;
-    item->second->WriteVal( value );
-    std::string map = value.str();
     size_t const paren = map.find( '(' );
     if ( paren != std::string::npos )
         map.resize( paren );
@@ -225,6 +222,17 @@ std::string MapName()
     if ( map.find( '\n' ) != std::string::npos )
         map.clear();
     return map;
+}
+
+//! the map's path, without a download address
+std::string MapName()
+{
+    auto const item = tConfItemBase::GetConfItemMap().find( tString( "MAP_FILE" ) );
+    if ( item == tConfItemBase::GetConfItemMap().end() )
+        return std::string();
+    std::ostringstream value;
+    item->second->WriteVal( value );
+    return MapPath( value.str() );
 }
 
 void Close()
@@ -768,21 +776,21 @@ void gRecordLocal::WallCreated( gNetPlayerWall & wall )
     }
 }
 
-void gRecordLocal::ZoneSynced( gZone & zone )
+namespace
 {
-    if ( !s_round )
-        OpenJoined();
-    if ( !s_round || !zone.ID() )
-        return;
+//! a zone's state now, as synced at game time t, into the round
+void RecordZone( gZone & zone, float t )
+{
     HookTimer timer;
     try
     {
         gRecord::Zone z;
         gRecordLocalAccess::Zone( zone, z );
         z.id = zone.ID();
-        z.t = se_GameTime();
+        z.t = t;
         // the client gets every zone as a plain zone: its kind from the colours the server gave it (gWinZone.cpp: a
-        // fortress is black, grey or white or in its team's colour, a win zone is green, a death zone red)
+        // fortress is black, grey or white or in its team's colour, a win zone is green, a death zone red; and the
+        // types of our servers' line that have a colour of their own, ZoneKindOfColor)
         ZoneSeen & seen = s_zones[ &zone ].second;
         s_zones[ &zone ].first = z.id;
         bool const grey = z.r == z.g && z.g == z.b && ( z.r == 0 || std::fabs( z.r - .5f ) < 1e-3f );
@@ -797,7 +805,9 @@ void gRecordLocal::ZoneSynced( gZone & zone )
         }
         seen.green = seen.green || ( z.r == 0 && z.g == 1 && z.b == 0 );
         seen.red = seen.red || ( z.r == 1 && z.g == 0 && z.b == 0 );
-        z.effect = seen.neutral ? "fortress" : seen.green ? "win" : seen.red ? "death" : "";
+        if ( !seen.other )
+            seen.other = ZoneKindOfColor( z.r, z.g, z.b );
+        z.effect = seen.neutral ? "fortress" : seen.green ? "win" : seen.red ? "death" : seen.other ? seen.other : "";
         if ( std::isfinite( z.t ) )
             s_round->Zone( z );
     }
@@ -807,8 +817,42 @@ void gRecordLocal::ZoneSynced( gZone & zone )
     }
 }
 
+//! the zones that came with their first sync since the last frame: recorded once they have their id
+void PendingZones()
+{
+    for ( auto it = s_pendingZones.begin(); it != s_pendingZones.end(); )
+    {
+        if ( !it->first->ID() )
+        {
+            ++it;
+            continue;
+        }
+        if ( s_round )
+            RecordZone( *it->first, it->second );
+        it = s_pendingZones.erase( it );
+    }
+}
+}
+
+void gRecordLocal::ZoneSynced( gZone & zone )
+{
+    if ( !s_round )
+        OpenJoined();
+    if ( !s_round )
+        return;
+    // a new zone's first sync comes before the zone has its id (nNOInitialisator reads the sync, then registers the
+    // object): the frame takes it. A zone that never changes has no other sync (a map's death and win zones)
+    if ( !zone.ID() )
+    {
+        s_pendingZones[ &zone ] = se_GameTime();
+        return;
+    }
+    RecordZone( zone, se_GameTime() );
+}
+
 void gRecordLocal::ZoneRemoved( gZone & zone )
 {
+    s_pendingZones.erase( &zone );
     if ( !s_round )
         return;
     HookTimer timer;
@@ -843,6 +887,8 @@ void Enter( bool inPlay )
     }
     try
     {
+        // zones that came in this frame: in the setup
+        PendingZones();
         s_start = se_GameTime();
         // a join's first things came in before the round's countdown ended: the recording has the round from its start
         if ( s_joined && !inPlay && s_start < 0 )
@@ -854,6 +900,16 @@ void Enter( bool inPlay )
             s_round->SetBegin( s_unixTime );
         }
         s_round->SetInfo( s_map, Settings() );
+        if ( !s_map.empty() && s_map == s_loadedMapPath )
+        {
+            if ( s_loadedMap.empty() )
+            {
+                std::fprintf( stderr, "RECORD_LOCAL: round %u: the map file is larger than %d KB; the round names its path only\n",
+                              s_serial, int( gRecord::Limits::kMaxMap >> 10 ) );
+                std::fflush( stderr );
+            }
+            s_round->SetMapFile( s_loadedMap );
+        }
         Poll( s_start );
         s_round->SetupDone( s_start, s_joined );
         for ( int i = 0; i < eTeam::teams.Len(); ++i )
@@ -891,6 +947,8 @@ void LeftOrCut()
         }
     }
     Close();
+    // a zone of the game left goes without a ~gZone hook once the setting is off
+    s_pendingZones.clear();
 }
 
 //! the zones that stand when the recording begins in a running round (a join gets them as syncs; the setting turned on
@@ -951,6 +1009,7 @@ void gRecordLocal::Frame( bool inPlay )
         LeftOrCut();
         return;
     }
+    PendingZones();
     // the setting turned on while a round runs; or the round was dropped: once in a round, a new recording from here, as
     // a join's (the clip key then has the seconds after the drop, not nothing until the next round)
     if ( inPlay && !s_round && ( !s_dropped || !s_retried ) )
@@ -1051,6 +1110,12 @@ void gRecordLocal::SetSink( Sink sink )
     s_sink = sink;
 }
 
+void gRecordLocal::MapLoaded( std::string const & name, std::string const & bytes )
+{
+    s_loadedMapPath = MapPath( name );
+    s_loadedMap = bytes.size() <= size_t( gRecord::Limits::kMaxMap ) ? bytes : std::string();
+}
+
 #else
 
 // the dedicated server records nothing of its own here
@@ -1072,5 +1137,6 @@ float gRecordLocal::RecordingSince() { return 0; }
 int64_t gRecordLocal::RecordingUnix() { return 0; }
 char const * gRecordLocal::NotRecordingWhy() { return "off"; }
 void gRecordLocal::SetSink( Sink ) {}
+void gRecordLocal::MapLoaded( std::string const &, std::string const & ) {}
 
 #endif // DEDICATED

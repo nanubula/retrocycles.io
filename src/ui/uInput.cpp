@@ -248,9 +248,9 @@ static tInitExit keyboard_ie(&keyboard_init, &keyboard_exit);
 
 uBind::~uBind(){}
 
-uBind::uBind(uAction *a ):lastValue_(0), delayedValue_(0), lastSym_(-1), lastTime_(-1), act(a){}
+uBind::uBind(uAction *a ):lastValue_(0), delayedValue_(0), lastSym_(-1), lastTime_(-1), delayedSym_(-1), delayedOrigin_(3), act(a){}
 
-uBind::uBind(std::istream &s): lastValue_(0), delayedValue_(0), lastSym_(-1), lastTime_(-1), act(NULL)
+uBind::uBind(std::istream &s): lastValue_(0), delayedValue_(0), lastSym_(-1), lastTime_(-1), delayedSym_(-1), delayedOrigin_(3), act(NULL)
 {
     std::string name;
     s >> name;
@@ -265,6 +265,20 @@ bool GlobalAct(uAction *act,REAL x){
     return uActionGlobalFunc::GlobalAct(act,x);
 }
 
+// the key su_HandleEvent passes on now (su_ActiveKeySym)
+static int su_activeSym = -1;
+static int su_activeOrigin = 3;
+
+int su_ActiveKeySym()
+{
+    return su_activeSym;
+}
+
+int su_ActiveKeyOrigin()
+{
+    return su_activeOrigin;
+}
+
 bool uBind::Activate(REAL x, bool delayed )
 {
     delayedValue_ = x;
@@ -275,6 +289,8 @@ bool uBind::Activate(REAL x, bool delayed )
         return this->DoActivate( x );
     }
 
+    delayedSym_ = su_activeSym;
+    delayedOrigin_ = su_activeOrigin;
     return true;
 }
 
@@ -283,7 +299,11 @@ void uBind::HanldeDelayed()
     if ( lastValue_ != delayedValue_ )
     {
         lastValue_ = delayedValue_;
+        su_activeSym = delayedSym_;
+        su_activeOrigin = delayedOrigin_;
         this->DoActivate( delayedValue_ );
+        su_activeSym = -1;
+        su_activeOrigin = 3;
     }
 }
 
@@ -723,8 +743,14 @@ bool su_HandleEvent(SDL_Event &e, bool delayed ){
             return true;
         // a delayed key is acted on later, at no time of its own
         su_keyEventAge = delayed ? -1 : su_EventAge( e );
+        su_activeSym = sym;
+#if defined( AA_SDL3 ) || defined( __EMSCRIPTEN__ )
+        su_activeOrigin = ( e.type == SDL_KEYDOWN || e.type == SDL_KEYUP ) ? e.key.origin : 3;
+#endif
         bool const handled = keymap[sym]->Activate(pm, delayed );
         su_keyEventAge = -1;
+        su_activeSym = -1;
+        su_activeOrigin = 3;
         return handled;
 
     }
@@ -753,7 +779,14 @@ void su_ClearKeys()
     for(int sym=SDLK_NEWLAST-1;sym>=0;sym--)
     {
         if (pressed[sym] && keymap[sym] )
+        {
+            // the game lets the key go, not the player: "other"
+            su_activeSym = sym;
+            su_activeOrigin = 2;
             keymap[sym]->Activate(-1, su_delayed );
+            su_activeSym = -1;
+            su_activeOrigin = 3;
+        }
         pressed[sym] = false;
     }
 }

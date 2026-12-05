@@ -79,4 +79,12 @@ TEST_SUITE("rGLES2 display lists")
         CHECK_FALSE( sr_GLES2ColorEndsListBatch( true, true, true ) );
         CHECK_FALSE( sr_GLES2ColorEndsListBatch( false, false, true ) );
     }
+
+    // the stadium's lists, compiled in the floor mirror's pass (GL_CW): the cycles drawn after a call keep GL_CCW
+    TEST_CASE("a layer list leaves the caller's winding when it did not set one")
+    {
+        CHECK( sr_GLES2ListWinding( GL_CW, GL_CCW, false ) == GL_CCW );
+        CHECK( sr_GLES2ListWinding( GL_CW, GL_CCW, true ) == GL_CW );
+        CHECK( sr_GLES2ListWinding( GL_FRONT, GL_BACK, false ) == GL_BACK );
+    }
 }

@@ -62,6 +62,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gIntegrityClient.h"
 #include "gSettingsImport.h"
 #endif
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+#include "gClipViewer.h"
+#endif
 //#include <unistd>
 #include <stdio.h>
 #include <stdlib.h>
@@ -909,8 +912,9 @@ int filter(const SDL_Event *tEvent){
                 break;
             case SDL_WINDOWEVENT_FOCUS_LOST:
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
-                // the page over the game took the focus: the window is as active as before
-                if ( gDesktopPageHasInput() )
+                // the page over the game took the focus, or the clip viewer over it: the window is as active as before
+                // (it keeps drawing, and a fullscreen window stays)
+                if ( gDesktopPageHasInput() || gClipViewer::Shown() )
                     break;
 #endif
                 sg_active = false;
@@ -1036,8 +1040,14 @@ struct SDLCleanup
 };
 struct SDLSoundCleanup
 {
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+    // the clip viewer opens no sound device: the replay is silent, the game's own sound goes on (gClipViewer.h)
+    SDLSoundCleanup(){if ( !gClipViewer::Viewer() ) se_SoundInit();}
+    ~SDLSoundCleanup(){if ( !gClipViewer::Viewer() ) se_SoundExit();}
+#else
     SDLSoundCleanup(){se_SoundInit();}
     ~SDLSoundCleanup(){se_SoundExit();}
+#endif
 };
 #endif
 }
@@ -1070,6 +1080,11 @@ int main(int argc,char **argv){
         // tERR_MESSAGE( "Analyzing command line." );
         if ( ! commandLine.Analyse(argc, argv) )
             return 0;
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+        // the clip viewer, a second copy of a running game: it never writes the player's settings
+        if ( gClipViewer::Viewer() )
+            st_configReadOnly = true;
+#endif
 #ifdef AA_SDL3
         // as soon as the user folder is known: crashes/ in it
         gCrashReportInstall();
@@ -1137,10 +1152,16 @@ int main(int argc,char **argv){
             sn_configurationSavedInVersion = sn_programVersion;
 
 #ifdef AA_SDL3
-        // after the migration: it compares versions, and a release's number is not part of those
-        gDesktopUpdateStart();
-        gIntegrityClientStart();
-        gCrashReportStart();
+        // after the migration: it compares versions, and a release's number is not part of those. The clip viewer plays
+        // no network game and asks nothing: the game that started it does all three
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+        if ( !gClipViewer::Viewer() )
+#endif
+        {
+            gDesktopUpdateStart();
+            gIntegrityClientStart();
+            gCrashReportStart();
+        }
 #endif
 
         // record and play back the recording debug level
@@ -1154,6 +1175,16 @@ int main(int argc,char **argv){
             sr_useDirectX                       = true;
         if ( commandLineAnalyzer.dont_use_directx_ )
             sr_useDirectX                       = false;
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ ) && SDL_VERSION_ATLEAST(3,0,0)
+        if ( gClipViewer::Viewer() )
+        {
+            // a hidden window with no frame and no taskbar button, placed over the game's when it shows; 60 frames a
+            // second at most. In memory only: nothing is saved
+            currentScreensetting.fullscreen = false;
+            sr_windowExtraFlags = SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_UTILITY;
+            sr_maxFPS = 60;
+        }
+#endif
 
         gAICharacter::LoadAll(tString( "aiplayers.cfg" ) );
 
@@ -1332,7 +1363,7 @@ int main(int argc,char **argv){
                     // client's welcome, with a page, is the page's (gDesktopRun)
                     if ( sg_replayFiles.empty() )
 #ifdef AA_PAGE_HOST
-                        if ( !gDesktopPageAvailable() )
+                        if ( !gDesktopPageAvailable() && !gClipViewer::Viewer() )
 #endif
                         welcome();
 #endif
@@ -1358,6 +1389,14 @@ int main(int argc,char **argv){
 #if defined( AA_GLES2 ) && !defined( __EMSCRIPTEN__ )
                     // the native --enable-gles client: the browser's look every frame (gNative.cpp)
                     gNativeStart();
+#endif
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+                    // the clip viewer: its page and nothing else (no menus); with no page it tells the game and quits
+                    if ( gClipViewer::Viewer() )
+                    {
+                        if ( !gDesktopRun() )
+                            gClipViewer::ViewerFailed();
+                    }
 #endif
 #ifndef DEDICATED
                     if ( !sg_replayFiles.empty() )

@@ -18,14 +18,14 @@ export type AddResult = { claimUrl: string } | { error: string };
 // the code's field: the name, the name@forums, or the form
 export function addFieldOf(code: string): "name" | "gid" | "form" {
   if (code === "bad_player_name" || code === "duplicate_player" || code === "required_name") return "name";
-  if (code === "bad_gid" || code === "unknown_player" || code === "already_on_team") return "gid";
+  if (code === "bad_gid" || code === "unknown_player" || code === "already_on_team" || code === "self_link") return "gid";
   return "form";
 }
 
 // compact: in "Your match" (the panel's buttons, `close` beside ADD); else the page's sheet
-// the words of a refusal here: already_on_team is the new player's, not the captain's
+// the words of a refusal here: already_on_team is the new player's, not the captain's; self_link: I found myself
 function addErrorWords(code: string): string {
-  return code === "already_on_team" ? t("tour.err.playerOnTeam") : errorWords(code);
+  return code === "already_on_team" ? t("tour.err.playerOnTeam") : code === "self_link" ? t("tour.err.selfAdd") : errorWords(code);
 }
 
 export function AddPlayerForm({ onAdd, search = null, idPrefix = "tn-add", compact = false, close }: { onAdd(input: PlayerInput): Promise<AddResult>; search?: PlayerSearchFn | null; idPrefix?: string; compact?: boolean; close?: ReactNode }) {

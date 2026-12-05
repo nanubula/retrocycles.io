@@ -195,7 +195,7 @@ export const tournaments = {
 
   // the rules
   "tour.rules.none": "El organizador aún no publicó las reglas.",
-  "tour.rules.clients": "Juega en el navegador o en el cliente de escritorio de Retrocycles.",
+  "tour.rules.clients": "Juega en el cliente de escritorio de Retrocycles o en un cliente clásico con tu cuenta @forums. En el navegador puedes mirar.",
 
   // register a team
   "tour.reg.title": "Inscripción en {name}",
@@ -203,7 +203,7 @@ export const tournaments = {
   "tour.reg.name": "Nombre del equipo",
   "tour.reg.namePlaceholder": "Tu equipo",
   "tour.reg.tag": "Siglas",
-  "tour.reg.tagHint": "De 1 a 4 caracteres, sin espacios. Se permiten símbolos, por ejemplo Rd, /% o /%Rd. Van en la marca de tu equipo.",
+  "tour.reg.tagHint": "De 1 a 4 caracteres, sin espacios. Van en la marca de tu equipo.",
   "tour.reg.colour": "Color",
   "tour.reg.colourTaken": "{colour}, ocupado por otro equipo",
   "tour.reg.players": "Jugadores",
@@ -282,7 +282,7 @@ export const tournaments = {
   "tour.err.conflict": "Alguien cambió esto al mismo tiempo. Inténtalo de nuevo.",
   "tour.err.notSignedIn": "Ahora no tienes sesión. Recarga la página e inténtalo de nuevo.",
   "tour.err.notSignedInDesktop": "Primero inicia sesión: abre tu perfil arriba a la derecha. Para jugar torneos en el cliente de escritorio necesitas una cuenta.",
-  "tour.err.notCaptain": "Solo el capitán del equipo puede hacer esto.",
+  "tour.err.notCaptain": "Solo el capitán o un mánager del equipo puede hacer esto.",
   "tour.err.notFreeAgent": "No estás en la lista de agentes libres.",
   "tour.err.notFound": "Esto ya no existe. Recarga la página.",
   "tour.err.failed": "No funcionó. Inténtalo de nuevo.",
@@ -484,7 +484,7 @@ export const tournaments = {
   "tour.added.stay": "Seguir en el equipo",
   "tour.err.unknownPlayer": "Ningún jugador tiene este handle o ID. Busca al jugador por apodo o revisa cómo está escrito.",
   "tour.err.playerOnTeam": "Este jugador ya está en un equipo de este evento.",
-  "tour.err.rosterOnTeam": "Tú o un jugador vinculado ya están en un equipo de este evento. Desvincula al jugador o quita la fila.",
+  "tour.err.rosterOnTeam": "Un jugador vinculado ya está en un equipo de este evento. Desvincula al jugador o quita la fila.",
 
   // the estimate of a match's start (Match.waitingOn, expectedAt)
   "tour.eta.waitLive": "Esperando a {a} vs {b}: {sa} a {sb}, gana quien llegue a {limit}.",
@@ -544,10 +544,10 @@ export const tournaments = {
   "tour.panel.lateSignUpSay": "La inscripción sigue abierta. Un equipo que se inscribe ahora hace check-in al instante. Los jugadores sin equipo pueden unirse como agentes libres y hacer check-in.",
 
   // desktop-only events in a browser, the desktop client's sign-in on a team link
-  "tour.desktop.say": "Este torneo se juega en el cliente de escritorio de Retrocycles.",
+  "tour.desktop.say": "Este torneo se juega en el cliente de escritorio de Retrocycles o en un cliente clásico.",
   "tour.desktop.how": "Inscríbete y reclama tu nombre aquí. Para jugar, inicia sesión en el cliente de escritorio con la misma cuenta.",
   "tour.desktop.download": "Descargar el cliente de escritorio",
-  "tour.desktop.panel": "Juega esta partida en el cliente de escritorio de Retrocycles. Inicia sesión allí con la misma cuenta.",
+  "tour.desktop.panel": "Juega este partido en el cliente de escritorio de Retrocycles (inicia sesión allí con la misma cuenta) o en un cliente clásico con tu cuenta @forums.",
   "tour.ym.err.desktopRequired": "Este torneo se juega en el cliente de escritorio de Retrocycles. Abre el cliente de escritorio e inicia sesión con la misma cuenta.",
   "tour.claim.signInFirst": "Inicia sesión para reclamar tu nombre",
   "tour.claim.deviceDesktop": "Los torneos en el cliente de escritorio necesitan una cuenta. Tu reclamo se guarda en tu cuenta, así que también vale en el sitio web.",
@@ -556,5 +556,24 @@ export const tournaments = {
   "tour.claim.deviceGuestDesktop": "Ahora juegas como invitado. Guarda tu cuenta, reclama tu nombre y después inicia sesión con esa cuenta en el cliente de escritorio.",
   "tour.claim.deviceAccountDesktop": "Inicia sesión con esta misma cuenta en el cliente de escritorio para jugar.",
 
-  "tour.reg.captainName": "Jugador 1 (capitán): tu nombre en el juego"
+  "tour.reg.captainName": "Jugador 1 (tú): tu nombre en el juego",
+
+  // team managers
+  "tour.reg.you": "Tú",
+  "tour.reg.selfHint": "La fila 1 eres tú. Tú inscribes al equipo y lo administras: puedes cambiar la plantilla y hacer el check-in. Selecciona la corona para elegir al capitán.",
+  "tour.reg.captainLater": "El capitán recibe los mismos derechos cuando reclama su nombre con el enlace del equipo.",
+  "tour.reg.captainPick": "Hacer capitán al jugador {n}",
+  "tour.me.manager": "Administras {team}.",
+  "tour.panel.youManage": "Administras este equipo",
+  "tour.roster.manager": "Mánager",
+  "tour.roster.managerSay": "Este jugador tiene los mismos derechos de equipo que el capitán.",
+  "tour.roster.managerOn": "Hacer mánager",
+  "tour.roster.managerOnSay": "Dar a {name} los mismos derechos de equipo que al capitán.",
+  "tour.roster.managerOff": "Quitar mánager",
+  "tour.roster.managerOffSay": "Quitar los derechos de equipo a {name}. El capitán conserva los derechos.",
+  "tour.err.selfLink": "La fila 1 eres tú. No vincules tu propia cuenta en otra fila.",
+  "tour.err.badCaptain": "La fila del capitán está vacía. Escribe un nombre en ella o elige otro capitán.",
+  "tour.err.lastManager": "Nadie más puede administrar este equipo. Primero, haz mánager a otro jugador.",
+  "tour.err.notClaimed": "Solo un jugador que reclamó su nombre puede ser mánager.",
+  "tour.err.selfAdd": "Ya estás en este equipo. Busca a otro jugador."
 } satisfies Translation<typeof En>;

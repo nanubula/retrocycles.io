@@ -31,6 +31,7 @@ GNU General Public License for more details.
 #include "gHudScoresSort.h"
 #include "gHudDraw.h"
 #include "gBrowser.h"
+#include "gClipViewer.h"
 #include "ePlayer.h"
 #include "eTeam.h"
 #include "nNetwork.h"
@@ -87,6 +88,7 @@ gMenuWords Words( gDesktopMenu const & page )
     gMenuWords words;
     words.resume = Word( page, "resume", "$hud_modern_menu_resume" );
     words.teams = Word( page, "teams", "$hud_modern_menu_teams" );
+    words.lineup = Word( page, "lineup", "$hud_modern_menu_lineup" );
     words.eventPage = Word( page, "eventPage", "$hud_modern_menu_event_page" );
     words.invite = Word( page, "invite", "$hud_modern_menu_invite" );
     words.friends = Word( page, "friends", "$hud_modern_menu_friends" );
@@ -99,6 +101,7 @@ gMenuWords Words( gDesktopMenu const & page )
     words.esc = Word( page, "esc", "$hud_modern_menu_esc" );
     words.yours = Word( page, "yours", "$hud_modern_menu_your_team" );
     words.noTeam = Word( page, "noTeam", "$hud_modern_menu_no_team" );
+    words.clips = Word( page, "clips", "$hud_modern_menu_clips" );
     return words;
 }
 
@@ -109,9 +112,12 @@ void Read( gMenuState & state )
     state.local = sn_GetNetState() == nSTANDALONE;
     state.room = gScoreLatin1( gScoreStripColours( gDesktopRoomName() ) );
     state.teams = page.teams;
+    state.lineup = page.lineup;
     state.eventPage = page.eventPage;
     state.invite = !page.invite.empty();
     state.friends = page.friends;
+    // the page says the client has it, the game says when: dead, watching or between rounds (gClipViewer.h)
+    state.clips = page.clips && gClipViewer::Offered();
     state.players.clear();
     for ( int i = 0; i < se_PlayerNetIDs.Len(); ++i )
     {
@@ -430,11 +436,13 @@ private:
         case gMenuAct_Resume: break;
         case gMenuAct_Invite: Invite(); return;
         case gMenuAct_Teams: sg_menu.act = "teams"; break;
+        case gMenuAct_Lineup: sg_menu.act = "lineup"; break;
         case gMenuAct_EventPage: sg_menu.act = "eventPage"; break;
         case gMenuAct_Friends: sg_menu.act = "friends"; break;
         case gMenuAct_Settings: sg_menu.act = "settings"; break;
         case gMenuAct_Leave: sg_menu.act = "leave"; break;
         case gMenuAct_Player: sg_menu.act = "player"; break;
+        case gMenuAct_Clips: sg_menu.act = "clips"; break;
         }
         sg_menu.actPlayer = lane.player;
         MyMenu()->Exit();
@@ -471,6 +479,8 @@ void gHudMenuBack( std::string const & act, int player )
     gMenuLane want = { gMenuAct_Resume, 0 };
     if ( act == "teams" )
         want.act = gMenuAct_Teams;
+    else if ( act == "lineup" )
+        want.act = gMenuAct_Lineup;
     else if ( act == "friends" )
         want.act = gMenuAct_Friends;
     else if ( act == "settings" )

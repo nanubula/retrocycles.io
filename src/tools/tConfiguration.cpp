@@ -1107,10 +1107,12 @@ void st_LoadConfig( bool printChange )
     tConfItemBase::printChange=true;
 }
 
+bool st_configReadOnly = false;
+
 void st_SaveConfig()
 {
     // don't save while playing back
-    if ( st_settingsFromRecording )
+    if ( st_settingsFromRecording || st_configReadOnly )
     {
         return;
     }

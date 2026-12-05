@@ -108,6 +108,46 @@ TEST_SUITE( "gHudMenuSort" )
         CHECK( lanes[10].player == 3 );
     }
 
+    TEST_CASE( "a room with the lineup: LINEUP under TEAMS" )
+    {
+        gMenuState state;
+        state.teams = state.lineup = true;
+        std::vector< gMenuLane > const lanes = gMenuLanes( state );
+        REQUIRE( lanes.size() == 5 );
+        CHECK( lanes[1].act == gMenuAct_Teams );
+        CHECK( lanes[2].act == gMenuAct_Lineup );
+        CHECK( lanes[3].act == gMenuAct_Settings );
+    }
+
+    TEST_CASE( "CLIPS comes after TEAMS, before EVENT PAGE, and says the page's word" )
+    {
+        gMenuState state;
+        state.teams = state.eventPage = state.clips = true;
+        std::vector< gMenuLane > const lanes = gMenuLanes( state );
+        REQUIRE( lanes.size() == 6 );
+        gMenuAct const want[6] = { gMenuAct_Resume, gMenuAct_Teams, gMenuAct_Clips, gMenuAct_EventPage, gMenuAct_Settings, gMenuAct_Leave };
+        for ( int i = 0; i < 6; ++i )
+            CHECK( lanes[i].act == want[i] );
+        state.clips = false;
+        CHECK( gMenuLanes( state ).size() == 5 );
+        gMenuWords words;
+        CHECK( words.clips == "clips" );
+        gMenuWords other = words;
+        other.clips = "clips!";
+        CHECK_FALSE( other == words );
+    }
+
+    TEST_CASE( "LINEUP and CLIPS both: TEAMS, LINEUP, CLIPS" )
+    {
+        gMenuState state;
+        state.teams = state.lineup = state.clips = true;
+        std::vector< gMenuLane > const lanes = gMenuLanes( state );
+        REQUIRE( lanes.size() == 6 );
+        CHECK( lanes[1].act == gMenuAct_Teams );
+        CHECK( lanes[2].act == gMenuAct_Lineup );
+        CHECK( lanes[3].act == gMenuAct_Clips );
+    }
+
     TEST_CASE( "a room with nothing more: RESUME, SETTINGS, LEAVE THE GAME" )
     {
         gMenuState state;

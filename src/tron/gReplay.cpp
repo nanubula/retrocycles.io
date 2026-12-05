@@ -500,6 +500,11 @@ void ApplyZone( Zone const & z )
     {
         if ( s_grid )
             s_zones[ z.id ] = gReplayAccess::CreateZone( s_grid, z );
+        // the test runs: each zone the replay makes (or cannot make: no grid yet)
+        if ( s_check )
+            std::fprintf( s_check, "ZONE %u id=%d t=%.3f pos=%.2f,%.2f radius=%.2f+%.2f/s velocity=%.2f,%.2f color=%.3f,%.3f,%.3f effect=%s %s\n",
+                          s_current.begin.serial, z.id, z.t, z.posOffset[0], z.posOffset[1], z.radiusOffset, z.radiusSlope, z.posSlope[0],
+                          z.posSlope[1], z.r, z.g, z.b, z.effect.empty() ? "-" : z.effect.c_str(), s_grid ? "made" : "no_grid" );
     }
     else if ( it->second )
         gReplayAccess::ApplyZone( *it->second, z );
@@ -3988,6 +3993,16 @@ void gReplay::BeginRound()
 bool gReplay::SinglePlayer()
 {
     return s_current.begin.singlePlayer != 0;
+}
+
+std::string const & gReplay::MapFile( std::string const & path )
+{
+    static std::string const none;
+    // the path without a download address, as the record names it
+    std::string bare = path.substr( 0, path.find( '(' ) );
+    while ( !bare.empty() && bare.back() == ' ' )
+        bare.pop_back();
+    return s_on && !bare.empty() && bare == s_current.begin.map ? s_current.mapFile : none;
 }
 
 void gReplay::SetupRound( eGrid * grid )

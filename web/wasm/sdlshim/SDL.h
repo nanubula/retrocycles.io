@@ -387,6 +387,8 @@ typedef struct SDL_KeyboardEvent
     Uint8 state;
     SDL_keysym keysym;
     double time;    // the browser's KeyboardEvent.timeStamp (ms on SDL_ShimNow's clock); 0: none
+    Uint8 origin;   // where the key came from, the numbers of the desktop's rKeyOrigin.h: 0 KeyboardEvent.isTrusted
+                    // true, 1 isTrusted false, 2 the shim's own (focus loss), 3 unknown
 } SDL_KeyboardEvent;
 
 typedef struct SDL_MouseMotionEvent

@@ -36,15 +36,15 @@ bool gMenuPlayer::operator==( gMenuPlayer const & o ) const
 
 bool gMenuState::operator==( gMenuState const & o ) const
 {
-    return local == o.local && room == o.room && teams == o.teams && eventPage == o.eventPage && invite == o.invite && friends == o.friends &&
-           players == o.players && notice == o.notice && link == o.link;
+    return local == o.local && room == o.room && teams == o.teams && lineup == o.lineup && eventPage == o.eventPage && invite == o.invite && friends == o.friends &&
+           clips == o.clips && players == o.players && notice == o.notice && link == o.link;
 }
 
 bool gMenuWords::operator==( gMenuWords const & o ) const
 {
-    return resume == o.resume && teams == o.teams && eventPage == o.eventPage && invite == o.invite && friends == o.friends && settings == o.settings &&
+    return resume == o.resume && teams == o.teams && lineup == o.lineup && eventPage == o.eventPage && invite == o.invite && friends == o.friends && settings == o.settings &&
            leave == o.leave && players == o.players && training == o.training && you == o.you && bot == o.bot && esc == o.esc && yours == o.yours &&
-           noTeam == o.noTeam;
+           noTeam == o.noTeam && clips == o.clips;
 }
 
 namespace
@@ -147,6 +147,16 @@ std::vector< gMenuLane > gMenuLanes( gMenuState const & state )
     if ( state.teams )
     {
         lane.act = gMenuAct_Teams;
+        lanes.push_back( lane );
+    }
+    if ( state.lineup )
+    {
+        lane.act = gMenuAct_Lineup;
+        lanes.push_back( lane );
+    }
+    if ( state.clips )
+    {
+        lane.act = gMenuAct_Clips;
         lanes.push_back( lane );
     }
     if ( state.eventPage )
@@ -438,11 +448,13 @@ std::string Word( gMenuAct act, gMenuWords const & words )
     {
     case gMenuAct_Resume: return words.resume;
     case gMenuAct_Teams: return words.teams;
+    case gMenuAct_Lineup: return words.lineup;
     case gMenuAct_EventPage: return words.eventPage;
     case gMenuAct_Invite: return words.invite;
     case gMenuAct_Friends: return words.friends;
     case gMenuAct_Settings: return words.settings;
     case gMenuAct_Leave: return words.leave;
+    case gMenuAct_Clips: return words.clips;
     default: return std::string();
     }
 }

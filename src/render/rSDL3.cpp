@@ -52,6 +52,19 @@ GNU General Public License for more details.
 // The character SDL 1.2 put into the keysym: what the player's layout types with these modifiers,
 // so chat and menu fields work on non-US keyboards. While a text line is open the system's text replaces it
 // (sr_PollEvent: dead keys, input methods). The game's fields take Latin-1, so a character above it stays out here.
+static Uint32 sr_SDLLayoutKey( SDL_Scancode scancode, SDL_Keymod mod )
+{
+    return SDL_GetKeyFromScancode( scancode, mod, false );
+}
+
+Uint32 ( *sr_layoutKey )( SDL_Scancode scancode, SDL_Keymod mod ) = &sr_SDLLayoutKey;
+
+#ifdef _WIN32
+bool sr_altGrIsRightAlt = true;
+#else
+bool sr_altGrIsRightAlt = false;
+#endif
+
 static Uint16 sr_TypedCharacter( SDL_Scancode scancode, SDL_Keymod mod, int sym )
 {
     Uint16 const usLayout = sr_UnicodeFromKeysym( sym, mod );
@@ -62,7 +75,21 @@ static Uint16 sr_TypedCharacter( SDL_Scancode scancode, SDL_Keymod mod, int sym 
     if ( sym >= 256 && sym <= 265 )
         return ( mod & SDL_KMOD_NUM ) ? static_cast< Uint16 >( '0' + sym - 256 ) : 0;
 
-    Uint32 const typed = SDL_GetKeyFromScancode( scancode, mod, false );
+    // AltGr. Windows reports it as Right Alt (with Left Ctrl from the raw keyboard), never as SDL_KMOD_MODE, and Ctrl+Alt
+    // types what AltGr types. SDL's keymap keeps the layout's AltGr characters at SDL_KMOD_MODE; with Right Alt it gave
+    // the key's own character: on a French layout " for # (AltGr+3), ' for { (AltGr+4), à for @ (AltGr+0)
+    bool const altGr = sr_altGrIsRightAlt && ( ( mod & SDL_KMOD_RALT ) || ( ( mod & SDL_KMOD_CTRL ) && ( mod & SDL_KMOD_ALT ) ) );
+    if ( altGr )
+    {
+        SDL_Keymod const level3 = static_cast< SDL_Keymod >( ( mod & ~( SDL_KMOD_CTRL | SDL_KMOD_ALT ) ) | SDL_KMOD_MODE );
+        Uint32 const typed = sr_layoutKey( scancode, level3 );
+        // a key with nothing at AltGr types nothing (as Alt and a letter on a US layout)
+        if ( ( typed & SDLK_SCANCODE_MASK ) || typed < 32 || typed >= 256 )
+            return 0;
+        return static_cast< Uint16 >( typed );
+    }
+
+    Uint32 const typed = sr_layoutKey( scancode, mod );
     if ( ( typed & SDLK_SCANCODE_MASK ) || typed < 32 )
         return usLayout;
     return typed < 256 ? static_cast< Uint16 >( typed ) : 0;

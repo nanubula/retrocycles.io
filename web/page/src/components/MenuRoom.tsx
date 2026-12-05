@@ -3,12 +3,14 @@
 // team's score; the player's own team in ink with YOUR TEAM, its rows on a lifted ground. A player's row: their swatch,
 // name, YOU / BOT, score; a press opens their card (home) or nothing (the TEAMS view).
 // With a team choice (`choice`: the player on no team at home, or the TEAMS view) the heads carry JOIN (TeamBar.tsx's
-// words and acts: JOINING, NEXT ROUND, YOUR TEAM; the server's answer under the columns), then NEW TEAM where the game
-// has it, and the view's own SPECTATE and BACK. The game-drawn menu draws the same panel (src/tron/gHudMenuSort.cpp).
+// words and acts: WAIT on a full team, JOINING, WAITING, NEXT ROUND, YOUR TEAM; the server's answer under the columns,
+// STOP WAITING while it keeps a wish for a full team), then NEW TEAM where the game has it, and the view's own SPECTATE
+// and BACK. The game-drawn menu draws the same panel (src/tron/gHudMenuSort.cpp).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AaPlayer, AaTeam } from "../aa/types";
 import { roomColumns, roomGroups, roomRows, type RoomRow } from "../menuRoom";
-import { chosen, goOf, pickSay, sayOf, type TeamChoice } from "./TeamBar";
+import { chosen, goOf, pickSay, sayOf, stopWaitOf, type TeamChoice } from "./TeamBar";
+import { mayWish } from "../teamPick";
 import { num, t } from "../i18n";
 
 // the game's 0-15 colour as CSS
@@ -94,7 +96,7 @@ export function MenuRoom({ players, teams, title, room, choice, onPlayer, alone 
     const game = team.team;
     const own = team.own;
     const on = !!choice && !!game && chosen(choice, game);
-    const can = join && !!game && !own && (game.joinable || on);
+    const can = join && !!game && !own && (mayWish(game, choice!.current) || on);
     const state = join && game && (own || on) ? goOf(choice!, game) : own ? t("game.teams.yours") : null;
     return (
       <li key={"t" + (team.id ?? "none")} className={"rm-head" + (own ? " is-own" : "") + (team.id === null ? " is-none" : "")} data-team={team.id ?? undefined}>
@@ -113,7 +115,7 @@ export function MenuRoom({ players, teams, title, room, choice, onPlayer, alone 
             aria-label={t("game.teams.join") + " " + team.name}
             onClick={() => !on && choice!.onJoin(game!)}
           >
-            {on ? goOf(choice!, game!) : t("game.teams.join")}
+            {goOf(choice!, game!)}
           </button>
         ) : (
           state && <span className="rm-state">{state}</span>
@@ -164,7 +166,7 @@ export function MenuRoom({ players, teams, title, room, choice, onPlayer, alone 
           <ul className="rm-col" key={k}>
             {col.map((row) => {
               if (row.kind === "player") return player(row);
-              const canFirst = firstJoin && !row.group.team?.own && !!row.group.team?.team?.joinable;
+              const canFirst = firstJoin && !row.group.team?.own && !!row.group.team?.team && mayWish(row.group.team.team, choice?.current);
               if (canFirst) firstJoin = false;
               return head(row, canFirst);
             })}
@@ -181,6 +183,11 @@ export function MenuRoom({ players, teams, title, room, choice, onPlayer, alone 
           <p className={"gm-say gm-teams-answer rm-answer " + (answer?.tone ?? "")} id="menu-teams-answer" role="status">
             {answer?.text ?? ""}
           </p>
+          {stopWaitOf(choice!) && (
+            <button className="lane lane-small rm-new" type="button" id="menu-teams-stop-wait" onClick={stopWaitOf(choice!)!}>
+              {t("game.teams.stopWait")}
+            </button>
+          )}
         </>
       )}
       {foot}

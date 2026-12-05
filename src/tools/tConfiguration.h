@@ -561,6 +561,9 @@ public:
 
 void st_LoadConfig();
 void st_SaveConfig();
+//! true: st_SaveConfig writes nothing (the desktop client's clip viewer, a second copy of the game, never changes the
+//! player's settings)
+extern bool st_configReadOnly;
 
 struct tConfigMigration
 {

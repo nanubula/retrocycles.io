@@ -317,6 +317,9 @@ public:
     virtual REAL PathfindingModifier( const eWall *w ) const;
 
     virtual bool Act(uActionPlayer *Act,REAL x);
+private:
+    bool ActNow(uActionPlayer *Act,REAL x); //!< what Act does; Act tells the camera report too
+public:
 
     virtual bool DoTurn(int dir);
     void DropWall( bool buildNew=true );                                    //!< Drops the current wall and builds a new one

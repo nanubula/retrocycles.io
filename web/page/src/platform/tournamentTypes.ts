@@ -54,6 +54,8 @@ export interface RosterEntry {
   claimed: boolean;
   isCaptain: boolean;
   gid?: string | null; // name@forums: only in the captain's my-team view
+  // team managers: the player has the captain's rights (absent from an older platform: no)
+  isManager?: boolean;
 }
 
 export interface Team extends TeamRef {
@@ -169,7 +171,8 @@ export interface Invite {
 
 export interface Me {
   teamId: string | null;
-  role: "captain" | "player" | null;
+  // manager: the captain's rights, not the captain
+  role: "captain" | "manager" | "player" | null;
   rosterEntryId: string | null;
   freeAgentId: string | null;
   freeAgentCheckedIn: boolean;
@@ -179,7 +182,7 @@ export interface Me {
   canJoin?: boolean; // a claimed roster entry or the captain of a side of that match
   helpId?: string | null; // my open help request
   // absent from an older platform
-  canAddPlayers?: boolean; // the captain of a team, the event not finished or cancelled: ADD A PLAYER
+  canAddPlayers?: boolean; // the captain or a manager of a team, the event not finished or cancelled: ADD A PLAYER
   presence?: Presence | null; // who of my team is in my match's room (ready or live), else null
   // returning players: my entry was linked to my account by the captain, and I have not said OK
   // yet (POST .../players/me/confirm) nor left (DELETE .../players/me)
@@ -273,10 +276,11 @@ export interface TeamBody {
   name: string;
   tag: string;
   colour: string;
-  captainName: string;
+  captainName: string; // row 1: my own name (the one who signs up)
   players: PlayerInput[];
   contact: string;
   acceptRules: boolean;
+  captainRow?: number | null; // the captain's row in players; absent or null: row 1
 }
 
 // GET /v1/tournaments/players/search?q=&slug= (any session; q 2 to 32 characters): at most 10, exact
@@ -294,12 +298,12 @@ export interface PlayerSearch {
   players: PlayerHit[];
 }
 
-// GET /v1/tournaments/{slug}/teams/previous: the caller's last team as captain in another event (404 none)
+// GET /v1/tournaments/{slug}/teams/previous: the caller's last team as captain or manager in another event (404 none)
 export interface PreviousTeam {
   from: { slug: string; title: string };
   team: { name: string; tag: string; colour: string };
-  captainName: string;
-  players: PreviousPlayer[]; // the captain left out
+  captainName: string; // row 1: my own name (my entry when I managed the team, else the captain's)
+  players: PreviousPlayer[]; // row 1 left out
 }
 
 export interface PreviousPlayer {
@@ -307,6 +311,7 @@ export interface PreviousPlayer {
   who: string | null; // null with handle null and auths empty: no account and no gid
   handle: string | null;
   auths: string[];
+  captain?: boolean; // the team's captain (when I managed the team and was not its captain)
 }
 
 export interface FreeAgentBody {
@@ -369,6 +374,8 @@ export interface MatchWatch {
 // 409 name_taken, name_reserved (a returning team's name, kept 12 months), tag_taken, colour_taken,
 //     already_on_team, closed, still_open, expired, team_full, captain_entry (a RELEASE of the captain's
 //     own name), claimed, already_claimed_in_event, conflict (a lost race: try again), help_closed
+// team managers: 400 bad_captain (captainRow names an empty row); 409 self_link (a row links my own
+//     account), last_manager (nobody else would keep the team's rights), not_claimed (a manager needs a claimed name)
 // match day: 403 not_in_match; 409 no_room, help_open; 503 room_unavailable (+ retryAfter)
 export type TourError =
   | "bad_name"
@@ -405,7 +412,11 @@ export type TourError =
   | "help_open"
   | "help_closed"
   | "desktop_required"
-  | "room_unavailable";
+  | "room_unavailable"
+  | "bad_captain"
+  | "self_link"
+  | "last_manager"
+  | "not_claimed";
 
 // ---- past events, team pages, replays (the platform's TournamentHistory.cs) ---------------
 

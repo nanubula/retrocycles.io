@@ -1566,8 +1566,147 @@ static void PingCharities()
     CHECK( !any && back.size() >= 3 );
 }
 
+// Ev_MapFile: a part both ways, bad parts, the split and the join, a compact round that holds a map and one without
+static void MapFiles()
+{
+    // a part both ways
+    {
+        MapPart m;
+        m.part = 1;
+        m.parts = 3;
+        m.bytes = std::string( "<?xml?>\0<Map/>", 14 );
+        std::vector< uint8_t > b;
+        CHECK( Write( b, m ) );
+        EventReader reader( b.data(), b.size() );
+        Event e;
+        CHECK( reader.Next( e ) && e.type == Ev_MapFile && e.mapPart.part == 1 && e.mapPart.parts == 3 && e.mapPart.bytes == m.bytes );
+        CHECK( ToText( e ).find( "MAP_FILE part=1/3" ) == 0 );
+    }
+    // bad parts: none written, none read
+    {
+        MapPart m;
+        m.bytes = "x";
+        std::vector< uint8_t > b;
+        m.parts = 0;
+        CHECK( !Write( b, m ) );
+        m.parts = 2;
+        m.part = 2;
+        CHECK( !Write( b, m ) );
+        m.part = 0;
+        m.parts = Limits::kMaxMapParts + 1;
+        CHECK( !Write( b, m ) );
+        m.parts = 1;
+        m.bytes.assign( Limits::kMaxMapPart + 1, 'x' );
+        CHECK( !Write( b, m ) && b.empty() );
+        // a frame of part 3 of 2 (one byte); as part 1 of 2 it reads
+        PutFrame( b, Ev_MapFile, 7 );
+        uint8_t const frame[7] = { 3, 0, 2, 0, 1, 0, 'x' };
+        std::copy( frame, frame + 7, b.begin() + 3 );
+        {
+            EventReader reader( b.data(), b.size() );
+            Event e;
+            CHECK( !reader.Next( e ) && reader.Bad() );
+        }
+        b[3] = 1;
+        EventReader reader( b.data(), b.size() );
+        Event e;
+        CHECK( reader.Next( e ) && e.mapPart.part == 1 && e.mapPart.bytes == "x" );
+    }
+    // the split: parts of at most kMaxMapPart, nothing for an empty file or one past kMaxMap
+    {
+        CHECK( SplitMap( "" ).empty() );
+        CHECK( SplitMap( std::string( Limits::kMaxMap + 1, 'a' ) ).empty() );
+        CHECK( SplitMap( "abc" ).size() == 1 && SplitMap( "abc" )[0].parts == 1 && SplitMap( "abc" )[0].bytes == "abc" );
+        CHECK( SplitMap( std::string( Limits::kMaxMapPart, 'a' ) ).size() == 1 );
+        std::string big;
+        for ( int i = 0; i < Limits::kMaxMap; ++i )
+            big += char( 'a' + i % 23 );
+        std::vector< MapPart > parts = SplitMap( big );
+        CHECK( parts.size() == size_t( Limits::kMaxMapParts ) );
+        bool sized = true;
+        for ( MapPart const & p : parts )
+            sized = sized && p.bytes.size() <= size_t( Limits::kMaxMapPart ) && p.parts == parts.size();
+        CHECK( sized );
+        std::string back;
+        CHECK( JoinMapParts( parts, back ) && back == big );
+        // any order
+        std::reverse( parts.begin(), parts.end() );
+        CHECK( JoinMapParts( parts, back ) && back == big );
+        // a part missing, twice, or of another count
+        std::vector< MapPart > less( parts.begin() + 1, parts.end() );
+        CHECK( !JoinMapParts( less, back ) && back.empty() );
+        std::vector< MapPart > twice( parts );
+        twice[1] = twice[0];
+        CHECK( !JoinMapParts( twice, back ) );
+        std::vector< MapPart > other( parts );
+        other[2].parts = 3;
+        CHECK( !JoinMapParts( other, back ) );
+        CHECK( !JoinMapParts( std::vector< MapPart >(), back ) );
+    }
+    // a compact round with the map in its setup: the replay's round has the file, and no part among its events
+    auto round = [&]( std::vector< MapPart > const & parts ) -> std::vector< uint8_t >
+    {
+        std::vector< Event > events;
+        Event begin;
+        begin.type = Ev_RoundBegin;
+        begin.round.serial = 4;
+        begin.round.map = "Some/custom-1.0.aamap.xml";
+        events.push_back( begin );
+        for ( MapPart const & p : parts )
+        {
+            Event e;
+            e.type = Ev_MapFile;
+            e.mapPart = p;
+            events.push_back( e );
+        }
+        Event done;
+        done.type = Ev_SetupDone;
+        done.t = 0;
+        events.push_back( done );
+        Event end;
+        end.type = Ev_RoundEnd;
+        end.roundEnd.t = 9;
+        events.push_back( end );
+        std::vector< uint8_t > file;
+        CHECK( WriteCompactFile( file, events ) );
+        return file;
+    };
+    std::string const xml = "<?xml version=\"1.0\"?>\n<!DOCTYPE Resource SYSTEM \"map-0.2.8.0_rc4.dtd\">\n<Resource/>\n";
+    std::string text;
+    for ( int i = 0; i < 2000; ++i )
+        text += xml;
+    std::string error;
+    {
+        std::vector< uint8_t > f = round( SplitMap( text ) );
+        // the blocks are deflated: the map takes far less than its size
+        CHECK( f.size() < text.size() / 10 );
+        gReplay::Round r;
+        CHECK( gReplay::ReadRound( f.data(), f.size(), r, error ) );
+        CHECK( r.mapFile == text && r.begin.map == "Some/custom-1.0.aamap.xml" );
+        bool parts = false;
+        for ( Event const & e : r.events )
+            parts = parts || e.type == Ev_MapFile;
+        CHECK( !parts && r.events.size() == 3 );
+    }
+    // an older round: no map file, the map by its path
+    {
+        std::vector< uint8_t > f = round( std::vector< MapPart >() );
+        gReplay::Round r;
+        CHECK( gReplay::ReadRound( f.data(), f.size(), r, error ) && r.mapFile.empty() );
+    }
+    // a part missing: the round plays, with the map by its path
+    {
+        std::vector< MapPart > parts = SplitMap( text );
+        parts.pop_back();
+        std::vector< uint8_t > f = round( parts );
+        gReplay::Round r;
+        CHECK( gReplay::ReadRound( f.data(), f.size(), r, error ) && r.mapFile.empty() );
+    }
+}
+
 int main()
 {
+    MapFiles();
     Views();
     PingCharities();
     Auths();

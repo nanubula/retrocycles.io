@@ -6,7 +6,8 @@
 // goes to the host: a `recordRound` event to the page (gBrowserApi.cpp), or with RECORD_LOCAL_DIR (test runs) a file.
 // Spectating counts too. A round joined in its middle (or the setting turned on in it) is recorded from there, the
 // trails that stand then included; a round that is left, or cut by a disconnect, is recorded up to there. Flush gives
-// what there is of a round that goes on (the page asks when it may be closed).
+// what there is of a round that goes on (the page asks when it may be closed). The map file the client loaded goes into
+// the round (gRecord::Ev_MapFile), so a replay builds the same arena.
 //
 // The hooks must never slow or break play: with the setting off each is one test of a flag, and anything odd drops the
 // round, never the game. A dropped round is recorded again once, from the next frame in play, as a round joined there;
@@ -49,6 +50,10 @@ void PlayEntered();                                 //!< the round comes into pl
 void PlayLeft( bool leaving );                      //!< the round left play (leaving: the game is being left)
 void Frame( bool inPlay );                          //!< once a frame of a game (gGame::GameLoop)
 void Reset();                                       //!< a game starts or ends: nothing open goes on
+//! the map file the client loaded (gGame.cpp sg_ParseMap: its name as MAP_FILE has it, and the bytes it parsed; empty
+//! if past gRecord::Limits::kMaxMap): a round on that map holds it (gRecord::Ev_MapFile). Kept with the setting off too,
+//! so a recording turned on in a round has it
+void MapLoaded( std::string const & name, std::string const & bytes );
 //! RECORD_LOCAL_VIEW 1 and a round is being recorded: the views are wanted
 bool ViewWanted();
 void View( gRecord::View const & view );            //!< a local player's own view (gViewCapture.cpp)

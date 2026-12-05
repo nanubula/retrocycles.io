@@ -15,7 +15,13 @@
 #include "tSysTime.h"
 #include "uInput.h"
 #include "tConfiguration.h"
+#ifdef __EMSCRIPTEN__
+#include "uKeyCodes.h"
+#else
+#include "rSDL.h"
+#endif
 
+#include <array>
 #include <vector>
 
 static_assert( gRecord::ViewKey_Count == 17 && gRecord::ViewKey_GlanceLeft == 3 && gRecord::ViewKey_MoveDown == 16, "eCamera::Act's key order" );
@@ -29,12 +35,18 @@ void HandleReport( nMessage & ) {}
 nDescriptor s_reportDescriptor( gVIEW_REPORT_DESCRIPTOR, &HandleReport, "camera_report" );
 nDescriptor s_requestDescriptor( gVIEW_REQUEST_DESCRIPTOR, &HandleRequest, "camera_request" );
 
+//! the keys bound to each turn, brake and glance action (gRecord::ViewAction) of one player, in keymap order: a binding's slot is
+//! its place here
+typedef std::array< std::vector< int >, gRecord::ViewAction_Count > Bindings;
+
 struct Local
 {
     gView::Collector room;          //!< for the room, after its request
     gView::PoseFilter recording;    //!< for the client's own recording
     bool alive = false;             //!< the player's own cycle lived at the last frame
     uint16_t player = 0;            //!< its network id then
+    Bindings bindings;              //!< the bindings the room has (with bindingsSent)
+    bool bindingsSent = false;
 };
 Local s_locals[ MAX_PLAYERS ];
 // the most poses a second the own recording keeps (0-10; 0: none). The replay rebuilds the view from the keys, modes and
@@ -61,6 +73,63 @@ bool Alive( ePlayer const * player )
 bool RecordingWanted()
 {
     return gRecordLocal::ViewWanted();
+}
+
+//! the action of a binding (gRecord::ViewAction), -1 for any other
+int ActionOf( uAction const * act )
+{
+    if ( !act )
+        return -1;
+    tString const & name = act->internalName;
+    return name == "CYCLE_TURN_LEFT" ? gRecord::ViewAction_TurnLeft : name == "CYCLE_TURN_RIGHT" ? gRecord::ViewAction_TurnRight :
+           name == "CYCLE_BRAKE" ? gRecord::ViewAction_Brake : name == "CYCLE_BRAKE_TOGGLE" ? gRecord::ViewAction_BrakeToggle :
+           name == "GLANCE_FORWARD" ? gRecord::ViewAction_GlanceForward : name == "GLANCE_BACK" ? gRecord::ViewAction_GlanceBack :
+           name == "GLANCE_RIGHT" ? gRecord::ViewAction_GlanceRight : name == "GLANCE_LEFT" ? gRecord::ViewAction_GlanceLeft : -1;
+}
+
+//! the turn, brake and glance bindings of local player slot
+void BindingsOf( int slot, Bindings & out )
+{
+    for ( std::vector< int > & keys : out )
+        keys.clear();
+    for ( int sym = 0; sym < SDLK_NEWLAST; ++sym )
+    {
+        uBind * const bind = keymap[ sym ];
+        int const action = bind ? ActionOf( bind->act ) : -1;
+        if ( action >= 0 && bind->CheckPlayer( slot + 1 ) && out[ action ].size() < size_t( gView::kMaxSlots ) )
+            out[ action ].push_back( sym );
+    }
+}
+
+int DeviceOf( int sym )
+{
+    return sym > SDLK_LAST && sym < SDLK_NEWLAST ? gRecord::ViewDevice_Mouse : gRecord::ViewDevice_Keyboard;
+}
+
+//! rKeyOrigin.h's numbers as the record's trust
+int TrustOf( int origin )
+{
+    switch ( origin )
+    {
+    case 0: return gRecord::ViewTrust_Hardware;
+    case 1: return gRecord::ViewTrust_Injected;
+    case 2: return gRecord::ViewTrust_Other;
+    default: return gRecord::ViewTrust_Unknown;
+    }
+}
+
+//! the physical key of a key binding (USB HID usage); -1 if not known
+int UsageOf( int sym )
+{
+#ifdef __EMSCRIPTEN__
+    // the page's keymap numbers are the physical keys' already (uKeyCodes.h)
+    return gView::UsageOfCode( su_KeyCodeFromSym( sym ) );
+#elif SDL_VERSION_ATLEAST(2,0,0)
+    return sr_ScancodeFromKeysym( sym );
+#else
+    (void)sym;
+    return -1;
+#endif
 }
 
 void Send( uint16_t player, std::vector< uint8_t > const & bytes )
@@ -108,7 +177,11 @@ void HandleRequest( nMessage & m )
         return;
     s_asked = r.periodMs > 0;
     for ( Local & l : s_locals )
+    {
         l.room.SetRequest( r );
+        // a new request: the bindings go again
+        l.bindingsSent = false;
+    }
 }
 
 // a new connection: nothing is sent until its room asks
@@ -122,6 +195,7 @@ void LoginLogout()
         l.room.Reset();
         l.recording.Reset();
         l.alive = false;
+        l.bindingsSent = false;
     }
 }
 nCallbackLoginLogout s_loginLogout( &LoginLogout );
@@ -136,6 +210,38 @@ gRecord::View Stamped( ePlayer const * player, int kind )
     return v;
 }
 
+//! an input view of a command of this action, with the binding behind it (su_ActiveKeySym) if it is one of the action's
+void AddInput( int slot, ePlayer const * config, int action, bool down, bool taken )
+{
+    Local & l = s_locals[ slot ];
+    if ( !l.room.InputsWanted() )
+        return;
+    gRecord::View v = Stamped( config, gRecord::ViewKind_Input );
+    v.action = uint8_t( action );
+    v.down = down ? 1 : 0;
+    v.taken = taken ? 1 : 0;
+    v.slot = gRecord::kNoSlot;
+    int const sym = su_ActiveKeySym();
+    if ( sym >= 0 && sym < SDLK_NEWLAST && keymap[ sym ] && ActionOf( keymap[ sym ]->act ) == action )
+    {
+        Bindings now;
+        BindingsOf( slot, now );
+        std::vector< int > const & keys = now[ action ];
+        for ( size_t k = 0; k < keys.size(); ++k )
+            if ( keys[ k ] == sym )
+                v.slot = uint8_t( k );
+        v.device = uint8_t( DeviceOf( sym ) );
+        v.trust = uint8_t( TrustOf( su_ActiveKeyOrigin() ) );
+        double const age = su_KeyEventAge();
+        if ( age >= 0 )
+        {
+            v.t = float( v.t - age );
+            v.eventClock = 1;
+        }
+    }
+    l.room.Add( v );
+}
+
 class Sink: public eCameraViewSink
 {
 public:
@@ -148,6 +254,10 @@ public:
 
     void Key( ePlayer const * player, int key, bool down ) override
     {
+        // a glance: also an input view, with its binding (version 2 only), beside the key view below
+        int const slot = Slot( player );
+        if ( s_asked && slot >= 0 && key >= gRecord::ViewKey_GlanceForward && key <= gRecord::ViewKey_GlanceLeft )
+            AddInput( slot, player, gRecord::ViewAction_GlanceForward + key, down, true );
         gRecord::View v = Stamped( player, gRecord::ViewKind_Key );
         v.key = uint8_t( key );
         v.down = down ? 1 : 0;
@@ -208,6 +318,49 @@ private:
     }
 };
 Sink s_sink;
+
+//! all the turn and brake bindings, when the room has none of this life yet or they changed
+void SendBindings( int slot, ePlayer const * config, bool newLife )
+{
+    Local & l = s_locals[ slot ];
+    if ( !l.room.InputsWanted() )
+        return;
+    Bindings now;
+    BindingsOf( slot, now );
+    if ( l.bindingsSent && !newLife && now == l.bindings )
+        return;
+    l.bindings = now;
+    l.bindingsSent = true;
+    for ( int action = 0; action < gRecord::ViewAction_Count; ++action )
+    {
+        std::vector< int > const & keys = now[ action ];
+        if ( keys.empty() )
+        {
+            gRecord::View v = Stamped( config, gRecord::ViewKind_Binding );
+            v.action = uint8_t( action );
+            v.slot = gRecord::kNoSlot;
+            l.room.Add( v );
+            continue;
+        }
+        for ( size_t i = 0; i < keys.size(); ++i )
+        {
+            gRecord::View v = Stamped( config, gRecord::ViewKind_Binding );
+            v.action = uint8_t( action );
+            v.slot = uint8_t( i );
+            v.slots = uint8_t( keys.size() );
+            v.device = uint8_t( DeviceOf( keys[ i ] ) );
+            if ( v.device == gRecord::ViewDevice_Keyboard )
+                gView::KeyPlace( UsageOf( keys[ i ] ), v.row, v.col );
+            else
+            {
+                // mouse buttons 0-6, then the axes x+ x- y+ y- z+ z- as 7-12
+                int const sym = keys[ i ];
+                v.row = uint8_t( sym >= SDLK_MOUSE_BUTTON_1 ? sym - SDLK_MOUSE_BUTTON_1 : sym - SDLK_MOUSE_X_PLUS + MOUSE_BUTTONS );
+            }
+            l.room.Add( v );
+        }
+    }
+}
 }
 
 void gViewCapture::Frame()
@@ -223,6 +376,7 @@ void gViewCapture::Frame()
         if ( alive )
         {
             l.player = static_cast< ePlayerNetID const * >( config->netPlayer )->ID();
+            SendBindings( i, config, !l.alive );
             Flush( l, now, false );
         }
         // the death: what is held goes at once
@@ -242,9 +396,24 @@ void gViewCapture::RoundEnd()
             Flush( l, now, true );
 }
 
+void gViewCapture::Input( ePlayerNetID const * player, int action, bool down, bool taken )
+{
+    if ( sn_GetNetState() != nCLIENT || !s_asked || !player || action < 0 || action > gRecord::ViewAction_BrakeToggle )
+        return;
+    for ( int i = 0; i < MAX_PLAYERS; ++i )
+    {
+        ePlayer const * config = ePlayer::PlayerConfig( i );
+        if ( !config || static_cast< ePlayerNetID const * >( config->netPlayer ) != player )
+            continue;
+        AddInput( i, config, action, down, taken );
+        return;
+    }
+}
+
 #else
 
 void gViewCapture::Frame() {}
 void gViewCapture::RoundEnd() {}
+void gViewCapture::Input( ePlayerNetID const *, int, bool, bool ) {}
 
 #endif

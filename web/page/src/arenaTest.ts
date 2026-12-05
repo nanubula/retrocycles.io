@@ -8,8 +8,8 @@
 //
 // Two choices on the Settings sheet's GRAPHICS tab (settings/schema.ts), kept here in
 // localStorage because the game saves neither: the arena (STADIUM: 1 stadium, the default; 0
-// classic, the player's own look untouched) and the arena lights (STADIUM_INTENSITY 1/0, with
-// the floor's reflection of them, STADIUM_REFLECT; they light the home screen's stadium too).
+// classic, the player's own look untouched) and the arena lights' level (STADIUM_INTENSITY, 0 off to 1.5, 1 the
+// look; the floor's reflection of them, STADIUM_REFLECT, follows it; they light the home screen's stadium too).
 //
 // A page that goes away during a session cannot put the player's values back: a quit in a game (the game saves
 // user.cfg before it closes the page), the desktop client's page closed in a game (DESKTOP_CLOSE_PAGE_IN_GAME). The
@@ -22,9 +22,27 @@ export const ARENA_TEST = true;
 
 const IN_SESSION = new Set(["connecting", "syncing", "playing", "fetching", "local", "replay"]);
 const KEY_ARENA = "rc.arena"; // "stadium" | "classic"
-const KEY_LIGHTS = "rc.arenaLights"; // "on" | "off"
+const KEY_LIGHTS = "rc.arenaLights"; // "on" (1) | "off" (0) | another level ("0.6")
 const KEY_OWN = "rc.arenaOwn"; // the player's values while the look is in force (JSON), else not set
-const REFLECT_ON = "0.5"; // STADIUM_REFLECT's default
+const REFLECT_ON = 0.5; // STADIUM_REFLECT's default, at the lights' level 1
+const LIGHTS_MAX = 1.5;
+
+// the arena lights' level: the stored choice, else 1 (the look)
+function lightsLevel(): number {
+  const v = read(KEY_LIGHTS);
+  if (v === null || v === "on") return 1;
+  if (v === "off") return 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(Math.max(n, 0), LIGHTS_MAX) : 1;
+}
+
+const short = (n: number) => String(Math.round(n * 1000) / 1000);
+
+// the lights' level into the game, with the floor's reflection of them
+function setLights(aa: Pick<Aa, "setConfig">, level: number) {
+  aa.setConfig("STADIUM_INTENSITY", short(level));
+  aa.setConfig("STADIUM_REFLECT", short(REFLECT_ON * level));
+}
 // the items the attract scene keeps its own values of while it runs (settings/store.ts SCENE_MASKED): a value set
 // during the scene is lost when it stops, so they are set with the scene stopped
 const SCENE_KEEPS = new Set(["UPPER_SKY", "LOWER_SKY"]);
@@ -107,10 +125,8 @@ function putBack(aa: Aa, values: Record<string, string>) {
 
 // the arena choices into the game (the game saves neither); `fallback`: the arena while the player chose none
 function applyChoices(aa: Aa, fallback: "stadium" | "classic") {
-  const lights = read(KEY_LIGHTS) !== "off";
   aa.setConfig("STADIUM", (read(KEY_ARENA) ?? fallback) === "classic" ? "0" : "1");
-  aa.setConfig("STADIUM_INTENSITY", lights ? "1" : "0");
-  aa.setConfig("STADIUM_REFLECT", lights ? REFLECT_ON : "0");
+  setLights(aa, lightsLevel());
 }
 
 // the look of a session this page did not see end (see the top): the player's values back. Not during a session: the
@@ -269,8 +285,9 @@ export function noteArena(name: string, value: string): void {
       else current.restore();
     }
   } else if (n === "STADIUM_INTENSITY") {
-    const on = Number(value) > 0;
-    write(KEY_LIGHTS, on ? "on" : "off");
-    current?.aa.setConfig("STADIUM_REFLECT", on ? REFLECT_ON : "0");
+    const n = Number(value);
+    const level = Number.isFinite(n) ? Math.min(Math.max(n, 0), LIGHTS_MAX) : 1;
+    write(KEY_LIGHTS, level === 0 ? "off" : level === 1 ? "on" : short(level));
+    current?.aa.setConfig("STADIUM_REFLECT", short(REFLECT_ON * level));
   } else current?.player(n, value);
 }

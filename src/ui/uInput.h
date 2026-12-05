@@ -191,6 +191,8 @@ class uBind: public tReferencable< uBind >
 
     int lastSym_;     //! the last keysym used to activate this
     double lastTime_; //! the time of the last usage
+    int delayedSym_;    //! the key of the delayed value, and where it came from (su_ActiveKeySym)
+    int delayedOrigin_;
 
 public:
     uAction *act;
@@ -306,6 +308,12 @@ extern void ( *su_keyObserver )( int sym, bool down, int origin );
 //! time (desktop: SDL3's timestamp; page: the browser's KeyboardEvent.timeStamp). -1 at any other time, or if the system
 //! gave no time. The camera report stamps camera keys with it.
 double su_KeyEventAge();
+//! while su_HandleEvent passes a key or mouse button on (also when a delayed one acts later, and when su_ClearKeys lets
+//! keys go): its keymap entry, and where the system says it came from (the numbers of su_keyObserver; the page: 0 for
+//! KeyboardEvent.isTrusted true, 1 for false). -1 and 3 at any other time: a command no key made. The camera report's
+//! inputs say which binding made each turn, brake and glance.
+int su_ActiveKeySym();
+int su_ActiveKeyOrigin();
 void su_HandleDelayedEvents( );				// set menu state
 
 void su_InputSync(); // tells the input system that a new frame has been drawn;

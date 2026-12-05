@@ -84,6 +84,7 @@ bool gDesktopClipKey( SDL_Event const & event ); // gBrowserDesktop.cpp
 #include "gWinZone.h"
 #include "gReplay.h"
 #include "gRecordLocal.h"
+#include "gRecordFormat.h"
 #include "gViewCapture.h"
 #include "eVoter.h"
 #include "tRecorder.h"
@@ -3089,9 +3090,27 @@ static void sg_ParseMap ( gParser * aParser, tString mapfile )
 
     con << tOutput( "$map_file_loading", mapfile );
 #endif
+    // a replay: the map file its recording game loaded, if the record holds it (a map of a server's own repository may
+    // not be found by its path); else, or if it does not load, the map by its path as before
+    std::string const & recorded = gReplay::MapFile( static_cast< char const * >( mapfile ) );
+    if ( !recorded.empty() )
+    {
+        if ( aParser->LoadAndValidateMapXML( "", recorded, mapfile ) )
+        {
+            std::printf( "REPLAY: the map from the record (%d bytes)\n", int( recorded.size() ) );
+            std::fflush( stdout );
+            return;
+        }
+        std::printf( "REPLAY: the record's map file did not load; the map by its path\n" );
+        std::fflush( stdout );
+    }
+
     mapFD = tResourceManager::openResource(mapuri, mapfile);
 
-    if (!mapFD || !aParser->LoadAndValidateMapXML("", mapFD, mapfile))
+    // the client's own recording keeps the bytes the game parsed (gRecordLocal.h MapLoaded)
+    bool const keep = sn_GetNetState() == nCLIENT && !gReplay::On();
+    std::string bytes;
+    if (!mapFD || !aParser->LoadAndValidateMapXML("", mapFD, mapfile, keep ? &bytes : nullptr, gRecord::Limits::kMaxMap))
     {
         if (mapFD)
             fclose(mapFD);
@@ -3117,6 +3136,8 @@ static void sg_ParseMap ( gParser * aParser, tString mapfile )
             throw tGenericException( errorMessage, errorTitle );
         }
     }
+    else if ( keep )
+        gRecordLocal::MapLoaded( static_cast< char const * >( mapfile ), bytes );
 
     if (mapFD)
         fclose(mapFD);
@@ -3532,8 +3553,9 @@ void gGame::StateUpdate(){
 
 #ifdef __EMSCRIPTEN__
             // a map that is not in the cache is fetched first (once; a failed
-            // fetch falls through to the native failure path)
-            if ( !sg_browserFetchTried && tResourceManager::BrowserPrefetchBegin( mapuri, mapfile ) )
+            // fetch falls through to the native failure path). A replay whose record holds the map file needs none
+            if ( !sg_browserFetchTried && gReplay::MapFile( static_cast< char const * >( mapfile ) ).empty() &&
+                 tResourceManager::BrowserPrefetchBegin( mapuri, mapfile ) )
             {
                 sg_browserFetchTried = true;
                 sg_browserFetchPending = true;
@@ -3813,6 +3835,11 @@ void gGame::StateUpdate(){
 // server line) sends its browser clients the setting; -1 everywhere else
 static REAL sg_respawnTime = -1;
 static nSettingItem< REAL > sg_respawnTimeConf( "RESPAWN_TIME", sg_respawnTime );
+
+bool sg_InPlay()
+{
+    return bool( sg_currentGame ) && sg_currentGame->GetState() == GS_PLAY;
+}
 
 bool sg_RespawnIn( ePlayerNetID const * player, REAL & seconds )
 {

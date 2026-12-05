@@ -62,14 +62,16 @@ struct gMenuState
     bool local;            // a game on this computer (Training): no room name
     std::string room;      // the room's name, plain, Latin-1
     bool teams;            // TEAMS: a team game, the player on a team
+    bool lineup;           // LINEUP: the room has the next round's lineup (gLineup.h)
     bool eventPage;        // EVENT PAGE: a tournament match watched
     bool invite;           // INVITE: the room has a link
     bool friends;          // FRIENDS: an account on a platform with friends
+    bool clips;            // CLIPS: the clip viewer can open now (gClipViewer.h: no live cycle of the player)
     std::vector< gMenuPlayer > players;
     std::string notice;    // the invite's answer under the lanes ("" none), and the link under it
     std::string link;
 
-    gMenuState(): local( false ), teams( false ), eventPage( false ), invite( false ), friends( false ) {}
+    gMenuState(): local( false ), teams( false ), lineup( false ), eventPage( false ), invite( false ), friends( false ), clips( false ) {}
 
     bool operator==( gMenuState const & o ) const;
 };
@@ -79,12 +81,14 @@ enum gMenuAct
 {
     gMenuAct_Resume,
     gMenuAct_Teams,
+    gMenuAct_Lineup,
     gMenuAct_EventPage,
     gMenuAct_Invite,
     gMenuAct_Friends,
     gMenuAct_Settings,
     gMenuAct_Leave,
-    gMenuAct_Player
+    gMenuAct_Player,
+    gMenuAct_Clips
 };
 
 struct gMenuLane
@@ -113,8 +117,8 @@ std::vector< gMenuGroup > gMenuGroups( std::vector< gMenuPlayer > const & player
 //! the players in the page's order (the arrows'): the groups' players one after the other
 std::vector< size_t > gMenuPlayerOrder( std::vector< gMenuPlayer > const & players );
 
-//! every lane in the page's focus order: RESUME, TEAMS, EVENT PAGE, INVITE, FRIENDS, SETTINGS, LEAVE THE GAME, then the
-//! players
+//! every lane in the page's focus order: RESUME, TEAMS, CLIPS, EVENT PAGE, INVITE, FRIENDS, SETTINGS, LEAVE THE GAME,
+//! then the players
 std::vector< gMenuLane > gMenuLanes( gMenuState const & state );
 
 //! the arrows (and Tab): the next lane up or down, round at the ends as the page's moveFocus goes
@@ -123,9 +127,9 @@ int gMenuMove( int selected, int count, bool up );
 //! the page's words (the page sends them in its language, host_menu; else the language files' English)
 struct gMenuWords
 {
-    std::string resume, teams, eventPage, invite, friends, settings, leave, players, training, you, bot, esc, yours, noTeam;
+    std::string resume, teams, lineup, eventPage, invite, friends, settings, leave, players, training, you, bot, esc, yours, noTeam, clips;
 
-    gMenuWords(): resume( "resume" ), teams( "teams" ), eventPage( "event page" ), invite( "invite" ), friends( "friends" ), settings( "settings" ), leave( "leave the game" ), players( "players" ), training( "training" ), you( "you" ), bot( "bot" ), esc( "esc" ), yours( "your team" ), noTeam( "no team" ) {}
+    gMenuWords(): resume( "resume" ), teams( "teams" ), lineup( "lineup" ), eventPage( "event page" ), invite( "invite" ), friends( "friends" ), settings( "settings" ), leave( "leave the game" ), players( "players" ), training( "training" ), you( "you" ), bot( "bot" ), esc( "esc" ), yours( "your team" ), noTeam( "no team" ), clips( "clips" ) {}
 
     bool operator==( gMenuWords const & o ) const;
 };

@@ -39,6 +39,7 @@ GNU General Public License for more details.
 #include "gViewReport.h"
 #include "gCycle.h"
 #include "gRouteGuide.h"
+#include "gLineup.h"
 #include "gHudFeed.h"
 #include "gHudChat.h"
 #include "eCamera.h"
@@ -598,6 +599,25 @@ static void MoveNotice( ePlatformMoveNotice const & notice )
         + ",\"reason\":" + JsonString( notice.reason ) + "}" );
 }
 
+// the next round's lineup: the page's LINEUP view. The room sends it on every
+// change; a new connection has none until its room sends one
+static bool sg_lineupOn = false;
+
+static void LineupState( gLineup::State const & state )
+{
+    sg_lineupOn = state.on;
+    Emit( "lineup", gLineup::Json( state ) );
+}
+
+static void LineupLoginLogout()
+{
+    if ( nCallbackLoginLogout::User() != 0 || !sg_lineupOn )
+        return;
+    sg_lineupOn = false;
+    Emit( "lineup", gLineup::Json( gLineup::State() ) );
+}
+static nCallbackLoginLogout sg_lineupLoginLogout( &LineupLoginLogout );
+
 // the console's scroll keys (MESS_UP/MESS_DOWN/MESS_END) page through the page's chat lines
 static void ChatScroll( int dir )
 {
@@ -622,12 +642,13 @@ void gBrowserApiInit()
     // every server hears so once per connection (message 381)
     ePlatform::SetMoveCallback( &MoveNotice );
     ePlatform::SetRouteGuideCallback( &gRouteGuide::OnRouteGuide );
+    gLineup::SetCallback( &LineupState );
 #ifdef __EMSCRIPTEN__
-    std::string const capabilities = std::string( ePLATFORM_CAPABILITY_MOVE ) + " " + ePLATFORM_CAPABILITY_ROUTE + " " + gVIEW_CAPABILITY;
+    std::string const capabilities = std::string( ePLATFORM_CAPABILITY_MOVE ) + " " + ePLATFORM_CAPABILITY_ROUTE + " " + gVIEW_CAPABILITY + " " + gVIEW_INPUT_CAPABILITY + " " + gLineup::CAPABILITY;
 #else
     // the desktop client: UTF-8 chat too, and it says what it is
     std::string const capabilities = std::string( ePLATFORM_CAPABILITY_UTF8 ) + " " + ePLATFORM_CAPABILITY_MOVE + " " + ePLATFORM_CAPABILITY_ROUTE + " " + ePLATFORM_CAPABILITY_DESKTOP + " " +
-                                     gVIEW_CAPABILITY;
+                                     gVIEW_CAPABILITY + " " + gVIEW_INPUT_CAPABILITY + " " + gLineup::CAPABILITY;
 #endif
     ePlatform::SetClientCapabilities( tString( capabilities.c_str() ) );
 }
@@ -1572,6 +1593,8 @@ void gBrowserApiCall( std::string const & name, std::vector< std::string > const
     else if ( name == "aa_replay_view" ) aa_replay_view( s(0) );
     else if ( name == "aa_replay_fly" ) aa_replay_fly( n(0), d(1), d(2), d(3), d(4), d(5), n(6) );
     else if ( name == "aa_replay_glance" ) aa_replay_glance( n(0), n(1) );
+    // the round being recorded as it is now: a recordRound event, as in the browser
+    else if ( name == "aa_record_flush" ) aa_record_flush();
 }
 #endif
 
