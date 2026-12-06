@@ -8,7 +8,9 @@
 #       Makes the local tag desktop.N (default: the next rebuild of K's version, refused when a newer version is tagged) on the commit of desktop.K, and nothing else.
 #       Push the tag to run desktop-release.yml, which builds, tests and publishes it as for every release.
 #   data_rebuild.sh local <desktop.K|commit> <N> <out folder>
-#       Builds the Linux packages of desktop.N from that source here, in Docker (image AA_SDL3_IMAGE, default aa-sdl3; the signature checks in
+#       Builds the Linux packages of desktop.N from that source here, in Docker (image AA_SDL3_IMAGE, default aa-sdl3-focal, the release's: web/docker/sdl3.Dockerfile; without the
+#       WebKitGTK 4.1 page helper, which the release builds in aa-sdl3 (build_page_host_linux.sh). A source from before the Ubuntu 20.04 build
+#       (no desktop/release/build_page_host_linux.sh) builds only in aa-sdl3: AA_SDL3_IMAGE=aa-sdl3. The signature checks in
 #       ubuntu:24.04), runs the release tests
 #       (the unit tests, test_verify_manifest.sh, a signed manifest checked with the key list), and leaves the packages, the image, the public
 #       key and the manifest in <out folder>. Use throwaway keys only (desktop/release/README.md, "Tests"):
@@ -78,7 +80,7 @@ local)
   echo "desktop.$n: data-only rebuild of $from ($commit)"
   # shellcheck disable=SC2086
   MSYS_NO_PATHCONV=1 docker run --rm -e N="$n" -e DESKTOP_L2_RELEASE_KEY -e DESKTOP_MINISIGN_KEY -e DESKTOP_SHUFFLE_SEED -e SHUFFLE_LINK \
-    $keys $challenge -v "${DATA_REBUILD_VOLUME:-rc-data-rebuild-deps}:/out" -v "$w:/o" "${AA_SDL3_IMAGE:-aa-sdl3}" bash -c \
+    $keys $challenge -v "${DATA_REBUILD_VOLUME:-rc-data-rebuild-deps}:/out" -v "$w:/o" "${AA_SDL3_IMAGE:-aa-sdl3-focal}" bash -c \
     "mkdir -p /tmp/r && tar -C /tmp/r -xf /o/src.tar desktop/release/data_rebuild.sh && tr -d '\r' < /tmp/r/desktop/release/data_rebuild.sh > /tmp/dr.sh && bash /tmp/dr.sh inside"
   MSYS_NO_PATHCONV=1 docker run --rm -e DESKTOP_MINISIGN_KEY -v "$w:/o" ubuntu:24.04 bash -c     "mkdir -p /tmp/r && tar -C /tmp/r -xf /o/src.tar desktop/release/data_rebuild.sh && tr -d '\r' < /tmp/r/desktop/release/data_rebuild.sh > /tmp/dr.sh && bash /tmp/dr.sh inside-sign"
   ;;

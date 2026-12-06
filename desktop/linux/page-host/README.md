@@ -1,7 +1,7 @@
 # The page on the Linux client
 
-Linux uses the system's WebKitGTK 4.1 in a helper process, with an install screen when it is missing.
-No library of WebKit ships with the game.
+Linux uses the system's WebKitGTK 4.1 in a helper process, or WebKitGTK 4.0 on older systems (Ubuntu 20.04, Debian 11),
+with an install screen when it is missing. No library of WebKit ships with the game.
 
 ## How it works
 
@@ -9,6 +9,13 @@ No library of WebKit ships with the game.
   `libwebkit2gtk-4.1.so.0`, GTK 3 and their libraries, and none of the game's. It starts without `LD_PRELOAD` and
   without the game's and the AppImage's folders in `LD_LIBRARY_PATH` (the launcher puts `app/lib` there), so none of
   our copies reach it; the player's own folders stay. It is built on Ubuntu 22.04 (glibc 2.35).
+- `retrocycles-page-host-4.0` lies beside it: the same source built on Ubuntu 20.04 against `libwebkit2gtk-4.0.so.37`
+  (libsoup 2), for the systems whose packages have no WebKitGTK 4.1. Every call of `page_host.cpp` is in both APIs.
+  The game checks the 4.1 helper first (`--check`); where the loader cannot find its libraries (or the helper is not
+  there), it checks the 4.0 helper and uses it if that one can run. When neither can, the install screen speaks of the
+  WebKitGTK this system's packages have (`gPageWireOlderWebKit`: the code names focal and bullseye in os-release).
+  Ubuntu 20.04 has WebKitGTK 2.38.6, which Ubuntu no longer updates; the page itself runs there as on 4.1 (no CSS
+  nesting, which the built page does not use).
 - WebKitGTK draws the page into a `GtkOffscreenWindow`. On GTK's damage the helper copies the changed rows to shared
   memory (a memfd, 3840x2160 at most; a bigger window stretches the page) and sends their numbers over the socket. The
   game copies them out and acks; then the helper may write the next frame.
@@ -48,8 +55,10 @@ No library of WebKit ships with the game.
 
 ## Build
 
-`build.sh <source root> <out>` (in `aa-sdl3`, which has `libwebkit2gtk-4.1-dev`); `desktop/release/build_client_linux.sh`
-calls it and copies `/page` to `data/page`. `make_package.py` marks the helper executable in both packages.
+`build.sh <source root> <out> [4.1|4.0]`: 4.1 in `aa-sdl3` (`libwebkit2gtk-4.1-dev`), 4.0 in `aa-sdl3-focal`
+(`libwebkit2gtk-4.0-dev`). `desktop/release/build_client_linux.sh` builds the helper of the image it runs in (the release
+runs it in `aa-sdl3-focal`) and copies `/page` to `data/page`; `desktop/release/build_page_host_linux.sh` adds the 4.1
+helper from `aa-sdl3`. `make_package.py` marks both helpers executable in both packages.
 
 The helper serves the page's HTML with the policy of `content-security-policy.txt` (`desktop/win/build_page.sh`) as a
 `Content-Security-Policy` header when the player's WebKitGTK is 2.36 or later; the page has it as a `<meta>` in any case.

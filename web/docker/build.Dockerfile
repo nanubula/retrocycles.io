@@ -7,7 +7,14 @@
 # find when aa-sdl3 builds them.
 # ubuntu:22.04, pinned by the digest of its multi-platform index: a release build starts from the same image each time. To move it
 # to a newer 22.04 image: docker buildx imagetools inspect ubuntu:22.04, and take the "Digest:" line.
-FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+#
+# The Linux client is built on Ubuntu 20.04 (glibc 2.31), so that it runs there and on every newer system: aa-build-focal,
+#
+#   docker build -t aa-build-focal --build-arg BASE=ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214 -f web/docker/build.Dockerfile web/docker
+#
+# (pinned the same way; desktop-release.yml names it). The Windows build and aa-sdl3 stay on 22.04.
+ARG BASE=ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     autoconf automake libtool pkg-config bison patch bzip2 make g++ \

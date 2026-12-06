@@ -14,7 +14,7 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
 
-/* The page over the game window on Linux (the system's WebKitGTK 4.1 in a helper
+/* The page over the game window on Linux (the system's WebKitGTK 4.1, or 4.0 on older systems, in a helper
    process, an install screen where it is missing). WebKitGTK cannot sit in an SDL window, so it draws off-screen in
    retrocycles-page-host (desktop/linux/page-host), a process with none of the game's libraries: the distro's GTK
    never meets our copies. Its frames come through shared memory, and the game lays the newest one over its own frame
@@ -96,18 +96,19 @@ static void sg_Log( char const * format, ... )
 
 // ---- the helper and its libraries ---------------------------------------------------------------------------------
 
-static std::string sg_HelperPath()
+// the helper of that name beside the game (gPageWireHelper, gPageWireHelperOlder); empty if there is none to try
+static std::string sg_HelperPath( char const * name )
 {
 #ifdef AA_DESKTOP_TEST_BUILD
-    // a test build can name another one
+    // a test build can name another one, and then tries only that
     char const * other = getenv( "RC_PAGE_HOST" );
     if ( other && *other )
-        return other;
+        return strcmp( name, gPageWireHelper ) == 0 ? std::string( other ) : std::string();
 #endif
     char exe[4096] = { 0 };
     ssize_t const n = readlink( "/proc/self/exe", exe, sizeof( exe ) - 1 );
     std::string const path = n > 0 ? std::string( exe, n ) : std::string( "./armagetronad" );
-    return path.substr( 0, path.rfind( '/' ) ) + "/retrocycles-page-host";
+    return path.substr( 0, path.rfind( '/' ) ) + "/" + name;
 }
 
 extern char ** environ;
@@ -147,28 +148,39 @@ namespace
 {
 struct gHelperCheck
 {
-    bool done = false, ok = false, libraryMissing = false;
-    std::string why, missing, version;
+    bool done = false, ok = false, libraryMissing = false, absent = false;
+    std::string helper, why, missing, version;
 };
 gHelperCheck sg_check;
 }
 
-// the helper with --check: the loader finds its libraries and it says WebKitGTK's version, or the loader names what is missing
-static void sg_Check()
+static std::string sg_OsRelease()
 {
-    sg_check = gHelperCheck();
-    sg_check.done = true;
-    std::string const helper = sg_HelperPath();
-    if ( access( helper.c_str(), X_OK ) != 0 )
+    std::ifstream file( "/etc/os-release" );
+    if ( !file )
+        file.open( "/usr/lib/os-release" );
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+// a helper with --check: the loader finds its libraries and it says WebKitGTK's version, or the loader names what is missing
+static gHelperCheck sg_CheckHelper( std::string const & helper )
+{
+    gHelperCheck check;
+    check.done = true;
+    check.helper = helper;
+    if ( helper.empty() || access( helper.c_str(), X_OK ) != 0 )
     {
-        sg_check.why = "the page helper is missing";
-        return;
+        check.absent = true;
+        check.why = "the page helper is missing";
+        return check;
     }
     int out[2];
     if ( pipe2( out, O_CLOEXEC ) != 0 )
     {
-        sg_check.why = "no pipe";
-        return;
+        check.why = "no pipe";
+        return check;
     }
     std::vector< char * > env = sg_CleanEnvironment();
     char checkArg[] = "--check";
@@ -185,8 +197,8 @@ static void sg_Check()
     if ( pid < 0 )
     {
         close( out[0] );
-        sg_check.why = "no process";
-        return;
+        check.why = "no process";
+        return check;
     }
     std::string said;
     double const until = sg_Now() + 5;
@@ -212,8 +224,8 @@ static void sg_Check()
         {
             kill( pid, SIGKILL );
             waitpid( pid, &status, 0 );
-            sg_check.why = "the page helper did not answer its check";
-            return;
+            check.why = "the page helper did not answer its check";
+            return check;
         }
     }
     while ( !said.empty() && ( said.back() == '\n' || said.back() == '\r' ) )
@@ -221,9 +233,9 @@ static void sg_Check()
     int const code = WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
     if ( code == 0 )
     {
-        sg_check.ok = true;
-        sg_check.version = said;
-        return;
+        check.ok = true;
+        check.version = said;
+        return check;
     }
     // ld.so: "...: error while loading shared libraries: libwebkit2gtk-4.1.so.0: cannot open shared object file: ..."
     std::string const mark = "error while loading shared libraries: ";
@@ -231,13 +243,29 @@ static void sg_Check()
     if ( code == gPageWireExitMissing && at != std::string::npos )
     {
         size_t const from = at + mark.size();
-        sg_check.missing = said.substr( from, said.find( ':', from ) - from );
-        sg_check.libraryMissing = true;
-        sg_check.why = "WebKitGTK 4.1 is not installed (" + sg_check.missing + " is missing)";
-        return;
+        check.missing = said.substr( from, said.find( ':', from ) - from );
+        check.libraryMissing = true;
+        check.why = "WebKitGTK is not installed (" + check.missing + " is missing)";
+        return check;
     }
-    sg_check.why = "the page helper failed its check (" + std::to_string( code ) + ")";
+    check.why = "the page helper failed its check (" + std::to_string( code ) + ")";
     sg_Log( "the check said: %s", said.substr( 0, 300 ).c_str() );
+    return check;
+}
+
+// the 4.1 helper; where its WebKitGTK is missing (or the helper is), the 4.0 helper if the build has one. When neither can
+// run, the answer is the one of the WebKitGTK this system's packages have
+static void sg_Check()
+{
+    sg_check = sg_CheckHelper( sg_HelperPath( gPageWireHelper ) );
+    if ( sg_check.ok || !( sg_check.libraryMissing || sg_check.absent ) )
+        return;
+    std::string const older = sg_HelperPath( gPageWireHelperOlder );
+    if ( older.empty() || access( older.c_str(), X_OK ) != 0 )
+        return;
+    gHelperCheck const other = sg_CheckHelper( older );
+    if ( other.ok || gPageWireOlderWebKit( sg_OsRelease() ) )
+        sg_check = other;
 }
 
 static gHelperCheck const & sg_Checked()
@@ -246,7 +274,7 @@ static gHelperCheck const & sg_Checked()
     {
         sg_Check();
         if ( sg_check.ok )
-            sg_Log( "%s", sg_check.version.c_str() );
+            sg_Log( "%s%s", sg_check.version.c_str(), sg_check.helper == sg_HelperPath( gPageWireHelperOlder ) ? " (the WebKitGTK 4.0 helper)" : "" );
         else
             sg_Log( "no page: %s", sg_check.why.c_str() );
     }
@@ -271,12 +299,7 @@ void gPageHostLinuxCheckAgain()
 
 std::string gPageHostLinuxInstallCommand()
 {
-    std::ifstream file( "/etc/os-release" );
-    if ( !file )
-        file.open( "/usr/lib/os-release" );
-    std::stringstream text;
-    text << file.rdbuf();
-    return gPageWireInstallCommand( text.str() );
+    return gPageWireInstallCommand( sg_OsRelease() );
 }
 
 void gPageHostLinuxCopy( std::string const & text )
@@ -543,7 +566,7 @@ static bool sg_Spawn()
 #else
     h->sandbox = true;
 #endif
-    std::string const helper = sg_HelperPath();
+    std::string const helper = sg_Checked().helper;
     // the argument list is made before the fork: the child only execs
     std::string a[8] = { helper, std::to_string( pair[1] ), std::to_string( shm ), sg_folder, sg_data, std::to_string( sg_viewWidth ),
                          std::to_string( sg_viewHeight ), h->sandbox ? "1" : "0" };
@@ -646,7 +669,7 @@ static void sg_Pump()
         return;
     }
     if ( code == gPageWireExitMissing )
-        return sg_Fail( "WebKitGTK 4.1 is not installed" );
+        return sg_Fail( "WebKitGTK is not installed" );
     sg_Fail( !answered && code < 0 ? "the page helper did not answer" : "the page helper did not start (" + std::to_string( code ) + ")" );
 }
 

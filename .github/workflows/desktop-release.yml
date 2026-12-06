@@ -250,10 +250,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
+      # the client, the launcher and the WebKitGTK 4.0 page helper are built on Ubuntu 20.04 (aa-sdl3-focal), so that they run
+      # on glibc 2.31 and newer; the WebKitGTK 4.1 helper on 22.04 (aa-sdl3), which has its headers. ubuntu:20.04 is pinned by
+      # the digest of its multi-platform index (web/docker/build.Dockerfile says how to move it)
       - name: Images
         run: |
           docker build -t aa-build -f web/docker/build.Dockerfile web/docker
           docker build -t aa-sdl3 -f web/docker/sdl3.Dockerfile web/docker
+          docker build -t aa-build-focal --build-arg BASE=ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214 -f web/docker/build.Dockerfile web/docker
+          docker build -t aa-sdl3-focal --build-arg BUILD_IMAGE=aa-build-focal --build-arg WEBKIT=4.0 -f web/docker/sdl3.Dockerfile web/docker
       - name: L2 release key, as data
         env:
           DESKTOP_L2_RELEASE_KEY: ${{ secrets.DESKTOP_L2_RELEASE_KEY }}
@@ -273,8 +278,9 @@ jobs:
           mkdir -p build/l2 build/page
           bash desktop/win/build_page.sh "$PWD/build/page"
           cp desktop/win/platform.production.json build/page/platform.json
-          docker run --rm -e BUILD_L2_INC=/l2/gIntegrityReleaseKey.inc -e BUILD_SHUFFLE_SEED=/l2/shuffle-seed.txt -e SHUFFLE_LINK=1 -v "$PWD/build/l2:/l2:ro" -v "$PWD/build/src.tar:/src.tar:ro" -v "$PWD/build/dist:/dist" -v "$PWD/build/page:/page:ro" -v "$PWD/desktop/release:/w:ro" aa-sdl3 bash /w/build_client_linux.sh
-          docker run --rm -v "$PWD:/r" -w /r aa-sdl3 bash -c "bash desktop/release/build_launcher.sh linux build/launcher && bash desktop/release/package_release.sh linux build/dist build/launcher $n build/out"
+          docker run --rm -e BUILD_L2_INC=/l2/gIntegrityReleaseKey.inc -e BUILD_SHUFFLE_SEED=/l2/shuffle-seed.txt -e SHUFFLE_LINK=1 -v "$PWD/build/l2:/l2:ro" -v "$PWD/build/src.tar:/src.tar:ro" -v "$PWD/build/dist:/dist" -v "$PWD/build/page:/page:ro" -v "$PWD/desktop/release:/w:ro" aa-sdl3-focal bash /w/build_client_linux.sh
+          docker run --rm -v "$PWD/build/src.tar:/src.tar:ro" -v "$PWD/build/dist:/dist" -v "$PWD/desktop/release:/w:ro" aa-sdl3 bash /w/build_page_host_linux.sh
+          docker run --rm -v "$PWD:/r" -w /r aa-sdl3-focal bash -c "bash desktop/release/build_launcher.sh linux build/launcher && bash desktop/release/check_glibc.sh 2.31 3.4.28 build/dist/armagetronad build/dist/armagetronad-classic build/launcher && bash desktop/release/package_release.sh linux build/dist build/launcher $n build/out"
           sudo chown -R "$(id -u):$(id -g)" build
       - name: The code image for the servers
         run: bash desktop/release/record_image.sh build/dist/armagetronad/armagetronad ${{ needs.check.outputs.number }} linux-x64 build/out

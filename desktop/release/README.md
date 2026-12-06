@@ -340,7 +340,9 @@ the commit of the new version's tag (`git ls-remote --tags https://github.com/ac
 | File | What |
 |---|---|
 | `build_launcher.sh` | the launcher, for each system |
-| `build_client_linux.sh` | the Linux game folder (`desktop/win/build_client_win.sh` for Windows) |
+| `build_client_linux.sh` | the Linux game folder (`desktop/win/build_client_win.sh` for Windows), in `aa-sdl3-focal` (Ubuntu 20.04) |
+| `build_page_host_linux.sh` | the WebKitGTK 4.1 page helper into the Linux game folders, in `aa-sdl3` (Ubuntu 22.04) |
+| `check_glibc.sh` | no file of the Linux packages needs a newer glibc or libstdc++ than Ubuntu 20.04 has |
 | `version.sh` | a release's version and its N, one from the other; `tag` makes the next release's tag |
 | `deps.sh` | the versions, sums and configure options of libcurl, libxml2 and FreeType (and its font drivers), for both builds |
 | `make_package.py` | `stage` the layout, `pack` the zip, tarball and sidecar json. The portable zip is also the update package: the client takes only what is under `app/`. |
@@ -372,7 +374,11 @@ libcurl that the updater loads (`gDesktopUpdateFetch.cpp`) and the system's GnuT
 stops if the exe needs a shared libcurl, libxml2 or nettle, or exports one of their symbols.
 
 `app/lib` holds SDL3, SDL3_image, SDL3_mixer, libpng16 and libxmp. From the system the game needs the C and C++
-libraries, zlib, GnuTLS, GL/GLES and X; the page helper needs WebKitGTK 4.1 (`desktop/linux/page-host`). WebKit's sandbox
+libraries, zlib, GnuTLS, GL/GLES and X; the page helper needs WebKitGTK 4.1, or 4.0 on Ubuntu 20.04 and Debian 11
+(`desktop/linux/page-host`). The game, the launcher and the 4.0 helper are built on Ubuntu 20.04 (`aa-sdl3-focal`), so the
+packages need glibc 2.31 and the libstdc++ of GCC 10 or newer (`check_glibc.sh` checks it in the release). The 4.1
+helper is built on 22.04, the oldest release with WebKitGTK 4.1. SDL3 there loads the player's libdecor for Wayland window
+frames; Ubuntu 20.04 has none, so `aa-sdl3-focal` builds its headers. WebKit's sandbox
 uses the system's bubblewrap and namespaces; where they cannot run, the helper finds out before WebKit starts and runs
 the page without the sandbox.
 
@@ -391,12 +397,14 @@ publishes its own sums, the pinned sum agrees with them. Where it does not, the 
 | WebView2 SDK 1.0.4314.35 | `build_client_win.sh` | the SHA-512 of nuget.org's catalog entry |
 | SDL2, SDL3 and their _image and _mixer, mingw devel archives | `build_client_win.sh` | the digests of the GitHub release assets |
 | SDL3, SDL3_image, SDL3_mixer sources | `build_deps_mac.sh`, `web/docker/sdl3.Dockerfile` | the commit of each release tag |
+| libdecor 0.2.2 source (headers only, Ubuntu 20.04) | `web/docker/sdl3.Dockerfile` | the commit of the release tag |
 | Khronos GLES and KHR headers | `build_deps_mac.sh` | first download, from one commit of each registry |
 | Electron v42.0.0 darwin-arm64 (ANGLE) | `build_deps_mac.sh` | the release's `SHASUMS256.txt` |
 | ANGLE's LICENSE | `build_deps_mac.sh` | first download, from one commit |
 | appimagetool 1.9.1, type2-runtime 20251108 | `build_appimage.sh` | the digests of the GitHub release assets |
 | jsign 7.6 | `desktop-release.yml` | the digest of the GitHub release asset; the same bytes as on Maven Central |
 | ubuntu:22.04, the base of aa-build | `web/docker/build.Dockerfile` | the digest of the image index on Docker Hub (the Dockerfile says how to move it) |
+| ubuntu:20.04, the base of aa-build-focal | `desktop-release.yml` (`BASE` of `web/docker/build.Dockerfile`) | the digest of the image index on Docker Hub |
 
 A new version needs its new sum in the script, from the same source. `build_client_win.sh` and `build_client_linux.sh` (with a volume at `/out`) rebuild a library when its version changes.
 

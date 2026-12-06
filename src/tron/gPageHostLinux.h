@@ -37,6 +37,11 @@ static size_t const gPageWireShmBytes = size_t( gPageWireMaxWidth ) * gPageWireM
 // the helper's exit codes the game tells apart (127: the loader found no WebKitGTK)
 static int const gPageWireExitMissing = 127, gPageWireExitWebProcess = 4;
 
+// the helpers beside the game: one for WebKitGTK 4.1 (libsoup 3), and one for the WebKitGTK 4.0 (libsoup 2) of older
+// systems such as Ubuntu 20.04 and Debian 11, from the same source. The game takes the 4.1 one when its libraries are there
+static char const * const gPageWireHelper = "retrocycles-page-host";
+static char const * const gPageWireHelperOlder = "retrocycles-page-host-4.0";
+
 // WebKit's sandbox: its web process and D-Bus proxy run in bubblewrap, at the paths the distributions' WebKitGTK is
 // built with
 static char const * const gPageWireBwrap = "/usr/bin/bwrap";
@@ -106,7 +111,11 @@ private:
     bool broken_ = false;
 };
 
-//! what installs WebKitGTK 4.1 on the system /etc/os-release describes (its text); empty if the family is unknown
+//! whether the system /etc/os-release describes has only WebKitGTK 4.0 in its packages (Ubuntu 20.04 and the
+//! distributions made from it, Debian 11): its WebKitGTK is the older helper's
+bool gPageWireOlderWebKit( std::string const & osRelease );
+//! what installs WebKitGTK on the system /etc/os-release describes (its text): 4.1, or 4.0 where the packages have
+//! only that; empty if the family is unknown
 std::string gPageWireInstallCommand( std::string const & osRelease );
 //! the command for each family the install screen lists, one "Name: command" per line
 std::string gPageWireInstallCommands();
@@ -122,7 +131,7 @@ std::vector< std::string > gPageWireSandboxProbe( std::string const & run, bool 
 
 //! the helper cannot start because a library is missing: the install screen applies
 bool gPageHostLinuxLibraryMissing();
-//! the library the loader did not find, as it says (libwebkit2gtk-4.1.so.0), or empty
+//! the library the loader did not find, as it says (libwebkit2gtk-4.1.so.0 or libwebkit2gtk-4.0.so.37), or empty
 std::string const & gPageHostLinuxMissingName();
 //! looks for the helper and its libraries again (after an install)
 void gPageHostLinuxCheckAgain();

@@ -71,7 +71,7 @@ export const SYSTEM_NAME: Record<System, string> = { windows: "Windows", macos: 
 const NEEDS: Record<System, string> = {
   windows: "Windows 10 or 11, 64-bit.",
   macos: "macOS 11 or later, Apple silicon (M1 or later).",
-  linux: "64-bit PC (x86_64), with WebKitGTK 4.1."
+  linux: "64-bit PC (x86_64), Ubuntu 20.04, Debian 11 or newer, with WebKitGTK."
 };
 
 // the app's name, in both packages: the Classic package installs as Retrocycles too, and replaces the other
@@ -243,6 +243,7 @@ function browserGame(edition: Edition): string {
 const DISTROS: [string, string][] = [
   // the same commands as the game's install screen (src/tron/gPageHostLinuxWire.cpp)
   ["Debian, Ubuntu, Mint, Pop!_OS", "sudo apt install libwebkit2gtk-4.1-0"],
+  ["Ubuntu 20.04, Debian 11, Mint 20", "sudo apt install libwebkit2gtk-4.0-37"],
   ["Fedora", "sudo dnf install webkit2gtk4.1"],
   ["Arch, Manjaro, EndeavourOS", "sudo pacman -S webkit2gtk-4.1"],
   ["openSUSE", "sudo zypper install libwebkit2gtk-4_1-0"]

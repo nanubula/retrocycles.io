@@ -95,6 +95,36 @@ TEST_SUITE( "PageHostLinux" )
                 CHECK( gPageWireInstallCommand( "ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n" ) == "sudo zypper install libwebkit2gtk-4_1-0" );
             }
         }
+        GIVEN( "the os-release files of systems whose packages have only WebKitGTK 4.0" )
+        {
+            std::string const ubuntu = "NAME=\"Ubuntu\"\nVERSION_ID=\"20.04\"\nID=ubuntu\nID_LIKE=debian\nVERSION_CODENAME=focal\nUBUNTU_CODENAME=focal\n";
+            std::string const mint = "NAME=\"Linux Mint\"\nVERSION_ID=\"20.3\"\nID=linuxmint\nID_LIKE=ubuntu\nVERSION_CODENAME=una\nUBUNTU_CODENAME=focal\n";
+            std::string const debian = "ID=debian\nVERSION_ID=\"11\"\nVERSION_CODENAME=bullseye\n";
+            std::string const lmde = "ID=linuxmint\nID_LIKE=debian\nVERSION_CODENAME=elsie\nDEBIAN_CODENAME=bullseye\n";
+            THEN( "they get the 4.0 package" )
+            {
+                CHECK( gPageWireOlderWebKit( ubuntu ) );
+                CHECK( gPageWireOlderWebKit( mint ) );
+                CHECK( gPageWireOlderWebKit( debian ) );
+                CHECK( gPageWireOlderWebKit( lmde ) );
+                CHECK( gPageWireOlderWebKit( "ID=debian\r\nVERSION_ID=\"11\"\r\n" ) );
+                CHECK( gPageWireInstallCommand( ubuntu ) == "sudo apt install libwebkit2gtk-4.0-37" );
+                CHECK( gPageWireInstallCommand( mint ) == "sudo apt install libwebkit2gtk-4.0-37" );
+                CHECK( gPageWireInstallCommand( debian ) == "sudo apt install libwebkit2gtk-4.0-37" );
+                CHECK( gPageWireInstallCommand( lmde ) == "sudo apt install libwebkit2gtk-4.0-37" );
+            }
+            THEN( "newer releases keep the 4.1 package" )
+            {
+                std::string const jammy = "ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"22.04\"\nVERSION_CODENAME=jammy\nUBUNTU_CODENAME=jammy\n";
+                std::string const bookworm = "ID=debian\nVERSION_ID=\"12\"\nVERSION_CODENAME=bookworm\n";
+                CHECK_FALSE( gPageWireOlderWebKit( jammy ) );
+                CHECK_FALSE( gPageWireOlderWebKit( bookworm ) );
+                CHECK_FALSE( gPageWireOlderWebKit( "ID=fedora\nVERSION_ID=41\n" ) );
+                CHECK_FALSE( gPageWireOlderWebKit( "" ) );
+                CHECK( gPageWireInstallCommand( jammy ) == "sudo apt install libwebkit2gtk-4.1-0" );
+                CHECK( gPageWireInstallCommand( bookworm ) == "sudo apt install libwebkit2gtk-4.1-0" );
+            }
+        }
         GIVEN( "a distribution of no known family, or no file" )
         {
             THEN( "there is no command" )
@@ -109,6 +139,7 @@ TEST_SUITE( "PageHostLinux" )
             THEN( "it names every family's command" )
             {
                 CHECK( all.find( "apt install libwebkit2gtk-4.1-0" ) != std::string::npos );
+                CHECK( all.find( "Ubuntu 20.04, Debian 11, Linux Mint 20: sudo apt install libwebkit2gtk-4.0-37" ) != std::string::npos );
                 CHECK( all.find( "dnf install webkit2gtk4.1" ) != std::string::npos );
                 CHECK( all.find( "pacman -S webkit2gtk-4.1" ) != std::string::npos );
                 CHECK( all.find( "zypper install libwebkit2gtk-4_1-0" ) != std::string::npos );

@@ -1,5 +1,7 @@
 #!/bin/bash
-# Builds the Linux client for packages, in the aa-sdl3 image.
+# Builds the Linux client for packages, in the aa-sdl3-focal image (Ubuntu 20.04: the client runs on glibc 2.31 and newer).
+# The page helper it builds is the one the image's WebKitGTK allows: retrocycles-page-host-4.0 there, retrocycles-page-host
+# in aa-sdl3 (Ubuntu 22.04, WebKitGTK 4.1). The release puts the other one in beside it (desktop-release.yml).
 #
 # In:  /src.tar (git archive of the source)
 #      /page, if mounted: the page folder (desktop/win/build_page.sh), as data/page
@@ -115,9 +117,12 @@ cp -a "$conf" $P/config
 cp /tmp/s/web/wasm/browser_keys.cfg $P/config/browser_keys.cfg
 # the desktop packages' settings read at every start (no control help)
 cp /tmp/s/desktop/desktop.cfg $P/config/desktop.cfg
-# the page and its helper (the system's WebKitGTK 4.1 in a process of its own, desktop/linux/page-host)
+# the page and its helper (the system's WebKitGTK in a process of its own, desktop/linux/page-host)
 if [ -f /page/index.html ]; then rm -rf $P/data/page; cp -r /page $P/data/page; chmod -R u=rwX,go=rX $P/data/page; fi
-bash /tmp/s/desktop/linux/page-host/build.sh /tmp/s $P/retrocycles-page-host
+helpers=""
+if pkg-config --exists webkit2gtk-4.1; then bash /tmp/s/desktop/linux/page-host/build.sh /tmp/s $P/retrocycles-page-host 4.1; helpers="$helpers retrocycles-page-host"; fi
+if pkg-config --exists webkit2gtk-4.0; then bash /tmp/s/desktop/linux/page-host/build.sh /tmp/s $P/retrocycles-page-host-4.0 4.0; helpers="$helpers retrocycles-page-host-4.0"; fi
+[ -n "$helpers" ] || { echo "the image has no WebKitGTK headers: no page helper"; exit 1; }
 
 # the libraries a player may not have. What the system must have stays out: the C library, GL, X, sound servers, GnuTLS.
 cp -L /usr/local/lib/libSDL3.so.0 /usr/local/lib/libSDL3_image.so.0 /usr/local/lib/libSDL3_mixer.so.0 $P/lib/
@@ -130,5 +135,5 @@ strip $P/lib/* 2>/dev/null || true
 rm -rf $P-classic && cp -a $P $P-classic
 cp /tmp/s/desktop/classic/classic.cfg $P-classic/config/classic.cfg
 echo "needs:"; LD_LIBRARY_PATH=$P/lib ldd $P/armagetronad | grep -E "not found|=> /(usr/)?lib" | awk '{print $1}' | sort | tr '\n' ' '; echo
-echo "page helper needs:"; objdump -p $P/retrocycles-page-host | awk '/NEEDED/ {print $2}' | tr '\n' ' '; echo
+for h in $helpers; do echo "$h needs:"; objdump -p $P/$h | awk '/NEEDED/ {print $2}' | tr '\n' ' '; echo; done
 du -sh $P

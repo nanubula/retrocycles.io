@@ -146,6 +146,8 @@ test("the first start: the unsigned steps go with one flag per system; Linux alw
   assert.match(unsigned, /chmod \+x retrocycles-0\.9\.1-linux-x64-classic\.AppImage/);
   assert.match(unsigned, /\.\/Retrocycles\/retrocycles</);
   assert.match(unsigned, /sudo apt install libwebkit2gtk-4\.1-0/);
+  // Ubuntu 20.04 and Debian 11 have only WebKitGTK 4.0: the game's older page helper
+  assert.match(unsigned, /sudo apt install libwebkit2gtk-4\.0-37/);
   const signed = renderFirstStart("standard", r, { windows: false, macos: false });
   assert.ok(!/Windows protected|Run anyway|Open Anyway|quarantine|Smart App Control/.test(signed));
   assert.match(signed, /chmod \+x retrocycles-0\.9\.1-linux-x64\.AppImage/);

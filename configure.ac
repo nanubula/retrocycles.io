@@ -782,6 +782,11 @@ fi
 fi # krawall
 fi # armamain
 
+dnl dlopen and the pthread functions the code calls itself: in the C library since glibc 2.34, in libdl and
+dnl libpthread before (Ubuntu 20.04, the Linux desktop release's build system, has glibc 2.31)
+AC_SEARCH_LIBS([dlopen], [dl])
+AC_SEARCH_LIBS([pthread_create], [pthread])
+
 dnl *************************************************
 dnl         WebRTC DataChannel transport
 dnl *************************************************

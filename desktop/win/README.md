@@ -109,7 +109,7 @@ sign-in opens in the player's browser).
 `src/tron/gBrowserDesktop.cpp` replaces `MainMenu()` while a page runs. `src/tron/gPageHostWin32.cpp` is the WebView2
 composition controller, with the origin `https://desktop.retrocycles.invalid` and its data in `var/webview`. With no runtime, a
 runtime that refuses or does not answer in 30 s, or no page folder, the game shows the classic menus, and a notice once
-(`INTERFACE_PAGE_NOTICE`). Linux uses the system's WebKitGTK 4.1 in a helper process (`desktop/linux/page-host/README.md`), and
+(`INTERFACE_PAGE_NOTICE`). Linux uses the system's WebKitGTK (4.1, or 4.0 on older systems) in a helper process (`desktop/linux/page-host/README.md`), and
 macOS uses WKWebView (`desktop/mac/README.md`).
 
 Each part is the page's (1) or classic (0): `INTERFACE_MENU` (default 1), `INTERFACE_CHAT`, `INTERFACE_SCORES`,

@@ -14,7 +14,7 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 GNU General Public License for more details.
 */
 
-/* The install screen of the Linux client: the page needs the distro's WebKitGTK 4.1,
+/* The install screen of the Linux client: the page needs the distro's WebKitGTK (4.1, or 4.0 on older systems),
    and where it is missing the game says what to install, in its own classic menus, and plays classic until then. It
    comes once by itself (INTERFACE_PAGE_NOTICE, gBrowserDesktop.cpp); after that "Retrocycles menus" in the main menu
    brings it back. "Try again" looks for the library again; found, the page starts (gArmagetron.cpp). */
@@ -110,7 +110,7 @@ bool gPageHostLinuxInstallScreen()
     std::string const command = gPageHostLinuxInstallCommand();
     std::string const missing = gPageHostLinuxMissingName();
     // for a player who started the game from a terminal
-    printf( "NATIVE: the Retrocycles menus need WebKitGTK 4.1 (%s is missing): %s\n", missing.c_str(),
+    printf( "NATIVE: the Retrocycles menus need WebKitGTK (%s is missing): %s\n", missing.c_str(),
             command.empty() ? "install it from your distribution" : command.c_str() );
     fflush( stdout );
 

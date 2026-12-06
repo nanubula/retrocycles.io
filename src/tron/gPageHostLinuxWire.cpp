@@ -72,15 +72,22 @@ struct gFamily
     char const * name;
     char const * ids;     // words of ID and ID_LIKE that mean this family
     char const * command;
+    char const * olderName;    // the family's systems whose packages have only WebKitGTK 4.0, or NULL
+    char const * olderCommand; // the package that holds libwebkit2gtk-4.0.so.37 there
 };
 
 // the package that holds libwebkit2gtk-4.1.so.0 (and pulls in GTK 3) in each family
 gFamily const sg_families[] = {
-    { "Debian, Ubuntu, Linux Mint, Pop!_OS", " debian ubuntu ", "sudo apt install libwebkit2gtk-4.1-0" },
-    { "Fedora", " fedora rhel centos ", "sudo dnf install webkit2gtk4.1" },
-    { "Arch, Manjaro, EndeavourOS", " arch archlinux ", "sudo pacman -S webkit2gtk-4.1" },
-    { "openSUSE", " suse opensuse opensuse-tumbleweed opensuse-leap ", "sudo zypper install libwebkit2gtk-4_1-0" },
+    { "Debian, Ubuntu, Linux Mint, Pop!_OS", " debian ubuntu ", "sudo apt install libwebkit2gtk-4.1-0", "Ubuntu 20.04, Debian 11, Linux Mint 20",
+      "sudo apt install libwebkit2gtk-4.0-37" },
+    { "Fedora", " fedora rhel centos ", "sudo dnf install webkit2gtk4.1", NULL, NULL },
+    { "Arch, Manjaro, EndeavourOS", " arch archlinux ", "sudo pacman -S webkit2gtk-4.1", NULL, NULL },
+    { "openSUSE", " suse opensuse opensuse-tumbleweed opensuse-leap ", "sudo zypper install libwebkit2gtk-4_1-0", NULL, NULL },
 };
+
+// the code names of the releases whose packages have WebKitGTK 4.0 and no 4.1: Ubuntu 20.04 (whose derivatives say it in
+// UBUNTU_CODENAME: Linux Mint 20, Pop!_OS 20.04, elementary OS 6, Zorin OS 16) and Debian 11 (DEBIAN_CODENAME in LMDE 5)
+char const * const sg_olderReleases = " focal bullseye ";
 
 std::string Value( std::string const & osRelease, std::string const & key )
 {
@@ -101,6 +108,18 @@ std::string Value( std::string const & osRelease, std::string const & key )
 }
 }
 
+bool gPageWireOlderWebKit( std::string const & osRelease )
+{
+    for ( char const * key : { "UBUNTU_CODENAME", "DEBIAN_CODENAME", "VERSION_CODENAME" } )
+    {
+        std::string const name = Value( osRelease, key );
+        if ( !name.empty() && std::string( sg_olderReleases ).find( " " + name + " " ) != std::string::npos )
+            return true;
+    }
+    // Debian 11 without a code name
+    return Value( osRelease, "ID" ) == "debian" && Value( osRelease, "VERSION_ID" ) == "11";
+}
+
 std::string gPageWireInstallCommand( std::string const & osRelease )
 {
     // the system's own ID first: Ubuntu says ID_LIKE=debian, and a Fedora remix may say rhel
@@ -115,7 +134,7 @@ std::string gPageWireInstallCommand( std::string const & osRelease )
         std::string const one = words.substr( first, end - first + 1 );
         for ( gFamily const & family : sg_families )
             if ( std::string( family.ids ).find( one ) != std::string::npos )
-                return family.command;
+                return family.olderCommand && gPageWireOlderWebKit( osRelease ) ? family.olderCommand : family.command;
         first = end;
     }
     return std::string();
@@ -125,7 +144,11 @@ std::string gPageWireInstallCommands()
 {
     std::string out;
     for ( gFamily const & family : sg_families )
+    {
         out += std::string( family.name ) + ": " + family.command + "\n";
+        if ( family.olderCommand )
+            out += std::string( family.olderName ) + ": " + family.olderCommand + "\n";
+    }
     return out;
 }
 

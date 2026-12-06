@@ -22,8 +22,8 @@ import tarfile
 import zipfile
 
 ROOT = "Retrocycles"
-# the Linux client's page helper, beside the game (src/tron/gPageHostLinux.cpp)
-PAGE_HOST = "retrocycles-page-host"
+# the Linux client's page helpers, beside the game (src/tron/gPageHostLinux.cpp): WebKitGTK 4.1, and 4.0 for older systems
+PAGE_HOSTS = ("retrocycles-page-host", "retrocycles-page-host-4.0")
 FIXED = (2020, 1, 1, 0, 0, 0)
 ID = re.compile(r"(windows-x64|linux-x64|macos-arm64)(-classic)?\Z")
 # the game's bundle in app/ on macOS (desktop/launcher/launcher.c GAME_EXE)
@@ -73,9 +73,10 @@ def stage(a):
     elif not windows:
         for path in (os.path.join(root, name), os.path.join(app, "launcher"), os.path.join(app, "armagetronad")):
             os.chmod(path, 0o755)
-        # the page helper (desktop/linux/page-host), when the build has one
-        if os.path.exists(os.path.join(app, PAGE_HOST)):
-            os.chmod(os.path.join(app, PAGE_HOST), 0o755)
+        # the page helpers (desktop/linux/page-host) the build has
+        for helper in PAGE_HOSTS:
+            if os.path.exists(os.path.join(app, helper)):
+                os.chmod(os.path.join(app, helper), 0o755)
     print("staged", a.id, "desktop.%d" % a.release)
 
 
@@ -92,7 +93,7 @@ def walk(top):
 def is_exec(full, rel):
     if rel.startswith(MAC_APP + "/"):
         return rel.startswith(MAC_APP + "/Contents/MacOS/") or rel.endswith(".dylib")
-    return rel in ("armagetronad", "launcher", PAGE_HOST) or rel.endswith(".exe") or rel.endswith(".dll") or rel.startswith("lib/")
+    return rel in ("armagetronad", "launcher") + PAGE_HOSTS or rel.endswith(".exe") or rel.endswith(".dll") or rel.startswith("lib/")
 
 
 def pack(a):

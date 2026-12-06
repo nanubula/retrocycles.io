@@ -1228,21 +1228,21 @@ desktop_clip_marked                 Clip marked. It is saved when the menus open
 desktop_clip_not_recorded           Clip not saved. This game is not recorded.\n
 desktop_clip_not_now                Clip not saved. No round is recorded now.\n
 desktop_page_install_title          Retrocycles menus
-desktop_page_install_text           The Retrocycles menus need WebKitGTK 4.1 from your distribution (\1 is missing). Until it is installed, the game uses the classic menus.\n\nInstall it in a terminal:\n  \2\n\nThen choose "Try again".
-desktop_page_install_text_other     The Retrocycles menus need WebKitGTK 4.1 from your distribution (\1 is missing). Until it is installed, the game uses the classic menus.\n\nInstall WebKitGTK 4.1 with your distribution's package manager, then choose "Try again". "Commands for other distributions" shows the package names.
+desktop_page_install_text           The Retrocycles menus need WebKitGTK from your distribution (\1 is missing). Until it is installed, the game uses the classic menus.\n\nInstall it in a terminal:\n  \2\n\nThen choose "Try again".
+desktop_page_install_text_other     The Retrocycles menus need WebKitGTK from your distribution (\1 is missing). Until it is installed, the game uses the classic menus.\n\nInstall WebKitGTK with your distribution's package manager, then choose "Try again". "Commands for other distributions" shows the package names.
 desktop_page_install_retry_text     Try again
-desktop_page_install_still_missing  WebKitGTK 4.1 is still missing: \1.
+desktop_page_install_still_missing  WebKitGTK is still missing: \1.
 desktop_page_install_copy_text      Copy the command
 desktop_page_install_copy_help      Puts "\1" on the clipboard. Paste it in a terminal.
 desktop_page_install_copied         Copied to the clipboard: \1\n
 desktop_page_install_others_text    Commands for other distributions
 desktop_page_install_others_help    The install command for Debian, Ubuntu, Fedora, Arch and openSUSE.
-desktop_page_install_others         Install WebKitGTK 4.1 with the command for your distribution:\n\n\1\nThen choose "Try again".
+desktop_page_install_others         Install WebKitGTK with the command for your distribution:\n\n\1\nThen choose "Try again".
 desktop_page_install_classic_text   Play with the classic menus
 desktop_page_install_classic_help   The classic menus for now. "Retrocycles menus" in the main menu shows this screen again.
-desktop_page_install_line           The Retrocycles menus need WebKitGTK 4.1: Main menu > Retrocycles menus.\n
+desktop_page_install_line           The Retrocycles menus need WebKitGTK: Main menu > Retrocycles menus.\n
 desktop_page_install_menu_text      Retrocycles menus
-desktop_page_install_menu_help      WebKitGTK 4.1 is missing: what to install to get the Retrocycles menus.
+desktop_page_install_menu_help      WebKitGTK is missing: what to install to get the Retrocycles menus.
 
 input_pause_game_text               Pause game
 input_pause_game_help               Stops the game timer or resumes it.
