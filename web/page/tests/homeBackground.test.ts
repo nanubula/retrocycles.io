@@ -169,6 +169,8 @@ test("the picture's middle goes right of the menu column; a phone held upright k
   assert.equal(lensShift(1280, [mark, lanes], 720, [winners]), 0.197);
   assert.equal(lensShift(1280, [mark, lanes], 720, [{ ...winners, bottom: 150 }]), 0.49);
   assert.equal(lensShift(1280, [mark, lanes], 720, [{ ...winners, left: 800 }]), 0.49);
+  // the reel aims 40 % of the way across the free part (REEL_AIM): 627 + 0.4 * 653 = 888 px of 1280
+  assert.equal(lensShift(1280, [mark, lanes], 0, [], 0.4), 0.388);
 });
 
 test("the label keep-out boxes as shares of the picture", () => {

@@ -17,8 +17,9 @@ export interface HomeSegment {
   beats: Beat[];
 }
 
-// amendment 14 added zone_push, last_two, round_kill and center; amendment 18 defense_hold, sweep_save and comeback
-export const SEGMENT_KINDS = ["cut", "hole", "gank", "multi_kill", "last_alive", "conquest", "game_win", "close_finish", "game_end", "zone_push", "last_two", "round_kill", "center", "defense_hold", "sweep_save", "comeback"] as const;
+// amendment 14 added zone_push, last_two, round_kill and center; amendment 18 defense_hold, sweep_save and comeback;
+// torpedo: one team all driving straight from spawn at the other base at the round's start
+export const SEGMENT_KINDS = ["cut", "hole", "gank", "multi_kill", "last_alive", "conquest", "game_win", "close_finish", "game_end", "zone_push", "last_two", "round_kill", "center", "defense_hold", "sweep_save", "comeback", "torpedo"] as const;
 export type SegmentKind = (typeof SEGMENT_KINDS)[number];
 // the beats the camera knows by name; another word (a new one of the platform's: "center") is a beat all the same, its
 // place and players shown

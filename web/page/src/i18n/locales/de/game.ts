@@ -395,5 +395,25 @@ export const game = {
   "game.offer.togetherOnce": "Alle in der Nähe, die annehmen, wechseln gemeinsam, sobald {needed} bereit sind.",
   "game.offer.moving": "wechsle",
   "game.offer.movingNow": "Alle sind bereit. Wechsel läuft.",
-  "game.offer.movingOnce": "Wechsel, sobald {needed} bereit sind."
+  "game.offer.movingOnce": "Wechsel, sobald {needed} bereit sind.",
+
+  // ---- Report a problem
+  "game.bug.open": "Problem melden",
+  "game.bug.title": "Problem melden",
+  "game.bug.what": "Was ist passiert?",
+  "game.bug.hint": "Der Bericht sendet auch die letzten 5 Minuten des Spielprotokolls. Den Chat der Spieler sendet er nicht.",
+  "game.bug.screenshot": "Bild der Spielansicht senden",
+  "game.bug.send": "senden",
+  "game.bug.sending": "wird gesendet",
+  "game.bug.show": "zeigen, was gesendet wird",
+  "game.bug.hide": "ausblenden, was gesendet wird",
+  "game.bug.cancel": "abbrechen",
+  "game.bug.close": "schließen",
+  "game.bug.sent": "Danke. Wir haben deinen Bericht erhalten.",
+  "game.bug.notOpen": "Du kannst noch keine Berichte senden.",
+  "game.bug.tooBig": "Der Bericht ist zu groß. Sende ihn ohne das Bild.",
+  "game.bug.tooBigNoShot": "Der Bericht ist zu groß zum Senden. Versuche es später noch einmal.",
+  "game.bug.tooMany": "Du hast zu viele Berichte gesendet. Versuche es in einer Stunde wieder.",
+  "game.bug.network": "Der Bericht wurde nicht gesendet. Prüfe deine Internetverbindung und versuche es noch einmal.",
+  "game.bug.failed": "Der Bericht wurde nicht gesendet. Versuche es später noch einmal."
 } satisfies Translation<typeof En>;

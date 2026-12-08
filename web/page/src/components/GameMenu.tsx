@@ -154,6 +154,8 @@ interface GameMenuProps {
   onBackOut?: (() => void) | null;
   // the Settings sheet in the menu's place
   onSettings(): void;
+  // REPORT A PROBLEM: the bug report's panel over the game (BugReport.tsx; the menu closes first)
+  onBugReport?: (() => void) | null;
   onReport(target: ReportTarget, reason: ReasonId, note: string): Promise<ReportResult>;
   social: CardSocial;
   friends: MenuFriends | null; // an account on a platform with friends
@@ -178,7 +180,7 @@ export function swatch(p: AaPlayer): string {
 }
 
 export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameMenu(
-  { open, local, serverName, players, canReport, level, invite, onInvite, onLeave, onEventPage, onClips, fullGame, onFullGame, onClose, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch, roomTeams = [], lineup = null, onLineupMove },
+  { open, local, serverName, players, canReport, level, invite, onInvite, onLeave, onEventPage, onClips, fullGame, onFullGame, onClose, onBackOut, onSettings, onBugReport, onReport, social, friends, duel, moveAsk, teams, teamSwitch, roomTeams = [], lineup = null, onLineupMove },
   ref
 ) {
   const [view, setView] = useState<View>({ kind: "home" });
@@ -558,6 +560,11 @@ export const GameMenu = forwardRef<GameMenuHandle, GameMenuProps>(function GameM
             <button className="lane" type="button" id="menu-settings" onClick={onSettings}>
               {t("game.menu.settings")}
             </button>
+            {onBugReport && (
+              <button className="lane" type="button" id="menu-bug-report" onClick={onBugReport}>
+                {t("game.bug.open")}
+              </button>
+            )}
             <button className="lane" type="button" id="leave-game" onClick={onLeave}>
               {t("game.menu.leave")}
             </button>

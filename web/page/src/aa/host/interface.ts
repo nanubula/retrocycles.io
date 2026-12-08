@@ -52,6 +52,8 @@ const displayListeners = new Set<(displays: HostDisplay[]) => void>();
 let clipListener: (() => void) | null = null;
 let heldMarksListener: ((msg: unknown) => void) | null = null;
 let clipViewerCaps = false;
+// each hostBugInfo() waiting for the game's answer: one answer serves all of them
+const bugInfoWaiting = new Set<(info: HostBugInfo | null) => void>();
 let viewerState: HostViewerState = { shown: false, autoClose: true };
 const viewerListeners = new Set<(state: HostViewerState) => void>();
 
@@ -86,7 +88,10 @@ if (isDesktop()) {
       for (const fn of displayListeners) fn(hostDisplays);
     } else if (type === "_clip") clipListener?.();
     else if (type === "_heldMarks") heldMarksListener?.(JSON.parse(json));
-    else if (type === "_caps") clipViewerCaps = !!(JSON.parse(json) as { clipViewer?: boolean }).clipViewer;
+    else if (type === "_bugInfo") {
+      const info = JSON.parse(json) as HostBugInfo;
+      for (const answer of [...bugInfoWaiting]) answer(info);
+    } else if (type === "_caps") clipViewerCaps = !!(JSON.parse(json) as { clipViewer?: boolean }).clipViewer;
     else if (type === "_viewer") {
       const v = JSON.parse(json) as { shown?: boolean; autoClose?: boolean };
       viewerState = {
@@ -188,6 +193,30 @@ export interface HostCockpit {
   file: string;
   title: string;
   builtIn: boolean;
+}
+
+// A bug report (bugs/BugReport.tsx): the game's recent lines (src/tools/tConsole.h tRecentLines: no player's chat),
+// its GPU and its release, asked when the player sends one. null when the game does not answer (an older game) in time
+export interface HostBugInfo {
+  lines: Array<{ t: number; m: string }>;
+  gpu: string | null;
+  release: string | null;
+}
+
+const BUG_INFO_MS = 3000;
+
+export function hostBugInfo(): Promise<HostBugInfo | null> {
+  if (!isDesktop()) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const answer = (info: HostBugInfo | null) => {
+      window.clearTimeout(timer);
+      bugInfoWaiting.delete(answer);
+      resolve(info);
+    };
+    const timer = window.setTimeout(() => answer(null), BUG_INFO_MS);
+    bugInfoWaiting.add(answer);
+    hostSend("host_bug_info");
+  });
 }
 
 // the game reads the cockpit folder again now (a file put there by hand); the list comes again when it changed

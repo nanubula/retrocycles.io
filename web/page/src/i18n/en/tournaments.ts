@@ -155,9 +155,11 @@ export const tournaments = {
   "tour.roster.claimed": "Claimed",
   "tour.roster.claimedSay": "A player claimed this name from the team link.",
   "tour.roster.unclaimed": "Not claimed",
-  "tour.role.attack": "Attack",
-  "tour.role.defence": "Defense",
-  "tour.role.either": "Either",
+  "tour.role.center": "Center",
+  "tour.role.wing": "Wing",
+  "tour.role.sweep": "Sweep",
+  "tour.role.defense": "Defense",
+  "tour.role.any": "Any",
 
   // the round robin and the final
   "tour.rr.standings": "Standings",
@@ -231,7 +233,8 @@ export const tournaments = {
   "tour.agent.name": "Name",
   "tour.agent.gid": "Global ID",
   "tour.agent.gidHint": "Optional. Your name@forums ID, if you have one.",
-  "tour.agent.role": "Role",
+  "tour.agent.role": "Roles",
+  "tour.agent.roleHint": "Select the roles you can play. Leave all off for Any.",
   "tour.agent.show": "Show me to captains",
 
   // request a change
@@ -272,7 +275,7 @@ export const tournaments = {
   "tour.err.badGid": "This global ID is not correct. Write it as name@forums, with no spaces.",
   "tour.err.duplicatePlayer": "Two players have the same name. Give each player a different name.",
   "tour.err.tooManyPlayers": "The team has too many players. Remove a sub.",
-  "tour.err.badRole": "Choose a role.",
+  "tour.err.badRole": "Select roles from the list.",
   "tour.err.badContact": "The Discord name is too long. Use 64 characters or fewer.",
   "tour.err.badText": "Write your request in 1000 characters or fewer.",
   "tour.err.stillOpen": "You can still change the team yourself. Press Edit your team.",

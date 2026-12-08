@@ -13,7 +13,7 @@
 // in one press; each roster row finds a player by nickname (PlayerFind.tsx) and shows a linked account with
 // UNLINK; a row can be removed.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { FreeAgentBody, MyTeam, PreviousTeam, TeamBody, TournamentDetail } from "../../platform/tournamentTypes";
+import { FORT_ROLES, legacyRole, savedRoles, type FortRole, type MyTeam, type PreviousTeam, type TeamBody, type TournamentDetail } from "../../platform/tournamentTypes";
 import { TEAM_COLOURS, markInk, onDesktop, tourErrorOf, type TourSource } from "../../platform/tournaments";
 import { copyText } from "../../platform/quickplay";
 import { Icon } from "../Icons";
@@ -624,7 +624,7 @@ export function AgentSheet({ e, player, source, onClose, onDone }: { e: Tourname
   const [name, setName] = useState(player.name);
   const [gid, setGid] = useState("");
   const [contact, setContact] = useState("");
-  const [role, setRole] = useState<FreeAgentBody["role"]>("either");
+  const [roles, setRoles] = useState<FortRole[]>(() => savedRoles(e.me)); // none = any; a free agent again: as saved
   const [show, setShow] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -639,7 +639,7 @@ export function AgentSheet({ e, player, source, onClose, onDone }: { e: Tourname
     setError(null);
     setBusy(true);
     try {
-      await source.joinAgents(e.slug, { name: name.trim(), ...(gid.trim() ? { gid: gid.trim() } : {}), contact: contact.trim(), role, showToCaptains: show });
+      await source.joinAgents(e.slug, { name: name.trim(), ...(gid.trim() ? { gid: gid.trim() } : {}), contact: contact.trim(), roles, role: legacyRole(roles), showToCaptains: show });
       onDone();
       onClose();
     } catch (err) {
@@ -649,11 +649,7 @@ export function AgentSheet({ e, player, source, onClose, onDone }: { e: Tourname
     }
   };
   const at = (f: string) => (error && AGENT_FIELD[error] === f ? error : undefined);
-  const roles: { id: FreeAgentBody["role"]; key: PlainKey }[] = [
-    { id: "attack", key: "tour.role.attack" },
-    { id: "defence", key: "tour.role.defence" },
-    { id: "either", key: "tour.role.either" }
-  ];
+  const toggle = (r: FortRole) => setRoles((was) => FORT_ROLES.filter((x) => (x === r ? !was.includes(x) : was.includes(x))));
   return (
     <SheetShell
       title={t("tour.agent.title")}
@@ -693,14 +689,14 @@ export function AgentSheet({ e, player, source, onClose, onDone }: { e: Tourname
         </div>
         <fieldset className={"tn-field" + (at("role") ? " is-bad" : "")}>
           <legend className="tn-field-key">{t("tour.agent.role")}</legend>
-          <div className="tn-seg" role="radiogroup" aria-label={t("tour.agent.role")}>
-            {roles.map((r) => (
-              <button key={r.id} type="button" role="radio" aria-checked={role === r.id} className={"tn-seg-opt" + (role === r.id ? " is-on" : "")} onClick={() => setRole(r.id)}>
-                {t(r.key)}
+          <div className="tn-seg" role="group" aria-label={t("tour.agent.role")} aria-describedby="tn-agent-role-hint">
+            {FORT_ROLES.map((r) => (
+              <button key={r} type="button" aria-pressed={roles.includes(r)} className={"tn-seg-opt" + (roles.includes(r) ? " is-on" : "")} onClick={() => toggle(r)}>
+                {t(`tour.role.${r}`)}
               </button>
             ))}
           </div>
-          <FieldError code={at("role")} id="tn-agent-role-err" />
+          {at("role") ? <FieldError code={at("role")} id="tn-agent-role-err" /> : <p className="tn-hint" id="tn-agent-role-hint">{t("tour.agent.roleHint")}</p>}
         </fieldset>
         <label className="tn-check">
           <input type="checkbox" checked={show} onChange={(x) => setShow(x.target.checked)} />

@@ -31,6 +31,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include <string>
 #include <algorithm>
+#include <fstream>
+#include <sstream>
+#include <vector>
 #include "rTexture.h"
 #include "rScreen.h"
 #include "rSysdep.h"
@@ -40,6 +43,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tToDo.h"
 #include "tConfiguration.h"
 #include "tSysTime.h"
+#include "tDirectories.h"
 
 #ifndef DEDICATED
 // #include "../network/nNetwork.h"
@@ -1585,11 +1589,41 @@ static bool lowlevel_sr_InitDisplay(){
 
 bool cycleprograminited = false;
 
+// The mode one attempt asked for, for the list of failed attempts
+static std::string sr_AttemptName( rScreenSettings const & s )
+{
+    std::ostringstream o;
+    rScreenSize size = s.fullscreen ? s.res : s.windowSize;
+    size.UpdateSize();
+    o << ( s.fullscreen ? "fullscreen " : "window " );
+    if ( size.width > 0 && size.height > 0 )
+        o << size.width << "x" << size.height;
+    else
+        o << "desktop size";
+    if ( s.fullscreen && s.displayIndex > 0 )
+        o << " on display " << s.displayIndex;
+    o << ( s.colorDepth == ArmageTron_ColorDepth_16 ? ", 16-bit color" : s.colorDepth == ArmageTron_ColorDepth_32 ? ", 32-bit color" : ", desktop color" );
+    return o.str();
+}
+
+// One failed attempt: its mode and its reason, once. Each attempt overwrites lastError, and on Windows nothing keeps the
+// game's stderr, so before this list the box showed only the last fallback's reason (a 320x240 16-bit window
+// said "Could not initialize OpenGL / GLES library", which told nothing about the player's own mode).
+static void sr_NoteAttempt( std::vector< std::string > & notes )
+{
+    std::ostringstream o;
+    o << sr_AttemptName( currentScreensetting ) << ": " << lastError;
+    std::string const note = o.str();
+    if ( std::find( notes.begin(), notes.end(), note ) == notes.end() )
+        notes.push_back( note );
+}
+
 bool sr_InitDisplay(){
     use_directx_back = sr_useDirectX;
 
     cycleprograminited = false;
     sr_PrepareChosenScreen();
+    std::vector< std::string > attempts;
     while (failed_attempts <= MAXEMERGENCY+1)
     {
         if (failed_attempts)
@@ -1633,19 +1667,25 @@ bool sr_InitDisplay(){
 #endif
 
         sr_LockSDL();
+        lastError.Clear();
+        lastError << "no reason given";
         if (lowlevel_sr_InitDisplay())
         {
             sr_UnlockSDL();
             return true;
         }
+        sr_NoteAttempt( attempts );
 
         st_SaveConfig();
 
+        lastError.Clear();
+        lastError << "no reason given";
         if (lowlevel_sr_InitDisplay())
         {
             sr_UnlockSDL();
             return true;
         }
+        sr_NoteAttempt( attempts );
         sr_UnlockSDL();
 
 
@@ -1654,11 +1694,21 @@ bool sr_InitDisplay(){
     failed_attempts = 1;
     st_SaveConfig();
 
+    // every attempt, the first one (the player's own mode, or the last mode that worked) first
+    std::ostringstream reasons;
+    for ( size_t i = 0; i < attempts.size(); ++i )
+        reasons << ( i + 1 ) << ". " << attempts[i] << "\n";
+    {
+        std::ofstream file;
+        if ( tDirectories::Var().Open( file, "display_errors.txt" ) )
+            file << reasons.str();
+    }
+
     tERR_ERROR("\nSorry, played all my cards trying to "
                "initialize your video system.\n"
-               << tOutput("$program_name") << " won't run on your computer. Reason:\n\n"
-               << lastError
-               << "\n\nI'll try again from the beginning, but the "
+               << tOutput("$program_name") << " won't run on your computer. What was tried, and why it failed:\n\n"
+               << reasons.str()
+               << "\nI'll try again from the beginning, but the "
                << "chances of success are minimal.\n"
               );
 

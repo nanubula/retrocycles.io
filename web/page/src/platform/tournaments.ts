@@ -2,6 +2,7 @@
 // and numbers they share (local times, countdowns, team marks). Nothing here without a platform
 // whose features.tournaments is on (Platform:Tournaments:Enabled; the lane then follows
 // GET /v1/tournaments: there while it lists a live or upcoming event).
+import { tourHashOf, watchHash } from "./tourHash";
 import { useEffect, useState } from "react";
 import * as api from "./client";
 import { PlatformError } from "./client";
@@ -264,7 +265,7 @@ export function tourErrorOf(e: unknown): string {
 // Also /tournaments/history (the record of past events), /tournaments/teams/<slug> (a team
 // page), and an event's match and its replay in the event's hash: /tournaments/<slug>#match-<id>,
 // #watch-<id> (the hash never reaches the server, so the Caddyfile has no deeper paths to serve). A shared moment
-// of a replay: #watch-<id>/<recording>.<round>/<seconds> (replayLink).
+// of a replay: #watch-<id>/<recording>.<round>/<seconds>[/<player>] (replayLink; the player, URI-encoded: FOLLOW on them).
 const HISTORY_SLUG = "history";
 
 export function tourViewOfPath(path: string, hash = ""): TourView | null {
@@ -274,13 +275,9 @@ export function tourViewOfPath(path: string, hash = ""): TourView | null {
   if (m[2]) return { kind: "team", slug: m[2] };
   if (m[3] === HISTORY_SLUG) return { kind: "archive" };
   if (m[3] && m[3] !== "team" && m[3] !== "teams") {
-    const sub = /^#(match|watch)-([\w-]{1,80})(?:\/(\d{1,3})\.(\d{1,4})\/(\d{1,6}))?$/.exec(hash);
-    if (sub && sub[1] === "match" && !sub[3]) return { kind: "match", slug: m[3], matchId: sub[2] };
-    if (sub && sub[1] === "watch") {
-      if (!sub[3]) return { kind: "replay", slug: m[3], matchId: sub[2], rec: -1, round: 0 };
-      const round = Number(sub[4]);
-      return { kind: "replay", slug: m[3], matchId: sub[2], rec: Number(sub[3]), round, at: { round, t: Number(sub[5]) } };
-    }
+    const sub = tourHashOf(hash);
+    if (sub?.kind === "match") return { kind: "match", slug: m[3], matchId: sub.matchId };
+    if (sub?.kind === "replay") return { kind: "replay", slug: m[3], ...(({ kind: _k, ...rest }) => rest)(sub) };
     return { kind: "event", slug: m[3], tab: "overview" };
   }
   return { kind: "hub" };
@@ -303,15 +300,16 @@ function tourPath(v: TourView | null): { path: string; hash: string } {
     case "match":
       return at("tournaments/" + v.slug, "#match-" + v.matchId);
     case "replay":
-      return at("tournaments/" + v.slug, "#watch-" + v.matchId + (v.at ? "/" + v.rec + "." + v.at.round + "/" + v.at.t : ""));
+      return at("tournaments/" + v.slug, watchHash(v.matchId, v.rec, v.at));
     default:
       return at("tournaments");
   }
 }
 
-// the whole address of a moment of a replay, to share: the round (in recording rec) and whole seconds into it
-export function replayLink(slug: string, matchId: string, rec: number, round: number, t: number): string {
-  const { path, hash } = tourPath({ kind: "replay", slug, matchId, rec, round, at: { round, t: Math.max(0, Math.floor(t)) } });
+// the whole address of a moment of a replay, to share: the round (in recording rec) and whole seconds into it; follow:
+// the player the camera follows there
+export function replayLink(slug: string, matchId: string, rec: number, round: number, t: number, follow?: string): string {
+  const { path, hash } = tourPath({ kind: "replay", slug, matchId, rec, round, at: { round, t: Math.max(0, Math.floor(t)), ...(follow ? { follow } : {}) } });
   // the site's address on the desktop client and in the Discord Activity (desktopLinks.ts pageLinkBase)
   return pageLinkBase(location.origin, pageRoot()) + path.slice(pageRoot().length) + hash;
 }

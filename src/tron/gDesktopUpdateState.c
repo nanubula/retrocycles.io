@@ -42,6 +42,15 @@ char const * gUpdReleaseName( int release, char * out, int size )
     return out;
 }
 
+char const * gUpdVersionTag( int release, char * out, int size )
+{
+    char rebuild[8] = "";
+    if ( release % 100 != 0 )
+        snprintf( rebuild, sizeof( rebuild ), ".%d", release % 100 );
+    snprintf( out, (size_t)size, "io-%d.%d.%d%s", release / 1000000, release / 10000 % 100, release / 100 % 100, rebuild );
+    return out;
+}
+
 int gUpdParseReleaseFile( char const * text, char * package, int package_size )
 {
     char const * end;

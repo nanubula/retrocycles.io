@@ -383,5 +383,25 @@ export const game = {
   "game.offer.togetherOnce": "Todos por perto que aceitarem mudam juntos quando {needed} estiverem prontos.",
   "game.offer.moving": "mudando",
   "game.offer.movingNow": "Todos prontos. Mudando agora.",
-  "game.offer.movingOnce": "Mudando quando {needed} estiverem prontos."
+  "game.offer.movingOnce": "Mudando quando {needed} estiverem prontos.",
+
+  // ---- Report a problem
+  "game.bug.open": "relatar um problema",
+  "game.bug.title": "Relatar um problema",
+  "game.bug.what": "O que aconteceu?",
+  "game.bug.hint": "O relatório também envia os últimos 5 minutos do registro do jogo. Ele não envia o chat dos jogadores.",
+  "game.bug.screenshot": "Enviar uma imagem da visão do jogo",
+  "game.bug.send": "enviar",
+  "game.bug.sending": "enviando",
+  "game.bug.show": "ver o que é enviado",
+  "game.bug.hide": "ocultar o que é enviado",
+  "game.bug.cancel": "cancelar",
+  "game.bug.close": "fechar",
+  "game.bug.sent": "Obrigado. Recebemos seu relatório.",
+  "game.bug.notOpen": "Você ainda não pode enviar relatórios.",
+  "game.bug.tooBig": "O relatório é grande demais. Envie sem a imagem.",
+  "game.bug.tooBigNoShot": "O relatório é grande demais para enviar. Tente de novo mais tarde.",
+  "game.bug.tooMany": "Você enviou relatórios demais. Tente de novo em uma hora.",
+  "game.bug.network": "O relatório não foi enviado. Verifique sua conexão com a internet e tente de novo.",
+  "game.bug.failed": "O relatório não foi enviado. Tente de novo mais tarde."
 } satisfies Translation<typeof En>;

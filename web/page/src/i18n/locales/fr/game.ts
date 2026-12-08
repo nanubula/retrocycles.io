@@ -383,5 +383,25 @@ export const game = {
   "game.offer.togetherOnce": "Tous les joueurs proches qui acceptent partent ensemble dès que {needed} sont prêts.",
   "game.offer.moving": "départ",
   "game.offer.movingNow": "Tout le monde est prêt. Départ.",
-  "game.offer.movingOnce": "Départ dès que {needed} sont prêts."
+  "game.offer.movingOnce": "Départ dès que {needed} sont prêts.",
+
+  // ---- Report a problem
+  "game.bug.open": "signaler un problème",
+  "game.bug.title": "Signaler un problème",
+  "game.bug.what": "Que s'est-il passé ?",
+  "game.bug.hint": "Le rapport envoie aussi les 5 dernières minutes du journal du jeu. Il n'envoie pas le chat des joueurs.",
+  "game.bug.screenshot": "Envoyer une image de la vue du jeu",
+  "game.bug.send": "envoyer",
+  "game.bug.sending": "envoi",
+  "game.bug.show": "voir ce qui est envoyé",
+  "game.bug.hide": "masquer ce qui est envoyé",
+  "game.bug.cancel": "annuler",
+  "game.bug.close": "fermer",
+  "game.bug.sent": "Merci. Nous avons reçu votre rapport.",
+  "game.bug.notOpen": "Vous ne pouvez pas encore envoyer de rapports.",
+  "game.bug.tooBig": "Le rapport est trop grand. Envoyez-le sans l'image.",
+  "game.bug.tooBigNoShot": "Le rapport est trop grand pour être envoyé. Réessayez plus tard.",
+  "game.bug.tooMany": "Vous avez envoyé trop de rapports. Réessayez dans une heure.",
+  "game.bug.network": "Le rapport n'a pas été envoyé. Vérifiez votre connexion internet et réessayez.",
+  "game.bug.failed": "Le rapport n'a pas été envoyé. Réessayez plus tard."
 } satisfies Translation<typeof En>;

@@ -87,7 +87,7 @@ interface ReplayProps {
   e: TournamentDetail;
   matchId: string;
   rec: number; // the recording to start with; -1: the match's first game, in whichever recording holds it
-  at?: { round: number; t: number }; // a shared moment: that round of recording rec, from t seconds
+  at?: { round: number; t: number; follow?: string }; // a shared moment: that round of recording rec, from t seconds (follow: FOLLOW on that player)
   source: TourSource;
   engine: ReplayEngine | null; // null: the client is not ready (or has no player)
   graphics?: GraphicsSettings | null; // the game's graphics settings (Settings: Graphics)
@@ -580,7 +580,9 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   const share = async () => {
     if (!item) return;
     const time = Math.floor(engine?.state()?.time ?? 0);
-    const url = local?.link ? local.link(item.round, time) : replayLink(e.slug, matchId, item.rec, item.round, time);
+    // FOLLOW on a cycle: the link names its player, so it opens on the same camera
+    const followed = cam === "follow" && rs ? rs.players.find((p) => p.id === (stay.current ?? rs.follow))?.name : undefined;
+    const url = local?.link ? local.link(item.round, time) : replayLink(e.slug, matchId, item.rec, item.round, time, followed);
     const say = (text: string) => {
       setShared(text);
       window.clearTimeout(sayTimer.current);
@@ -1054,6 +1056,27 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
       }
     }
   }, [engine, rs, cam, plan, canView, orbitTargets, orbitAt, roundNow, wide, split, crashSpot, clipView, clipFollowId, clipOpen, cycleMode, viewOf]);
+
+  // a shared moment that names a player: FOLLOW on them once their round is on, for the rest of that round (as a
+  // clip's player is followed after its window); a name the round does not have leaves the camera as it was
+  const followAsked = useRef(false);
+  const atFollow = at?.follow;
+  useEffect(() => {
+    if (followAsked.current || !atFollow || !rs || rs.loading || !item || item.rec !== rec || item.round !== atRound) return;
+    // the record's name, or the name the page shows for them (their tronstats nickname, else the merged roster name)
+    const want = nameKey(atFollow);
+    const shown = (p: { name: string; team: number | null }) => {
+      const side = p.team !== null ? sideOf.get(p.team) ?? null : null;
+      return shownName(p.name, "merged", links, side ? rosters[side] : [...rosters.a, ...rosters.b], nicks);
+    };
+    const id = (rs.players.find((p) => nameKey(p.name) === want) ?? rs.players.find((p) => nameKey(shown(p)) === want))?.id;
+    if (id === undefined) return;
+    followAsked.current = true;
+    applied.current = null;
+    stay.current = id;
+    setCam("follow");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [atFollow, rs, item, rec, atRound, sideOf, links, rosters, nicks]);
 
   const chooseCam = (c: Cam) => {
     openFollow.current = false;

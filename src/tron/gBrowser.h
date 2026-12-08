@@ -115,6 +115,7 @@ void gBrowserApiInit();                 //!< installs the console/chat/message h
 void gBrowserApiReady();                //!< emits the "ready" event: queries may be called now; ends the chat of a page before
 void gBrowserApiStateChanged();         //!< emits the "state" event
 void gBrowserApiFrame();                //!< per frame: the round rhythm ("round" event), player list / vote change detection
+bool gBrowserRoundInPlay();             //!< a round of the session is in play (the last "round" event said started)
 void gBrowserApiRequest( char const * event ); //!< emits an event without data (a key asked for a page UI element)
 void gBrowserApiScene( int state, bool transitioning ); //!< emits the "scene" event (gScene.cpp)
 void gBrowserApiHandshake( char const * step ); //!< emits the "handshake" event: "signalling" / "ice" reached

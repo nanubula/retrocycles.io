@@ -630,6 +630,7 @@ export function startDesktop(module: EmscriptenModule): void {
         return;
       }
       case "_heldMarks":
+      case "_bugInfo":
       case "_session":
       case "_clip":
       case "_signin":

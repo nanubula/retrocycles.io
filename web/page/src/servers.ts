@@ -118,6 +118,7 @@ export interface ServerView {
   official: boolean; // a Retrocycles room: platform sign-in, progress, our moderation
   moderated: boolean; // a community server verified on our platform
   browser: boolean; // a browser can join it (it has a signalling URL); the board lists only these
+  watch: boolean; // a tournament's relay: people watch there, nobody plays (the board's WATCH)
   humans: number | null; // players who are not bots; null: not reported
   bots: number | null;
   active: number | null; // humans not spectating, where the feed knows
@@ -202,6 +203,7 @@ export function toView(
     // the board's trusted tier: the entry's own field, else its lobby's
     moderated: entry.moderated === true || (entry.moderated !== false && l.moderated === true),
     browser: l.browser !== false,
+    watch: entry.watchOnly === true,
     humans,
     bots,
     active: num(l.active),

@@ -60,6 +60,7 @@ Var NoShell
 Var DataDir
 Var OldDir
 Var OldMoved
+Var FilesFailed
 
 ; Removes our entries in the Windows Credential Manager (src/tron/gBrowserDesktop.cpp sg_sessionStoreDefault,
 ; src/engine/ePlayer.cpp se_LoginStoreKey): the session by its name, the logins by their prefix (CredEnumerateW's filter).
@@ -147,13 +148,35 @@ Section "Install"
       Quit
     ${EndIf}
   ${EndIf}
-  ; a release before this one, and what its updater left. The player's data is elsewhere.
+  ; a release before this one, and what its updater left. The player's data is elsewhere. launcher.log stays: it tells
+  ; what happened before this install (a game that ended with an error, a release that was rolled back), and players
+  ; often install again after such a start. The launcher keeps it below 64 KB.
+  ; a .keep left by an install that was stopped (its own file error box's Abort) is that log: back into update\ first,
+  ; unless the launcher wrote a newer one since
+  ${If} ${FileExists} "$INSTDIR\launcher.log.keep"
+    ${IfNot} ${FileExists} "$INSTDIR\update\launcher.log"
+      CreateDirectory "$INSTDIR\update"
+      Rename "$INSTDIR\launcher.log.keep" "$INSTDIR\update\launcher.log"
+    ${EndIf}
+    Delete "$INSTDIR\launcher.log.keep"
+  ${EndIf}
+  Rename "$INSTDIR\update\launcher.log" "$INSTDIR\launcher.log.keep"
   RMDir /r "$INSTDIR\app.old"
   RMDir /r "$INSTDIR\versions"
   RMDir /r "$INSTDIR\update"
   ClearErrors
   File /r "${SOURCE}\*.*"
+  StrCpy $FilesFailed "0"
   ${If} ${Errors}
+    StrCpy $FilesFailed "1"
+  ${EndIf}
+  ; the log goes back also when the files failed: the next install keeps it again
+  ${If} ${FileExists} "$INSTDIR\launcher.log.keep"
+    CreateDirectory "$INSTDIR\update"
+    Rename "$INSTDIR\launcher.log.keep" "$INSTDIR\update\launcher.log"
+  ${EndIf}
+  ClearErrors
+  ${If} $FilesFailed == "1"
     MessageBox MB_OK|MB_ICONSTOP "Some files could not be written. Please close ${PRODUCT} and run this again." /SD IDOK
     Abort
   ${EndIf}
@@ -211,6 +234,7 @@ Section "Uninstall"
   Delete "$INSTDIR\${EXE}.old"
   Delete "$INSTDIR\${EXE}.new"
   Delete "$INSTDIR\install.ini"
+  Delete "$INSTDIR\launcher.log.keep"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 

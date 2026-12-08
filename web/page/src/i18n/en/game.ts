@@ -435,5 +435,25 @@ export const game = {
   "game.offer.togetherOnce": "Everyone nearby who accepts moves together once {needed} are ready.",
   "game.offer.moving": "moving",
   "game.offer.movingNow": "Everyone is ready. Moving now.",
-  "game.offer.movingOnce": "Moving once {needed} are ready."
+  "game.offer.movingOnce": "Moving once {needed} are ready.",
+
+  // ---- Report a problem (components/BugReport.tsx)
+  "game.bug.open": "report a problem",
+  "game.bug.title": "Report a problem",
+  "game.bug.what": "What happened?",
+  "game.bug.hint": "The report also sends the last 5 minutes of the game's log. It does not send players' chat.",
+  "game.bug.screenshot": "Send a picture of the game view",
+  "game.bug.send": "send",
+  "game.bug.sending": "sending",
+  "game.bug.show": "show what is sent",
+  "game.bug.hide": "hide what is sent",
+  "game.bug.cancel": "cancel",
+  "game.bug.close": "close",
+  "game.bug.sent": "Thank you. We got your report.",
+  "game.bug.notOpen": "You cannot send reports yet.",
+  "game.bug.tooBig": "The report is too large. Send it without the picture.",
+  "game.bug.tooBigNoShot": "The report is too large to send. Try again later.",
+  "game.bug.tooMany": "You sent too many reports. Try again in one hour.",
+  "game.bug.network": "The report was not sent. Check your internet connection and try again.",
+  "game.bug.failed": "The report was not sent. Try again later."
 } as const;

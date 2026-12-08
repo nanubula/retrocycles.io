@@ -46,6 +46,10 @@ int gUpdParseRelease( char const * text );
    desktop/release/version.sh. 32 bytes hold every one. Returns out. */
 char const * gUpdReleaseName( int release, char * out, int size );
 
+/* what the program's version ends with in a release, so that servers and logs tell this client from others: 91000 is "io-0.9.10", 90001
+   "io-0.9.0.1" (no " beta"). 32 bytes hold every one. Returns out. */
+char const * gUpdVersionTag( int release, char * out, int size );
+
 /* app/release.txt: "desktop.N\n<package id>\n". Returns N or 0. package gets the id if there is room for it, else it is empty. */
 int gUpdParseReleaseFile( char const * text, char * package, int package_size );
 

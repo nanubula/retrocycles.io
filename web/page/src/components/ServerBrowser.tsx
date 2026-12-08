@@ -1246,6 +1246,7 @@ function Badges({ v, big }: { v: ServerView; big?: boolean }) {
     <>
       {SHOW_OFFICIAL && v.official && <span className={"sb-badge is-official" + (big ? " is-big" : "")}>{t("connect.badge.official")}</span>}
       {v.moderated && <span className={"sb-badge is-moderated" + (big ? " is-big" : "")}>{t("connect.badge.moderated")}</span>}
+      {v.watch && <span className={"sb-badge is-watch" + (big ? " is-big" : "")}>{t("connect.badge.watch")}</span>}
     </>
   );
 }
@@ -1347,7 +1348,8 @@ function Details({
 }) {
   const full = isFull(v);
   // nobody to watch in an empty room: no SPECTATE (a room with no count keeps it)
-  const watchable = v.humans !== 0;
+  // a relay (watch only) has one way in, its JOIN says WATCH
+  const watchable = v.humans !== 0 && !v.watch;
   // the roster shows whole rows: its height is cut on a row's edge and the rest scrolls; the acts
   // follow it, so what is left of the pane falls below them, not in a gap above them
   const paneRef = useRef<HTMLDivElement>(null);
@@ -1396,7 +1398,7 @@ function Details({
           <Icon name="info" />
         </button>
       </div>
-      {((SHOW_OFFICIAL && v.official) || v.moderated || v.friends > 0) && (
+      {((SHOW_OFFICIAL && v.official) || v.moderated || v.watch || v.friends > 0) && (
         <p className="sb-d-badges">
           <Badges v={v} big />
           {v.friends > 0 && (
@@ -1464,7 +1466,7 @@ function Details({
         {full && <p className="sb-d-why">{t("connect.detail.fullWhy")}</p>}
         <div className={"sb-d-row" + (watchable ? "" : " is-unwatched")}>
           <button ref={joinRef} type="button" className="sb-join" disabled={full} onClick={() => onJoin(false)}>
-            {full ? t("connect.detail.full") : t("connect.detail.join")}
+            {full ? t("connect.detail.full") : v.watch ? t("connect.badge.watch") : t("connect.detail.join")}
           </button>
           {watchable && (
             <button type="button" className="sb-spectate" onClick={() => onJoin(true)}>

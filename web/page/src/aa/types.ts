@@ -453,6 +453,9 @@ export interface ServerEntry {
   moderated?: boolean | null;
   // host:port for the desktop client, where a platform answer says it
   udpAddress?: string;
+  // the platform's board (GET /v1/servers): a relay of a tournament's match rooms, to watch only (the lobby's humans are its
+  // watchers); the connect is a spectator's
+  watchOnly?: boolean;
   // a server reached by Direct Connect, not from the board
   direct?: {
     key: string; // the address as kept: host:port, or the wss:// URL

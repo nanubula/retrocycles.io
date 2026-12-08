@@ -194,7 +194,10 @@ blocks: to the game a JSON array (`["aa_set_config","NAME","1"]`), from the game
 keeps current (`_boot`, `_state`, `_config`, `_bindings`, `_teams`, `_cycle`, `_master`), so a query can lag a change the game made by
 itself by up to 2 s. `connect()` takes `udp://host:port`, or `ws://host:port/` (the game port is one less); other URLs end in
 `disconnected` with reason `no UDP address`. ICE options are ignored, and both `handshake` steps come at once. `exportConfig()` is built from
-the mirror. Sound has no gesture to wait for. The game also sends `_cockpits` (`{"files":[{"file","title","builtIn"}]}`: the 0.4 HUD
+the mirror. Sound has no gesture to wait for. A bug report (`web/page/src/bugs/`): the page sends `host_bug_info` when the player sends one, and the game answers
+`_bugInfo` (`{"lines":[{"t","m"}],"gpu","release"}`: its recent lines with their wall clock time in ms, no player's chat
+(`src/tools/tConsole.h` `tRecentLines`), the GL renderer, `desktop.N` or null). `interface.ts` `hostBugInfo` waits 3 s;
+without an answer the report goes without them. The game also sends `_cockpits` (`{"files":[{"file","title","builtIn"}]}`: the 0.4 HUD
 files `COCKPIT_FILE` takes, the built-in ones first, then the player's own in the cockpit folder) at the page's boot and when that folder
 has other files: the game reads the folder after an import, when the page sends `host_cockpits_check` (`interface.ts` `hostCockpitsCheck`,
 as the Settings sheet opens) and when its classic HUD menu opens; `interface.ts` `onHostCockpits` has it, the Settings classic HUD row lists them. It sends `_displays`

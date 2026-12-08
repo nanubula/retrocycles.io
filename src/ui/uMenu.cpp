@@ -44,6 +44,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifndef DEDICATED
 #include "rRender.h"
 #include "rSDL.h"
+#include "uKeyCodes.h"
 #endif
 
 #include <algorithm>
@@ -143,6 +144,51 @@ bool uMenu::MenuActive()
     return su_inMenu;
 }
 static rNoAutoDisplayAtNewlineCallback su_noNewline( uMenu::MenuActive );
+
+// For a bug report: "MENU: enter "<title>" key=<key>" and "MENU: leave "<title>" key=<key>"
+// (tConsole::DiagnosticLine), with the key a menu took last before it entered or left ("none" for a menu the game opened
+// or closed by itself or from a game key)
+#ifndef DEDICATED
+static std::string su_menuKey( "none" );
+
+// a key that moves or acts in a menu, and never types a letter into a field (the menus' key numbers are SDL 1.2's,
+// uKeyCodes.h: Tab 9, Page Up and Down 280 and 281, F1 to F15 282 to 296)
+static bool su_MenuControlKey( int sym )
+{
+    return sym == SDLK_ESCAPE || sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == 9 || sym == SDLK_UP || sym == SDLK_DOWN ||
+           sym == SDLK_LEFT || sym == SDLK_RIGHT || sym == SDLK_BACKSPACE || sym == SDLK_DELETE || sym == SDLK_HOME || sym == SDLK_END ||
+           ( sym >= 280 && sym <= 296 );
+}
+
+// typing: the focused item takes text (a name, a password, a chat line). Its letters are never logged, only "text"
+static void su_NoteMenuKey( SDL_Event const & event, bool typing )
+{
+    if ( event.type == SDL_KEYDOWN )
+    {
+        int const sym = event.key.keysym.sym;
+        if ( typing && !su_MenuControlKey( sym ) )
+        {
+            su_menuKey = "text";
+            return;
+        }
+        char const * code = su_KeyCodeFromSym( sym );
+        su_menuKey = *code ? std::string( code ) : std::to_string( sym );
+    }
+    else if ( event.type == SDL_MOUSEBUTTONDOWN )
+        su_menuKey = "mouse";
+}
+#endif
+
+static std::string su_MenuTitle( tOutput const & title )
+{
+    tString text;
+    text << title;
+    std::string plain( static_cast< char const * >( tColoredString::RemoveColors( text ) ) );
+    for ( size_t i = 0; i < plain.size(); ++i )
+        if ( plain[ i ] == '"' || plain[ i ] == '\n' )
+            plain[ i ] = ' ';
+    return plain;
+}
 // static rSmallConsoleCallback su_smallConsole( su_InMenu );
 
 void uMenu::OnEnter(){
@@ -172,6 +218,12 @@ void uMenu::OnEnter(){
 
     if (items.Len()<=0)
         return;
+
+    std::string const plainTitle = su_MenuTitle( title );
+#ifndef DEDICATED
+    tConsole::DiagnosticLine( "MENU", "enter \"" + plainTitle + "\" key=" + su_menuKey );
+    su_menuKey = "none";
+#endif
 
     exitFlag=0;
     yOffset=menuTop;
@@ -410,6 +462,11 @@ void uMenu::OnEnter(){
 
     s_globalRepeat = false;
 
+#ifndef DEDICATED
+    tConsole::DiagnosticLine( "MENU", "leave \"" + plainTitle + "\" key=" + su_menuKey );
+    su_menuKey = "none";
+#endif
+
     uCallbackMenuLeave::MenuLeave();
     su_inMenu = false;
 }
@@ -417,6 +474,7 @@ void uMenu::OnEnter(){
 void uMenu::HandleEvent( SDL_Event event )
 {
 #ifndef DEDICATED
+    su_NoteMenuKey( event, selected >= 0 && selected < items.Len() && items[selected]->TakesText() );
     if (!items[selected]->Event(event))
     {
         switch (event.type){

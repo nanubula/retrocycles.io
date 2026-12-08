@@ -5,6 +5,7 @@
 import { startTransition, useEffect, useRef, useState } from "react";
 import { attachLog } from "../chat/log";
 import { loadClient } from "./loader";
+import { recordPrint, watchClient } from "../bugs/watch";
 import { ARENA_TEST, installArenaTest, installCompetitiveArena } from "../arenaTest";
 import { applyClassicLook } from "../settings/classicLook";
 import { applyFrameRate, followInterfaceHud } from "../settings/hudStyle";
@@ -122,7 +123,8 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
 
     loadClient(canvas, {
       onProgress: (fraction) => setView((v) => ({ ...v, loadFraction: fraction })),
-      onLog: () => {},
+      // the flight recorder of a bug report (bugs/watch.ts): memory only
+      onLog: recordPrint,
       // the Console view's log hears the game from its first line (chat/log.ts)
       onPrepared: attachLog
     })
@@ -130,6 +132,8 @@ export function useClient(canvas: HTMLCanvasElement | null): ClientView {
         const first = safeState(aa) || INITIAL_STATE;
         setView((v) => ({ ...v, aa, phase: "ready", loadFraction: 1, state: first, audio: aa.getAudioState() }));
         unsubscribe = [
+          // the flight recorder: the client's lines, state, frame rate and ping, the keys
+          watchClient(aa),
           // games in the stadium arena (arenaTest.ts): first, so its state handler runs before the page reacts
           ...(ARENA_TEST ? [competitiveDesktop(aa) ? installCompetitiveArena(aa) : installArenaTest(aa)] : []),
           // a request ends with its answer or with the session (state.authPending goes false)

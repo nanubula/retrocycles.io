@@ -35,7 +35,9 @@ GNU General Public License for more details.
    over budget step down, eight seconds comfortably under it try the next step
    up; a step that fails within a few seconds of being tried is tried again
    only after twice the wait (up to five minutes). The first step comes from
-   the GPU's name and is remembered across sessions (BROWSER_QUALITY_LEVEL). */
+   the GPU's name and is remembered across sessions (BROWSER_QUALITY_LEVEL).
+   Uncapped frames (the desktop client) always beat that budget, so their cost is judged too: no step whose frame time
+   is more than 1.5 times Low's, for the session (gQualityCost.h; bloom can take 2700 fps to 900). */
 
 #include "gBrowserQuality.h"
 
@@ -43,6 +45,9 @@ GNU General Public License for more details.
 
 #include "gBrowser.h"
 #include "gMenus.h"
+#ifndef __EMSCRIPTEN__
+#include "gQualityCost.h"
+#endif
 #include "rGL.h"
 #include "rScreen.h"
 #include "tConfiguration.h"
@@ -241,8 +246,18 @@ struct gQualityAuto
     int probing = -1;            // the step being tried, while it is on trial
     double wait[ sg_ladderSize ] = {};
     double lastSlowFraction = 0;
+    double uncappedMs = 0;       // the window's uncapped frames: their summed interval and count (gQualityCost)
+    int uncapped = 0;
+    bool uncappedWindow = false; // the last verdict's window was mostly uncapped frames
 };
 static gQualityAuto sg_auto;
+// the desktop client's uncapped frames: no step that costs more than a third of Low's frame rate (gQualityCost.h), for
+// this session. Not in the browser: its uncapped frames (UNCAPPED_FPS) are mostly the JavaScript loop's and the
+// compositor's time, not the GPU's.
+#ifndef __EMSCRIPTEN__
+static gQualityCost sg_cost;
+static_assert( gQualityCost::steps == 4, "gQualityCost's ladder is Auto's" );
+#endif
 
 static double const sg_waitMin = 8000, sg_waitMax = 300000;
 
@@ -269,14 +284,16 @@ static void ApplyDensity( double density )
     }
 }
 
-static void SetLevel( int level, double now, char const * why )
+// remember: the step is saved for the next session (not a short trip to Low to measure it, gQualityCost)
+static void SetLevel( int level, double now, char const * why, bool remember = true )
 {
     gQualityAuto & a = sg_auto;
     level = std::max( 0, std::min( sg_ladderSize - 1, level ) );
     if ( level == a.level )
         return;
     a.level = level;
-    sg_autoLevel = level;
+    if ( remember )
+        sg_autoLevel = level;
     a.changedAt = now;
     a.graceUntil = now + 1500;
     a.slowWindows = a.fastWindows = 0;
@@ -341,13 +358,19 @@ static void AutoFrame( double now, bool rendering, gBrowserFrameKind kind )
     if ( !rendering || interval <= 0 || interval > 250 || now < a.graceUntil )
     {
         a.windowStart = now;
-        a.frames = a.slowFrames = 0;
+        a.frames = a.slowFrames = a.uncapped = 0;
+        a.uncappedMs = 0;
         a.intervals.clear();
         return;
     }
 
     if ( kind == gFrame_Display )
         a.intervals.push_back( interval );
+    else if ( kind == gFrame_Uncapped )
+    {
+        a.uncappedMs += interval;
+        ++a.uncapped;
+    }
     ++a.frames;
     if ( interval > Budget( a, kind ) )
         ++a.slowFrames;
@@ -357,10 +380,29 @@ static void AutoFrame( double now, bool rendering, gBrowserFrameKind kind )
     // the window's verdict
     LearnRefresh( a );
     double const slowFraction = double( a.slowFrames ) / a.frames;
+    // a window of mostly uncapped frames: their mean interval is what this step costs
+    double const costMs = a.uncapped * 2 > a.frames ? a.uncappedMs / a.uncapped : 0;
+    a.uncappedWindow = costMs > 0;
     a.lastSlowFraction = slowFraction;
     a.windowStart = now;
-    a.frames = a.slowFrames = 0;
+    a.frames = a.slowFrames = a.uncapped = 0;
+    a.uncappedMs = 0;
     a.intervals.clear();
+
+#ifndef __EMSCRIPTEN__
+    if ( costMs > 0 )
+    {
+        int const to = sg_cost.Window( a.level, costMs, gBrowserRoundInPlay() );
+        if ( to != a.level )
+        {
+            a.probing = -1;
+            char times[96];
+            snprintf( times, sizeof( times ), " (%s %.3f ms, low %.3f ms)", TierName( sg_ladder[ a.level ].tier ), costMs, sg_cost.Low() );
+            SetLevel( to, now, ( std::string( sg_cost.Why() ) + times ).c_str(), !sg_cost.Measuring() );
+            return;
+        }
+    }
+#endif
 
     if ( slowFraction > .25 )
     {
@@ -383,7 +425,13 @@ static void AutoFrame( double now, bool rendering, gBrowserFrameKind kind )
     else
         a.fastWindows = 0;
     int const next = a.level + 1;
-    if ( next < sg_ladderSize && a.fastWindows >= 8 && now - a.changedAt >= a.wait[ next ] )
+    // the cost cap holds for uncapped frames only: with VSYNC on again the budget may climb as before
+#ifndef __EMSCRIPTEN__
+    bool const capped = a.uncappedWindow && next > sg_cost.Cap();
+#else
+    bool const capped = false;
+#endif
+    if ( next < sg_ladderSize && !capped && a.fastWindows >= 8 && now - a.changedAt >= a.wait[ next ] )
     {
         a.probing = next;
         SetLevel( next, now, "headroom, trying the next step" );
@@ -425,6 +473,10 @@ std::string gBrowserQualityStatus()
         char refresh[16];
         snprintf( refresh, sizeof( refresh ), "%.2f", sg_auto.refreshMs );
         text += std::string( " refresh=" ) + refresh;
+#ifndef __EMSCRIPTEN__
+        if ( sg_cost.Cap() < gQualityCost::steps - 1 )
+            text += std::string( " cap=" ) + TierName( sg_ladder[ sg_cost.Cap() ].tier );
+#endif
     }
     return text + " density=" + density;
 }

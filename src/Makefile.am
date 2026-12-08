@@ -109,7 +109,7 @@ endif
 
 if ENABLE_GLES
 render_gles=render/rGLES2.cpp render/rGLES2.h render/rGLES2Native.h render/rGLES2Frame.cpp
-tron_gles=tron/gScene.cpp tron/gScene.h tron/gLook.cpp tron/gLook.h tron/gBrowserQuality.cpp tron/gBrowserQuality.h tron/gNative.cpp tron/gBrowser.cpp tron/gBrowser.h tron/gBrowserApi.cpp tron/gBrowserDesktop.cpp tron/gPageHost.h tron/gPageHostWin32.cpp tron/gPageHostLinux.h tron/gPageHostLinux.cpp tron/gPageHostLinuxWire.cpp tron/gPageInstallLinux.cpp tron/gDesktopSignIn.cpp tron/gDesktopSignIn.h tron/gDesktopHeld.cpp tron/gDesktopHeld.h tron/gVideoExport.cpp tron/gVideoExport.h tron/gVideoEncoder.h tron/gVideoEncoderMF.cpp tron/gVideoEncoderPipe.cpp tron/gDesktopLink.c tron/gDesktopLink.h tron/gDesktopLinkWin32.cpp tron/gClipViewer.cpp tron/gClipViewer.h tron/gClipViewerCore.cpp tron/gClipViewerCore.h tron/gKeyLayout.cpp tron/gKeyLayout.h
+tron_gles=tron/gScene.cpp tron/gScene.h tron/gLook.cpp tron/gLook.h tron/gBrowserQuality.cpp tron/gBrowserQuality.h tron/gQualityCost.cpp tron/gQualityCost.h tron/gNative.cpp tron/gBrowser.cpp tron/gBrowser.h tron/gBrowserApi.cpp tron/gBrowserDesktop.cpp tron/gPageHost.h tron/gPageHostWin32.cpp tron/gPageHostLinux.h tron/gPageHostLinux.cpp tron/gPageHostLinuxWire.cpp tron/gPageInstallLinux.cpp tron/gDesktopSignIn.cpp tron/gDesktopSignIn.h tron/gDesktopHeld.cpp tron/gDesktopHeld.h tron/gVideoExport.cpp tron/gVideoExport.h tron/gVideoEncoder.h tron/gVideoEncoderMF.cpp tron/gVideoEncoderPipe.cpp tron/gDesktopLink.c tron/gDesktopLink.h tron/gDesktopLinkWin32.cpp tron/gClipViewer.cpp tron/gClipViewer.h tron/gClipViewerCore.cpp tron/gClipViewerCore.h tron/gKeyLayout.cpp tron/gKeyLayout.h
 else
 render_gles=
 tron_gles=
@@ -256,6 +256,7 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/gDesktopHeld_test.cpp tron/gDesktopHeld.cpp tron/gDesktopHeld.h \
 	test/gDesktopLink_test.cpp tron/gDesktopLink.c tron/gDesktopLink.h \
 	test/gClipViewerCore_test.cpp tron/gClipViewerCore.cpp tron/gClipViewerCore.h \
+	test/gQualityCost_test.cpp tron/gQualityCost.cpp tron/gQualityCost.h \
 	test/gPageHostLinux_test.cpp tron/gPageHostLinuxWire.cpp tron/gPageHostLinux.h \
 	test/tConsole_test.cpp test/rSDL3_text_test.cpp test/rSDL3_prefetch_test.cpp \
 	test/gKeyLayout_test.cpp tron/gKeyLayout.cpp tron/gKeyLayout.h \
@@ -331,7 +332,7 @@ messages_core=tron/gDesktopMessagesCore.cpp tron/gDesktopMessagesCore.h
 update_includes=-isystem @srcdir@/thirdparty -isystem @srcdir@/thirdparty/monocypher -isystem @srcdir@/thirdparty/monocypher/optional
 if BUILDMAIN
 if ENABLE_SDL3
-libtron_a_SOURCES+=$(update_core) tron/gDesktopUpdate.cpp tron/gDesktopUpdate.h tron/gDesktopUpdateFetch.cpp tron/gDesktopUpdateFetch.h tron/gDesktopUpdateWindow.cpp tron/gDesktopUpdateWindow.h
+libtron_a_SOURCES+=$(update_core) tron/gDesktopTaskbar.cpp tron/gDesktopTaskbar.h tron/gDesktopUpdate.cpp tron/gDesktopUpdate.h tron/gDesktopUpdateFetch.cpp tron/gDesktopUpdateFetch.h tron/gDesktopUpdateWindow.cpp tron/gDesktopUpdateWindow.h
 libtron_a_SOURCES+=$(messages_core) tron/gDesktopMessages.cpp tron/gDesktopMessages.h
 if !ENABLE_PLATFORM
 libtron_a_SOURCES+=$(update_crypto) thirdparty/nlohmann/json.hpp

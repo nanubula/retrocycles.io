@@ -124,10 +124,11 @@ export function freeSpan(width: number, column: Box[], height = 0, panels: Box[]
   return [right, end - right >= width * 0.2 ? end : width];
 }
 
-// BROWSER_LENS_SHIFT: the middle of the free part, in half widths; 0 (the middle) without one
-export function lensShift(width: number, column: Box[], height = 0, panels: Box[] = []): number {
+// BROWSER_LENS_SHIFT: the point `at` of the way across the free part (its middle by default), in half widths; 0 (the
+// middle) without one
+export function lensShift(width: number, column: Box[], height = 0, panels: Box[] = [], at = 0.5): number {
   const span = freeSpan(width, column, height, panels);
-  return span ? Math.round(((span[0] + span[1]) / width - 1) * 1000) / 1000 : 0;
+  return span ? Math.round(((2 * (span[0] + at * (span[1] - span[0]))) / width - 1) * 1000) / 1000 : 0;
 }
 
 // REPLAY_NAME_AVOID: the boxes as shares of the picture ("x0,y0,x1,y1;..."), grown by `pad` pixels, empty ones left out

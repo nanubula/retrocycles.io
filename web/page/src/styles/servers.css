@@ -535,6 +535,7 @@ body.is-servers.is-settings .sb > * {
 }
 .sb-badge.is-official { background: var(--ink); color: #000; }
 .sb-badge.is-moderated { border: 1px solid var(--ink-quiet); color: var(--ink-rest); padding: calc(1 * var(--u)) calc(4 * var(--u)) 0; }
+.sb-badge.is-watch { border: 1px solid var(--ink-quiet); color: var(--ink); padding: calc(1 * var(--u)) calc(4 * var(--u)) 0; }
 .sb-badge.is-friends { display: inline-flex; align-items: center; border: 1px solid var(--cell-line); color: var(--ink); padding: calc(2 * var(--u)) calc(5 * var(--u)) calc(1 * var(--u)); }
 .sb-badge.is-big { font-size: calc(14 * var(--u)); padding: calc(4 * var(--u)) calc(8 * var(--u)) calc(3 * var(--u)); }
 .sb-badge.is-big:not(.is-official) { padding: calc(3 * var(--u)) calc(7 * var(--u)) calc(2 * var(--u)); }

@@ -1169,6 +1169,7 @@ div.tn-add { display: flex; flex-direction: column; gap: calc(14 * var(--u)); }
 .tn-seg-opt { flex: 1; height: calc(48 * var(--u)); margin: 0; border: 1px solid var(--cell-line); background: none; color: var(--ink-rest); font-size: calc(16 * var(--u)); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; }
 .tn-seg-opt + .tn-seg-opt { border-left: 0; }
 .tn-seg-opt.is-on { background: var(--ink); color: #05080c; border-color: var(--ink); }
+.tn-seg-opt.is-on + .tn-seg-opt.is-on { box-shadow: inset 1px 0 0 #05080c; } /* a multiselect: two chosen options stay two */
 
 .tn-link { display: flex; flex-direction: column; }
 .tn-link-row { display: flex; gap: calc(10 * var(--u)); }

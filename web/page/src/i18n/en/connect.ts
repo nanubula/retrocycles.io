@@ -171,6 +171,7 @@ export const connect = {
   "connect.detail.rubber": "Rubber",
   "connect.badge.official": "Official",
   "connect.badge.moderated": "Moderated",
+  "connect.badge.watch": "Watch",
   // the details pane
   "connect.detail.label": "Server details",
   "connect.detail.showVersion": "Show the server's version",

@@ -28,6 +28,7 @@ interface GameFrameProps {
   onCloseMenu(): void;
   onBackOut?: (() => void) | null; // Esc out of the view the desktop client's own menu opened (GameMenu)
   onSettings(): void;
+  onBugReport?: (() => void) | null;
   onReport(target: ReportTarget, reason: ReasonId, note: string): Promise<ReportResult>;
   social: CardSocial;
   friends: MenuFriends | null;
@@ -42,7 +43,7 @@ interface GameFrameProps {
 }
 
 export const GameFrame = forwardRef<GameMenuHandle, GameFrameProps>(function GameFrame(
-  { local, serverName, menuOpen, players, canReport, level, invite, onInvite, onLeave, onEventPage, onClips, fullGame, onFullGame, onCloseMenu, onBackOut, onSettings, onReport, social, friends, duel, moveAsk, teams, teamSwitch, roomTeams, lineup, onLineupMove, children },
+  { local, serverName, menuOpen, players, canReport, level, invite, onInvite, onLeave, onEventPage, onClips, fullGame, onFullGame, onCloseMenu, onBackOut, onSettings, onBugReport, onReport, social, friends, duel, moveAsk, teams, teamSwitch, roomTeams, lineup, onLineupMove, children },
   ref
 ) {
   return (
@@ -65,6 +66,7 @@ export const GameFrame = forwardRef<GameMenuHandle, GameFrameProps>(function Gam
         onClose={onCloseMenu}
         onBackOut={onBackOut}
         onSettings={onSettings}
+        onBugReport={onBugReport}
         onReport={onReport}
         social={social}
         friends={friends}

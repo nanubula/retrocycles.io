@@ -141,6 +141,7 @@ interface SettingsProps {
   communityIds?: { account: string; linked: string[]; choice: CommunityChoice } | null;
   onForgetLogins?(): boolean; // the desktop client: delete the logins kept in the OS password store (aa.forgetLogins)
   onRecentGames?(): void; // the Recent games page; none in a game
+  onBugReport?(): void; // REPORT A PROBLEM in the foot: the bug report's panel (BugReport.tsx)
   onClose(): void;
 }
 
@@ -184,7 +185,7 @@ function matches(p: Placed, q: string): boolean {
 }
 
 export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Settings(props, ref) {
-  const { shown, open, inGame, store, name, onName, onColour, audio, onAudio, startTab, onTab, onPreview, onAccount, onPrivacy, communityIds, onForgetLogins, onClose } = props;
+  const { shown, open, inGame, store, name, onName, onColour, audio, onAudio, startTab, onTab, onPreview, onAccount, onPrivacy, communityIds, onForgetLogins, onBugReport, onClose } = props;
   const [forgot, setForgot] = useState<"sure" | "done" | null>(null);
   useEffect(() => {
     if (!open) setForgot(null);
@@ -1750,6 +1751,11 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
           {(capture || confirm || query || view === "paste") && (
             <button className="pf-foot st-esc" type="button" tabIndex={-1} onClick={() => back()}>
               <span className="pf-foot-key">{t("common.esc")}</span> {t("common.back")}
+            </button>
+          )}
+          {onBugReport && (
+            <button className="st-foot-act" id="settings-bug-report" type="button" onClick={onBugReport}>
+              {t("game.bug.open")}
             </button>
           )}
           {/* the desktop game closes, as on Shift+Esc (the browser has no window of its own to close) */}

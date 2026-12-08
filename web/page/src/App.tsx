@@ -150,6 +150,9 @@ import { HomeReelLine } from "./components/homeReel/HomeReelLine";
 import { useHomeBackground } from "./platform/home";
 import { setMenuBackground, useMenuBackground } from "./settings/menuBackground";
 import { escapeInFullscreen, toggleFullscreen, fullscreenOnPlay, iphoneSafari, nudgeScroll, standalone } from "./fullscreen";
+import { BugReport } from "./components/BugReport";
+import { noteScreen, record, screenWhy, screenWhyForget, watchPage } from "./bugs/watch";
+import { serverOf } from "./bugs/recorder";
 
 const EMPTY_BOX: StageBox = { x: 0, y: 0 };
 
@@ -317,6 +320,16 @@ export function App() {
   useLang();
   const canvas = useMemo(() => document.getElementById("canvas") as HTMLCanvasElement | null, []);
   const client = useClient(canvas);
+  // the flight recorder of a bug report (bugs/watch.ts): the page's keys, buttons and display, in memory only
+  useEffect(() => watchPage(canvas), [canvas]);
+  // REPORT A PROBLEM's panel (BugReport.tsx), from the game's menu or the Settings sheet
+  const [bugOpen, setBugOpen] = useState(false);
+  // the player's words in it, kept when the panel closes (an Esc loses nothing) until a report is sent
+  const [bugDraft, setBugDraft] = useState("");
+  const openBugReport = useCallback((from: string) => {
+    record("note", "bug report panel opened from the " + from);
+    setBugOpen(true);
+  }, []);
   const { aa, phase, state, scene, error, menuPresses, menuBack, menuAct, chatPresses, chatPrefill, chatHandover, consolePresses, rounds, players, lineup, auth, scores } = client;
   const platform = usePlatform();
   // a staff warning no room showed: asked at start and at each sign-in, shown outside a game (StaffNotice.tsx)
@@ -751,6 +764,9 @@ export function App() {
   });
   // a game or the replay viewer takes the client: the list gives it back first
   const reelFree = useRef(reel.free);
+  // the list still holds the client (its replay, or one being put on): read by the state machine below
+  const reelHolds = useRef(reel.holds);
+  reelHolds.current = reel.holds;
   reelFree.current = reel.free;
   const loadFraction = phase === "ready" ? 1 : client.loadFraction ?? 0.05;
   const resource = session === "fetching" ? state?.resource ?? null : null;
@@ -918,9 +934,9 @@ export function App() {
       setRoomFrom({ url: server.url, official, entry: server });
       setMoveAsk(null);
       directStalled.current = null;
-      // SPECTATE (a friend's room): watch this game; the switch persists as SPECTATOR_MODE_1, so
-      // what it was goes back when the game ends
-      if (spectateNext.current || server.tourWatch) {
+      // SPECTATE (a friend's room), a match or a relay of the board (watchOnly): watch this game; the switch persists as
+      // SPECTATOR_MODE_1, so what it was goes back when the game ends
+      if (spectateNext.current || server.tourWatch || server.watchOnly) {
         spectateNext.current = false;
         if (spectatorBefore.current === null) spectatorBefore.current = aa.getConfig("SPECTATOR_MODE_1")?.value ?? "0";
         aa.setConfig("SPECTATOR_MODE_1", "1");
@@ -972,6 +988,7 @@ export function App() {
               if (aa.getState().state !== "connecting") return;
               console.info((server.tourWatch ? "watch: " : "quickplay: ") + (server.serverId ?? "the room") + " did not answer in " + SIGNAL_STALL_MS / 1000 + " s");
               stalled.current = true;
+              screenWhy("home: the room did not answer in " + SIGNAL_STALL_MS / 1000 + " s", false, true);
               aa.disconnect();
             }, SIGNAL_STALL_MS);
           // a Direct Connect stuck at its signalling (the browser port closed) or its ICE (no path
@@ -981,6 +998,7 @@ export function App() {
               if (seq !== connectSeq.current || a.done || aa.getState().state !== "connecting") return;
               directStalled.current = a.current ?? "signalling";
               console.info("direct: " + server.direct?.key + " stuck at " + directStalled.current + " after " + DIRECT_STALL_MS / 1000 + " s");
+              screenWhy("home: Direct Connect stuck at " + directStalled.current, false, true);
               aa.disconnect();
             }, DIRECT_STALL_MS);
         })
@@ -1172,6 +1190,7 @@ export function App() {
       setFriendsUp(false);
       setMenuOpen(false);
       if (aa && (real === "playing" || real === "local" || real === "connecting" || real === "syncing" || real === "fetching")) {
+        screenWhy("home: JOIN or SPECTATE a friend");
         leaving.current = true;
         if (real === "local") aa.stopLocal();
         else aa.disconnect();
@@ -1379,8 +1398,10 @@ export function App() {
     select(quickNext);
   }, [quickNext, mode, select]);
 
-  const collapse = useCallback(() => {
+  // why: the bug report's reason for the screen change (bugs/watch.ts screenWhy); a click's event is no reason
+  const collapse = useCallback((why?: unknown) => {
     if (!mode) return;
+    screenWhy(typeof why === "string" ? why : "home: back from the " + mode + " screen");
     noteAction("back");
     // a line the menu leaves out (Tournaments with no live or upcoming event, opened by its tab or a link) has
     // no tile: back lands on the first line
@@ -1460,8 +1481,9 @@ export function App() {
       });
   }, [aa, closeStage, connect, endMove, showNote]);
 
-  const leaveGame = useCallback(() => {
+  const leaveGame = useCallback((why?: unknown) => {
     if (!aa) return;
+    screenWhy(typeof why === "string" ? why : "home: game menu Leave");
     leaving.current = true;
     if (real === "local") aa.stopLocal();
     else aa.disconnect();
@@ -1477,7 +1499,7 @@ export function App() {
         e.preventDefault();
         openOutside(e.currentTarget.href);
       }
-      window.setTimeout(leaveGame, 0);
+      window.setTimeout(() => leaveGame("home: open the full game"), 0);
     },
     [leaveGame]
   );
@@ -1772,19 +1794,34 @@ export function App() {
     if (phase === "failed") showNote(t("home.note.loadFailed", { error: client.loadError ?? "" }), false, 0);
   }, [phase, client.loadError, showNote]);
 
+  // the home menu's list ended (it gave the client back): the scene again, unless a game takes over
+  const endReel = useCallback(() => {
+    if (!aa) return;
+    reelOwned.current = false;
+    setReelHeld(false);
+    window.setTimeout(() => {
+      if (canScene(aa.getState().state)) aa.scene(MODES[modeRef.current ? modeIndex(modeRef.current) : focusedRef.current]?.scene ?? MODES[0].scene);
+    }, 60);
+  }, [aa]);
+  // the list let go of the client (reel.holds false) after its replay had left: the end, as below (the scene comes back
+  // only where it may: a game on its way keeps the client)
+  useEffect(() => {
+    if (reel.holds || !reelOwned.current) return;
+    endReel();
+  }, [reel.holds, endReel]);
+
   // the client's transitions (API.md state machine)
   useEffect(() => {
     if (!aa || !state) return;
     // the replay viewer holds the client: the replay's states are its own, and the end of
     // a replay (replayClose: disconnected, "requested") only brings the attract scene back
     if (state.state === "replay") return;
-    // the home menu's list ended (it gave the client back): the scene again, unless a game takes over
+    // the home menu's list ended (it gave the client back): the scene again, unless a game takes over. Not while the
+    // list still holds the client: the desktop client passes through idle between the scene and the replay the list
+    // loads, and the scene started there ended that replay, so the list loaded it again, over and over; the list's own end comes with reel.holds
+    // false (the effect above)
     if (reelOwned.current && (state.state === "disconnected" || state.state === "idle")) {
-      reelOwned.current = false;
-      setReelHeld(false);
-      window.setTimeout(() => {
-        if (canScene(aa.getState().state)) aa.scene(MODES[modeRef.current ? modeIndex(modeRef.current) : focusedRef.current]?.scene ?? MODES[0].scene);
-      }, 60);
+      if (!reelHolds.current) endReel();
       return;
     }
     if (replayOwned.current && state.state === "disconnected") {
@@ -1890,6 +1927,8 @@ export function App() {
       console.info("quickplay: " + seatRoom.current + " could not be reached (" + (wasStalled ? "no answer" : state.reason) + "), asking for another room");
       dropSeat(true);
       leaving.current = false;
+      // the stall's reason was for this room: the next one's way out names its own
+      screenWhyForget();
       quickPlay(null, { avoid, tries: again.tries + 1, mode: again.mode });
       return;
     }
@@ -1919,6 +1958,10 @@ export function App() {
       }
     }
     if (state.state === "disconnected") {
+      // the bug report's reason for the way home when no page path named one (bugs/recorder.ts ScreenTrail)
+      // "requested": a leave the client was asked for (the page's, or the game's own menu): the player's choice
+      if (state.reason === "requested") screenWhy("home: left the game (requested)", true);
+      else screenWhy("home: disconnected: " + (wasStalled ? "no answer" : stripColors(state.reason || "no reason")), true, true);
       inMatch.current = false;
       endGame();
       relaysFailed.current = [];
@@ -2050,6 +2093,7 @@ export function App() {
       setStageOpen(true);
       setFinding({ phase: "asking" });
       setSub(moveLine(e, stripColors));
+      screenWhy("home: the room moves the player (a move the player accepted)");
       window.setTimeout(() => {
         const s = aa.getState().state;
         if (moving.current?.move === e && s !== "disconnected" && s !== "idle") aa.disconnect();
@@ -2101,13 +2145,13 @@ export function App() {
       if (friendsUp) closeFriends();
       if (settingsUp) closeSettings();
       if ("join" in invite) {
-        if (mode) collapse();
+        if (mode) collapse("home: an invite link");
         // before the page is ready (a first start with --open): as the site's ?join= link
         if (phase === "ready" && aa && serversLoaded) setPendingJoin({ room: invite.join });
         else setJoinRoom(invite.join);
         return;
       }
-      if (mode && mode !== "browser") collapse();
+      if (mode && mode !== "browser") collapse("home: a connect link");
       setConnectLink({ address: invite.connect, warn: true });
     },
     [profile, friendsUp, settingsUp, mode, phase, aa, serversLoaded, closeProfile, closeFriends, closeSettings, collapse]
@@ -2130,6 +2174,7 @@ export function App() {
       setLinkAsk(null);
       if (!go || !ask) return;
       if (aa && (real === "playing" || real === "local" || real === "connecting" || real === "syncing" || real === "fetching")) {
+        screenWhy("home: the player took a link given to the desktop client");
         leaving.current = true;
         if (real === "local") aa.stopLocal();
         else aa.disconnect();
@@ -2187,6 +2232,7 @@ export function App() {
       setStageOpen(true);
       setFinding({ phase: "asking" });
       setSub(moveLine(e, stripColors));
+      screenWhy("home: the room moves the player (move event)", false, true);
       window.setTimeout(() => {
         const s = aa.getState().state;
         if (moving.current?.move === e && s !== "disconnected" && s !== "idle") aa.disconnect();
@@ -2434,6 +2480,7 @@ export function App() {
     if (summary && !menuOpen) return rewards.closeSummary();
     // the team panel at a join takes the first press: it goes for this room (the Esc menu keeps TEAMS)
     if (teamBarUp && !menuOpen) return setTeamBarHidden(roomFromRef.current?.url ?? "");
+    screenWhy(menuOpen ? "game: the game's menu key closed the menu" : "menu: the game's menu key (menuOpen)");
     setMenuOpen((open) => !open);
   };
   useEffect(() => {
@@ -2441,6 +2488,7 @@ export function App() {
     // the desktop client's way back out of Settings or a part its own menu opened: this menu, open, on that lane
     if (menuBack && inGame && !settingsUp) {
       menuFocus.current = laneOf(menuBack.act, menuBack.id);
+      screenWhy("menu: back from " + menuBack.act + " (the desktop client's menu)");
       setMenuOpen(true);
       return;
     }
@@ -2455,6 +2503,7 @@ export function App() {
   const escLeft = useRef<() => void>(() => {});
   escLeft.current = () => {
     if (menuOpen || profile || authUp || settingsUp || summary || trainingUp) return;
+    screenWhy("menu: Esc left fullscreen");
     setMenuOpen(true);
   };
   const escLocked = useRef<() => void>(() => {});
@@ -3390,6 +3439,7 @@ export function App() {
       setMenuOpen(false);
       setDuelMoving(opponent ?? "");
       if (aa && (real === "playing" || real === "connecting" || real === "syncing" || real === "fetching")) {
+        screenWhy("home: go to a 1v1 room");
         leaving.current = true;
         aa.disconnect();
       }
@@ -3398,7 +3448,7 @@ export function App() {
         if (profile) closeProfile();
         if (friendsUp) closeFriends();
         if (settingsUp) closeSettings();
-        if (mode) collapse();
+        if (mode) collapse("home: go to a 1v1 room");
       }
       setPendingJoin({ duelRoom: roomCode, opponent });
     },
@@ -3409,6 +3459,7 @@ export function App() {
   const leaveToQuickPlay = useCallback(() => {
     setMenuOpen(false);
     if (aa && (real === "playing" || real === "connecting" || real === "syncing" || real === "fetching")) {
+      screenWhy("home: QUICK PLAY from a 1v1 room");
       leaving.current = true;
       aa.disconnect();
     }
@@ -3467,6 +3518,7 @@ export function App() {
       setMatchError(null);
       setMenuOpen(false);
       if (aa && (real === "playing" || real === "local" || real === "connecting" || real === "syncing" || real === "fetching")) {
+        screenWhy("home: GO TO MATCH");
         leaving.current = true;
         if (real === "local") aa.stopLocal();
         else aa.disconnect();
@@ -3475,7 +3527,7 @@ export function App() {
         if (profile) closeProfile();
         if (friendsUp) closeFriends();
         if (settingsUp) closeSettings();
-        if (mode) collapse();
+        if (mode) collapse("home: GO TO MATCH");
       }
       setPendingJoin({ match: { slug: p.slug, matchId: p.match.id, room: other ? p.otherIs : "active", sub: matchSub(p) } });
     },
@@ -3533,12 +3585,13 @@ export function App() {
     (slug: string, matchId: string, sub: string) => {
       setMenuOpen(false);
       if (aa && (real === "playing" || real === "local" || real === "connecting" || real === "syncing" || real === "fetching")) {
+        screenWhy("home: WATCH LIVE");
         leaving.current = true;
         if (real === "local") aa.stopLocal();
         else aa.disconnect();
       }
       setTourLink(null);
-      if (mode) collapse();
+      if (mode) collapse("home: WATCH LIVE");
       setPendingJoin({ watch: { slug, matchId, sub } });
     },
     [aa, real, mode, collapse]
@@ -4630,6 +4683,8 @@ export function App() {
                     ? "connecting_" + mode
                     : "home";
   useEffect(() => setScreen(screen), [screen]);
+  // the bug report's screen changes, each with its reason (bugs/watch.ts)
+  useEffect(() => noteScreen(screen), [screen]);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -5002,7 +5057,7 @@ export function App() {
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        collapse();
+        collapse("home: Esc on the " + mode + " screen" + (e.repeat ? " (key held)" : ""));
       }
       return;
     }
@@ -5056,7 +5111,7 @@ export function App() {
     tourWatch && session === "playing"
       ? () => {
           const v: TourView = { kind: "event", slug: tourWatch.slug, tab: "overview" };
-          leaveGame();
+          leaveGame("home: game menu EVENT PAGE");
           openTourView(v);
         }
       : null;
@@ -5107,7 +5162,7 @@ export function App() {
   const menuActNow = useRef<(act: string, id: number | null) => void>(() => {});
   menuActNow.current = (act, id) => {
     if (!inGame) return;
-    if (act === "leave") return leaveGame();
+    if (act === "leave") return leaveGame("home: the desktop client's game menu Leave");
     if (act === "eventPage") return menuEventPage?.();
     if (act === "settings") return openSettings();
     const view: MenuDirect | null =
@@ -5116,6 +5171,7 @@ export function App() {
     if (view.kind === "friends") void refreshFriends().catch(() => {});
     menuDirect.current = view;
     menuBackTo.current = { act, id: id ?? 0 };
+    screenWhy("menu: " + act + " from the desktop client's menu");
     setMenuOpen(true);
   };
   useEffect(() => {
@@ -5492,8 +5548,22 @@ export function App() {
         }}
         communityIds={communityLogin ? { account: communityLogin, linked: (linkedIds ?? []).map((l) => l.gid), choice: communityChoice() } : null}
         onForgetLogins={aa?.forgetLogins ? () => aa.forgetLogins?.() ?? false : undefined}
+        onBugReport={() => openBugReport("settings")}
         onClose={() => closeSettings(inGame)}
       />
+      {bugOpen && (
+        <BugReport
+          aa={aa}
+          canvas={canvas}
+          place={{ room: roomFrom?.entry.serverId ?? null, server: roomFrom ? serverOf(roomFrom.url) : state?.url ? serverOf(state.url) : null }}
+          draft={bugDraft}
+          onDraft={setBugDraft}
+          onClose={() => {
+            record("note", "bug report panel closed");
+            setBugOpen(false);
+          }}
+        />
+      )}
 
       {inGame && (
         <GameFrame
@@ -5520,13 +5590,17 @@ export function App() {
           }
           fullGame={EMBED ? fullPageLink("embed-menu") : null}
           onFullGame={leaveForFullGame}
-          onCloseMenu={() => setMenuOpen(false)}
+          onCloseMenu={() => {
+            screenWhy("game: game menu closed (Esc or RESUME)");
+            setMenuOpen(false);
+          }}
           onBackOut={() => {
             const to = menuBackTo.current;
             setMenuOpen(false);
             if (to) hostMenuBack(to.act, to.id);
           }}
           onSettings={openSettings}
+          onBugReport={EMBED ? null : () => openBugReport("game menu")}
           onReport={report}
           social={cardSocial}
           friends={

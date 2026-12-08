@@ -59,6 +59,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifdef AA_SDL3
 #include "gCrashReport.h"
 #include "gDesktopUpdate.h"
+#include "gDesktopTaskbar.h"
 #include "gIntegrityClient.h"
 #include "gSettingsImport.h"
 #endif
@@ -871,8 +872,10 @@ int filter(const SDL_Event *tEvent){
         }
 #endif
 
+        // the motion of MOUSE_GRAB's warp to the middle (below). Where the window's points are not its pixels (macOS,
+        // rSDL3.cpp sr_PixelScale) the middle in points comes back one pixel off for an odd number of points
         if (tEvent->type==SDL_MOUSEMOTION)
-            if (tEvent->motion.x==sr_screenWidth/2 && tEvent->motion.y==sr_screenHeight/2)
+            if (abs(tEvent->motion.x-sr_screenWidth/2)<=1 && abs(tEvent->motion.y-sr_screenHeight/2)<=1)
                 return 0;
         if (su_mouseGrab &&
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
@@ -886,7 +889,13 @@ int filter(const SDL_Event *tEvent){
         {
 #if SDL_VERSION_ATLEAST(2,0,0)
             if ( sr_window )
-                SDL_WarpMouseInWindow(sr_window, sr_screenWidth/2,sr_screenHeight/2);
+            {
+                // the warp takes the window's points. On a Retina Mac the game's size is in pixels, twice the points:
+                // its middle was the bottom right corner, at the edge again, and the pointer stayed there
+                int w = 0, h = 0;
+                SDL_GetWindowSize( sr_window, &w, &h );
+                SDL_WarpMouseInWindow( sr_window, w/2, h/2 );
+            }
 #else
             SDL_WarpMouse(sr_screenWidth/2,sr_screenHeight/2);
 #endif
@@ -1057,6 +1066,11 @@ int main(int argc,char **argv){
     // the launcher's check at the start (desktop/release/README.md): no configuration, no game
     if ( argc == 2 && strcmp( argv[1], "--desktop-update-check" ) == 0 )
         return gDesktopUpdateCheckAtStart();
+#endif
+#ifdef AA_SDL3
+    // a taskbar pin of the game's own window, made before it had a taskbar ID: on through the launcher (gDesktopTaskbar.h)
+    if ( gDesktopTaskbarEarly( argc, argv ) )
+        return 0;
 #endif
     //std::cout << "enter\n";
     //  net_test();

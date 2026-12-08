@@ -19,3 +19,8 @@ export async function newerBuild(): Promise<boolean> {
     return false;
   }
 }
+
+// this page's build as its document names it (a bug report's client.build); null on the dev server
+export function runningBuild(): string | null {
+  return running;
+}

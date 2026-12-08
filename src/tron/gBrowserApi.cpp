@@ -391,6 +391,8 @@ void ConsoleLine( tString const & line )
 
 void ChatLine( ePlayerNetID * p, tString const & line )
 {
+    // the console's copies of this chat line: a bug report keeps none of its words (tRecentLines)
+    tRecentLines::Engine().NoteChat( std::string( static_cast< char const * >( line ) ) );
     // the line as the console shows it ("name: text\n" with colors); the name
     // is separate so the page can format it its own way
     std::string trimmed( static_cast< char const * >( line ) );
@@ -640,6 +642,8 @@ void gBrowserApiInit()
     tConsole::RegisterLineCallback( &ConsoleLine );
     tConsole::RegisterMessageCallback( &Message );
     se_browserChatHook = &ChatLine;
+    // a bug report's lines: the copy of a private message this computer's player sent is a chat line (tRecentLines)
+    tRecentLines::Engine().SetOwnNames( &gHudChatLocalNames );
     gRecordLocal::SetSink( &RecordRound );
 #ifdef __EMSCRIPTEN__
     se_browserChatOpenHook = &ChatOpen;
@@ -713,6 +717,11 @@ int gBrowserApiDeaths( ePlayerNetID const * player )
 {
     std::map< ePlayerNetID const *, int >::const_iterator deaths = sg_deaths.find( player );
     return deaths == sg_deaths.end() ? 0 : deaths->second;
+}
+
+bool gBrowserRoundInPlay()
+{
+    return sg_roundInPlay;
 }
 
 void gBrowserApiFrame()

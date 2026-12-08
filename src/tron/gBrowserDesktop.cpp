@@ -1586,6 +1586,19 @@ static void VideoStart( std::string const & text )
     Post( "_video", nlohmann::json( { { "phase", "failed" }, { "why", error } } ).dump() );
 }
 
+// A bug report: the engine's recent lines (tRecentLines: no player's chat), the GPU and the
+// release, asked when the player sends one (host_bug_info). Nothing leaves the game otherwise
+static std::string BugInfoJson()
+{
+    nlohmann::json lines = nlohmann::json::array();
+    for ( tRecentLines::Line const & l : tRecentLines::Engine().Lines() )
+        lines.push_back( { { "t", l.at }, { "m", l.text } } );
+    int const release = gDesktopUpdateRelease();
+    nlohmann::json info = { { "lines", lines }, { "gpu", std::string( static_cast< char const * >( gl_renderer ) ) } };
+    info["release"] = release > 0 ? nlohmann::json( "desktop." + std::to_string( release ) ) : nlohmann::json();
+    return info.dump( -1, ' ', false, nlohmann::json::error_handler_t::replace );
+}
+
 static void Receive( std::string const & text )
 {
     // arguments may hold a password or a login token: nothing here is ever logged
@@ -1641,6 +1654,8 @@ static void Receive( std::string const & text )
         gDesktopNet::CheckSoon();
     else if ( name == "host_cockpits_check" )
         cCockpitImportedRefresh();
+    else if ( name == "host_bug_info" )
+        PostNow( "_bugInfo", BugInfoJson() );
     else if ( name == "host_update_check" )
         gDesktopUpdateCheckNow();
     else if ( name == "host_update_seen" )

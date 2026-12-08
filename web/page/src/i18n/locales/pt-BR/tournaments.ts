@@ -156,9 +156,11 @@ export const tournaments = {
   "tour.roster.claimed": "Reivindicado",
   "tour.roster.claimedSay": "Um jogador reivindicou este nome pelo link da equipe.",
   "tour.roster.unclaimed": "Não reivindicado",
-  "tour.role.attack": "Ataque",
-  "tour.role.defence": "Defesa",
-  "tour.role.either": "Qualquer",
+  "tour.role.center": "Center",
+  "tour.role.wing": "Wing",
+  "tour.role.sweep": "Sweep",
+  "tour.role.defense": "Defense",
+  "tour.role.any": "Qualquer",
 
   // the round robin and the final
   "tour.rr.standings": "Classificação",
@@ -232,7 +234,8 @@ export const tournaments = {
   "tour.agent.name": "Nome",
   "tour.agent.gid": "ID global",
   "tour.agent.gidHint": "Opcional. Seu ID name@forums, se você tiver um.",
-  "tour.agent.role": "Função",
+  "tour.agent.role": "Funções",
+  "tour.agent.roleHint": "Escolha as funções que você pode jogar. Não escolha nenhuma para Qualquer.",
   "tour.agent.show": "Mostrar para os capitães",
 
   // request a change
@@ -273,7 +276,7 @@ export const tournaments = {
   "tour.err.badGid": "Este ID global não está correto. Escreva como nome@forums, sem espaços.",
   "tour.err.duplicatePlayer": "Dois jogadores têm o mesmo nome. Dê a cada jogador um nome diferente.",
   "tour.err.tooManyPlayers": "A equipe tem jogadores demais. Tire um reserva.",
-  "tour.err.badRole": "Escolha uma função.",
+  "tour.err.badRole": "Escolha funções da lista.",
   "tour.err.badContact": "O nome no Discord é longo demais. Use 64 caracteres ou menos.",
   "tour.err.badText": "Escreva seu pedido em 1000 caracteres ou menos.",
   "tour.err.stillOpen": "Você ainda pode mudar a equipe. Toque em Editar sua equipe.",

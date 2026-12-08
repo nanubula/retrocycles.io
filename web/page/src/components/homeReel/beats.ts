@@ -1,8 +1,8 @@
 // The home menu's list of segments: what a still view of a segment's beats holds, and
 // how it is placed (track.ts makes the segment's camera of them). A view holds, in the free part of the picture right of
 // the menu, the beat's place, the one who does it over the 1.5 s before it, the one it is done to over the 1.2 s before
-// it dies, and the base for a conquest or a team going in. Beats close in time and place share a view. A beat's player
-// not in the round: its place alone.
+// it dies (each within 60 units of the place), and the base for a conquest or a team going in. Beats close in time and
+// place share a view. A beat's player not in the round: its place alone.
 import type { Beat } from "../../platform/homeModel";
 import type { ZoneFact } from "../tournaments/history/replay/model";
 import { headingAt } from "./camera";
@@ -14,6 +14,7 @@ export interface BeatRound {
   deaths: Map<number, number[]>; // each player's death times
   zones: ZoneFact[];
   middle: [number, number] | null; // the arena's middle
+  bounds?: { x0: number; y0: number; x1: number; y1: number } | null; // the arena's floor (a chase's eye stays over it)
 }
 
 // the picture: the share of its width the menu leaves free (right of it), its width over its height, and the shares of
@@ -31,9 +32,10 @@ const TARGET_LEAD = 1.2;
 const GROUP_SECONDS = 2; // beats this near in time ...
 const GROUP_UNITS = 40; // ... and place share a shot
 const MOST_SHOTS = 4; // a follow segment has no more shots: the nearest in time are joined first
-const MARGIN = 8; // units round what a shot holds
+const MARGIN = 5; // units round what a shot holds
 const LEAST = 16; // the least half width: a single place is never a zoom on an empty spot
 const ZONE_NEAR = 80;
+const PLAYER_REACH = 60; // units from a beat's place: its players farther away are not in its view
 const TOP = 0.11; // the share of the picture's height under the top bar, when the page does not say
 const EDGE = 0.05; // of the free part's half width and of the picture's half height: kept clear inside its edges
 
@@ -56,6 +58,30 @@ export function posOn(path: number[], t: number): P | null {
   return [path[k + 1] + path[k + 3] * path[k + 5] * dt, path[k + 2] + path[k + 4] * path[k + 5] * dt];
 }
 
+// where a cycle is at t, closer than posOn for a camera that sits near it: between two states it drives from the one to
+// the other, its speed going from the first's to the second's (a cycle along a wall speeds up, so the first state's
+// speed falls behind it); past the last state as posOn
+export function posAlong(path: number[], t: number): P | null {
+  const n = Math.floor(path.length / 6);
+  if (!n || t < path[0]) return null;
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (path[mid * 6] <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  if (lo === n - 1) return posOn(path, t);
+  const k = lo * 6, j = k + 6;
+  const T = path[j] - path[k], tau = t - path[k];
+  if (T <= 1e-6) return [path[j + 1], path[j + 2]];
+  const dx = path[j + 1] - path[k + 1], dy = path[j + 2] - path[k + 2];
+  const v0 = path[k + 5], v1 = path[j + 5];
+  const run = (x: number) => v0 * x + ((v1 - v0) * x * x) / (2 * T);
+  const share = run(T) > 1e-6 ? run(tau) / run(T) : tau / T;
+  return [path[k + 1] + dx * share, path[k + 2] + dy * share];
+}
+
 // the places a beat needs in the picture
 // zone: the base near the beat belongs in the picture too (a conquest, a team going in, a push at the zone's edge, the
 // last two at the zone, a tronstats cut into a defense ring); a wall cut near a base is held without its zone
@@ -71,7 +97,8 @@ export function beatPoints(b: Beat, r: BeatRound, zone = b.what === "conquest" |
     const end = Math.min(to, deathOf(id, from));
     for (let t = from; t <= end + 1e-6; t += 0.5) {
       const p = posOn(path, t);
-      if (p) out.push(p);
+      // a player far from the place (the one whose wall it was, across the arena) is not part of its picture
+      if (p && Math.hypot(p[0] - b.x, p[1] - b.y) <= PLAYER_REACH) out.push(p);
     }
   };
   sample(r.id(b.who), b.t - LEAD, b.t + 0.5);
@@ -104,6 +131,17 @@ export function groupBeats(beats: Beat[], most = MOST_SHOTS): Beat[][] {
     out.splice(k, 2, [...out[k], ...out[k + 1]]);
   }
   return out;
+}
+
+// the free part of the picture as fitPose fits into it: its half width (xt, in the picture's half widths, from its middle)
+// and its top and bottom (yt, yb, in the picture's half heights, up is +1), EDGE inside its edges
+export function freeBox(pic: Picture): { xt: number; yt: number; yb: number } {
+  const free = Math.max(0.3, Math.min(1, pic.free));
+  return {
+    xt: free * (1 - EDGE),
+    yt: 1 - 2 * Math.max(0, Math.min(0.45, pic.top ?? TOP)) - EDGE,
+    yb: -1 + 2 * (1 - Math.max(0.55, Math.min(1, pic.bottom ?? 1))) + EDGE
+  };
 }
 
 // a still camera that holds the points in the free part of the picture, looking along dir (on the floor), pitch degrees

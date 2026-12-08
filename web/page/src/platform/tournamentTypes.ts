@@ -67,11 +67,39 @@ export interface Team extends TeamRef {
   roster: RosterEntry[];
 }
 
+// a Fortress role; a free agent with no roles plays any
+export type FortRole = "center" | "wing" | "sweep" | "defense";
+export const FORT_ROLES: readonly FortRole[] = ["center", "wing", "sweep", "defense"];
+
+// the single role before Fortress roles (2026-12): the API still sends it, derived, for one release
+export type LegacyRole = "attack" | "defence" | "either";
+
 export interface FreeAgent {
   id: string;
   name: string;
-  role: "attack" | "defence" | "either";
+  roles?: FortRole[]; // canonical order; empty = any (missing from an API older than 2026-12)
+  role?: LegacyRole;
   checkedIn: boolean;
+}
+
+/** The free agent's roles; from the old single role when the API sends no roles. */
+export function rolesOf(f: FreeAgent): FortRole[] {
+  if (f.roles) return f.roles;
+  return f.role === "attack" ? ["center", "wing"] : f.role === "defence" ? ["sweep", "defense"] : [];
+}
+
+/** My saved free-agent roles (me.freeAgentRoles), known ones in canonical order; none (any, or an older API): []. */
+export function savedRoles(me: Pick<Me, "freeAgentRoles"> | null | undefined): FortRole[] {
+  const saved = Array.isArray(me?.freeAgentRoles) ? me.freeAgentRoles : [];
+  return FORT_ROLES.filter((r) => saved.includes(r));
+}
+
+/** The old single role for a set of roles (an API older than 2026-12 reads only this). */
+export function legacyRole(roles: readonly FortRole[]): LegacyRole {
+  if (!roles.length) return "either";
+  if (roles.every((r) => r === "center" || r === "wing")) return "attack";
+  if (roles.every((r) => r === "sweep" || r === "defense")) return "defence";
+  return "either";
 }
 
 export interface Standing {
@@ -195,6 +223,7 @@ export interface Me {
   draftCaptain?: boolean; // I am a captain in the draft
   claimable?: SignupClaim[]; // sign-ups the organizer added with my name, free to claim (only while I have none)
   claimRequest?: ClaimRequest | null; // my open request for a pasted name that is not mine (the organizer decides)
+  freeAgentRoles?: FortRole[] | null; // my saved free-agent roles (empty = any); null: not a free agent; absent from an older platform
 }
 
 // my team in my match's room (the room's latest heartbeat): the roster entries there, and the roster's size
@@ -318,7 +347,8 @@ export interface FreeAgentBody {
   name: string;
   gid?: string;
   contact: string;
-  role: FreeAgent["role"];
+  roles: FortRole[];
+  role: LegacyRole; // for one release, derived from roles
   showToCaptains: boolean;
 }
 

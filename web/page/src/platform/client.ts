@@ -236,6 +236,12 @@ export function createReport(apiUrl: string, body: ReportBody): Promise<{ id: st
   return call<{ id: string; status: string }>(apiUrl, "POST", "/v1/reports", { body, csrf: true });
 }
 
+// a bug report, signed in or not: 201 its id ("BR-7K2Q9X"); 404 while the platform has them off, 413 over
+// 1 MB, 429 over the limit (5 an hour), 400 a body that does not fit
+export function sendBugReport(apiUrl: string, body: unknown): Promise<{ id: string }> {
+  return call<{ id: string }>(apiUrl, "POST", "/v1/bug-reports", { body, csrf: true, timeoutMs: 30000 });
+}
+
 // ---- Quick Play (contract section 1, "Quick Play") ----
 
 export function getRegions(apiUrl: string): Promise<RegionsResponse> {
@@ -1158,9 +1164,12 @@ export function cancelSignupClaim(apiUrl: string, slug: string, id: string): Pro
   return call<null>(apiUrl, "DELETE", tourPath(slug) + "/signups/" + encodeURIComponent(id) + "/claim", { csrf: true });
 }
 
-// what plays behind the home menu: the attract scene or a list of segments; always 200
+// what plays behind the home menu (platform/home.ts): the attract scene or a list of segments; always 200.
+// reel=2: this page plays the list on the desktop client too (App.tsx, the list's end); the platform gives the desktop
+// releases without it (up to 0.9.14, which restarted the list over and over) the scene
+export const HOME_REEL = 2;
 export function getHome(apiUrl: string): Promise<unknown> {
-  return call<unknown>(apiUrl, "GET", "/v1/home", { timeoutMs: 4000 });
+  return call<unknown>(apiUrl, "GET", "/v1/home?reel=" + HOME_REEL, { timeoutMs: 4000 });
 }
 
 // ---- saved games: a signed-in player's recorded round, to the platform

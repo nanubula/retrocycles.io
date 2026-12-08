@@ -7,7 +7,7 @@
 
 #include <string>
 
-//! after the configuration: reads app/release.txt, adds desktop.N to the program's version, starts the thread
+//! after the configuration: reads app/release.txt, adds "-io-<version>" (gUpdVersionTag) to the program's version, starts the thread
 void gDesktopUpdateStart();
 //! the display is up: 5 s and some frames from now the game signals to the launcher that this release works
 void gDesktopUpdateDisplayReady();

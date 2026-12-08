@@ -13,7 +13,7 @@
 // then goes back to the hub, then home; the arrows move the focus through the page (a pad's too).
 import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { type Mode } from "../../modes";
-import type { ClaimInfo, Match, Me, MyTeam, Team, TournamentDetail, TournamentList, TournamentSummary } from "../../platform/tournamentTypes";
+import { rolesOf, type ClaimInfo, type FortRole, type Match, type Me, type MyTeam, type Team, type TournamentDetail, type TournamentList, type TournamentSummary } from "../../platform/tournamentTypes";
 import { browserBarred, localDate, localTime, onDesktop, scoreText, tourErrorOf, useMinute, zonedSpan, zonedTime, type TourSource } from "../../platform/tournaments";
 import { isTextField, moveFocus } from "../../keyboard";
 import { useOffline } from "../../offline";
@@ -491,6 +491,9 @@ function ActError({ act, acts }: { act: string; acts: Acts }) {
 }
 
 // ---- the hero's acts by state ------------------------------------------------------------------
+
+// a free agent's Fortress roles joined, or "Any" for none
+const rolesText = (roles: FortRole[]) => (roles.length ? roles.map((r) => t(`tour.role.${r}`)).join(", ") : t("tour.role.any"));
 
 const stageTab = (e: TournamentDetail, kind: "round_robin" | "bracket") => e.stages.find((s) => s.kind === kind)?.id ?? "teams";
 
@@ -1551,7 +1554,6 @@ function Teams({ e, act }: { e: TournamentDetail; act: Acts }) {
   // claimed teammate a manager or not, until the event is over
   const canRelease = !!captainOf && e.state !== "finished" && e.state !== "cancelled";
   const canManage = canRelease && !isPlayersEvent(e);
-  const roleKey = { attack: "tour.role.attack", defence: "tour.role.defence", either: "tour.role.either" } as const;
   return (
     <div className="tn-teams-tab">
       {e.teams.length ? (
@@ -1620,7 +1622,7 @@ function Teams({ e, act }: { e: TournamentDetail; act: Acts }) {
                 <li key={f.id} className="tn-agent">
                   <Icon name="user" className="tn-agent-icon" />
                   <span className="tn-agent-name">{f.name}</span>
-                  <span className="tn-agent-role">{t(roleKey[f.role])}</span>
+                  <span className="tn-agent-role">{rolesText(rolesOf(f))}</span>
                   {(e.state === "check_in" || e.state === "ready") && f.checkedIn && (
                     <span className="tn-flag is-ok">
                       <Icon name="check" className="tn-flag-icon" />

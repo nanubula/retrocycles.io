@@ -456,8 +456,10 @@ void gDesktopUpdateStart()
         }
     }
 
-    // the version servers and logs see. The configuration keeps the plain version, so settings migrate as always.
-    sn_programVersion = sn_programVersion + " desktop." + std::to_string( shared->installed ).c_str();
+    // the version servers and logs see: "0.2.9.3_alpha20261204-io-0.9.10" for desktop.91000. The configuration keeps the plain version, so
+    // settings migrate as always.
+    char tag[32];
+    sn_programVersion = sn_programVersion + "-" + gUpdVersionTag( shared->installed, tag, sizeof( tag ) );
 
 #ifndef WIN32
     HoldRunningLock( shared->root );

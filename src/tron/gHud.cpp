@@ -51,6 +51,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gHudChat.h"
 #include "gHudScores.h"
 #include "cockpit/cCockpit.h"
+#include "gHudDraw.h"
+#include "tSysTime.h"
+#include <sstream>
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
 #include "gBrowser.h"
 #include <sstream>
@@ -685,6 +688,46 @@ static void display_fps_subby()
 
 }
 
+// For a bug report: what the HUD's size comes from, as one "HUD:" line (tConsole::DiagnosticLine) when it
+// changes, at most every half second (a window dragged to another size changes it each frame): the window, the first
+// view, the HUD drawn, the letters' shape and font, the clock's letter height in pixels and the MODERN HUD's unit
+static void sg_NoteHudInputs( int views, rViewport const & port, char const * kind )
+{
+    static double lastAt = -1;
+    int const viewW = int( port.GetWidth() * sr_screenWidth + .5f ), viewH = int( port.GetHeight() * sr_screenHeight + .5f );
+    // the numbers first: nothing is built in a frame where none changed
+    struct Inputs
+    {
+        int w, h, viewW, viewH, views;
+        char const * kind;
+        REAL shape, aspect;
+        bool smooth, sharp;
+        bool operator==( Inputs const & o ) const
+        {
+            return w == o.w && h == o.h && viewW == o.viewW && viewH == o.viewH && views == o.views && kind == o.kind && shape == o.shape &&
+                   aspect == o.aspect && smooth == o.smooth && sharp == o.sharp;
+        }
+    };
+    static Inputs last = { -1, -1, -1, -1, -1, NULL, 0, 0, false, false };
+    Inputs const now = { sr_screenWidth, sr_screenHeight, viewW, viewH, views, kind, sg_hudShape, rTextField::AspectWidthMultiplier(),
+                         rTextField::SmoothFont(), rTextField::SharpFont() };
+    if ( now == last )
+        return;
+    double const at = tRealSysTimeFloat();
+    if ( lastAt >= 0 && at - lastAt < .5 && at >= lastAt )
+        return;
+    last = now;
+    lastAt = at;
+    std::ostringstream line;
+    line.precision( 4 );
+    line << "w=" << sr_screenWidth << " h=" << sr_screenHeight << " view=" << viewW << "x" << viewH << " views=" << views
+         << " kind=" << kind << " shape=" << sg_hudShape << " aspect=" << rTextField::AspectWidthMultiplier()
+         << " font=" << ( rTextField::SmoothFont() ? "smooth" : "bitmap" ) << " sharp=" << ( rTextField::SharpFont() ? 1 : 0 )
+         << " text=" << int( .3f * .15f * sr_screenHeight * .5f + .5f ) << "px"
+         << " hu=" << gHudDraw::Hu( REAL( viewW ), REAL( viewH ) );
+    tConsole::DiagnosticLine( "HUD", line.str() );
+}
+
 static void display_hud_subby_all()
 {
     sr_ResetRenderState(true);
@@ -705,6 +748,8 @@ static void display_hud_subby_all()
         port.Select();
         if ( port.GetWidth() > 0 && sr_screenWidth > 0 )
             sg_hudShape = port.GetHeight() * sr_screenHeight / ( port.GetWidth() * sr_screenWidth );
+        if ( viewport == 0 )
+            sg_NoteHudInputs( viewportConfiguration->num_viewports, port, gHudModernActive() ? "modern" : cCockpitActive() ? "cockpit" : "classic" );
 
         // delegate; the MODERN HUD (gHudModern.cpp) or the 0.4 HUD (cockpit/cCockpit.cpp) draws instead when it is chosen
         if ( gHudModernActive() )

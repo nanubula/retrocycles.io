@@ -383,5 +383,25 @@ export const game = {
   "game.offer.togetherOnce": "Wszyscy w pobliżu, którzy się zgodzą, przeniosą się razem, gdy {needed} będzie gotowych.",
   "game.offer.moving": "przenosiny",
   "game.offer.movingNow": "Wszyscy gotowi. Przenosimy.",
-  "game.offer.movingOnce": "Przeniesienie, gdy {needed} będzie gotowych."
+  "game.offer.movingOnce": "Przeniesienie, gdy {needed} będzie gotowych.",
+
+  // ---- Report a problem
+  "game.bug.open": "zgłoś problem",
+  "game.bug.title": "Zgłoś problem",
+  "game.bug.what": "Co się stało?",
+  "game.bug.hint": "Zgłoszenie wysyła też ostatnie 5 minut dziennika gry. Nie wysyła czatu graczy.",
+  "game.bug.screenshot": "Wyślij obraz widoku gry",
+  "game.bug.send": "wyślij",
+  "game.bug.sending": "wysyłanie",
+  "game.bug.show": "pokaż, co zostanie wysłane",
+  "game.bug.hide": "ukryj, co zostanie wysłane",
+  "game.bug.cancel": "anuluj",
+  "game.bug.close": "zamknij",
+  "game.bug.sent": "Dziękujemy. Otrzymaliśmy Twoje zgłoszenie.",
+  "game.bug.notOpen": "Nie możesz jeszcze wysyłać zgłoszeń.",
+  "game.bug.tooBig": "Zgłoszenie jest za duże. Wyślij je bez obrazu.",
+  "game.bug.tooBigNoShot": "Zgłoszenie jest za duże, aby je wysłać. Spróbuj ponownie później.",
+  "game.bug.tooMany": "Wysłano zbyt wiele zgłoszeń. Spróbuj ponownie za godzinę.",
+  "game.bug.network": "Zgłoszenie nie zostało wysłane. Sprawdź połączenie z internetem i spróbuj ponownie.",
+  "game.bug.failed": "Zgłoszenie nie zostało wysłane. Spróbuj ponownie później."
 } satisfies Translation<typeof En>;

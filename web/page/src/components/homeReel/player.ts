@@ -57,7 +57,10 @@ interface Now {
 }
 
 const FADE_MS = 450;
-const NAME_PX = 22;
+// REPLAY_CAMERA_VIEW for the custom camera (eCamera.cpp ReplayViewNow): 8 units back and 5 up, more of both with speed,
+// looking down a little more than stock, turning at half the stock speed
+const REEL_CUSTOM_VIEW = "back=8;rise=5;back_speed=0.35;rise_speed=0.25;pitch=-0.6;turn=2;turn_180=2;fov=60";
+const NAME_PX = 15; // small: the cycles and their walls are what the picture is about
 const LOAD_WAIT_MS = 20000; // a round's map may come from the resource repository
 const SEEK_WAIT_MS = 4000;
 const LEAVE_WAIT_MS = 3000; // the desktop client's state comes a little after the call
@@ -115,8 +118,10 @@ export class ReelPlayer {
     if (this.bg?.id !== bg.id) {
       this.at = 0;
       this.rounds.clear();
+      // the clips play in a random order, a new one for each list (each visit)
+      this.bg = { ...bg, segments: shuffled(bg.segments) };
     }
-    this.bg = bg;
+    const list = this.bg!;
     this.pack = pack;
     this.running = true;
     this.misses = 0;
@@ -124,7 +129,7 @@ export class ReelPlayer {
     window.clearInterval(this.timer);
     this.timer = window.setInterval(() => this.tick(), 100);
     this.followTrack();
-    const first = nextPlayable(bg.segments, (r) => pack.rounds.has(r), this.at - 1 + bg.segments.length);
+    const first = nextPlayable(list.segments, (r) => pack.rounds.has(r), this.at - 1 + list.segments.length);
     if (first === null) return this.fail();
     void this.put(first, this.gen);
   }
@@ -267,6 +272,9 @@ export class ReelPlayer {
       // a client that cannot keep the labels off the menu (no REPLAY_NAME_AVOID) shows none
       this.engine.look({ namePx: this.aa.getConfig("REPLAY_NAME_AVOID") ? NAME_PX : -1 });
       this.engine.hud(false);
+      // the game's custom camera, where a segment uses it (track.ts planCustom): farther back and higher than the
+      // replay's stock one, turning slowly (REPLAY_CAMERA_VIEW; keys left out keep the stock values)
+      if (this.aa.getConfig("REPLAY_CAMERA_VIEW")) this.setOwn("REPLAY_CAMERA_VIEW", REEL_CUSTOM_VIEW);
       // no sound from the replay, the music plays on (REPLAY_SOUND); an older browser client: the sound off while it
       // plays (the desktop client's music shares the device: its sound stays on there)
       if (this.aa.getConfig("REPLAY_SOUND")) this.setOwn("REPLAY_SOUND", "0");
@@ -319,14 +327,15 @@ export class ReelPlayer {
       paths: f.paths ?? new Map(),
       deaths,
       zones: f.zones,
-      middle: area ? ([(area.x0 + area.x1) / 2, (area.y0 + area.y1) / 2] as [number, number]) : null
+      middle: area ? ([(area.x0 + area.x1) / 2, (area.y0 + area.y1) / 2] as [number, number]) : null,
+      bounds: area ?? null
     };
   }
 
   private beatTrack(seg: SegmentsBackground["segments"][number], round: Round, w: { from: number; to: number }): Track | null {
     if (!seg.beats.length || !round.facts) return null;
-    const t = planTrack(seg.beats, seg.view, w.from, w.to, this.beatRound(round), this.hooks.frame(), seg.kind);
-    if (import.meta.env.DEV && t) console.info("home background: segment " + seg.id + " camera " + t.kind + (t.wide ? " (wide: no room for a slow move)" : "") + (t.move ? " " + t.move.seconds.toFixed(1) + " s from " + t.from.toFixed(2) + " to " + t.to.toFixed(2) : ""));
+    const t = planTrack(seg.beats, seg.view, w.from, w.to, this.beatRound(round), this.hooks.frame(), seg.kind, null, 0, focusPlayer(round.players, seg.focus, nameKey));
+    if (import.meta.env.DEV && t) console.info("home background: segment " + seg.id + " camera " + t.kind + (t.wide ? " (wide: no room for a slow move)" : "") + (t.move ? " " + t.move.seconds.toFixed(1) + " s from " + t.from.toFixed(2) + " to " + t.to.toFixed(2) : "") + (t.custom ? ": " + t.custom.parts.map((p) => p.from.toFixed(1) + (p.pose ? " still" : " custom")).join(", ") : "") + (t.entry ? ", in on the entry from " + t.entry.start.toFixed(2) + " (" + t.entry.seconds.toFixed(1) + " s)" : ""));
     return t;
   }
 
@@ -334,7 +343,8 @@ export class ReelPlayer {
   // camera moving from this view to its first one (track.ts joinTracks); false: not possible (the fade, as always)
   private joinNext(n: number, rs: ReplayState): boolean {
     const now = this.now;
-    if (!now?.track) return false;
+    // a chase or a custom camera moves with its cycle: no still view to move on from (the fade)
+    if (!now?.track || now.track.kind === "chase" || now.track.kind === "custom") return false;
     const seg = this.bg!.segments[n];
     if (seg.round !== now.round) return false;
     const round = this.rounds.get(seg.round);
@@ -342,14 +352,14 @@ export class ReelPlayer {
     const w = windowOf(seg, rs.length);
     if (w.from < rs.time - 0.05 || w.from - rs.time > JOIN_GAP) return false;
     const fromPose: Pose = poseAt(now.track, rs.time);
+    const focus = focusPlayer(round.players, seg.focus, nameKey);
     // the same compass direction as the view it comes from
-    const next = seg.beats.length ? planTrack(seg.beats, seg.view, w.from, w.to, this.beatRound(round), this.hooks.frame(), seg.kind, lookDir(fromPose), fromPose.d) : null;
-    if (!next) return false;
+    const next = seg.beats.length ? planTrack(seg.beats, seg.view, w.from, w.to, this.beatRound(round), this.hooks.frame(), seg.kind, lookDir(fromPose), fromPose.d, focus) : null;
+    if (!next || next.kind === "chase" || next.kind === "custom") return false;
     const first = seg.beats[0].t;
     const joined = joinTracks(fromPose, next, rs.time, first - 0.7, this.hooks.frame());
     if (import.meta.env.DEV) console.info("home background: segment " + seg.id + (joined ? " played on from the one before, " + joined.join!.move.seconds.toFixed(1) + " s move" : " not joined: no room for a slow move (fade)"));
     if (!joined) return false;
-    const focus = focusPlayer(round.players, seg.focus, nameKey);
     this.at = n;
     this.now = { ...now, i: n, from: w.from, to: w.to, focus, moments: [], track: joined };
     const bg = this.bg!;
@@ -438,9 +448,20 @@ export class ReelPlayer {
     if (!track || !this.engine.canView) return;
     const spec = trackSpec(track, rs.time);
     const key = JSON.stringify(spec);
+    if (spec.mode === "game") {
+      // the game's custom camera on the player (track.ts planCustom): set once, and again when the client follows
+      // another cycle
+      if (key === this.sent && rs.follow === spec.player && rs.camera === "custom") return;
+      this.sent = key;
+      this.engine.view({ mode: "game" });
+      this.engine.follow(spec.player);
+      if (rs.camera !== "custom") this.engine.camera("custom");
+      return;
+    }
     if (key === this.sent) return;
     this.sent = key;
-    this.engine.view({ ...spec, blend: 0 });
+    // the custom camera's still views after it glide in (the engine's glide); the rest are set each frame, no glide
+    this.engine.view({ ...spec, blend: this.still() ? 0 : spec.blend ?? 0 });
   }
 
   private camera(rs: ReplayState | null = this.engine.state()) {
@@ -464,4 +485,14 @@ export class ReelPlayer {
     this.engine.follow(cam.player);
     if (rs.camera !== "custom") this.engine.camera("custom");
   }
+}
+
+// Fisher-Yates on a copy
+export function shuffled<T>(list: readonly T[], random: () => number = Math.random): T[] {
+  const out = list.slice();
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }

@@ -156,9 +156,11 @@ export const tournaments = {
   "tour.roster.claimed": "Réclamé",
   "tour.roster.claimedSay": "Un joueur a réclamé ce nom depuis le lien de l'équipe.",
   "tour.roster.unclaimed": "Non réclamé",
-  "tour.role.attack": "Attaque",
-  "tour.role.defence": "Défense",
-  "tour.role.either": "Les deux",
+  "tour.role.center": "Center",
+  "tour.role.wing": "Wing",
+  "tour.role.sweep": "Sweep",
+  "tour.role.defense": "Defense",
+  "tour.role.any": "Tous",
 
   // the round robin and the final
   "tour.rr.standings": "Classement",
@@ -232,7 +234,8 @@ export const tournaments = {
   "tour.agent.name": "Nom",
   "tour.agent.gid": "ID global",
   "tour.agent.gidHint": "Facultatif. Ton ID name@forums, si tu en as un.",
-  "tour.agent.role": "Rôle",
+  "tour.agent.role": "Rôles",
+  "tour.agent.roleHint": "Choisis les rôles que tu peux jouer. N’en choisis aucun pour Tous.",
   "tour.agent.show": "Me montrer aux capitaines",
 
   // request a change
@@ -273,7 +276,7 @@ export const tournaments = {
   "tour.err.badGid": "Cet ID global n'est pas correct. Écris-le sous la forme nom@forums, sans espaces.",
   "tour.err.duplicatePlayer": "Deux joueurs ont le même nom. Donne un nom différent à chaque joueur.",
   "tour.err.tooManyPlayers": "L'équipe a trop de joueurs. Retire un remplaçant.",
-  "tour.err.badRole": "Choisis un rôle.",
+  "tour.err.badRole": "Choisis des rôles dans la liste.",
   "tour.err.badContact": "Le nom Discord est trop long. Utilise 64 caractères au plus.",
   "tour.err.badText": "Écris ta demande en 1000 caractères au plus.",
   "tour.err.stillOpen": "Tu peux encore changer l'équipe toi-même. Appuie sur Modifier ton équipe.",

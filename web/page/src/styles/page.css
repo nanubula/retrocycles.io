@@ -1998,6 +1998,72 @@ body.is-friends .ck-banner { display: none; }
 }
 .staff-notice-ok:focus { outline: none; }
 
+/* ---- Report a problem (components/BugReport.tsx) ----------------------------- */
+/* the quit question's panel, wider: the title, the player's words in a quiet field, the hint, the picture box with the
+   picture small beside it, the report as text when shown (scrolls), then SEND (in ink, the panel's one strong act), SHOW
+   WHAT IS SENT and CANCEL as the question's quiet caps words. A failure is the Note Line's black on the failed red. */
+.bug-sheet {
+  position: fixed;
+  z-index: 900;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(640 * var(--u));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: calc(24 * var(--u)) calc(30 * var(--u)) calc(20 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: rgba(8, 11, 16, 0.97);
+  font-family: var(--font-label);
+  color: var(--ink);
+}
+.bug-title { margin: 0 0 calc(18 * var(--u)); font-size: calc(26 * var(--u)); font-weight: 600; line-height: 1.2; }
+.bug-label { display: block; margin-bottom: calc(8 * var(--u)); font-family: var(--font-ui); font-size: calc(18 * var(--u)); color: var(--ink); }
+.bug-text {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: calc(10 * var(--u)) calc(12 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: rgba(4, 6, 9, 0.96);
+  font-family: var(--font-ui);
+  font-size: calc(18 * var(--u));
+  line-height: 1.35;
+  color: var(--ink);
+  resize: vertical;
+}
+.bug-text:focus { outline: none; border-color: var(--ink); }
+.bug-hint { margin: calc(8 * var(--u)) 0 calc(14 * var(--u)); font-family: var(--font-ui); font-size: calc(16 * var(--u)); line-height: 1.35; color: var(--ink-rest); }
+.bug-shot-row { display: flex; flex-wrap: wrap; align-items: center; gap: calc(16 * var(--u)); margin-bottom: calc(14 * var(--u)); }
+.bug-shot-row .bug-check { margin-top: 0; margin-bottom: 0; }
+/* a fixed small frame whatever the canvas's shape (a phone's game view is tall) */
+.bug-shot { display: block; width: calc(112 * var(--u)); height: calc(63 * var(--u)); object-fit: contain; background: #000; border: 1px solid var(--cell-line); opacity: 0.45; }
+.bug-shot.is-on { opacity: 1; border-color: var(--ink-rest); }
+.bug-fail { margin: 0 0 calc(14 * var(--u)); padding: calc(8 * var(--u)) calc(12 * var(--u)); background: var(--failed); font-family: var(--font-ui); font-size: calc(17 * var(--u)); color: #040609; }
+.bug-shown {
+  max-height: calc(260 * var(--u));
+  overflow: auto;
+  margin: 0 0 calc(14 * var(--u));
+  padding: calc(10 * var(--u));
+  border: 1px solid var(--cell-line);
+  background: rgba(4, 6, 9, 0.96);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: calc(13 * var(--u));
+  line-height: 1.4;
+  color: var(--ink-rest);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.bug-shown:focus { outline: none; border-color: var(--ink); }
+.bug-say { margin: 0 0 calc(8 * var(--u)); font-family: var(--font-ui); font-size: calc(18 * var(--u)); color: var(--ink-rest); }
+.bug-id { margin: 0 0 calc(20 * var(--u)); font-size: calc(34 * var(--u)); font-weight: 600; letter-spacing: 0.08em; user-select: all; }
+.bug-acts { display: flex; flex-wrap: wrap; gap: calc(8 * var(--u)) calc(30 * var(--u)); }
+.bug-acts .quit-ask-act.is-ink { color: var(--ink); font-weight: 600; }
+/* while a report is sending: still focusable (the focus stays in the panel), but quiet and doing nothing */
+.bug-acts .quit-ask-act[aria-disabled="true"] { cursor: default; color: var(--ink-quiet); }
+
 /* ---- the desktop game's quit question (components/QuitAsk.tsx) ---------------------- */
 /* a panel in the middle of the screen: the question in ink, QUIT (with its key cell) and CANCEL as quiet caps words,
    the focused one in ink with the 4u ink bar under it; no motion */

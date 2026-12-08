@@ -146,6 +146,7 @@ export const connect = {
   "connect.detail.rubber": "Borracha",
   "connect.badge.official": "Oficial",
   "connect.badge.moderated": "Moderado",
+  "connect.badge.watch": "Assistir",
   "connect.detail.label": "Detalhes do servidor",
   "connect.detail.showVersion": "Mostrar a versão do servidor",
   "connect.detail.hideVersion": "Ocultar a versão do servidor",

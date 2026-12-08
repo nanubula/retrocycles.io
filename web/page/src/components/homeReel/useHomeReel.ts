@@ -1,11 +1,12 @@
 // The home menu's background as data, for App: the list of segments plays (player.ts) while the home
 // screen is bare, and the attract scene stays where the list may not play (the Discord Activity, a low graphics
 // quality, the MENU BACKGROUND setting on SCENE) or until its pack has loaded.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Aa } from "../../aa/types";
 import { aaReplayEngine } from "../../platform/replay";
 import { readPack, type ReplayPack } from "../../platform/replayPack";
 import { platformAsset } from "../../platform/tournaments";
+import { platformState, subscribePlatform } from "../../platform/session";
 import type { HomeBackground } from "../../platform/homeModel";
 import { ReelPlayer, type ReelLine } from "./player";
 import { avoidValue, freeSpan, lensShift, type Box } from "./camera";
@@ -24,6 +25,10 @@ export function lowGraphics(aa: Aa): boolean {
 // screen (the status cells, the line under the menu, the documents line), measured as they are now
 const boxes = (selector: string): Box[] =>
   [...document.querySelectorAll<HTMLElement>(selector)].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+// where across the free part right of the menu the picture's middle (the action) sits: a little left of its middle.
+// A view fits within the nearer edge's
+// room each way (free), so the action stays clear of the menu
+export const REEL_AIM = 0.4;
 function frameNow(): { shift: string; avoid: string; free: number; aspect: number; top: number; bottom: number } {
   const w = window.innerWidth, h = window.innerHeight;
   const column = boxes(".frame > .mark, .strip > .tile, .strip-more");
@@ -38,9 +43,10 @@ function frameNow(): { shift: string; avoid: string; free: number; aspect: numbe
   const top = Math.max(0, ...boxes("#tour-scorebar, #status, .frame > .mark, .ck-banner, .hs-hint").filter((b) => b.top < h * 0.4 && over(b)).map((b) => b.bottom));
   const bottom = Math.min(h, ...boxes(".home-foot, .home-say, .community-cell, #home-reel").filter((b) => b.top > h * 0.6 && over(b)).map((b) => b.top));
   return {
-    shift: String(lensShift(w, column, h, panels)),
+    shift: String(lensShift(w, column, h, panels, span ? REEL_AIM : 0.5)),
     avoid: avoidValue(w, h, [...column, ...words, ...panels]),
-    free: span && w > 0 ? (span[1] - span[0]) / w : 1,
+    // what a view may fill each way from that point: the nearer edge's room, as a free part centred there
+    free: span && w > 0 ? (2 * Math.min(REEL_AIM, 1 - REEL_AIM) * (span[1] - span[0])) / w : 1,
     aspect: h > 0 ? w / h : 16 / 9,
     top: h > 0 ? top / h : 0.11,
     bottom: h > 0 ? bottom / h : 1
@@ -89,8 +95,13 @@ export function useHomeReel(o: {
   const wanted = !!player && !!segments && o.allowed && failed === null;
   const [pack, setPack] = useState<{ url: string; pack: ReplayPack } | null>(null);
   const packUrl = segments?.pack ?? null;
+  // a root-relative pack is the platform's (platformAsset): on the desktop client it is fetched from the platform's
+  // address, known once the platform answered. The list kept from the last start plays before that, and its pack fetched
+  // then went to the page's own origin and failed: no list for that page load
+  const platformMode = useSyncExternalStore(subscribePlatform, () => platformState().mode);
+  const waitPlatform = !!packUrl && packUrl.startsWith("/") && platformMode === "loading";
   useEffect(() => {
-    if (!wanted || !packUrl || pack?.url === packUrl) return;
+    if (!wanted || !packUrl || pack?.url === packUrl || waitPlatform) return;
     let live = true;
     void fetch(platformAsset(packUrl), { credentials: "omit" })
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error("HTTP " + r.status))))
@@ -105,7 +116,7 @@ export function useHomeReel(o: {
     return () => {
       live = false;
     };
-  }, [wanted, packUrl, pack?.url]);
+  }, [wanted, packUrl, pack?.url, waitPlatform]);
 
   // a new list (another id) may play again
   useEffect(() => setFailed((f) => (f === "low" ? f : null)), [segments?.id]);

@@ -146,6 +146,7 @@ export const connect = {
   "connect.detail.rubber": "Guma",
   "connect.badge.official": "Oficjalny",
   "connect.badge.moderated": "Moderowany",
+  "connect.badge.watch": "Oglądaj",
   "connect.detail.label": "Szczegóły serwera",
   "connect.detail.showVersion": "Pokaż wersję serwera",
   "connect.detail.hideVersion": "Ukryj wersję serwera",
