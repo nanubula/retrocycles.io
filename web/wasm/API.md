@@ -569,6 +569,7 @@ the file took).
   follow: 1646,          // the player the camera follows, or null
   camera: "smart",       // inside, custom, free, follow, smart, server, smartin
   view: "game",          // the scripted view (replayView): game, orbit, chase, fly, pose, split, frame
+  posePath: true,        // the client takes replayView "pose" with "path" (newer bundles)
   views: [1646],         // the players whose own view came for this round (replayViews; newer bundles)
   ownView: -1,           // the player whose own view is shown (replayView mode player), or -1
   glance: -1,            // that player's glance key held now: 0 forward, 1 back, 2 right, 3 left; -1 none
@@ -713,7 +714,13 @@ aa.replayView({ mode: "split", a: [250, 50, 40], b: [250, 450, 40] });
   explosion and stays there; the page picks the next one. A player with no cycle yet: the camera
   holds where it is until the cycle comes.
 - **fly**: free flight from where the camera stands, looking where it looks; `replayFly()` moves it.
-- **pose**: holds the eye at `eye` looking at `target`.
+- **pose**: holds the eye at `eye` looking at `target`. With `path` ([start, step, eye x, y, z, target x, y, z, eye x,
+  ...]: from round time `start` (as `replayState().time`) one sample every `step` seconds, 6 numbers each, at most
+  6000) the camera moves along it on the replay's clock, each frame drawn: on the line between the two samples round
+  the time, held at the first before `start` and at the last after the end; it pauses and seeks with the replay.
+  `eye` and `target` are still needed (the first sample). A path the client cannot read: `false`. Clients that take it
+  say `posePath: true` in `replayState()` (the page sends a moving camera as one path there, else a pose each frame:
+  on the desktop client the poses came late and the followed cycle stuttered).
 - **split**: the screen in two halves, a base on each: `a` on the left, `b` on the right, each
   `[x, y, radius]` of its zone, or `[x, y, radius, upX, upY]`, where (upX, upY) on the floor
   is the way that team's cycles face at the spawn (towards the field). Each half looks at its zone

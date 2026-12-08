@@ -94,6 +94,7 @@ export interface ReplayState {
   players: ReplayPlayer[];
   teams: ReplayTeam[];
   view?: "game" | "orbit" | "chase" | "fly" | "pose" | "split" | "frame"; // the scripted camera (replayView); absent on older bundles
+  posePath?: boolean; // the client takes replayView "pose" with "path" (newer bundles)
   // the player's own view: the players of this round whose view file came (replayViews),
   // the player whose view is shown (-1: none) and the glance key that player holds now (0 forward, 1 back, 2 right,
   // 3 left; -1 none)
@@ -134,7 +135,9 @@ export type ReplayViewSpec = { blend?: number; fov?: number } & (
   // the player's own view: the game camera as the player had it (only for a player of state.views)
   | { mode: "player"; player: number }
   | { mode: "fly" }
-  | { mode: "pose"; eye: [number, number, number]; target: [number, number, number] }
+  // path: [start, step, eye x, y, z, target x, y, z, ...]: the camera along those samples on the replay's clock (only
+  // where replayState().posePath)
+  | { mode: "pose"; eye: [number, number, number]; target: [number, number, number]; path?: number[] }
   // both bases side by side, each [x, y, radius] or [x, y, radius, upX, upY] (up: the way the team's
   // cycles face at the spawn): a on the left (API.md replayView "split")
   | { mode: "split"; a: number[]; b: number[] }

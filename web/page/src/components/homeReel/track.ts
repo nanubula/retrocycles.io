@@ -629,6 +629,43 @@ export function joinTracks(fromPose: Pose, next: Track, start: number, arrive: n
   return { ...next, join: { from: fromPose, move: m, start: arrive - m.seconds } };
 }
 
+export const PATH_STEP = 0.1; // seconds between a path's samples (a chase: its own poses' step)
+export const PATH_MOST = 6000; // samples: the engine's most (API.md replayView "pose")
+
+// the track's camera from t on as one view the engine moves along itself on the replay's clock (API.md replayView "pose"
+// with "path"): its eye and target sampled over [lo, hi], or up to a cut (`until`: then the view after it). The desktop
+// client draws at its own rate and got a pose each frame late: the followed cycle stuttered. A camera
+// that does not move: the still view. Null for the custom camera (its views are set as they come)
+export function trackPath(track: Track, t: number, lo: number, hi: number): { spec: ReelSpec; until: number } | null {
+  if (track.kind === "custom") return null;
+  let until = Infinity;
+  if (track.kind === "cut" && track.b) {
+    if (t < track.from) {
+      hi = Math.min(hi, track.from);
+      until = track.from;
+    } else lo = Math.max(lo, track.from);
+  }
+  let step = track.kind === "chase" && track.chase ? track.chase.step : PATH_STEP;
+  if (!(hi > lo)) hi = lo + step;
+  const n = Math.max(2, Math.min(PATH_MOST, Math.ceil((hi - lo) / step - 1e-9) + 1));
+  step = (hi - lo) / (n - 1);
+  const r = (x: number) => Math.round(x * 1000) / 1000;
+  const path = [lo, step];
+  for (let i = 0; i < n; i++) {
+    const { eye, target } = eyeOf(viewPose(track, Math.min(lo + i * step, until - 1e-4)));
+    path.push(r(eye[0]), r(eye[1]), r(eye[2]), r(target[0]), r(target[1]), r(target[2]));
+  }
+  const eye: V3 = [path[2], path[3], path[4]], target: V3 = [path[5], path[6], path[7]];
+  const still = path.every((v, i) => i < 2 || v === path[2 + ((i - 2) % 6)]);
+  return { spec: still ? { mode: "pose", eye, target, fov: BEAT_FOV } : { mode: "pose", eye, target, fov: BEAT_FOV, path }, until };
+}
+
+// the pose shown at t (the move in from the segment before first): trackSpec's, without the custom camera
+function viewPose(track: Track, t: number): Pose {
+  const j = track.join;
+  return j && t < j.start + j.move.seconds ? (t <= j.start ? j.from : movePose(j.move, j.start, t)) : poseAt(track, t);
+}
+
 // what the engine shows: a still view (a pose), or the game's camera on a cycle (the custom camera)
 export type ReelSpec = (ShotSpec | { mode: "game"; player: number }) & { blend?: number };
 
@@ -641,8 +678,6 @@ export function trackSpec(track: Track, t: number): ReelSpec {
     const { eye, target } = eyeOf(part.pose);
     return { mode: "pose", eye, target, fov: BEAT_FOV, blend: part.blend };
   }
-  const j = track.join;
-  const pose = j && t < j.start + j.move.seconds ? (t <= j.start ? j.from : movePose(j.move, j.start, t)) : poseAt(track, t);
-  const { eye, target } = eyeOf(pose);
+  const { eye, target } = eyeOf(viewPose(track, t));
   return { mode: "pose", eye, target, fov: BEAT_FOV };
 }

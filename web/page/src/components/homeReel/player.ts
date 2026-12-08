@@ -17,7 +17,7 @@ import { factsOfInfo, sideMap, withKillPoints, eventsOfPack, shownName } from ".
 import { isSumo, planShots, type Shot } from "../tournaments/history/replay/director";
 import type { RoundFacts } from "../tournaments/history/replay/model";
 import { focusPlayer, momentsOf, reelShot, type Moment } from "./camera";
-import { joinTracks, lookDir, planTrack, poseAt, trackSpec, type Pose, type Track } from "./track";
+import { joinTracks, lookDir, planTrack, poseAt, trackPath, trackSpec, type Pose, type Track } from "./track";
 
 const JOIN_GAP = 4; // seconds between two windows of one round: played straight through
 import { pathBounds } from "../tournaments/history/replay/director";
@@ -153,6 +153,7 @@ export class ReelPlayer {
     window.clearInterval(this.timer);
     window.cancelAnimationFrame(this.frameLoop);
     this.sent = "";
+    this.pathSent = null;
     window.clearTimeout(this.ending);
     this.ending = 0;
     this.hooks.line(null);
@@ -428,9 +429,11 @@ export class ReelPlayer {
   }
 
   // a segment's track: the camera put on the replay's clock every animation frame (a still view each frame, no glide of
-  // the engine's own: the moves are the track's)
+  // the engine's own: the moves are the track's). A client that takes a pose's path (posePath) gets the track's moves
+  // once as a path and moves along it itself, each frame it draws (track.ts trackPath)
   private frameLoop = 0;
   private sent = "";
+  private pathSent: { track: Track; until: number; t: number; at: number } | null = null;
   private followTrack() {
     window.cancelAnimationFrame(this.frameLoop);
     const step = () => {
@@ -446,6 +449,23 @@ export class ReelPlayer {
   private trackView(rs: ReplayState) {
     const track = this.now?.track;
     if (!track || !this.engine.canView) return;
+    if (rs.posePath && track.kind !== "custom") {
+      // sent again for another segment, after a cut or a seek, and when the client shows another view (the desktop
+      // client's state comes a little after the call)
+      const p = this.pathSent;
+      if (p && p.track === track && rs.time < p.until && Math.abs(rs.time - p.t) < 1.5 && (rs.view === "pose" || performance.now() - p.at < 1000)) {
+        p.t = rs.time;
+        return;
+      }
+      const path = trackPath(track, rs.time, Math.min(this.now!.from, rs.time), this.now!.to);
+      if (path) {
+        this.pathSent = { track, until: path.until, t: rs.time, at: performance.now() };
+        this.sent = "";
+        this.engine.view({ ...path.spec, blend: 0 });
+        return;
+      }
+    }
+    this.pathSent = null;
     const spec = trackSpec(track, rs.time);
     const key = JSON.stringify(spec);
     if (spec.mode === "game") {

@@ -1139,6 +1139,11 @@ REAL const kFlyPitch = 80 * M_PI / 180;
 
 // pose
 V3 s_poseEye, s_poseLook;
+// a pose's path on the replay's clock: from round time s_posePathStart one sample every s_posePathStep seconds, each
+// eye x, y, z then target x, y, z (none: the pose holds still)
+std::vector< REAL > s_posePath;
+double s_posePathStart = 0, s_posePathStep = 1;
+int const kPosePathMost = 6000;   // samples: ten minutes at 0.1 s
 
 // split: a view over each of two zones, side by side (the left one first)
 eCoord s_splitCenter[2];
@@ -1151,6 +1156,18 @@ bool s_splitReady = false;
 REAL Clamp( REAL v, REAL low, REAL high )
 {
     return v < low ? low : v > high ? high : v;
+}
+
+// the pose's path at round time t: on the line between the two samples round it, held at its ends
+void PosePathAt( double t, V3 & eye, V3 & look )
+{
+    int const n = int( s_posePath.size() / 6 );
+    double const k = std::max( 0., std::min( double( n - 1 ), ( t - s_posePathStart ) / s_posePathStep ) );
+    int const i = std::min( int( k ), n - 1 ), j = std::min( i + 1, n - 1 );
+    REAL const u = REAL( k - i );
+    REAL const * a = &s_posePath[ i * 6 ], * b = &s_posePath[ j * 6 ];
+    eye = V3( a[0] + ( b[0] - a[0] ) * u, a[1] + ( b[1] - a[1] ) * u, a[2] + ( b[2] - a[2] ) * u );
+    look = V3( a[3] + ( b[3] - a[3] ) * u, a[4] + ( b[4] - a[4] ) * u, a[5] + ( b[5] - a[5] ) * u );
 }
 
 //! the rim's bounding rectangle; false while there is no arena
@@ -2086,6 +2103,9 @@ void ApplyView( REAL dt, REAL played )
     case View_Pose:
         eye = s_poseEye;
         look = s_poseLook;
+        // a path: where it is at the replay's clock, each frame drawn
+        if ( !s_posePath.empty() )
+            PosePathAt( s_clock - StartTime(), eye, look );
         break;
     case View_Frame:
         FrameStep( played > 0 ? played : dt, eye, look );
@@ -3078,6 +3098,21 @@ bool gReplay::View( std::string const & spec )
         return false;
     if ( view == View_Pose && ( !point( "eye", eye ) || !point( "target", target ) ) )
         return false;
+    // pose: "path" [start, step, eye x, y, z, target x, y, z, ...]: the camera along those samples on the replay's clock
+    std::vector< REAL > path;
+    double pathStart = 0, pathStep = 1;
+    if ( view == View_Pose && numbers.count( "path" ) )
+    {
+        std::vector< double > const & p = numbers[ "path" ];
+        if ( p.size() < 8 || ( p.size() - 2 ) % 6 != 0 || !( p[1] > 0 ) )
+            return false;
+        pathStart = std::max( -86400., std::min( 86400., p[0] ) );
+        pathStep = std::max( .01, std::min( 60., p[1] ) );
+        REAL const limit = RoundLimits::kMaxCoord;
+        size_t const most = std::min( p.size(), size_t( 2 + 6 * kPosePathMost ) );
+        for ( size_t i = 2; i < most; ++i )
+            path.push_back( Clamp( p[i], -limit, limit ) );
+    }
     // split: "a" and "b", each [x, y, radius] or [x, y, radius, upX, upY], the left zone first
     double zoneA[5] = { 0, 0, 0, 0, 0 }, zoneB[5] = { 0, 0, 0, 0, 0 };
     auto zone = [&]( char const * key, double * out ) -> bool
@@ -3190,6 +3225,9 @@ bool gReplay::View( std::string const & spec )
     case View_Pose:
         s_poseEye = eye;
         s_poseLook = target;
+        s_posePath.swap( path );
+        s_posePathStart = pathStart;
+        s_posePathStep = pathStep;
         break;
     case View_Frame:
     {
@@ -3830,6 +3868,8 @@ std::string gReplay::StateJson()
     eCamera * cam = ViewerCamera();
     json += ",\"camera\":" + ( cam ? JsonString( CameraName( cam->ModeNumber() ) ) : std::string( "null" ) );
     json += ",\"view\":" + JsonString( s_viewNames[ s_view ] );
+    // this client takes a pose's path (replayView "pose" with "path")
+    json += ",\"posePath\":true";
     if ( s_view != View_Game && s_viewStarted )
         json += ",\"eye\":[" + Num( s_eye.x ) + "," + Num( s_eye.y ) + "," + Num( s_eye.z ) + "]";
     else if ( cam )
