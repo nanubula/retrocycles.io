@@ -63,6 +63,9 @@ REAL const FEED_HU = .8f; // hud.css .feed --hu: in a small window the feed gets
 //! a character's place in a face's grid: 32..126, then 161..255, then MINUS; any other as "?"
 int Glyph( unsigned char c );
 
+//! false when the face's atlas image could not be read (its text is not drawn)
+bool FontReady( Face face );
+
 //! drawing in the view's pixels, the origin at its top left, between BeginQuads() and RenderEnd()
 struct Canvas
 {

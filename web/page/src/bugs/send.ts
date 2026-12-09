@@ -3,29 +3,25 @@
 // recent lines, GPU and release through the bridge (hostBugInfo); without an answer the report goes without them.
 import type { Aa } from "../aa/types";
 import { hostBugInfo, isDesktop } from "../aa/host/interface";
-import { ALL_ROWS, rowNames } from "../settings/schema";
 import { hudStyle } from "../settings/hudStyle";
 import { runningBuild } from "../platform/pageBuild";
 import { PlatformError, sendBugReport } from "../platform/client";
 import { platformState } from "../platform/session";
 import { recorder, screens, currentDisplay, record } from "./watch";
 import type { BugEvent } from "./recorder";
-import { SCREENSHOT_MAX, SETTINGS_MAX, buildReport, dataUrlBytes, fitBody, mergeEvents, type BugReportBody } from "./report";
+import { reportSettingNames } from "./settings";
+import { SCREENSHOT_MAX, buildReport, dataUrlBytes, fitBody, mergeEvents, type BugReportBody } from "./report";
 
-// the graphics and HUD rows of the Settings sheet as the game has them now, and the page's HUD style
+// the settings a report sends (settings.ts) as the game has them now, and the page's HUD style
 export function readSettings(aa: Aa | null): Record<string, string> {
   const out: Record<string, string> = { "page.hudStyle": hudStyle() };
   if (!aa) return out;
-  for (const p of ALL_ROWS) {
-    if (p.tab !== "graphics" && p.tab !== "hud") continue;
-    for (const name of rowNames(p.row)) {
-      if (name in out || Object.keys(out).length >= SETTINGS_MAX) continue;
-      try {
-        const item = aa.getConfig(name);
-        if (item) out[name] = item.value;
-      } catch {
-        // a setting this build lacks
-      }
+  for (const name of reportSettingNames(Object.keys(out).length)) {
+    try {
+      const item = aa.getConfig(name);
+      if (item) out[name] = item.value;
+    } catch {
+      // a setting this build lacks
     }
   }
   return out;

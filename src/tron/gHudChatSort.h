@@ -108,6 +108,20 @@ std::vector< size_t > gChatHeld( gChatPaging const & paging, std::vector< gChatL
 //! a player's chat line: say, team or whisper (onlyWhenTyping.ts isPlayerChat)
 bool gChatIsPlayerChat( gChatKind kind );
 
+//! for a bug report, what the chat drew (gHudChat.cpp): "drawn lines=N typing=0|1", or "skipped reason=R
+//! typing=0|1" when the lines were not drawn. Never the lines' text
+struct gChatDrawNote
+{
+    std::string reason; //!< the reason last written, "" for drawn
+    bool typing = false;
+    bool noted = false;
+    double at = -1;     //!< when it was written
+
+    //! the line to write: when the reason or typing changed and the last line is half a second old (a state that
+    //! changes each frame writes once in that time, the state it ends in last), else empty. `reason` NULL: drawn
+    std::string Note( char const * reason, size_t lines, bool typing, double now );
+};
+
 //! how a span is set: the page's font and weight (chat.css)
 enum gChatStyle
 {

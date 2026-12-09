@@ -53,6 +53,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "cockpit/cCockpit.h"
 #include "gHudDraw.h"
 #include "tSysTime.h"
+#include <algorithm>
 #include <sstream>
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
 #include "gBrowser.h"
@@ -728,6 +729,31 @@ static void sg_NoteHudInputs( int views, rViewport const & port, char const * ki
     tConsole::DiagnosticLine( "HUD", line.str() );
 }
 
+// its companion line, "HUD: gauges ...": the classic gauges' size and place (SPEED_, RUBBER_, BRAKE_GAUGE_SIZE, _LOCX,
+// _LOCY) and HUD_GAUGE_KEEP_ASPECT, when one changes, at most every half second
+static void sg_NoteGaugeInputs()
+{
+    static double lastAt = -1;
+    REAL const now[] = { subby_SpeedGaugeSize, subby_SpeedGaugeLocX, subby_SpeedGaugeLocY, subby_RubberGaugeSize, subby_RubberGaugeLocX,
+                         subby_RubberGaugeLocY, subby_BrakeGaugeSize, subby_BrakeGaugeLocX, subby_BrakeGaugeLocY, REAL( sg_gaugeKeepAspect ? 1 : 0 ) };
+    int const count = sizeof( now ) / sizeof( now[0] );
+    static REAL last[ sizeof( now ) / sizeof( now[0] ) ];
+    static bool noted = false;
+    if ( noted && std::equal( now, now + count, last ) )
+        return;
+    double const at = tRealSysTimeFloat();
+    if ( lastAt >= 0 && at - lastAt < .5 && at >= lastAt )
+        return;
+    std::copy( now, now + count, last );
+    noted = true;
+    lastAt = at;
+    std::ostringstream line;
+    line.precision( 4 );
+    line << "gauges speed=" << now[0] << " at " << now[1] << "," << now[2] << " rubber=" << now[3] << " at " << now[4] << "," << now[5]
+         << " brake=" << now[6] << " at " << now[7] << "," << now[8] << " keepAspect=" << int( now[9] );
+    tConsole::DiagnosticLine( "HUD", line.str() );
+}
+
 static void display_hud_subby_all()
 {
     sr_ResetRenderState(true);
@@ -749,7 +775,10 @@ static void display_hud_subby_all()
         if ( port.GetWidth() > 0 && sr_screenWidth > 0 )
             sg_hudShape = port.GetHeight() * sr_screenHeight / ( port.GetWidth() * sr_screenWidth );
         if ( viewport == 0 )
+        {
             sg_NoteHudInputs( viewportConfiguration->num_viewports, port, gHudModernActive() ? "modern" : cCockpitActive() ? "cockpit" : "classic" );
+            sg_NoteGaugeInputs();
+        }
 
         // delegate; the MODERN HUD (gHudModern.cpp) or the 0.4 HUD (cockpit/cCockpit.cpp) draws instead when it is chosen
         if ( gHudModernActive() )
@@ -771,12 +800,11 @@ static void display_hud_subby_all()
         gHudFeedDraw( sr_screenWidth, sr_screenHeight );
     }
 
-    // the chat lines drawn by the game (INTERFACE_CHAT 2, gHudChat.cpp) once at the window's top left, as the page draws them
+    // the chat lines drawn by the game (INTERFACE_CHAT 2, gHudChat.cpp) once at the window's top left, as the page draws them;
+    // called also without them, for the bug report's "CHAT:" line
     if ( gHudChatActive() )
-    {
         rViewport::s_viewportFullscreen.Select();
-        gHudChatDraw( sr_screenWidth, sr_screenHeight );
-    }
+    gHudChatDraw( sr_screenWidth, sr_screenHeight );
 
     // the score table drawn by the game (INTERFACE_SCORES 2, gHudScores.cpp) over the rest, as the page's stands over the game
     if ( gHudScoresActive() )

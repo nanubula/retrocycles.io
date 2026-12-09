@@ -453,6 +453,21 @@ size_t HeldStart( gChatPaging const & paging, std::vector< gChatLine > const & l
 }
 }
 
+std::string gChatDrawNote::Note( char const * why, size_t lines, bool typed, double now )
+{
+    std::string const r = why ? why : "";
+    if ( noted && r == reason && typed == typing )
+        return std::string();
+    if ( at >= 0 && now - at < .5 && now >= at )
+        return std::string();
+    noted = true;
+    reason = r;
+    typing = typed;
+    at = now;
+    std::string const t = std::string( " typing=" ) + ( typed ? "1" : "0" );
+    return r.empty() ? "drawn lines=" + std::to_string( lines ) + t : "skipped reason=" + r + t;
+}
+
 void gChatPage( gChatPaging & paging, std::vector< gChatLine > const & list, std::vector< size_t > const & pageable, size_t shown, size_t step, int dir )
 {
     size_t const n = pageable.size();

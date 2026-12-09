@@ -19,6 +19,7 @@ import {
   type Edition,
   type System
 } from "./download";
+import { downloadClicked } from "./downloadEvent";
 
 const KEEP_MS = 10 * 60 * 1000;
 
@@ -141,6 +142,8 @@ if (release && systems && install) {
       e.preventDefault();
       return goToSteps((link.dataset.help as System) || shown, false);
     }
+    // counted (./downloadEvent.ts), the releases page too: the click that has no file to get
+    if (link.dataset.get) downloadClicked(link.dataset.get as System, link.href, edition === "classic");
     // the releases page is no download: it opens on GitHub
     if (link.href === RELEASES_PAGE) return;
     goToSteps(link.dataset.get as System, true);

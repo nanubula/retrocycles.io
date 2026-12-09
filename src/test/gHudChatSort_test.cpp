@@ -564,4 +564,23 @@ TEST_SUITE("gHudChatSort")
 
         CHECK( Wrap( std::vector< gChatSpan >(), 100 ).empty() );
     }
+
+    TEST_CASE("the bug report's CHAT line: once per change of state, at most every half second, the last state too")
+    {
+        gChatDrawNote note;
+        CHECK( note.Note( "noLines", 0, false, 10 ) == "skipped reason=noLines typing=0" );
+        // the same state: nothing, also with another count of lines
+        CHECK( note.Note( "noLines", 0, false, 11 ) == "" );
+        CHECK( note.Note( NULL, 3, false, 12 ) == "drawn lines=3 typing=0" );
+        CHECK( note.Note( NULL, 5, false, 13 ) == "" );
+        // typing is part of the state
+        CHECK( note.Note( NULL, 5, true, 14 ) == "drawn lines=5 typing=1" );
+        // a change within half a second waits; the state it ends in is written once the time is up
+        CHECK( note.Note( "pageInput", 0, true, 14.1 ) == "" );
+        CHECK( note.Note( "menu", 0, true, 14.3 ) == "" );
+        CHECK( note.Note( "menu", 0, true, 14.6 ) == "skipped reason=menu typing=1" );
+        CHECK( note.Note( "menu", 0, true, 20 ) == "" );
+        // a clock that went back does not hold it
+        CHECK( note.Note( "scores", 0, false, 5 ) == "skipped reason=scores typing=0" );
+    }
 }

@@ -785,6 +785,33 @@ static void sr_WindowStartPos( int, int, int & x, int & y ) { x = y = SDL_WINDOW
 #endif
 #endif
 
+// For a bug report: "WINDOW: resized to WxH" (tConsole::DiagnosticLine) when the player's resize changed the
+// size, at most every half second (a drag changes it each frame); the frame task writes the size a drag ended at
+static int sr_resizeNotedW = -1, sr_resizeNotedH = -1;
+static double sr_resizeNotedAt = -1;
+static bool sr_resizePending = false;
+
+static void sr_NoteWindowResize()
+{
+    if ( !sr_resizePending )
+        return;
+    if ( sr_screenWidth == sr_resizeNotedW && sr_screenHeight == sr_resizeNotedH )
+    {
+        sr_resizePending = false;
+        return;
+    }
+    double const at = tRealSysTimeFloat();
+    if ( sr_resizeNotedAt >= 0 && at - sr_resizeNotedAt < .5 && at >= sr_resizeNotedAt )
+        return;
+    sr_resizePending = false;
+    sr_resizeNotedW = sr_screenWidth;
+    sr_resizeNotedH = sr_screenHeight;
+    sr_resizeNotedAt = at;
+    tConsole::DiagnosticLine( "WINDOW", "resized to " + std::to_string( sr_screenWidth ) + "x" + std::to_string( sr_screenHeight ) );
+}
+
+static rPerFrameTask sr_noteWindowResize( &sr_NoteWindowResize );
+
 void sr_WindowResized()
 {
 #if SDL_VERSION_ATLEAST(2,0,0)
@@ -795,6 +822,13 @@ void sr_WindowResized()
     SDL_GL_GetDrawableSize( sr_window, &width, &height );
     if ( width > 0 && height > 0 )
     {
+        // the size before the first resize: a resize to the same size writes nothing
+        if ( sr_resizeNotedW < 0 )
+        {
+            sr_resizeNotedW = sr_screenWidth;
+            sr_resizeNotedH = sr_screenHeight;
+        }
+        sr_resizePending = true;
         // the display lists keep the screen's coordinates of the old size, the classic console's lines among them
         // (sr_ChangeWindowInPlace clears them at once). Here at the next safe moment: a drag can change the size
         // while a list is made
@@ -809,6 +843,7 @@ void sr_WindowResized()
         if ( sr_glContext )
             sr_GLES2FrameSetup( sr_screenWidth, sr_screenHeight, sr_GLES2FrameSamples() );
 #endif
+        sr_NoteWindowResize();
     }
     sr_KeepWindowSize();
 #endif

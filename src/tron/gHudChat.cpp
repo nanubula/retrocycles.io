@@ -41,6 +41,7 @@ GNU General Public License for more details.
 #include "rScreen.h"
 #include "tSysTime.h"
 #include "tLocale.h"
+#include "tConsole.h"
 #include "tConfiguration.h"
 #include "ePlayer.h"
 #include "nNetwork.h"
@@ -812,6 +813,16 @@ bool Paged( double now )
         sg_paging.from = 0;
     return sg_paging.from != 0;
 }
+
+// for a bug report: "CHAT: drawn lines=N typing=0|1" or "CHAT: skipped reason=R typing=0|1" when that changes
+// (gChatDrawNote; tConsole::DiagnosticLine). `reason` NULL: the lines were drawn
+gChatDrawNote sg_drawNote;
+void NoteDraw( char const * reason, size_t lines )
+{
+    std::string const line = sg_drawNote.Note( reason, lines, sg_typed.text != NULL, tRealSysTimeFloat() );
+    if ( !line.empty() )
+        tConsole::DiagnosticLine( "CHAT", line );
+}
 }
 
 void gHudChatScroll( int dir )
@@ -829,20 +840,29 @@ void gHudChatDraw( int width, int height )
 {
     // TEXT_OUT is the classic console's: these lines stand for the page's, which show whatever it says
     sg_linesFoot = -1;
-    if ( width <= 0 || height <= 0 || !sr_glOut || !gHudChatActive() )
+    if ( !sr_glOut )
         return;
+    // the classic chat or the page's (INTERFACE_CHAT)
+    if ( !gHudChatActive() )
+        return NoteDraw( "off", 0 );
+    if ( width <= 0 || height <= 0 )
+        return NoteDraw( "noSize", 0 );
     // the console scrolled back shows every line itself (rConsole::s_linesHidden); a page sheet over the game hides
     // them, as the page's lines step aside for it
     if ( sr_con.ScrolledBack() )
-        return;
+        return NoteDraw( "scrolled", 0 );
     // the score table the game draws stands in the same corner: the lines make way while it is up (boards.css)
     if ( gHudScoresShown() )
-        return;
+        return NoteDraw( "scores", 0 );
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
     // the page's menu or sheet over the game, or the menu the game draws in its place
-    if ( gDesktopPageHasInput() || gHudMenuShown() )
-        return;
+    if ( gDesktopPageHasInput() )
+        return NoteDraw( "pageInput", 0 );
+    if ( gHudMenuShown() )
+        return NoteDraw( "menu", 0 );
 #endif
+    // the chat's letters (textures/hud_font_chat.png): without them the lines and the typed line show no text
+    char const * const noText = FontReady( UI ) ? NULL : "noAtlas";
     double const now = tRealSysTimeFloat();
     // while a line is typed the lines stay and the events show, as in the page's open panel (it keeps every line)
     bool const typing = sg_typed.text != NULL;
@@ -851,7 +871,8 @@ void gHudChatDraw( int width, int height )
     bool const paged = !typing && Paged( now );
     std::vector< size_t > const rest = paged ? gChatHeld( sg_paging, sg_lines, gChatPageable( sg_lines, !FeedUp() ), PagedLines( REAL( width ), REAL( height ) ) ) : AtRest( now, typing );
     if ( rest.empty() )
-        return;
+        return NoteDraw( noText ? noText : "noLines", 0 );
+    NoteDraw( noText, rest.size() );
 
     Shown shown;
     gChatLine const * lines[PAGE_LINES];

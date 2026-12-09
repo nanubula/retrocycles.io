@@ -192,6 +192,11 @@ REAL DigitAdvance( Face face )
 }
 }
 
+bool FontReady( Face face )
+{
+    return Font( face ).Ready();
+}
+
 void Canvas::Rect( REAL x, REAL y, REAL w, REAL h, Colour const & c ) const
 {
     if ( w <= 0 || h <= 0 )
