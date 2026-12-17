@@ -33,17 +33,20 @@ struct gScoreEntry
     int id;
     std::string name;      // plain, Latin-1
     int r, g, b;           // the game's 0..15 colour
+    int drawRgb;           // 0xRRGGBB, the colour its cycle is drawn in (ePlayerNetID::Color: in a team the player's own
+                           // blended with the team's); -1: none, the swatch and the name take r, g, b and the team's
     int score;
     bool hasTeam;
     int teamId;
     std::string teamName;  // plain, Latin-1
     int teamR, teamG, teamB; // the team's own 0..15 colour
     int teamScore;         // the team's own score (in Fortress also round wins and the zone)
+    int teamMax;           // the most players the team takes (eTeam::MaxPlayers); more than 1: a team game
     int deaths;            // the deaths this client saw
     int ping;              // ms
     bool local, bot, alive, spectating;
 
-    gScoreEntry(): id( 0 ), r( 15 ), g( 15 ), b( 15 ), score( 0 ), hasTeam( false ), teamId( 0 ), teamR( 15 ), teamG( 15 ), teamB( 15 ), teamScore( 0 ), deaths( 0 ), ping( 0 ), local( false ), bot( false ), alive( true ), spectating( false ) {}
+    gScoreEntry(): id( 0 ), r( 15 ), g( 15 ), b( 15 ), drawRgb( -1 ), score( 0 ), hasTeam( false ), teamId( 0 ), teamR( 15 ), teamG( 15 ), teamB( 15 ), teamScore( 0 ), teamMax( 1 ), deaths( 0 ), ping( 0 ), local( false ), bot( false ), alive( true ), spectating( false ) {}
 
     bool operator==( gScoreEntry const & o ) const;
 };
@@ -57,7 +60,7 @@ struct gScoreTable
     bool operator==( gScoreTable const & o ) const { return room == o.room && players == o.players; }
 };
 
-//! a group of rows: a team with its head, or everyone (no team has more than one player)
+//! a group of rows: a team with its head, or everyone (not a team game and no team has more than one player)
 struct gScoreGroup
 {
     bool team;
@@ -67,10 +70,16 @@ struct gScoreGroup
     std::vector< size_t > players; // into the table's players, best first
 };
 
-//! the page's groups (MatchView): the spectators left out; split by team only when a team has more than one player,
-//! the teams best first; in each group the players by score, then by name. Split, a player alone on a team (or on none)
-//! is a group of one with no head, placed by their own score among the teams' scores
+//! the page's groups (MatchView): the spectators left out; split by team in a team game (a team takes more than one
+//! player: teamMax), else only when a team has more than one player, the teams best first; in each group the players by
+//! score, then by name. Split, every team of a team game has a head, a team of one too; a player on no team (and outside
+//! a team game a player alone on a team) is a group of one with no head, placed by their own score among the teams' scores
 std::vector< gScoreGroup > gScoreGroups( std::vector< gScoreEntry > const & players );
+
+//! the most players a team takes as the tables read it (teamMax, aa.getTeams maxPlayers): the game's (eTeam::MaxPlayers);
+//! in a replay the players the team has, as the record made it (its teams are local ones, gReplay.cpp TeamFor, with the
+//! local TEAM_MAX_PLAYERS, not the recording room's: a free-for-all had a head over every player)
+int gScoreTeamMax( int maxPlayers, int members, bool replay );
 
 //! a before b in the page's name order (localeCompare: letters without case first, then lower case first)
 bool gScoreNameBefore( std::string const & a, std::string const & b );

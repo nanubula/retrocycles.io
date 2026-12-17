@@ -124,6 +124,8 @@ void BrowserVisibility( bool hidden )
     if ( hidden == sg_browserHidden )
         return;
     sg_browserHidden = hidden;
+    // the background ticks are no measure of the frame time or the ping, and the return is a break in the clock
+    se_ClientHidden( hidden );
     if ( hidden )
     {
         sg_browserHiddenSince = tRealSysTimeFloat();

@@ -521,8 +521,9 @@ export function unlinkProvider(apiUrl: string, provider: string): Promise<null> 
   return call<null>(apiUrl, "DELETE", "/v1/me/logins/" + encodeURIComponent(provider), { csrf: true });
 }
 
-export function chooseHandle(apiUrl: string, handle: string): Promise<PlatformUser> {
-  return call<PlatformUser>(apiUrl, "POST", "/v1/auth/handle", { body: { handle }, csrf: true });
+// newsEmails: the form's "email me news" box, which answers the one-time news question; left out where the form has none
+export function chooseHandle(apiUrl: string, handle: string, newsEmails?: boolean): Promise<PlatformUser> {
+  return call<PlatformUser>(apiUrl, "POST", "/v1/auth/handle", { body: newsEmails === undefined ? { handle } : { handle, newsEmails }, csrf: true });
 }
 
 export function getSessions(apiUrl: string): Promise<SessionInfo[]> {

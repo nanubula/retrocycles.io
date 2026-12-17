@@ -2,7 +2,7 @@
 // both ways, and what an edited blob can never get into importConfig.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildBlob, FORMAT_LINE, hashBlob, mergeBlobs, NEVER_ENGINE, parseBlob, SYNC_STATE_KEY, SYNCED_PAGE_KEYS } from "../src/settings/sync.ts";
+import { buildBlob, FORMAT_LINE, hashBlob, mergeBlobs, mergeList, NEVER_ENGINE, parseBlob, SYNC_STATE_KEY, SYNCED_PAGE_KEYS, withLocalLists } from "../src/settings/sync.ts";
 
 // what exportConfig gives: user.cfg minus PASSWORD lines, then gBrowserSettingsText's lines
 const EXPORT = [
@@ -57,13 +57,15 @@ const PAGE = {
   [SYNC_STATE_KEY]: "{\"version\":3}"
 };
 
-const FORBIDDEN = /^(PASSWORD|USER_|AUTO_LOGIN|PLAYER_1|SCENE_|BROWSER_|CAMERA_|TRAIL_GLASS|START_CAM|START_FOV|ALLOW_CAM|SCREEN_|CUSTOM_SCREEN|FULLSCREEN|SOUND_|PING_|TEXT_OUT|SHOW_FPS|COLOR_._2)/;
+const FORBIDDEN = /^(PASSWORD|USER_|AUTO_LOGIN|PLAYER_1|SCENE_|BROWSER_|TRAIL_GLASS|SCREEN_|CUSTOM_SCREEN|FULLSCREEN|SOUND_|PING_|TEXT_OUT|SHOW_FPS|COLOR_._2)/;
 
 test("the blob keeps the allowlisted lines, in a stable order", () => {
   assert.equal(
     buildBlob(EXPORT, PAGE),
     [
       FORMAT_LINE,
+      "ALLOW_CAM_1_0 1",
+      "CAMERA_CUSTOM_BACK 6",
       "COLOR_B_1 0",
       "COLOR_G_1 3",
       "COLOR_R_1 15",
@@ -73,11 +75,15 @@ test("the blob keeps the allowlisted lines, in a stable order", () => {
       "KEYBOARD 97 PLAYER_BIND CYCLE_TURN_LEFT 1",
       "SHOW_HUD 1",
       "SHOW_TIME 1",
+      "START_CAM_1 3",
+      "START_FOV_1 90",
       '# rc rc.aliveCount="1"',
+      "# rc rc.controls=null",
       '# rc rc.hudStyle="classic"',
       '# rc rc.killFeed="off"',
       '# rc rc.killFeedClassic="1"',
       '# rc rc.lang="de"',
+      "# rc rc.profiles=null",
       '# rc rc.rubberGlow="off"',
       '# rc rc.showFps="1"',
       ""
@@ -85,7 +91,7 @@ test("the blob keeps the allowlisted lines, in a stable order", () => {
   );
 });
 
-test("logins, the name, device, camera and graphics lines never go out", () => {
+test("logins, the name, device and graphics lines never go out", () => {
   const blob = buildBlob(EXPORT, PAGE);
   for (const line of blob.split("\n").slice(1)) if (!line.startsWith("#")) assert.doesNotMatch(line, FORBIDDEN, line);
   assert.doesNotMatch(blob, /PASSWORD|USER_|AUTO_LOGIN|PLAYER_1 |touchLayout|cookies|sharedComputer|serverFilters|privateRooms|configSync/);
@@ -128,6 +134,16 @@ test("console commands, chains and includes are dropped", () => {
   assert.deepEqual(parseBlob(blob), { engineLines: ["COLOR_B_1 9"], page: {} });
 });
 
+test("how zones are drawn travels, the server's zone strength and the base height do not", () => {
+  const text = ["ZONE_ALPHA 0.4", "ZONE_ALPHA_TOGGLE 1", "ZONE_SEGMENTS 24", "ZONE_SEG_LENGTH 1", "ZONE_HEIGHT 2.5", "ZONE_BOTTOM 0.5", "ZONE_ALPHA_SERVER 0"].join("\n");
+  const blob = buildBlob(text, {});
+  assert.equal(
+    blob,
+    [FORMAT_LINE, "ZONE_ALPHA 0.4", "ZONE_ALPHA_TOGGLE 1", "ZONE_HEIGHT 2.5", "ZONE_SEGMENTS 24", "ZONE_SEG_LENGTH 1", ...SYNCED_PAGE_KEYS.map((k) => `# rc ${k}=null`), ""].join("\n")
+  );
+  assert.deepEqual(parseBlob(blob).engineLines.length, 5);
+});
+
 test("a text without the format line is not a blob", () => {
   assert.deepEqual(parseBlob("COLOR_R_1 15\nSHOW_HUD 1\n"), { engineLines: [], page: {} });
   assert.deepEqual(parseBlob("# retrocycles-config 2\nCOLOR_R_1 15\n"), { engineLines: [], page: {} });
@@ -143,7 +159,7 @@ test("the never list holds against everything the allowlist lets through", () =>
 test("the round trip is stable", () => {
   const blob = buildBlob(EXPORT, PAGE);
   const p = parseBlob(blob);
-  assert.deepEqual(p.page, { "rc.aliveCount": "1", "rc.hudStyle": "classic", "rc.killFeed": "off", "rc.killFeedClassic": "1", "rc.lang": "de", "rc.rubberGlow": "off", "rc.showFps": "1" });
+  assert.deepEqual(p.page, { "rc.aliveCount": "1", "rc.controls": null, "rc.hudStyle": "classic", "rc.killFeed": "off", "rc.killFeedClassic": "1", "rc.lang": "de", "rc.profiles": null, "rc.rubberGlow": "off", "rc.showFps": "1" });
   assert.equal(buildBlob(p.engineLines.join("\n"), p.page), blob);
   assert.equal(hashBlob(blob), hashBlob(buildBlob(p.engineLines.join("\n"), p.page)));
 });
@@ -151,7 +167,7 @@ test("the round trip is stable", () => {
 test("a page key not set goes as null and comes back as null", () => {
   const blob = buildBlob("COLOR_R_1 1", {});
   assert.match(blob, /# rc rc\.hudStyle=null/);
-  assert.deepEqual(parseBlob(blob).page, { "rc.aliveCount": null, "rc.hudStyle": null, "rc.killFeed": null, "rc.killFeedClassic": null, "rc.lang": null, "rc.rubberGlow": null, "rc.showFps": null });
+  assert.deepEqual(parseBlob(blob).page, { "rc.aliveCount": null, "rc.controls": null, "rc.hudStyle": null, "rc.killFeed": null, "rc.killFeedClassic": null, "rc.lang": null, "rc.profiles": null, "rc.rubberGlow": null, "rc.showFps": null });
 });
 
 test("the hash is stable under reordering and ignores dropped lines", () => {
@@ -175,7 +191,7 @@ test("merge: the account wins where both have a setting, this device's own are k
   const merged = mergeBlobs(local, remote);
   assert.deepEqual(parseBlob(merged), {
     engineLines: ["COLOR_B_1 2", "COLOR_R_1 9", "KEYBOARD 120 PLAYER_BIND CHAT 1", "KEYBOARD 97 PLAYER_BIND GLANCE_LEFT 1", "SHOW_TIME 1"],
-    page: { "rc.aliveCount": null, "rc.hudStyle": "classic", "rc.killFeed": null, "rc.killFeedClassic": null, "rc.lang": "de", "rc.rubberGlow": null, "rc.showFps": null }
+    page: { "rc.aliveCount": null, "rc.controls": null, "rc.hudStyle": "classic", "rc.killFeed": null, "rc.killFeedClassic": null, "rc.lang": "de", "rc.profiles": null, "rc.rubberGlow": null, "rc.showFps": null }
   });
   assert.equal(mergeBlobs(merged, remote), merged);
   assert.equal(parseBlob(mergeBlobs(local, "not a blob")).engineLines.length, 4);
@@ -198,4 +214,29 @@ test("keepEngineBlob: this device's engine lines only, the account's page keys",
   assert.equal(kept.page["rc.lang"], "de");
   assert.equal(kept.page["rc.hudStyle"], null);
   assert.equal(kept.page["rc.showFps"], "1"); // SHOW_FPS, which the import set
+});
+
+test("profiles and controls merge by id: the account's where both have one, this device's own kept", () => {
+  const ctl = (id: string, n: number, name = id) => ({ id, n, name, kind: "cycle", steps: [] });
+  const local = JSON.stringify([ctl("a", 1, "mine"), ctl("b", 2), ctl("c", 3)]);
+  const remote = JSON.stringify([ctl("a", 1, "theirs"), ctl("d", 2)]);
+  const merged = JSON.parse(mergeList("rc.controls", local, remote)!);
+  assert.deepEqual(merged.map((c: { id: string; n: number; name: string }) => [c.id, c.n, c.name]), [["a", 1, "theirs"], ["d", 2, "d"], ["b", 3, "b"], ["c", 4, "c"]]);
+  // the account's null is "none set": this device's stay
+  assert.equal(mergeList("rc.controls", local, null), local);
+  assert.equal(mergeList("rc.profiles", null, remote), remote);
+  // at most 8 profiles; what does not fit is this device's, left out
+  const p = (id: string) => ({ id, name: id, modes: [], values: {} });
+  const many = JSON.parse(mergeList("rc.profiles", JSON.stringify(["l1", "l2", "l3"].map(p)), JSON.stringify(["r1", "r2", "r3", "r4", "r5", "r6", "r7"].map(p)))!);
+  assert.deepEqual(many.map((x: { id: string }) => x.id), ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "l1"]);
+  // in a conflict's merge
+  const lb = buildBlob("", { "rc.controls": local, "rc.profiles": JSON.stringify([p("l1")]) });
+  const rb = buildBlob("", { "rc.controls": remote, "rc.profiles": null });
+  const m = parseBlob(mergeBlobs(lb, rb));
+  assert.equal(JSON.parse(m.page["rc.controls"]!).length, 4);
+  assert.equal(JSON.parse(m.page["rc.profiles"]!)[0].id, "l1");
+  // a sign-in's: the account's blob with this device's lists in
+  const w = parseBlob(withLocalLists(rb, lb));
+  assert.equal(JSON.parse(w.page["rc.controls"]!).length, 4);
+  assert.equal(JSON.parse(w.page["rc.profiles"]!)[0].id, "l1");
 });

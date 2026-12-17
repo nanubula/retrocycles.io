@@ -237,6 +237,118 @@ TEST_CASE( "RestoreHeld puts a holder's values back and ends its holds" )
     st_SetTestHud( "1" );
 }
 
+TEST_CASE( "a profile's hold survives a game start and saves the main value" )
+{
+    // MAIN 1; a settings profile sets 3
+    st_SetTestHud( "1" );
+    CHECK( tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile ) );
+    st_SetTestHud( "3" );
+    // a replay holds it too and sets 0
+    CHECK( tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Page ) );
+    st_SetTestHud( "0" );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    // a game start (gBrowserConnect, gBrowserStartLocal) puts the page's values back: the profile's value, still held
+    tConfItemBase::RestoreHeld( tConfItemBase::Hold_Page );
+    CHECK( st_testHeldHud == 3 );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    std::string text;
+    CHECK( tConfItemBase::HeldText( tString( "TEST_HELD_HUD" ), text ) );
+    CHECK( text == "1" );
+    // leaving the profile: MAIN set again, then the release
+    st_SetTestHud( "1" );
+    tConfItemBase::Release( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile );
+    CHECK( !tConfItemBase::HeldText( tString( "TEST_HELD_HUD" ), text ) );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+}
+
+TEST_CASE( "an earlier hold's end passes its text to the next hold" )
+{
+    // the attract scene holds first (text 1) and sets 0; a profile begins under it (its text: the scene's 0)
+    st_SetTestHud( "1" );
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Scene );
+    st_SetTestHud( "0" );
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile );
+    // the scene stops: the live value is the profile's, the player's 1 goes to the profile's hold
+    tConfItemBase::RestoreHeld( tConfItemBase::Hold_Scene );
+    CHECK( st_testHeldHud == 0 );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    st_SetTestHud( "2" );
+    // a release keeps the live value
+    tConfItemBase::ReleaseAll( tConfItemBase::Hold_Profile );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "2" );
+    st_SetTestHud( "1" );
+}
+
+TEST_CASE( "holds that end out of order keep the main value saved and put it back last" )
+{
+    std::string text;
+    // MAIN 1; a profile sets 3; a replay holds it over the profile and sets 0
+    st_SetTestHud( "1" );
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile );
+    st_SetTestHud( "3" );
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Replay );
+    st_SetTestHud( "0" );
+    // the profile ends first: the replay's value stays live, MAIN stays saved
+    CHECK( tConfItemBase::Restore( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile ) );
+    CHECK( st_testHeldHud == 0 );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    CHECK( tConfItemBase::HeldText( tString( "TEST_HELD_HUD" ), text ) );
+    CHECK( text == "1" );
+    // the replay ends: MAIN live
+    CHECK( tConfItemBase::Restore( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Replay ) );
+    CHECK( st_testHeldHud == 1 );
+    CHECK( !tConfItemBase::HeldText( tString( "TEST_HELD_HUD" ), text ) );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+
+    // the same, the replay ends first: the profile's value back, then MAIN
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile );
+    st_SetTestHud( "3" );
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Replay );
+    st_SetTestHud( "0" );
+    CHECK( tConfItemBase::Restore( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Replay ) );
+    CHECK( st_testHeldHud == 3 );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    CHECK( tConfItemBase::Restore( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile ) );
+    CHECK( st_testHeldHud == 1 );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    // nothing held: false, the value stays
+    CHECK( !tConfItemBase::Restore( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile ) );
+    CHECK( st_testHeldHud == 1 );
+}
+
+TEST_CASE( "a plain release of the first hold keeps the main value saved" )
+{
+    // MAIN 1; the replay first (sets 0), a profile over it (sets 3)
+    st_SetTestHud( "1" );
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Replay );
+    st_SetTestHud( "0" );
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile );
+    st_SetTestHud( "3" );
+    // the replay's hold ends without a restore: the live value is the profile's, the saved one MAIN's
+    tConfItemBase::Release( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Replay );
+    CHECK( st_testHeldHud == 3 );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    // and the profile's end puts MAIN back
+    CHECK( tConfItemBase::Restore( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile ) );
+    CHECK( st_testHeldHud == 1 );
+    // three holds, the middle one ends first
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Scene );
+    st_SetTestHud( "0" );
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile );
+    st_SetTestHud( "3" );
+    tConfItemBase::Hold( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Page );
+    st_SetTestHud( "5" );
+    CHECK( tConfItemBase::Restore( tString( "TEST_HELD_HUD" ), tConfItemBase::Hold_Profile ) );
+    CHECK( st_testHeldHud == 5 );
+    tConfItemBase::RestoreHeld( tConfItemBase::Hold_Scene );
+    CHECK( st_testHeldHud == 5 );
+    CHECK( st_SavedLine( "TEST_HELD_HUD" ) == "1" );
+    tConfItemBase::RestoreHeld( tConfItemBase::Hold_Page );
+    CHECK( st_testHeldHud == 1 );
+    std::string text;
+    CHECK( !tConfItemBase::HeldText( tString( "TEST_HELD_HUD" ), text ) );
+}
+
 // TODO: More comprehensive tConfiguration tests could be added, but the system
 // has significant global state and dependencies that make isolated unit testing
 // challenging. The current tests focus on:

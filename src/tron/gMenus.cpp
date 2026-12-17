@@ -879,7 +879,13 @@ public:
             MyMenu()->Exit();
         }
 #endif
-        if ( !drawn_ )
+        // the classic line when the game does not draw it, also when the game said it would and did not (se_typedLineShownHook)
+        bool shown = drawn_;
+#ifdef AA_PAGE_HOST
+        if ( shown && se_typedLineShownHook )
+            shown = (*se_typedLineShownHook)( content );
+#endif
+        if ( !shown )
             uMenuItemStringWithHistory::Render( x, y, alpha, selected );
     }
 

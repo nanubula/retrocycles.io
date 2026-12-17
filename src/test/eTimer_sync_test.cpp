@@ -25,7 +25,7 @@ struct SyncSim
     double nextSend = 0;         // when the client sends its next reliable message (real time)
     struct Sent { double acked; double sentClock; };
     std::vector< Sent > unacked; // its messages, and when their acks reach its socket (real time)
-    nPingBreakFilter breaks;     // as sn_Receive and nWaitForAck::Ackt use it
+    nPingBreakFilter & breaks = sn_PingBreakFilter(); // sn_Receive and nWaitForAck::Ackt use it
     bool filterBreaks = true;
     struct Packet { double arrives; REAL remote; };
     std::vector< Packet > inFlight;
@@ -114,9 +114,12 @@ struct SyncSimSetup
         se_MakeGameTimer();
         se_mainGameTimer->TestClientStart();
         sn_Connections[0].ping.Reset();
+        sn_PingBreakFilter() = nPingBreakFilter();
     }
     ~SyncSimSetup()
     {
+        se_ClientHidden( false );
+        sn_PingBreakFilter() = nPingBreakFilter();
         se_KillGameTimer();
         tSysTimeHold( false );
     }
@@ -146,6 +149,28 @@ static void sg_SyncStall( SyncSim & sim, double seconds )
     for ( double t = 0; t < seconds; t += .002 )
         sim.Step( .002, false );
     sim.Step( .002, true, seconds + .002 );
+}
+
+// a tab at 60 fps: after 120 s it is hidden, and the client ticks every `tick` seconds for `seconds`, then the tab
+// shows and runs at 60 fps again. The largest |client - server| clock error from 3 s after its return to 60 s after it
+// (at 60 fps the client leads by 47 ms: the one way delay and the frame the sync waits)
+static double sg_SyncHiddenWorst( double tick, double seconds )
+{
+    SyncSimSetup setup;
+    SyncSim sim;
+    sim.frame = 1 / 60.0;
+    sim.print = getenv( "TIMER_SYNC_PRINT" );
+    sim.Run( 120 );
+    CHECK( sim.worstError < .055 );
+    se_ClientHidden( true );
+    sim.frame = tick;
+    sim.Run( sim.now + seconds );
+    se_ClientHidden( false );
+    sim.frame = 1 / 60.0;
+    sim.worstError = 0;
+    sim.worstFrom = sim.now + 3;
+    sim.Run( sim.now + 60 );
+    return sim.worstError;
 }
 
 TEST_SUITE( "eTimer sync" )
@@ -274,6 +299,22 @@ TEST_SUITE( "eTimer sync" )
         sim.worstFrom = 3;
         sim.Run( 6 );
         CHECK( sim.worstError > .1 );
+    }
+
+    // "after tabbing back in, the other cycles race ahead and the lag meters explode for a round": a hidden tab ticks
+    // from a timer, 10 times a second (a Worker) or once a second (a throttled setInterval), and each tick reads the
+    // acks that waited in the socket since the last. Those ticks raised the frame time and receive gap averages, so
+    // no gap was a break; the waits went into the ping, and the clock took the ping and ran ahead
+    TEST_CASE( "a hidden tab at 10 ticks a second" )
+    {
+        CHECK( sg_SyncHiddenWorst( .1, 30 ) < .055 );
+        CHECK( sn_Connections[0].ping.GetPing() < .1 );
+    }
+
+    TEST_CASE( "a hidden tab at 1 tick a second" )
+    {
+        CHECK( sg_SyncHiddenWorst( 1, 30 ) < .055 );
+        CHECK( sn_Connections[0].ping.GetPing() < .1 );
     }
 
     // what the rate correction is for: it still follows a clock that runs fast

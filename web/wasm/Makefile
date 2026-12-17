@@ -133,7 +133,7 @@ comma := ,
 empty :=
 space := $(empty) $(empty)
 API_EXPORTS := $(subst $(space),$(comma),$(strip _aa_connect _aa_disconnect _aa_get_state _aa_get_players _aa_get_cycle _aa_turn _aa_brake \
-	_aa_chat _aa_set_chatting _aa_set_chat_utf8 _aa_set_page_scores _aa_console _aa_get_config _aa_set_config _aa_list_config _aa_save_config _aa_hold_config _aa_release_config \
+	_aa_chat _aa_set_chatting _aa_set_chat_utf8 _aa_set_page_scores _aa_console _aa_get_config _aa_set_config _aa_list_config _aa_save_config _aa_hold_config _aa_release_config _aa_restore_holds _aa_hold_version \
 	_aa_get_bindings _aa_get_actions _aa_set_binding _aa_unbind _aa_keysym_from_code _aa_code_from_keysym \
 	_aa_get_votes _aa_vote _aa_get_teams _aa_join_team _aa_create_team _aa_set_spectating 	_aa_login _aa_auth _aa_auth_cancel _aa_auth_keep _aa_auth_stored _aa_forget_logins _aa_platform_login _aa_export_config _aa_import_config \
 	_aa_start_local _aa_stop_local _aa_scene _aa_scene_stop \

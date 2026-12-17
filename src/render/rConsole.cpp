@@ -233,6 +233,17 @@ void rConsole::End(int last)
     }
 }
 
+bool rConsole::ScrollBackEnd()
+{
+    // paged back from the newest lines: Scroll keeps a scroll that ends near them (within its 10 lines) scrolled back for
+    // a few seconds more, with the newest lines in view; that one is no page back to undo (the key would do nothing seen)
+    if (!ScrolledBack() || currentTop > currentIn-10)
+        return false;
+    currentTop=currentIn;
+    lastCustomTimeout=tSysTimeFloat()-20;
+    return true;
+}
+
 void rConsole::Scroll(int dir){
     rCenterDisplayCallback::CenterDisplay();
 

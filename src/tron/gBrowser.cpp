@@ -938,6 +938,8 @@ static char const * sg_browserSettingNames[] =
     "CAMERA_GLANCE_BACK", "CAMERA_GLANCE_RISE", "CAMERA_GLANCE_PITCH",
     "CAMERA_GLANCE_BACK_FROMSPEED", "CAMERA_GLANCE_RISE_FROMSPEED",
     "CAMERA_IN_TURN_SPEED",
+    // how zones are drawn (gWinZone.cpp; the Settings sheet's GRAPHICS tab)
+    "ZONE_ALPHA", "ZONE_ALPHA_TOGGLE", "ZONE_SEGMENTS", "ZONE_SEG_LENGTH", "ZONE_HEIGHT",
     // the attract scene (gScene.cpp): the page tunes these too
     "SCENE_CAMERA_X", "SCENE_CAMERA_Y", "SCENE_CAMERA_Z", "SCENE_CAMERA_PITCH",
     "SCENE_CAMERA_DIR", "SCENE_CAMERA_FOV", "SCENE_TRANSITION_TIME",

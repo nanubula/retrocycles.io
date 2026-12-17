@@ -14,6 +14,9 @@ import type { ConfigSync } from "./configSync";
 import { applyFrameRate, noteFrameRateSetting, setAliveCount, setClassicKillFeed, setHudStyle, setKillFeed, setRubberGlow, useHudStyle } from "./hudStyle";
 import type { SettingsStore } from "./store";
 import { SYNC_STATE_KEY } from "./sync";
+import { controls, CONTROLS_KEY } from "./controls";
+import { PAGE_SETTINGS } from "./pageSettings";
+import { profiles, PROFILES_KEY } from "./profiles";
 
 // the desktop client keeps its own HUD style: it is INTERFACE_HUD there (hudStyle.ts followInterfaceHud), a part of the
 // interface as INTERFACE_CHAT and INTERFACE_SCORES are, which stay on the device; the Classic package starts with the
@@ -80,9 +83,32 @@ export function useConfigSync(aa: Aa | null, ready: boolean, apiUrl: string | nu
       get: () => getMyConfig(apiUrl),
       put: (text, version, keepalive) => putMyConfig(apiUrl, text, version, keepalive),
       exportConfig: () => withPlayerHudValues(aa.exportConfig()),
-      importConfig: (text) => aa.importConfig(withHeldHudValues(text)),
-      readPage: (key) => (key === HUD_KEY && isDesktop() ? accountHud(storeRef.current.page(key)) : storeRef.current.page(key)),
+      // a settings profile that is on (profiles.ts) steps aside: the account's are MAIN's values
+      importConfig: (text) => {
+        const run = () => aa.importConfig(withHeldHudValues(text));
+        return profiles()?.around(run) ?? run();
+      },
+      readPage(key) {
+        if (key === HUD_KEY && isDesktop()) return accountHud(storeRef.current.page(key));
+        // the profiles and the controls keep their own storage; a page setting a profile sets goes as MAIN's
+        if (key === PROFILES_KEY || key === CONTROLS_KEY) return readLocal(key);
+        const main = profiles()?.mainValue(key);
+        if (main !== undefined && PAGE_SETTINGS[key]) return PAGE_SETTINGS[key].stored(main);
+        return storeRef.current.page(key);
+      },
       writePage(key, value) {
+        if (key === PROFILES_KEY || key === CONTROLS_KEY) {
+          writeLocal(key, value);
+          if (key === PROFILES_KEY) profiles()?.reload();
+          else controls()?.reload();
+          return;
+        }
+        // a page setting a profile sets: MAIN's value changes under it
+        const p = profiles();
+        if (p && PAGE_SETTINGS[key] && p.sets(key)) {
+          p.around(() => this.writePage(key, value));
+          return;
+        }
         // the page's own setters, so what is on screen follows at once
         if (key === HUD_KEY && isDesktop()) setAccountHud(value);
         else if (key === HUD_KEY) setHudStyle(value === "classic" ? "classic" : "modern");

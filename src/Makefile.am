@@ -243,7 +243,7 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/eRectangle_test.cpp test/eAxis_test.cpp \
 	test/tMath_test.cpp test/tSysTime_test.cpp test/tCommandLine_test.cpp \
 	test/tEventQueue_test.cpp test/tDirectories_test.cpp test/md5_test.cpp test/memtest_adhoc_test.cpp \
-	test/eTimer_test.cpp test/eTimer_sync_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp test/eCamera_view_test.cpp test/eCamera_sound_test.cpp test/eSound_pause_test.cpp test/uKeyCodes_test.cpp test/uMenuItemString_test.cpp \
+	test/eTimer_test.cpp test/eTimer_sync_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp test/eCamera_view_test.cpp test/eCamera_sound_test.cpp test/eSound_pause_test.cpp test/gGame_endSound_test.cpp test/uKeyCodes_test.cpp test/uMenuItemString_test.cpp \
 	test/ePath_test.cpp test/gRouteGuide_test.cpp test/gTrailEndFade_test.cpp test/gHudFeedSort_test.cpp test/gHudChatSort_test.cpp test/gHudChatLine_test.cpp test/gHudSuggest_test.cpp test/gHudScoresSort_test.cpp test/gHudMenuSort_test.cpp test/gInterfacePart_test.cpp \
 	test/ePlayer_test.cpp test/ePlayerNetID_test.cpp test/eTeam_test.cpp test/gLineup_test.cpp \
 	test/nSocket_test.cpp test/nNetwork_test.cpp test/nMessage_test.cpp \

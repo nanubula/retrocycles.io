@@ -155,7 +155,7 @@ test("a PUT never carries PASSWORD, USER_, AUTO_LOGIN or device lines", async ()
   const r = rig();
   await createConfigSync(r.deps).start();
   const body = r.calls.put[0].text;
-  assert.doesNotMatch(body, /PASSWORD|USER_|AUTO_LOGIN|PLAYER_1|START_CAM|BROWSER_|touchLayout/);
+  assert.doesNotMatch(body, /PASSWORD|USER_|AUTO_LOGIN|PLAYER_1|BROWSER_|touchLayout/);
 });
 
 test("a forbidden answer (a guest) stops quietly", async () => {
@@ -172,7 +172,7 @@ test("an unchanged blob makes no PUT", async () => {
   const s = createConfigSync(r.deps);
   await s.start();
   assert.equal(r.calls.put.length, 1);
-  r.setExport(DEVICE_EXPORT + "\nSTART_CAM_1 5\nPASSWORD_1 0 zzz"); // only things that do not sync changed
+  r.setExport(DEVICE_EXPORT + "\nBROWSER_MSAA 2\nPASSWORD_1 0 zzz"); // only things that do not sync changed
   s.changed();
   r.fire();
   await tick();
@@ -475,4 +475,33 @@ test("the account's page values are told at the first read, also when nothing is
   assert.equal(same.calls.imported.length, 0);
   assert.equal(pages.length, 1);
   assert.equal(pages[0]["rc.hudStyle"], "classic");
+});
+
+test("signing in on a device that never synced keeps its controls and profiles beside the account's, and sends them", async () => {
+  const ctl = (id: string, n: number) => ({ id, n, name: id, kind: "cycle", steps: [] });
+  const account = buildBlob("COLOR_R_1 3", { "rc.controls": JSON.stringify([ctl("r", 1)]), "rc.profiles": null });
+  const r = rig({ gets: [{ status: "ok", text: account, version: 4 }] });
+  r.deps.writePage("rc.controls", JSON.stringify([ctl("l", 1)]));
+  r.deps.writePage("rc.profiles", JSON.stringify([{ id: "p1", name: "fort", modes: [], values: {} }]));
+  const s = createConfigSync(r.deps);
+  await s.start();
+  const controls = JSON.parse(r.deps.readPage("rc.controls")!);
+  assert.deepEqual(controls.map((c: { id: string; n: number }) => [c.id, c.n]), [["r", 1], ["l", 2]]);
+  assert.equal(JSON.parse(r.deps.readPage("rc.profiles")!)[0].id, "p1");
+  // the merge goes to the account
+  assert.equal(r.timers.size, 1);
+  r.fire();
+  await tick();
+  assert.equal(r.calls.put.length, 1);
+  assert.match(r.calls.put[0].text, /\\"p1\\"/);
+  assert.match(r.calls.put[0].text, /\\"l\\"/);
+});
+
+test("an account already synced here wins its lists as they are (a profile deleted elsewhere goes)", async () => {
+  const first = rig({ gets: [{ status: "ok", text: buildBlob("", { "rc.profiles": JSON.stringify([{ id: "p1", name: "a", modes: [], values: {} }]) }), version: 3 }] });
+  await createConfigSync(first.deps).start();
+  const again = rig({ gets: [{ status: "ok", text: buildBlob("", { "rc.profiles": null }), version: 5 }], state: first.state() });
+  again.deps.writePage("rc.profiles", JSON.stringify([{ id: "p1", name: "a", modes: [], values: {} }]));
+  await createConfigSync(again.deps).start();
+  assert.equal(again.deps.readPage("rc.profiles"), null);
 });

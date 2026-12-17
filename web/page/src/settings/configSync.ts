@@ -3,7 +3,7 @@
 // (the platform calls, the game's config API, the page's storage, timers), so the tests drive it
 // with mocks; useConfigSync.ts is the hook that wires the real ones. What travels is decided in
 // sync.ts (allowlist, blob, hash, merge); here only allowlisted lines reach importConfig.
-import { buildBlob, hashBlob, keepEngineBlob, mergeBlobs, parseBlob, SYNCED_PAGE_KEYS, SYNC_STATE_KEY } from "./sync.ts";
+import { buildBlob, hashBlob, keepEngineBlob, mergeBlobs, parseBlob, SYNCED_PAGE_KEYS, SYNC_STATE_KEY, withListsOf, withLocalLists } from "./sync.ts";
 
 export const PUT_AFTER_MS = 5000;
 const KEEPALIVE_MAX_CHARS = 30000; // a keepalive body is capped at 64 KB (and the text may escape)
@@ -269,10 +269,15 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
       const synced = stored.users[deps.userId] ?? null;
       if (!synced || stored.last !== deps.userId || remote.version > synced.v) {
         // the account's settings win: it is newer than what this device synced, or another account's
-        // settings (or none of this one's) are on this device
-        if (!apply(remote.text)) return; // not recorded, not ready to send: the next sign-in tries again
-        remember({ v: remote.version, h: hashBlob(localBlob()) });
+        // settings (or none of this one's) are on this device. A device that never synced with the account keeps its
+        // profiles and controls besides the account's (merged by id, sync.ts mergeList), and sends them
+        const text = synced ? remote.text : withLocalLists(remote.text, localBlob());
+        if (!apply(text)) return; // not recorded, not ready to send: the next sign-in tries again
+        const local = localBlob();
+        const h = hashBlob(withListsOf(local, remote.text));
+        remember({ v: remote.version, h });
         ready = true;
+        if (hashBlob(local) !== h) api.changed();
         return;
       }
       // the account has not moved on since this device synced: edits made here since (signed out, offline)

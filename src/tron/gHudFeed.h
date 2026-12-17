@@ -18,6 +18,7 @@ GNU General Public License for more details.
 #define ArmageTron_HUD_FEED_H
 
 class tString;
+class ePlayerNetID;
 
 //! The game feed drawn by the game, with the MODERN HUD it draws (gHudModern.h), and with the classic HUD when the
 //! player turns it on (HUD_KILL_FEED_CLASSIC): the page's feed
@@ -43,6 +44,10 @@ void gHudFeedChat( tString const & line );
 //! no session (gBrowserApi.cpp, every frame out of a room or a local game): the lines go, so the home screen's
 //! backdrop does not show them and the next game does not start with them
 void gHudFeedClear();
+
+//! the colour a rider's cycle is drawn in, 0xRRGGBB (ePlayerNetID::Color: in a team the player's own blended with the
+//! team's): the feed's names, the score table's rows and the page's (gBrowserApi.cpp PlayerJson drawColor)
+int gHudDrawColour( ePlayerNetID const * p );
 
 //! draws the feed in the whole window, `width` x `height` pixels, in the window's -1..1 coordinates
 void gHudFeedDraw( int width, int height );

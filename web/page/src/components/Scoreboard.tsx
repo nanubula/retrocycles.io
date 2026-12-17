@@ -4,7 +4,7 @@
 // the game and takes no keys but Shift with the SCORE key, which moves to the next tab (App). The
 // pointer can pick a tab or a sort.
 //
-// MATCH: the room's players by score, split by team when a team has more than one player (the team's
+// MATCH: the room's players by score, split by team in a team game (a team takes more than one player; the team's
 // own score, which in Fortress has round wins and the zone too): score, deaths (the platform's tally
 // of the room's match for official rooms, else what the client saw), ping; a player waiting to
 // respawn is faded, as the game's Alive column said. TODAY, THIS WEEK, ALL TIME (features.leaderboards):
@@ -13,7 +13,7 @@
 import { useMemo, type CSSProperties } from "react";
 import type { AaPlayer, AaTeam } from "../aa/types";
 import { readable } from "./ChatOverlay";
-import { hex15, scoreGroups, scoreNameColour } from "./hudSides";
+import { hex15, hex255, isTeamGame, scoreGroups, scoreNameColour } from "./hudSides";
 import type { BoardInfo, BoardSort, BoardWindow } from "../platform/types";
 import { boardColumns, boardSorts, useBoard, type TallyLine } from "../platform/leaderboards";
 import { BoardTable, ModeSwitch, qualifyWords } from "./BoardTable";
@@ -33,9 +33,9 @@ const TAB_WORDS: Record<ScoreTab, PlainKey> = {
 };
 
 
-// the game's 0-15 colour as the swatch's
+// the swatch: the colour the player's cycle is drawn in (from an older bundle, their own 0-15 colour)
 function swatch(p: AaPlayer): string {
-  return hex15(p.color);
+  return p.drawColor ? hex255(p.drawColor) : hex15(p.color);
 }
 
 // a name's colour on the table, as a CSS custom property
@@ -101,7 +101,8 @@ export function Scoreboard(props: ScoreboardProps) {
 function MatchView({ players, teams, tally, roomName, unverified }: ScoreboardProps) {
   // each team's colour by its key (hudSides.ts teamKey: in a local game every team's id is 0)
   const teamColour = useMemo(() => new Map((teams ?? []).map((tm) => [tm.id + ":" + tm.name, hex15(tm.color)] as const)), [teams]);
-  const groups = useMemo(() => scoreGroups(players, teamColour), [players, teamColour]);
+  const teamGame = isTeamGame(teams);
+  const groups = useMemo(() => scoreGroups(players, teamColour, teamGame), [players, teamColour, teamGame]);
   const names = useShownNames(); // the tronstats nicknames when the player chose them (platform/nicknames.ts)
   const count = groups.reduce((n, g) => n + g.players.length, 0);
   let place = 0;

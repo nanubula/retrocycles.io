@@ -114,7 +114,7 @@ export interface TextRow extends RowBase {
 
 // rows that are more than one setting, or none of the game's
 export interface SpecialRow extends RowBase {
-  kind: "update-status" | "fps-now" | "name" | "colour" | "rig-custom" | "rig-glance" | "glance-copy" | "glance-held" | "layout" | "touch-layout" | "camera-preset" | "hud-style" | "classic-hud" | "rubber-glow" | "kill-feed" | "kill-feed-classic" | "alive-count" | "tronstats-names" | "graphics-preset" | "fullscreen" | "fullscreen-display" | "refresh-rate" | "shared" | "community-login" | "kept-logins" | "link-account" | "link-privacy" | "duels" | "duel-blocks" | "audio" | "every-setting" | "config-file" | "instant-chats" | "language" | "menu-background" | "app-choice" | "usage-stats" | "record-games" | "record-cap" | "record-open" | "clip-key" | "clip-before" | "clip-res" | "clip-limit" | "replay-show-view";
+  kind: "update-status" | "fps-now" | "name" | "colour" | "rig-custom" | "rig-glance" | "glance-copy" | "glance-held" | "layout" | "touch-layout" | "camera-preset" | "hud-style" | "classic-hud" | "rubber-glow" | "kill-feed" | "kill-feed-classic" | "alive-count" | "tronstats-names" | "graphics-preset" | "fullscreen" | "fullscreen-display" | "refresh-rate" | "shared" | "community-login" | "kept-logins" | "link-account" | "link-privacy" | "duels" | "duel-blocks" | "audio" | "every-setting" | "config-file" | "instant-chats" | "language" | "menu-background" | "app-choice" | "usage-stats" | "record-games" | "record-cap" | "record-open" | "clip-key" | "clip-before" | "clip-res" | "clip-limit" | "replay-show-view" | "my-controls";
 }
 
 export interface KeyRow extends RowBase {
@@ -416,6 +416,12 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           { kind: "keys", id: "k-mess-down", label: "settings.row.k-mess-down", action: "MESS_DOWN", player: 0 },
           { kind: "keys", id: "k-mess-end", label: "settings.row.k-mess-end", action: "MESS_END", player: 0 }
         ]
+      },
+      // the player's own keys: flip a setting, cycle steps or profiles; not on touch
+      {
+        id: "mine",
+        head: "settings.group.mine",
+        rows: [{ kind: "my-controls", id: "my-controls", label: "settings.row.my-controls", keywords: ["toggle", "cycle", "profile", "bind", "macro", "my controls", "flip"] }]
       }
     ]
   },
@@ -713,6 +719,31 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           yes("alpha", "ALPHA_BLEND", "1", { keywords: ["alpha_blend", "transparency"] })
         ]
       },
+      // how this computer draws zones (gWinZone.cpp): the game's own settings, not the server's. A focused row shows a
+      // zone on the home screen (SCENE_ZONE_PREVIEW, Settings.tsx ZONE_ROWS)
+      {
+        id: "zones",
+        head: "settings.group.zones",
+        rows: [
+          {
+            kind: "segment",
+            id: "zone-style",
+            label: "settings.row.zone-style",
+            name: "ZONE_ALPHA_TOGGLE",
+            def: "0",
+            options: [
+              { value: "0", label: "settings.opt.filled" },
+              { value: "1", label: "settings.opt.lines" }
+            ],
+            needs: { name: "ALPHA_BLEND", value: "1", note: "settings.note.alphaOff" },
+            keywords: ["zone_alpha_toggle", "zone", "wireframe", "outline", "transparent", "fortress", "sumo", "win zone"]
+          },
+          { kind: "slider", id: "zone-alpha", label: "settings.row.zone-alpha", hint: "settings.row.zone-alpha.hint", name: "ZONE_ALPHA", def: 100, min: 0, max: 150, step: 5, unit: "%", fromGame: percentFromGame, toGame: percentToGame, keywords: ["zone_alpha", "zone", "opacity", "transparency", "brightness", "fade"] },
+          { kind: "slider", id: "zone-segments", label: "settings.row.zone-segments", name: "ZONE_SEGMENTS", def: 11, min: 1, max: 40, step: 1, keywords: ["zone_segments", "zone", "segments", "pieces"] },
+          { kind: "slider", id: "zone-seg-length", label: "settings.row.zone-seg-length", hint: "settings.row.zone-seg-length.hint", name: "ZONE_SEG_LENGTH", def: 50, min: 5, max: 100, step: 5, unit: "%", fromGame: percentFromGame, toGame: percentToGame, keywords: ["zone_seg_length", "zone", "segments", "gaps", "ring"] },
+          { kind: "slider", id: "zone-height", label: "settings.row.zone-height", name: "ZONE_HEIGHT", def: 5, min: 0.5, max: 20, step: 0.5, unit: "m", words: metres, keywords: ["zone_height", "zone", "tall", "wall"] }
+        ]
+      },
       // the game's own texture filtering, one row per texture group (the desktop Detail Settings
       // menu, gMenus.cpp; rTexture.h's groups). Stock: trilinear, the font bilinear. The browser
       // always uploads full colour, so the desktop's texture quality (TEXTURES_HI) has no row
@@ -972,6 +1003,8 @@ export const KEY_ROWS: Array<KeyRow & { group: string }> = TAB_ROWS.controls.gro
 export function actionWords(action: string): string {
   const m = /^INSTANT_CHAT_(\d+)$/.exec(action);
   if (m) return t("settings.action.instant", { n: m[1] });
+  const c = /^CONTROL_(\d+)$/.exec(action);
+  if (c) return t("settings.action.control", { n: c[1] });
   const row = KEY_ROWS.find((k) => k.action === action);
   return row ? t(row.label) : action.toLowerCase().replace(/_/g, " ");
 }

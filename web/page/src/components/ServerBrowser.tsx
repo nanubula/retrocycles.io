@@ -43,6 +43,7 @@ import {
   loadEmptyOpen,
   loadFilters,
   NO_FILTERS,
+  pingDue,
   saveFilters,
   sortBy,
   storeBookmarks,
@@ -94,6 +95,15 @@ interface ServerBrowserProps {
 const SAVED_STOP = "\u0001direct:";
 const savedStop = (s: SavedServer) => SAVED_STOP + s.address;
 const NO_SAVED: SavedServer[] = [];
+
+// what the page keeps over its closes in a page load (it is mounted only while it is up, Stage.tsx): the desktop client's
+// classic list and its note, the pings timed and when each ping host was asked (pingDue)
+const kept = {
+  classic: [] as ServerEntry[],
+  classicNote: null as MasterNote | null,
+  pings: new Map<string, number>(),
+  timing: new Map<string, number>()
+};
 
 const NARROW = "(max-width: 760px)";
 const REFRESH_MS = 20000;
@@ -238,9 +248,11 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
     onConnectLink?.();
   }, [open, connectLink, onConnectLink, openDirect]);
 
-  // read the list again while the page is up
+  // read the list again while the page is up: once as it opens (the list there is shows meanwhile, and stays when the
+  // read fails), then every REFRESH_MS
   useEffect(() => {
     if (!open) return;
+    onRefresh();
     const read = window.setInterval(onRefresh, REFRESH_MS);
     return () => window.clearInterval(read);
   }, [open, onRefresh]);
@@ -254,33 +266,46 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
   }, [updatedAt]);
 
   // only what a browser can join is listed (a server without a signalling URL is not)
-  // each server's ping: its ping host timed from this browser, once per host while the page is up
-  const [pings, setPings] = useState<ReadonlyMap<string, number>>(() => new Map());
-  const timing = useRef(new Set<string>());
+  // each server's ping: its ping host timed from this browser, once per host, again after a failure or PING_AGAIN_MS (pingDue)
+  // (kept for the page load: the board comes and goes with the page, its pings stay)
+  const [pings, setPings] = useState<ReadonlyMap<string, number>>(() => new Map(kept.pings));
   useEffect(() => {
     if (!open) return;
     for (const s of servers) {
       const url = s.lobby?.pingUrl;
-      if (!url || timing.current.has(url)) continue;
-      timing.current.add(url);
-      void timeUrl(url).then((ms) => setPings((old) => new Map(old).set(url, ms)));
+      if (!url || !pingDue(kept.timing.get(url), Date.now())) continue;
+      kept.timing.set(url, Date.now());
+      void timeUrl(url).then((ms) => {
+        // a failure (Infinity) shows, but is not kept: the next open or list read times the host again
+        if (Number.isFinite(ms)) kept.pings.set(url, ms);
+        else {
+          kept.pings.delete(url);
+          kept.timing.delete(url);
+        }
+        setPings((old) => new Map(old).set(url, ms));
+      });
     }
   }, [open, servers]);
 
   const handles = useMemo(() => friendHandles(friends), [friends]);
   // the desktop client also lists what only it can join, and the classic master list
-  const [classic, setClassic] = useState<ServerEntry[]>([]);
+  // (the last one kept for the page load: it shows at once when the page opens again, and the game's answer replaces it)
+  const [classic, setClassic] = useState<ServerEntry[]>(() => kept.classic);
   // the classic list still filling: the master server asked, or the servers polled for their players
   const [classicBusy, setClassicBusy] = useState(false);
   // the line over EMPTY shows for the first fill and a REFRESH, not for the quiet polls between
-  const [classicShown, setClassicShown] = useState(true);
+  const [classicShown, setClassicShown] = useState(() => kept.classic.length === 0);
   // the master servers did not answer (or refused): the list is the one the game saved, and a line says so
-  const [classicNote, setClassicNote] = useState<MasterNote | null>(null);
+  const [classicNote, setClassicNote] = useState<MasterNote | null>(() => kept.classicNote);
   // the game still asks the masters or polls the servers (the quiet polls wait for it)
   const classicBusyNow = useRef(false);
   const onClassic = useCallback<MasterListener>((list, busy, note) => {
     classicBusyNow.current = busy;
-    setClassic(masterEntries(list));
+    const entries = masterEntries(list);
+    // an empty answer while the game still asks keeps what was kept
+    if (entries.length || !busy) kept.classic = entries;
+    kept.classicNote = note;
+    setClassic(entries.length || !busy ? entries : kept.classic);
     setClassicNote(note);
     setClassicBusy(busy);
     if (!busy) setClassicShown(false);
@@ -332,7 +357,7 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
   const mine = shownSaved.length > 0;
   // classicIn: the desktop client's classic list comes after the first order, and its player counts after the poll; the
   // order is taken again when the first poll is done, once (later polls keep the places)
-  const classicDone = useRef(false);
+  const classicDone = useRef(kept.classic.length > 0);
   if (classic.length > 0 && !classicBusy) classicDone.current = true;
   const classicIn = classic.length > 0 ? (classicDone.current ? 2 : 1) : 0;
   const stamp = JSON.stringify([filters, query, sort, Array.from(bookmarks), reorder, loaded, counted, mine, classicIn]);

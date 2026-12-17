@@ -34,6 +34,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #define MAX_PLAYERS 4
 
+// the player's own controls: CONTROL_1..16, each a key the page gives a meaning
+#define MAX_MY_CONTROLS 16
+
 #include "rSDL.h"
 
 #include "uInput.h"
@@ -136,6 +139,10 @@ extern double se_loginTypedAt;
 // the page draws its own table and the canvas one is never drawn
 typedef void se_BrowserScoresHook( bool show );
 extern se_BrowserScoresHook * se_browserScoresHook;
+// and when a key bound to CONTROL_n (1..MAX_MY_CONTROLS) is pressed: the page runs the player's control; the
+// game does nothing else with the key
+typedef void se_BrowserControlHook( int n );
+extern se_BrowserControlHook * se_browserControlHook;
 // and while this says true the game draws its table in the page's look itself (the desktop client's INTERFACE_SCORES 2,
 // src/tron/gHudScores.cpp): the classic table is not drawn
 typedef bool se_ScoresDrawnHook();
@@ -148,6 +155,11 @@ bool se_ScoresShown();
 // none; all live while it is open), and with NULL as it closes. The keys stay the classic line's
 typedef bool se_TypedLineHook( tString const * text, int const * cursor, int const * selectFrom, bool console );
 extern se_TypedLineHook * se_typedLineHook;
+// and, for a line the hook said it draws (`text` as it was given), asked at each of its frames: false when the game did
+// not draw it lately (or no longer keeps it), and the classic line is drawn in its place (a
+// chat line that took the keys and sent, with nothing on the screen, is never wanted). NULL: the game's word is final
+typedef bool se_TypedLineShownHook( tString const * text );
+extern se_TypedLineShownHook * se_typedLineShownHook;
 // and when the player types text the chat line cannot show (outside Latin-1: an input method's Chinese, Japanese or
 // Korean, an emoji): the page's chat line takes over with the text so far (`typed`, Latin-1, the new text `utf8`
 // going in at `cursor`) when it can, and the game's line closes unsent. false: no page, the line keeps what it can show
@@ -205,6 +217,8 @@ public:
     // instant chat macros
 
     static uActionPlayer *se_instantChatAction[MAX_INSTANT_CHAT];
+    // the player's own controls: a press raises the page's control event, nothing else
+    static uActionPlayer *se_controlAction[MAX_MY_CONTROLS];
 
     ePlayer();
     virtual ~ePlayer();
@@ -624,6 +638,8 @@ extern tList<ePlayerNetID> se_PlayerNetIDs;
 extern int    sr_viewportBelongsToPlayer[MAX_VIEWPORTS];
 
 void se_ChatState( ePlayerNetID::ChatFlags flag, bool cs);
+//! forget the CONTROL_n keys held down (their release may go to a chat line, the page or another window)
+void se_ControlKeysUp();
 
 //! a line the local players type (the chat line, the console line): open while this lives, closed also when an
 //! exception leaves the line's menu

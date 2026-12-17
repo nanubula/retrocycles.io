@@ -40,6 +40,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifdef AA_PAGE_HOST
 #include "gBrowser.h"
 #include "gHudMenu.h"
+#include "gHudChat.h"
 #ifndef __EMSCRIPTEN__
 bool gDesktopTakeKey( SDL_Event const & event ); // gBrowserDesktop.cpp
 bool gDesktopClipKey( SDL_Event const & event ); // gBrowserDesktop.cpp
@@ -4573,9 +4574,33 @@ static bool reloadtextures_func(REAL x){
 }
 static uActionGlobalFunc reloadtextures_action(&reloadtextures,&reloadtextures_func, true );
 
+// the chat's lines paged back by the scroll keys (PageUp): the menu key takes them back to the newest lines in place of
+// the menu, and the next press opens it. The game's own lines (INTERFACE_CHAT 2) or the classic
+// console; the page's chat lines decide in the page (App.tsx menuKey)
+static bool sg_ChatScrollBackEnd()
+{
+    if ( gHudChatPagedBack() )
+    {
+        gHudChatScroll( 0 );
+        return true;
+    }
+    return sr_con.ScrollBackEnd();
+}
+
 // menu
 static uActionGlobal ingamemenu( "INGAME_MENU" );
 static bool ingamemenu_func(REAL x){
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+    // a choice of the page's over the game (the team panel at a join), whatever the menu: the key puts it away (the
+    // page's menuKey), before the chat's lines
+    if ( x>0 && gDesktopPageChoiceShown() )
+    {
+        gBrowserApiRequest( "menuOpen" );
+        return true;
+    }
+#endif
+    if (x>0 && sg_ChatScrollBackEnd())
+        return true;
     if (x>0){
 #ifdef __EMSCRIPTEN__
         // the page owns the menu (API.md, event "menuOpen"); the score table goes away with it,
@@ -4586,13 +4611,8 @@ static bool ingamemenu_func(REAL x){
 #ifdef AA_PAGE_HOST
         // the desktop client: the player's choice (INTERFACE_MENU). In a game the page's menu is drawn by the game
         // (gHudMenu.h): a page over a full screen game flashes black as it comes and goes. The page's own menu only
-        // where the page is over the game already, or has what only its menu shows. A choice of the page's over the game
-        // (the team panel at a join), whatever the menu: the key puts it away (the page's menuKey)
-        if ( gDesktopPageChoiceShown() )
-        {
-            gBrowserApiRequest( "menuOpen" );
-            return true;
-        }
+        // where the page is over the game already, or has what only its menu shows (a choice of the page's over the game:
+        // above)
         if ( gInterfaceIsPage( gInterface_Menu ) )
         {
             if ( gHudMenuShown() )
@@ -5029,6 +5049,23 @@ void gameloop_idle()
 static eSoundPlayer introPlayer(intro);
 static eSoundPlayer extroPlayer(extro);
 
+// a replay with its sound off (REPLAY_SOUND 0: the reel behind the page's home menu) ends silent, with the sound
+// paused. Before, the sound went on with the extro until the next pause (the menu's scene, ~250 ms later):
+// gReplay::GameEnded, after this, is what takes the mute away. The next game's round start turns the sound on again
+// (sg_SoundPause in the round states)
+bool sg_EnterGameEndSound()
+{
+    if ( se_effectsMuted && se_effectsMuted() )
+    {
+        sg_SoundPause( true, false );
+        return false;
+    }
+    sg_SoundPause( false, false );
+    extroPlayer.MakeGlobal();
+    extroPlayer.Reset();
+    return true;
+}
+
 static void sg_EnterGameCleanup();
 
 void sg_EnterGameCore( nNetState enter_state ){
@@ -5090,10 +5127,7 @@ void sg_EnterGameCore( nNetState enter_state ){
         st_DoToDo();
     }
 
-    sg_SoundPause( false, false );
-
-    extroPlayer.MakeGlobal();
-    extroPlayer.Reset();
+    sg_EnterGameEndSound();
 
     sg_EnterGameCleanup();
 }
@@ -5216,9 +5250,7 @@ void sg_BrowserEnterGameBegin()
 // the tail of sg_EnterGameCore and sg_EnterGame
 void sg_BrowserEnterGameEnd()
 {
-    sg_SoundPause( false, false );
-    extroPlayer.MakeGlobal();
-    extroPlayer.Reset();
+    sg_EnterGameEndSound();
     sg_EnterGameCleanup();
 
     for ( int i = eTeam::teams.Len()-1; i>=0; --i )

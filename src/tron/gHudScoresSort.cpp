@@ -29,8 +29,8 @@ GNU General Public License for more details.
 
 bool gScoreEntry::operator==( gScoreEntry const & o ) const
 {
-    return id == o.id && name == o.name && r == o.r && g == o.g && b == o.b && score == o.score && hasTeam == o.hasTeam &&
-           teamId == o.teamId && teamName == o.teamName && teamR == o.teamR && teamG == o.teamG && teamB == o.teamB && teamScore == o.teamScore && deaths == o.deaths && ping == o.ping &&
+    return id == o.id && name == o.name && r == o.r && g == o.g && b == o.b && drawRgb == o.drawRgb && score == o.score && hasTeam == o.hasTeam &&
+           teamId == o.teamId && teamName == o.teamName && teamR == o.teamR && teamG == o.teamG && teamB == o.teamB && teamScore == o.teamScore && teamMax == o.teamMax && deaths == o.deaths && ping == o.ping &&
            local == o.local && bot == o.bot && alive == o.alive && spectating == o.spectating;
 }
 
@@ -57,6 +57,11 @@ bool HexDigit( char c )
 {
     return ( c >= '0' && c <= '9' ) || ( c >= 'a' && c <= 'f' ) || ( c >= 'A' && c <= 'F' );
 }
+}
+
+int gScoreTeamMax( int maxPlayers, int members, bool replay )
+{
+    return replay ? members : maxPlayers;
 }
 
 bool gScoreNameBefore( std::string const & a, std::string const & b )
@@ -179,10 +184,14 @@ std::vector< gScoreGroup > gScoreGroups( std::vector< gScoreEntry > const & play
     }
 
     std::vector< gScoreGroup > groups;
-    bool split = false;
+    // a team game (a team takes more than one player) splits always; else the table splits by team only when a team
+    // has more than one player
+    bool teamGame = false;
+    for ( size_t i = 0; i < players.size(); ++i )
+        teamGame = teamGame || ( players[i].hasTeam && players[i].teamMax > 1 );
+    bool split = teamGame;
     for ( size_t t = 0; t < teams.size(); ++t )
         split = split || teams[t].size() > 1;
-    // the game's table splits by team only when a team has more than one player
     if ( !split )
     {
         gScoreGroup all;
@@ -199,9 +208,9 @@ std::vector< gScoreGroup > gScoreGroups( std::vector< gScoreEntry > const & play
     {
         gScoreEntry const & first = players[ teams[t][0] ];
         gScoreGroup group;
-        // a team of two or more has a head; a player alone (on a team of one or on none) is a plain row, placed by
-        // their own score among the teams
-        group.team = first.hasTeam && teams[t].size() > 1;
+        // a team of two or more has a head, in a team game every team; a player alone (on none, or outside a team game
+        // on a team of one) is a plain row, placed by their own score among the teams
+        group.team = first.hasTeam && ( teams[t].size() > 1 || teamGame );
         group.name = first.teamName;
         group.r = group.team ? first.teamR : first.r;
         group.g = group.team ? first.teamG : first.g;
@@ -479,11 +488,12 @@ gScoreLayout gScoreLay( gScoreTable const & table, gScoreWords const & words, fl
 
             float const whoBase = y + ( height - who.Height() ) * .5f + who.above;
             // waiting to respawn: the swatch faded, the name quiet
-            lay.Rect( whoX, whoBase - swatch.above, lay.U( 20 ), lay.U( 20 ), Swatch( p.r, p.g, p.b ), dead ? .3f : 1 );
-            // the name in its side's colour, as the game feed draws it (gHudFeed.cpp Sides::Colour): a team of two or
-            // more (one with a head) gives its colour, a player alone keeps their own, as the swatch; waiting to
-            // respawn, the colour faded
-            int const nameRgb = gFeedReadable( group.team ? Swatch( group.r, group.g, group.b ) : Swatch( p.r, p.g, p.b ) );
+            int const own = p.drawRgb >= 0 ? p.drawRgb : Swatch( p.r, p.g, p.b );
+            lay.Rect( whoX, whoBase - swatch.above, lay.U( 20 ), lay.U( 20 ), own, dead ? .3f : 1 );
+            // the name in its cycle's colour, as the game feed draws it (gHudFeed.cpp Sides::Colour) and as the swatch;
+            // without one, a team with a head gives its colour, a player alone keeps their own; waiting to respawn, the
+            // colour faded
+            int const nameRgb = gFeedReadable( p.drawRgb >= 0 || !group.team ? own : Swatch( group.r, group.g, group.b ) );
             gScoreText const name = lay.Text( p.name, 23, .01f, you, nameRgb, dead ? .5f : 1 );
             float const nameX = whoX + lay.U( 20 ) + lay.U( 12 );
             if ( p.local || p.bot )

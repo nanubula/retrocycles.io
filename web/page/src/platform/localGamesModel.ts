@@ -89,7 +89,31 @@ export interface LocalSession {
 export const SESSION_GAP_MS = 10 * 60 * 1000;
 
 export const CAP_CHOICES_MB = [25, 50, 100, 250, 500] as const;
-export const DEFAULT_CAP_MB = 100;
+// the smallest cap (recording is on by default, so clips work at once; the cap was 100 before)
+export const DEFAULT_CAP_MB = 25;
+export const OLD_DEFAULT_CAP_MB = 100;
+
+// Recording on by default on a computer (it was off by default before); a phone or tablet keeps it
+// off unless the player turns it on. rc.recordGames: "1" on, "0" off, absent: this default
+export function recordDefaultOn(touch: boolean): boolean {
+  return !touch;
+}
+
+// The once-only change of the defaults (rc.recordDefaults): before it an absent rc.recordGames meant off and an absent
+// rc.recordCapMb 100 MB. A device that records keeps its choice and its cap (an absent cap becomes an explicit 100, as
+// the default is now 25). One that did not records from now on a computer, with the default (smallest) cap. Returns the
+// keys to write (null: remove), none once done
+export function recordDefaultsChange(s: { record: string | null; cap: string | null; done: string | null }, touch: boolean): Record<string, string | null> {
+  if (s.done) return {};
+  const out: Record<string, string | null> = { done: "1" };
+  if (s.record === "1") {
+    if (s.cap === null) out.cap = String(OLD_DEFAULT_CAP_MB);
+  } else if (!touch) {
+    out.record = null;
+    out.cap = null;
+  }
+  return out;
+}
 
 // what a round's bytes and chat count against the cap
 export function chatSize(lines: ChatLine[]): number {

@@ -22,10 +22,11 @@ export const SYNC_STATE_KEY = "rc.configSync";
 
 // ---- the allowlist ---------------------------------------------------------------------------
 
-// player 1's colour, the HUD tab's switches (schema.ts "hud", "grid") and team preferences. Not
-// here, on purpose: the camera (START_CAM_1, START_FOV_1, ALLOW_CAM_*, CAMERA_*, AUTO_INCAM_1),
-// graphics and display, sound, the connection, TEXT_OUT and SHOW_FPS (the page sets both itself)
-const ENGINE_NAMES: ReadonlySet<string> = new Set([
+// player 1's colour, the HUD tab's switches (schema.ts "hud", "grid"), team preferences, how zones are drawn
+// (GRAPHICS > ZONES: a look, like the HUD, not what the device can do) and the CAMERA tab's rows (the
+// camera goes with the account). Not here, on purpose: the rest of graphics and display, sound, the connection,
+// TEXT_OUT and SHOW_FPS (the page sets both itself)
+export const ENGINE_NAMES: ReadonlySet<string> = new Set([
   "COLOR_R_1", "COLOR_G_1", "COLOR_B_1",
   "SHOW_HUD", "SHOW_SPEED", "SHOW_RUBBER", "SHOW_BRAKE", "SHOW_PING", "SHOW_SCORE", "SHOW_ALIVE",
   "SHOW_FASTEST", "SHOW_TIME", "SHOW_TIME_24", "SHOW_MAP", "MINIMAP_X", "MINIMAP_Y", "MINIMAP_SIZE",
@@ -33,7 +34,15 @@ const ENGINE_NAMES: ReadonlySet<string> = new Set([
   "COCKPIT_SHOW_MAP", "LAG_O_METER", "AXES_INDICATOR", "FONT_SHARP", "FONT_TYPE", "LINE_HEIGHT",
   "DISPLAY_COLORED_NAMES_OVER_CYCLES", "FADEOUT_NAME_OPACITY",
   "NAME_TEAM_AFTER_PLAYER_1", "FAV_NUM_PER_TEAM_PLAYER_1", "CHAT_ONLY_WHEN_TYPING",
-  "FILTER_COLOR_STRINGS"
+  "FILTER_COLOR_STRINGS",
+  "ZONE_ALPHA", "ZONE_ALPHA_TOGGLE", "ZONE_SEGMENTS", "ZONE_SEG_LENGTH", "ZONE_HEIGHT",
+  "START_CAM_1", "START_FOV_1", "AUTO_INCAM_1", "CAMWOBBLE_1", "CAMCENTER_1",
+  "ALLOW_CAM_1_0", "ALLOW_CAM_1_1", "ALLOW_CAM_1_2", "ALLOW_CAM_1_3", "ALLOW_CAM_1_4", "ALLOW_CAM_1_5",
+  "CAMERA_CUSTOM_BACK", "CAMERA_CUSTOM_RISE", "CAMERA_CUSTOM_PITCH", "CAMERA_CUSTOM_ZOOM",
+  "CAMERA_CUSTOM_BACK_FROMSPEED", "CAMERA_CUSTOM_RISE_FROMSPEED", "CAMERA_CUSTOM_TURN_SPEED", "CAMERA_CUSTOM_TURN_SPEED_180",
+  "CAMERA_GLANCE_BACK", "CAMERA_GLANCE_RISE", "CAMERA_GLANCE_PITCH", "CAMERA_GLANCE_BACK_FROMSPEED", "CAMERA_GLANCE_RISE_FROMSPEED",
+  "CAMERA_GLANCE_MODE", "CAMERA_GLANCE_RETURN", "CAMERA_GLANCE_STACKING", "CAMERA_GLANCE_SNAP", "CAMERA_GLANCE_HOLD",
+  "CAMERA_GLANCE_TAKEOVER", "CAMERA_FOLLOW_MODEL_TURN", "CAMERA_IN_TURN_SPEED"
 ]);
 // the instant chats (schema.ts INSTANT_CHATS: 25), free text
 const INSTANT_CHAT = /^INSTANT_CHAT_STRING_1_([1-9]|1\d|2[0-5])$/;
@@ -42,7 +51,7 @@ const KEY_LINE = /^KEYBOARD\s+(\d{1,10})\s+PLAYER_BIND\s+([A-Z][A-Z0-9_]{0,47})\
 const NUMBER = /^-?\d{1,10}(\.\d{1,10})?$/;
 
 // never synced whatever the list above says; kept for the tests to hold the list against
-export const NEVER_ENGINE = /^(PASSWORD|USER_|AUTO_LOGIN_|PLAYER_\d|ADMIN|LOCAL_USER|GLOBAL_ID|SCENE_|BROWSER_|CAMERA_|TRAIL_GLASS$|START_CAM|START_FOV|ALLOW_CAM|SCREEN_|FULLSCREEN|CUSTOM_SCREEN|COLORDEPTH|ZDEPTH|INCLUDE|SINCLUDE|RINCLUDE|QUIT|EXIT)/;
+export const NEVER_ENGINE = /^(PASSWORD|USER_|AUTO_LOGIN_|PLAYER_\d|ADMIN|LOCAL_USER|GLOBAL_ID|SCENE_|BROWSER_|TRAIL_GLASS$|SCREEN_|FULLSCREEN|CUSTOM_SCREEN|COLORDEPTH|ZDEPTH|INCLUDE|SINCLUDE|RINCLUDE|QUIT|EXIT)/;
 
 // the page's localStorage keys that are the player's, each with the values it may take. Not
 // here: rc.touchLayout (per device), rc.cookies, rc.sharedComputer, the server lists, filters
@@ -59,10 +68,76 @@ const PAGE_KEYS: Readonly<Record<string, RegExp>> = {
   "rc.killFeed": /^off$/,
   // CLASSIC's kill feed (hudStyle.ts): "1" while it is on, else not set
   "rc.killFeedClassic": /^1$/,
-  "rc.lang": /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/
+  "rc.lang": /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/,
+  // the settings profiles and My controls (settings/profiles.ts, settings/controls.ts check them again as
+  // they read them): JSON arrays on one line
+  "rc.profiles": /^\[[^\u0000-\u001f]*\]$/,
+  "rc.controls": /^\[[^\u0000-\u001f]*\]$/
+};
+// the longest value a page key may have (MAX_LINE for the others)
+export const PAGE_KEY_MAX: Readonly<Record<string, number>> = { "rc.profiles": 32000, "rc.controls": 32000 };
+
+// the page settings a profile or a control step may set (settings/pageSettings.ts has their setters), each with the
+// values it takes there: "1"/"0", or the HUD style's name
+export const PROFILE_PAGE_VALUES: Readonly<Record<string, RegExp>> = {
+  "rc.hudStyle": /^(modern|classic)$/,
+  "rc.rubberGlow": /^[01]$/,
+  "rc.aliveCount": /^[01]$/,
+  "rc.killFeed": /^[01]$/,
+  "rc.killFeedClassic": /^[01]$/
 };
 
 export const SYNCED_PAGE_KEYS: readonly string[] = Object.keys(PAGE_KEYS).sort();
+
+// the page keys that hold lists of things with an id (settings/profiles.ts, settings/controls.ts), each with the most it
+// keeps: two devices' lists are merged by id, not one replaced by the other (a conflict, a sign-in), and the account's
+// null there means "none set", never "delete this device's"
+const LIST_KEYS: Readonly<Record<string, number>> = { "rc.profiles": 8, "rc.controls": 16 };
+
+export function isListKey(key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(LIST_KEYS, key);
+}
+
+function listOf(text: string | null): Array<Record<string, unknown>> {
+  if (!text) return [];
+  try {
+    const data: unknown = JSON.parse(text);
+    return Array.isArray(data) ? data.filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && typeof (x as { id?: unknown }).id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+// a list key's two values as one: the account's (remote) items, then this device's that the account does not have. A
+// control keeps its CONTROL_n unless the account's has it (then the lowest free one); what does not fit is left out
+export function mergeList(key: string, local: string | null, remote: string | null): string | null {
+  const max = LIST_KEYS[key] ?? 0;
+  if (remote === null) return local;
+  if (local === null) return remote;
+  const out = listOf(remote).slice(0, max);
+  const base = out.length;
+  for (const item of listOf(local)) {
+    if (out.length >= max) break;
+    if (out.some((x) => x.id === item.id)) continue;
+    const add = { ...item };
+    if (typeof add.n === "number") {
+      if (out.some((x) => x.n === add.n)) {
+        let n = 1;
+        while (n <= max && out.some((x) => x.n === n)) n++;
+        if (n > max) continue;
+        add.n = n;
+      }
+    }
+    out.push(add);
+  }
+  const cap = PAGE_KEY_MAX[key] ?? MAX_LINE;
+  let text = JSON.stringify(out);
+  while (text.length > cap && out.length > base) {
+    out.pop();
+    text = JSON.stringify(out);
+  }
+  return text.length > cap ? remote : text;
+}
 
 const MAX_TEXT = 256 * 1024;
 const MAX_LINE = 1024;
@@ -98,7 +173,7 @@ function pageValue(key: string, value: unknown): string | null | undefined {
   const rule = PAGE_KEYS[key];
   if (!rule || key === SYNC_STATE_KEY) return undefined;
   if (value === null) return null;
-  if (typeof value !== "string" || value.length > MAX_LINE || !rule.test(value)) return undefined;
+  if (typeof value !== "string" || value.length > (PAGE_KEY_MAX[key] ?? MAX_LINE) || !rule.test(value)) return undefined;
   return value;
 }
 
@@ -134,7 +209,10 @@ export function buildBlob(exportText: string, pageValues: Readonly<Record<string
   const s: Settings = { engine: new Map(), page: new Map() };
   engineOf(exportText, s.engine);
   for (const key of SYNCED_PAGE_KEYS) {
-    const v = pageValue(key, pageValues[key] ?? null);
+    const raw = pageValues[key] ?? null;
+    const v = pageValue(key, raw);
+    // a list that does not fit (or does not read) is left out, so the account keeps its own: never sent as null
+    if (v === undefined && raw !== null && isListKey(key)) continue;
     s.page.set(key, v === undefined ? null : v);
   }
   return render(s);
@@ -196,8 +274,31 @@ const ENGINE_PAGE_KEYS: ReadonlySet<string> = new Set(["rc.showFps"]);
 export function keepEngineBlob(local: string, remote: string): string {
   const l = read(local);
   const r = read(remote);
-  for (const [k, v] of r.page) if (!ENGINE_PAGE_KEYS.has(k) || !l.page.has(k)) l.page.set(k, v);
+  for (const [k, v] of r.page) {
+    if (isListKey(k)) l.page.set(k, mergeList(k, l.page.get(k) ?? null, v));
+    else if (!ENGINE_PAGE_KEYS.has(k) || !l.page.has(k)) l.page.set(k, v);
+  }
   return render(l);
+}
+
+// the account's blob with this device's lists merged in (a sign-in on a device that has not synced with the account:
+// its profiles and controls stay, configSync.ts)
+export function withLocalLists(remote: string, local: string): string {
+  const l = read(local);
+  const r = read(remote);
+  for (const [k, v] of l.page) if (isListKey(k)) r.page.set(k, mergeList(k, v, r.page.get(k) ?? null));
+  return render(r);
+}
+
+// blob with from's lists in place of its own (what the account has of them: the hash an upload compares against)
+export function withListsOf(blob: string, from: string): string {
+  const b = read(blob);
+  const f = read(from);
+  for (const k of Object.keys(LIST_KEYS)) {
+    if (f.page.has(k)) b.page.set(k, f.page.get(k) ?? null);
+    else b.page.delete(k);
+  }
+  return render(b);
 }
 
 // the retry after a version conflict: every setting of both, the account's (remote) where both
@@ -206,6 +307,6 @@ export function mergeBlobs(local: string, remote: string): string {
   const l = read(local);
   const r = read(remote);
   for (const [k, v] of r.engine) l.engine.set(k, v);
-  for (const [k, v] of r.page) l.page.set(k, v);
+  for (const [k, v] of r.page) l.page.set(k, isListKey(k) ? mergeList(k, l.page.get(k) ?? null, v) : v);
   return render(l);
 }

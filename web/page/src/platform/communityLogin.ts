@@ -154,6 +154,17 @@ export function joinLoginWanted(s: { needsLogin: boolean; noGlobalIds: boolean; 
   return s.choice === "account" || (s.canKeep && !s.declined);
 }
 
+// A login the game did not send (aa.login false: a server older than 0.2.8, a password request waiting, no player yet):
+// "wait" while a request waits (its prompt is the login); the page's own login at a join ends ("failed": the team step
+// shows LOG IN), never a chat with "/login name@forums" in it; the player's own LOG IN, or a client with no aa.login, gets
+// the chat with the /login line
+export type RefusedLoginStep = "chat" | "failed" | "wait";
+export function refusedLoginStep(s: { auto: boolean; hasLogin: boolean; requestWaiting: boolean }): RefusedLoginStep {
+  if (!s.hasLogin) return "chat";
+  if (s.requestWaiting) return "wait";
+  return s.auto ? "failed" : "chat";
+}
+
 export type TeamStepKind = "teams" | "account" | "logging" | "login";
 
 // The team step (TeamBar.tsx) on a community server, the same in the browser and the desktop client: the login running;
@@ -164,4 +175,13 @@ export function teamStepOf(s: { loginRunning: boolean; needsLogin: boolean; acco
   if (s.loginRunning) return "logging";
   if (!s.needsLogin) return "teams";
   return s.accountLogin || !s.accountsOffered ? "login" : "account";
+}
+
+// how soon after a team change the page sends none of its own (a stock server counts a team change in its spam score)
+export const TEAM_CHANGE_GAP_MS = 5000;
+
+// After a login went through, the team the player chose meanwhile is chosen again, unless a team change went to the
+// server a moment ago (that one may still be on its way; a second one adds to the spam score)
+export function teamAgainWanted(lastTeamChangeAt: number, now: number): boolean {
+  return now - lastTeamChangeAt >= TEAM_CHANGE_GAP_MS;
 }

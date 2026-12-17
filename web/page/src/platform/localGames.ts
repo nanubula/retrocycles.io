@@ -1,5 +1,6 @@
-// Recent games: the player's own games, recorded by the client on this device when
-// they turn it on in Settings (off by default), kept in IndexedDB.
+// Recent games: the player's own games, recorded by the client on this device, kept in IndexedDB.
+// On by default on a computer (clips work as soon as the game is installed),
+// with the smallest cap; off by default on a phone or tablet. Settings turns it off.
 // - The choice and the size cap are page settings in localStorage (rc.recordGames, rc.recordCapMb):
 //   a device's choice, not the account's. The page gives it to the client as RECORD_LOCAL (never
 //   saved by the client) when the client is ready and whenever it changes; with 0 the client does
@@ -21,7 +22,8 @@ import type { ChatLine } from "./tournamentTypes";
 import { sortChat, type ChatEvent } from "../chat/sort";
 import { decodeGameText } from "../chat/text";
 import { saveRound } from "./savedGames";
-import { CAP_CHOICES_MB, DEFAULT_CAP_MB, MatchWatch, chatLineOf, overCap, placeRound, sessionSize, type LocalSession, type RecordRoundEvent } from "./localGamesModel";
+import { touchPrimary } from "../compact";
+import { CAP_CHOICES_MB, DEFAULT_CAP_MB, MatchWatch, recordDefaultOn, recordDefaultsChange, chatLineOf, overCap, placeRound, sessionSize, type LocalSession, type RecordRoundEvent } from "./localGamesModel";
 
 export type { LocalSession, LocalRound } from "./localGamesModel";
 
@@ -29,6 +31,7 @@ export type { LocalSession, LocalRound } from "./localGamesModel";
 
 export const RECORD_KEY = "rc.recordGames";
 export const CAP_KEY = "rc.recordCapMb";
+const DEFAULTS_KEY = "rc.recordDefaults";
 
 function readKey(key: string): string | null {
   try {
@@ -54,15 +57,34 @@ function writeKey(key: string, value: string | null) {
   for (const fn of prefListeners) fn();
 }
 
+export function recordOnByDefault(): boolean {
+  return recordDefaultOn(touchPrimary());
+}
+
+// the change of the recording defaults, once per device, before anything reads the two settings (recordDefaultsChange)
+let defaultsChecked = false;
+function checkDefaults() {
+  if (defaultsChecked) return;
+  defaultsChecked = true;
+  const w = recordDefaultsChange({ record: readKey(RECORD_KEY), cap: readKey(CAP_KEY), done: readKey(DEFAULTS_KEY) }, touchPrimary());
+  if ("record" in w) writeKey(RECORD_KEY, w.record);
+  if ("cap" in w) writeKey(CAP_KEY, w.cap);
+  if ("done" in w) writeKey(DEFAULTS_KEY, w.done);
+}
+
 export function recordOn(): boolean {
-  return readKey(RECORD_KEY) === "1";
+  checkDefaults();
+  const v = readKey(RECORD_KEY);
+  return v === "1" ? true : v === "0" ? false : recordOnByDefault();
 }
 
 export function setRecordOn(on: boolean) {
-  writeKey(RECORD_KEY, on ? "1" : null);
+  checkDefaults();
+  writeKey(RECORD_KEY, on === recordOnByDefault() ? null : on ? "1" : "0");
 }
 
 export function capMb(): number {
+  checkDefaults();
   const n = Number(readKey(CAP_KEY));
   return (CAP_CHOICES_MB as readonly number[]).includes(n) ? n : DEFAULT_CAP_MB;
 }

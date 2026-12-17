@@ -274,10 +274,16 @@ public:
 
     // a value changed for a while (a replay's look, the attract scene's backdrop): SaveAll writes the item's text from
     // when the hold began, so a save or a quit during it keeps the player's own value. Per holder; a second hold of
-    // the same item keeps the first text. RestoreHeld puts the held texts back and ends the holds
-    enum Holder { Hold_Page = 1, Hold_Scene = 2, Hold_Replay = 4 };
+    // the same item keeps the first text. RestoreHeld puts the held texts back and ends the holds. Holders stack: a
+    // save writes the first hold's text, and the end of an earlier hold, in any order, passes its text on to the next
+    // one (a settings profile, Hold_Profile, holds through a game start, which restores Hold_Page). Release ends a
+    // hold and leaves the live value; Restore ends it and puts its text back live if it was the last hold (an earlier
+    // one's text goes to the next hold, which puts it back when it ends): a holder that changed the value ends with
+    // Restore, never by setting its value and then Release (that overwrites the value of a hold that came after it)
+    enum Holder { Hold_Page = 1, Hold_Scene = 2, Hold_Replay = 4, Hold_Profile = 8 };
     static bool Hold( tString const & name, Holder holder );
     static void Release( tString const & name, Holder holder );
+    static bool Restore( tString const & name, Holder holder ); //!< false: this holder did not hold it
     static void ReleaseAll( Holder holder );
     static void RestoreHeld( Holder holder );
     static bool HeldText( tString const & name, std::string & text ); //!< false: not held

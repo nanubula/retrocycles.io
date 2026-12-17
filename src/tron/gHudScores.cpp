@@ -26,6 +26,8 @@ GNU General Public License for more details.
 
 #include "gHudScoresSort.h"
 #include "gHudDraw.h"
+#include "gHudFeed.h"
+#include "gReplay.h"
 #include "gBrowser.h"
 #include "ePlayer.h"
 #include "eTeam.h"
@@ -88,6 +90,7 @@ void Read( gScoreTable & table )
         entry.r = p->r;
         entry.g = p->g;
         entry.b = p->b;
+        entry.drawRgb = gHudDrawColour( p );
         entry.score = p->Score();
         eTeam const * team = p->CurrentTeam();
         entry.hasTeam = team != NULL;
@@ -99,6 +102,7 @@ void Read( gScoreTable & table )
             entry.teamG = team->G();
             entry.teamB = team->B();
             entry.teamScore = team->Score();
+            entry.teamMax = gScoreTeamMax( team->MaxPlayers(), team->NumPlayers(), gReplay::On() );
         }
         entry.deaths = gBrowserApiDeaths( p );
         entry.ping = static_cast< int >( p->ping * 1000 );

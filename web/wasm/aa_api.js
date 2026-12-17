@@ -56,8 +56,10 @@ var AA = (function () {
         setConfig: ["aa_set_config", "number", ["string", "string"]],
         listConfig: ["aa_list_config", "string", ["string"]],
         saveConfig: ["aa_save_config", null, []],
-        holdConfig: ["aa_hold_config", "number", ["string"]],
-        releaseConfig: ["aa_release_config", null, ["string"]],
+        holdConfig: ["aa_hold_config", "number", ["string", "string"]],
+        releaseConfig: ["aa_release_config", null, ["string", "string", "number"]],
+        restoreHolds: ["aa_restore_holds", null, ["string"]],
+        holdVersion: ["aa_hold_version", "number", []],
         getBindings: ["aa_get_bindings", "string", []],
         getActions: ["aa_get_actions", "string", []],
         setBinding: ["aa_set_binding", "number", ["string", "number", "number"]],
@@ -476,8 +478,30 @@ var AA = (function () {
         api.getConfig = function (name) { need(); return json(fns.getConfig(String(name))); };
         api.setConfig = function (name, value) { need(); return fns.setConfig(String(name), String(value)) === 1; };
         // a value set for a while (API.md "holdConfig"): the saved one stays as it is now until releaseConfig
-        api.holdConfig = function (name) { need(); return fns.holdConfig(String(name)) === 1; };
-        api.releaseConfig = function (name) { need(); fns.releaseConfig(String(name)); };
+        // kind "profile": a settings profile's hold, which a game start keeps
+        api.holdConfig = function (name, kind) { need(); return fns.holdConfig(String(name), kind ? String(kind) : "") === 1; };
+        // restore: the value from before the hold back live, only if no hold came after it (else that one gets it)
+        api.releaseConfig = function (name, kind, restore) { need(); fns.releaseConfig(String(name), kind ? String(kind) : "", restore ? 1 : 0); };
+        // 2: holds end in any order (API.md "holdConfig"); 0: a game before that
+        api.holdVersion = function () {
+            need();
+            try { return fns.holdVersion() | 0; } catch (e) { return 0; }
+        };
+        // the end of a hold whose holder changed the value: restore where the game can; an older game gets value first
+        api.restoreConfig = function (name, value, kind) {
+            need();
+            var k = kind ? String(kind) : "";
+            if (api.holdVersion() >= 2) {
+                // not held any more (a game start ended the page's holds): the value as before
+                var item = json(fns.getConfig(String(name)));
+                if (item && item.saved === undefined && value !== null && value !== undefined) fns.setConfig(String(name), String(value));
+                else fns.releaseConfig(String(name), k, 1);
+                return;
+            }
+            if (value !== null && value !== undefined) fns.setConfig(String(name), String(value));
+            fns.releaseConfig(String(name), k, 0);
+        };
+        api.restoreHolds = function (kind) { need(); if (api.holdVersion() >= 2) fns.restoreHolds(kind ? String(kind) : ""); };
         api.listConfig = function (prefix) { need(); return json(fns.listConfig(prefix ? String(prefix) : "")); };
         api.saveConfig = function () { need(); fns.saveConfig(); };
         api.getActions = function () { need(); return json(fns.getActions()); };

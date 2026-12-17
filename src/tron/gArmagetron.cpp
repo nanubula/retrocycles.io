@@ -51,6 +51,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tToDo.h"
 #include "eAdvWall.h"
 #include "eGameObject.h"
+#include "eTimer.h"
 #include "uMenu.h"
 #include "ePlayer.h"
 #include "gLanguageMenu.h"
@@ -909,6 +910,19 @@ int filter(const SDL_Event *tEvent){
 #ifdef MACOSX
             if (currentScreensetting.fullscreen ^ lastSuccess.fullscreen) return false;
 #endif
+#ifndef __EMSCRIPTEN__
+            // the system may slow a minimized window's loop: no ping samples, and a fresh clock sync on the return
+            // (eTimer.h se_ClientHidden, as a hidden browser tab, which the page says in the browser). From the window's
+            // flags at each of its events, not from one event each way: a return some window managers (or a webview
+            // with the focus) did not tell left the client hidden. The desktop client also reads them once a frame
+            // (gBrowserDesktop.cpp)
+            if ( sr_window
+#if defined( AA_PAGE_HOST )
+                 && !gClipViewer::Viewer()
+#endif
+               )
+                se_ClientHidden( ( SDL_GetWindowFlags( sr_window ) & ( SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN ) ) != 0 );
+#endif
             switch ( tEvent->window.event )
             {
             case SDL_WINDOWEVENT_FOCUS_GAINED:
@@ -920,6 +934,7 @@ int filter(const SDL_Event *tEvent){
                 st_ToDo(sg_DelayedActivation);
                 break;
             case SDL_WINDOWEVENT_FOCUS_LOST:
+                se_ControlKeysUp();
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
                 // the page over the game took the focus, or the clip viewer over it: the window is as active as before
                 // (it keeps drawing, and a fullscreen window stays)

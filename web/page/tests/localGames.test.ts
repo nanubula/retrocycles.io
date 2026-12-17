@@ -280,3 +280,20 @@ test("the only players with points leave in a round's first seconds: the match g
   w.scores([{ id: 2, score: 0 }, { id: 3, score: 0 }], 100_700);
   assert.equal(w.starts, true);
 });
+
+test("recording on by default on a computer after the change; a device that recorded keeps its choice and cap", async () => {
+  const { recordDefaultsChange, recordDefaultOn } = await import("../src/platform/localGamesModel.ts");
+  assert.equal(recordDefaultOn(false), true);
+  assert.equal(recordDefaultOn(true), false);
+  // already recording: its cap stays (an absent cap was 100 and is now written as 100)
+  assert.deepEqual(recordDefaultsChange({ record: "1", cap: null, done: null }, false), { done: "1", cap: "100" });
+  assert.deepEqual(recordDefaultsChange({ record: "1", cap: "500", done: null }, false), { done: "1" });
+  assert.deepEqual(recordDefaultsChange({ record: "1", cap: "25", done: null }, true), { done: "1" });
+  // not recording on a computer: on, with the smallest cap
+  assert.deepEqual(recordDefaultsChange({ record: null, cap: null, done: null }, false), { done: "1", record: null, cap: null });
+  assert.deepEqual(recordDefaultsChange({ record: null, cap: "250", done: null }, false), { done: "1", record: null, cap: null });
+  // a phone or tablet: no change, it stays off
+  assert.deepEqual(recordDefaultsChange({ record: null, cap: "250", done: null }, true), { done: "1" });
+  // once only: a player who turns it off afterwards stays off
+  assert.deepEqual(recordDefaultsChange({ record: "0", cap: null, done: "1" }, false), {});
+});

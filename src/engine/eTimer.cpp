@@ -353,6 +353,13 @@ static tSettingItem< int > se_timerSyncPingConf( "TIMER_SYNC_PING", se_timerSync
 static bool se_timerSyncPingLive = false;
 static tSettingItem< bool > se_timerSyncPingLiveConf( "TIMER_SYNC_PING_LIVE", se_timerSyncPingLive );
 
+// the client's loop runs from a slow background timer (se_ClientHidden: a hidden browser tab ticks 10 times a second,
+// or once a second when the browser throttles it). Its frames then are no break and no measure of its frame time, and
+// the syncs it reads waited for the tick: no measure of the clock rate. Before, those ticks raised the frame time
+// average until no frame was a break, late acks raised the ping, and after the return the clock ran up to a second
+// ahead (the other cycles raced in straight lines) for about a round.
+static bool se_clientHidden = false;
+
 void eTimer::ProcessSync()
 {
     sync_ = false;
@@ -370,7 +377,7 @@ void eTimer::ProcessSync()
         qualityTester_.Add(-qual,EPS);
     }
 
-    bool checkDrift = !resync;
+    bool checkDrift = !resync && !se_clientHidden;
 
     // determine the best estimate of the start time offset that reproduces the sent remote
     // time and its expected quality.
@@ -604,7 +611,8 @@ void eTimer::SyncTime(){
         // a frame is a break when it is long and also long for this client: a client that runs under 4 fps all the
         // time still takes its syncs
         REAL const breakFrame = std::max( se_resyncFrame, REAL( 4 * averageSpf_.GetAverage() ) );
-        if ( timeStep > breakFrame || jumps != clockJumps_ )
+        // hidden, every tick is long: the return is the break (se_ClientHidden)
+        if ( !se_clientHidden && ( timeStep > breakFrame || jumps != clockJumps_ ) )
         {
             resync_ = true;
             sync_ = false;
@@ -618,7 +626,7 @@ void eTimer::SyncTime(){
         ProcessSync();
     }
 
-    if ( timeStep > 0 && speed > 0 )
+    if ( timeStep > 0 && speed > 0 && !se_clientHidden )
     {
         averageSpf_.Add(timeStep);
         averageSpf_.Timestep(timeStep);
@@ -817,6 +825,20 @@ void se_PauseGameTimer(bool p,  eTimerPauseSource source){
     if (se_mainGameTimer && sn_GetNetState()!=nCLIENT)
     {
         se_mainGameTimer->pause(pausedBySources != eTimerPauseSource::eTIMER_PAUSE_NONE);
+    }
+}
+
+void se_ClientHidden( bool hidden )
+{
+    if ( hidden == se_clientHidden )
+        return;
+    se_clientHidden = hidden;
+    sn_PingHold( hidden );
+    if ( !hidden )
+    {
+        if ( se_mainGameTimer )
+            se_mainGameTimer->Resync();
+        eLag::ResetClient();
     }
 }
 

@@ -12,6 +12,7 @@ import { noteArena } from "../arenaTest";
 import { noteLookSetting } from "./classicLook";
 import { noteFrameRateSetting } from "./hudStyle";
 import { noteSettingsChanged } from "./changed";
+import { profiles, routeSetting } from "./profiles";
 
 const SAVE_AFTER_MS = 1000;
 
@@ -50,6 +51,11 @@ export interface SettingsStore {
   set(name: string, value: string): boolean;
   // several at once (a preset, a paste), one save
   setMany(values: Array<[string, string]>): void;
+  // a settings profile's change (profiles.ts): hold (kind "profile"), set, then the holds in restore end with their
+  // values back (restoreConfig: the game's saved one; the value given only for a game without restore); never routed
+  setHeld(set: Array<[string, string]>, hold: string[], restore: Array<[string, string]>): void;
+  // every profile hold ends, its values back (a desktop page that loads again while the game ran on)
+  restoreHolds(): void;
   bindings(): AaBinding[];
   bind(action: string, player: number, code: string | number): boolean;
   unbind(key: string | number): boolean;
@@ -70,6 +76,11 @@ export interface SettingsStore {
 // getConfig's value is the item's WriteVal text: blanks and backslashes escaped ("Next\ Kid")
 export function unescapeValue(value: string): string {
   return value.replace(/\\(.)/g, "$1");
+}
+
+// the other way (tConfItemLine::WriteVal): what setConfig reads back as the text typed
+export function escapeValue(value: string): string {
+  return value.replace(/[\\'" ]/g, "\\$&");
 }
 
 function readPage(key: string): string | null {
@@ -93,6 +104,7 @@ export function useSettingsStore(aa: Aa | null, onSaved?: () => void): SettingsS
   const [version, setVersion] = useState(0);
   const timer = useRef(0);
   const memo = useRef(new Map<string, string | null>()); // page settings when storage is blocked
+  // the export the scene-masked rows read, per version; any write forgets it (several writes can share a version)
   const exported = useRef<{ version: number; text: string } | null>(null);
 
   const saveNow = useCallback(() => {
@@ -143,6 +155,9 @@ export function useSettingsStore(aa: Aa | null, onSaved?: () => void): SettingsS
             exported.current = { version, text };
           }
           own = ownValue(exported.current.text, name.toUpperCase());
+          // the export has MAIN's value under a profile's hold: the profile's is the player's now
+          const mine = own !== null ? profiles()?.value(name.toUpperCase()) : undefined;
+          if (mine !== undefined) own = mine;
         }
         return { value: own ?? item.value, writable: item.writable, known: true, savable: item.savable };
       },
@@ -152,6 +167,9 @@ export function useSettingsStore(aa: Aa | null, onSaved?: () => void): SettingsS
         if (!item || !item.writable) return false;
         const k = SCENE_MASKED.has(name.toUpperCase()) ? sceneState(aa) : 0;
         if (!k && item.value === value) return true;
+        exported.current = null;
+        // a settings profile that is on takes the change when it may (profiles.ts): held, so saves keep MAIN's
+        routeSetting(name, value);
         if (k) aa.sceneStop();
         const ok = aa.setConfig(name, value);
         if (ok) {
@@ -167,20 +185,57 @@ export function useSettingsStore(aa: Aa | null, onSaved?: () => void): SettingsS
       },
       setMany(values) {
         if (!aa) return;
+        exported.current = null;
         const k = values.some(([n]) => SCENE_MASKED.has(n.toUpperCase())) ? sceneState(aa) : 0;
         if (k) aa.sceneStop();
         for (const [name, value] of values) {
           const item = aa.getConfig(name);
-          if (item && item.writable && item.value !== value && aa.setConfig(name, value)) {
+          if (!item || !item.writable || item.value === value) continue;
+          routeSetting(name, value);
+          if (aa.setConfig(name, value)) {
             noteEmbedSound(name, value);
             noteArena(name, value);
-          noteLookSetting(name, value);
+            noteLookSetting(name, value);
             noteFrameRateSetting(name, value);
           }
         }
         if (k) aa.scene(k);
         setVersion((v) => v + 1);
         later();
+      },
+      setHeld(set, hold, restore) {
+        if (!aa) return;
+        exported.current = null;
+        const names = [...set.map(([n]) => n), ...hold, ...restore.map(([n]) => n)];
+        const k = names.some((n) => SCENE_MASKED.has(n.toUpperCase())) ? sceneState(aa) : 0;
+        if (k) aa.sceneStop();
+        const note = (name: string, value: string) => {
+          noteEmbedSound(name, value);
+          noteLookSetting(name, value);
+          noteFrameRateSetting(name, value);
+        };
+        for (const n of hold) aa.holdConfig?.(n, "profile");
+        for (const [name, value] of set) {
+          const item = aa.getConfig(name);
+          if (item && item.writable && item.value !== value && aa.setConfig(name, value)) note(name, value);
+        }
+        for (const [name, value] of restore) {
+          const was = aa.getConfig(name)?.value;
+          if (aa.restoreConfig) aa.restoreConfig(name, value, "profile");
+          else aa.releaseConfig?.(name, "profile");
+          const now = aa.getConfig(name)?.value;
+          if (now !== undefined && now !== was) note(name, now);
+        }
+        if (k) aa.scene(k);
+        setVersion((v) => v + 1);
+        later();
+      },
+      restoreHolds() {
+        if (!aa?.restoreHolds) return;
+        // (the attract scene may run on: a hold of its own over a profile's gets the value back at its own end)
+        exported.current = null;
+        aa.restoreHolds("profile");
+        setVersion((v) => v + 1);
       },
       bindings() {
         try {

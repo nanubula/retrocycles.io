@@ -136,6 +136,10 @@ void ConnectToServer(nServerInfoBase *server);
 //! the attract scene (gScene.cpp) keeps the sound paused while it runs
 void sg_SoundPauseScene( bool pause );
 
+//! the sound at a game's end: on again, with the extro; a replay that ran with its sound off (REPLAY_SOUND 0) ends
+//! with the sound paused. Returns whether the sound went on
+bool sg_EnterGameEndSound();
+
 #ifdef AA_PAGE_HOST
 /* The browser build cannot block: ConnectToServer (login, sync, game loop) as
    a state machine. Begin once, then poll once per animation frame (after

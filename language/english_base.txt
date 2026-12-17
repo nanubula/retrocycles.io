@@ -1362,6 +1362,8 @@ input_switch_view_help		Switches the camera perspective. Available views: Smart 
 
 input_instant_chat_text		Instant Chat \1
 input_instant_chat_help		Issues a special instant chat macro
+input_my_control_text		My control \1
+input_my_control_help		Runs My control \1 (Settings, CONTROLS, MY CONTROLS)
 
 
 

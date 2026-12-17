@@ -35,6 +35,7 @@ GNU General Public License for more details.
 #include "gGame.h"
 #include "gScene.h"
 #include "gReplay.h"
+#include "gHudScoresSort.h"
 #include "gRecordLocal.h"
 #include "gViewReport.h"
 #include "gCycle.h"
@@ -140,6 +141,13 @@ static bool HiddenFromPage( char const * name )
     return name && strcmp( name, "PASSWORD" ) == 0;
 }
 
+//! a held item's saved text (tConfItemBase::Hold, the value user.cfg keeps): ",\"saved\":..." or nothing
+static std::string SavedJson( tString const & name )
+{
+    std::string held;
+    return tConfItemBase::HeldText( name, held ) ? ",\"saved\":" + JsonString( held ) : std::string();
+}
+
 //! UTF-8 from the page -> the game's Latin-1 (other characters become '?')
 tString FromUtf8( char const * text )
 {
@@ -220,6 +228,9 @@ std::string PlayerJson( ePlayerNetID const * p )
     json += ",\"name\":" + JsonString( p->GetName() );
     json += ",\"coloredName\":" + JsonString( p->GetColoredName() );
     json += ",\"color\":[" + std::to_string( p->r ) + "," + std::to_string( p->g ) + "," + std::to_string( p->b ) + "]";
+    // the colour its cycle is drawn in, 0..255: in a team the player's own blended with the team's
+    int const draw = gHudDrawColour( p );
+    json += ",\"drawColor\":[" + std::to_string( draw >> 16 ) + "," + std::to_string( ( draw >> 8 ) & 255 ) + "," + std::to_string( draw & 255 ) + "]";
     json += ",\"score\":" + std::to_string( p->Score() );
     eTeam const * team = p->CurrentTeam();
     json += ",\"team\":" + ( team ? JsonString( team->Name() ) : std::string( "null" ) );
@@ -637,9 +648,16 @@ static void ChatScroll( int dir )
     Emit( "chatScroll", std::string( "{\"dir\":" ) + ( dir < 0 ? "\"up\"" : dir > 0 ? "\"down\"" : "\"end\"" ) + "}" );
 }
 
+// a key bound to CONTROL_n was pressed: the page runs the player's control
+static void Control( int n )
+{
+    Emit( "control", "{\"n\":" + std::to_string( n ) + "}" );
+}
+
 void gBrowserApiInit()
 {
     tConsole::RegisterLineCallback( &ConsoleLine );
+    se_browserControlHook = &Control;
     tConsole::RegisterMessageCallback( &Message );
     se_browserChatHook = &ChatLine;
     // a bug report's lines: the copy of a private message this computer's player sent is a chat line (tRecentLines)
@@ -1027,6 +1045,7 @@ EMSCRIPTEN_KEEPALIVE char const * aa_get_config( char const * name )
     json += ",\"savable\":" + JsonBool( ( item->Save() && item->CanSave() ) || gBrowserSettingKept( key ) );
     json += ",\"writable\":" + JsonBool( item->Writable() );
     json += ",\"requiredLevel\":" + JsonString( tCurrentAccessLevel::GetName( item->GetRequiredLevel() ) );
+    json += SavedJson( key );
     json += "}";
     return Return( json );
 }
@@ -1105,7 +1124,7 @@ EMSCRIPTEN_KEEPALIVE char const * aa_list_config( char const * prefix )
             json += ",";
         first = false;
         json += "{\"name\":" + JsonString( i->first ) + ",\"value\":" + JsonString( value.str() )
-              + ",\"savable\":" + JsonBool( item->Save() || gBrowserSettingKept( i->first ) ) + ",\"writable\":" + JsonBool( item->Writable() ) + "}";
+              + ",\"savable\":" + JsonBool( item->Save() || gBrowserSettingKept( i->first ) ) + ",\"writable\":" + JsonBool( item->Writable() ) + SavedJson( i->first ) + "}";
     }
     json += "]";
     return Return( json );
@@ -1116,21 +1135,45 @@ EMSCRIPTEN_KEEPALIVE void aa_save_config()
     gBrowserPersistSave();
 }
 
+// who holds: "profile" a settings profile, kept through a game start; anything else the page's own
+static tConfItemBase::Holder PageHolder( char const * kind )
+{
+    return kind && std::string( kind ) == "profile" ? tConfItemBase::Hold_Profile : tConfItemBase::Hold_Page;
+}
+
+// the holds as API.md describes them: 2 = holds of any order keep the saved value, releaseConfig(name, kind, true)
+// restores, getConfig tells `saved`, restoreHolds(kind)
+EMSCRIPTEN_KEEPALIVE int aa_hold_version()
+{
+    return 2;
+}
+
 // a value the page sets for a while (a replay's HUD and look): user.cfg keeps the value it has now until
 // aa_release_config, or until a game starts (gBrowserConnect, gBrowserStartLocal put it back then). Plain setConfig
-// calls change the value meanwhile, the saved one stays
-EMSCRIPTEN_KEEPALIVE int aa_hold_config( char const * name )
+// calls change the value meanwhile, the saved one stays. A profile's hold (kind "profile") outlasts a game start
+EMSCRIPTEN_KEEPALIVE int aa_hold_config( char const * name, char const * kind )
 {
     tString key( name ? name : "" );
     tToUpper( key );
     if ( HiddenFromPage( key ) )
         return 0;
-    return tConfItemBase::Hold( key, tConfItemBase::Hold_Page ) ? 1 : 0;
+    return tConfItemBase::Hold( key, PageHolder( kind ) ) ? 1 : 0;
 }
 
-EMSCRIPTEN_KEEPALIVE void aa_release_config( char const * name )
+// restore: the value from before the hold goes back live (only if no hold came after this one: else that one gets it)
+EMSCRIPTEN_KEEPALIVE void aa_release_config( char const * name, char const * kind, int restore )
 {
-    tConfItemBase::Release( tString( name ? name : "" ), tConfItemBase::Hold_Page );
+    if ( restore )
+        tConfItemBase::Restore( tString( name ? name : "" ), PageHolder( kind ) );
+    else
+        tConfItemBase::Release( tString( name ? name : "" ), PageHolder( kind ) );
+}
+
+// every hold of one kind ends, its values back (the desktop page that loads again while the game ran on: its profile's
+// holds from before)
+EMSCRIPTEN_KEEPALIVE void aa_restore_holds( char const * kind )
+{
+    tConfItemBase::RestoreHeld( PageHolder( kind ) );
 }
 
 static char const * BrowserKeyName( int sym )
@@ -1263,7 +1306,8 @@ EMSCRIPTEN_KEEPALIVE char const * aa_get_teams()
         json += ",\"color\":[" + std::to_string( team->R() ) + "," + std::to_string( team->G() ) + "," + std::to_string( team->B() ) + "]";
         json += ",\"players\":" + std::to_string( team->NumPlayers() );
         json += ",\"humans\":" + std::to_string( team->NumHumanPlayers() );
-        json += ",\"maxPlayers\":" + std::to_string( team->MaxPlayers() );
+        // in a replay the players the team has (gScoreTeamMax: the record's teams are local ones)
+        json += ",\"maxPlayers\":" + std::to_string( gScoreTeamMax( team->MaxPlayers(), team->NumPlayers(), gReplay::On() ) );
         json += ",\"locked\":" + JsonBool( team->IsLocked() );
         json += ",\"joinable\":" + JsonBool( me && team != me->NextTeam() && team->PlayerMayJoin( me ) );
         json += ",\"current\":" + JsonBool( me && me->CurrentTeam() == team );
@@ -1328,8 +1372,10 @@ EMSCRIPTEN_KEEPALIVE int aa_create_team()
 
 // --- authentication -------------------------------------------------------------------
 
-// the native in-game menu's "Login" item: USER_1 (user@authority, "@" alone
-// or user@ for the server's local accounts) and ePlayer::LogIn()
+// the native in-game menu's "Login" item: ePlayer::LogIn() with the ID (user@authority, "@" alone or user@ for the
+// server's local accounts), else USER_1. The server gets an AuthWanted message, no chat line: a stock server runs a
+// typed /login through its chat spam protection, this one not. The ID is for this login only: USER_1 goes to every
+// server at each connect (SendAuthNames) and into user.cfg, and stays as it was
 EMSCRIPTEN_KEEPALIVE int aa_login( char const * globalId )
 {
     ePlayer * config = ePlayer::PlayerConfig( 0 );
@@ -1338,9 +1384,26 @@ EMSCRIPTEN_KEEPALIVE int aa_login( char const * globalId )
         EmitError( "login: not in a game" );
         return 0;
     }
+    // a server older than 0.2.8 has no logins: the client would send nothing
+    static nVersionFeature authentication( 15 );
+    if ( !authentication.Supported( 0 ) )
+    {
+        EmitError( "login: the server has no logins" );
+        return 0;
+    }
+    // nor while the server's password request waits for its answer: a stock server keeps each AuthWanted that comes
+    // during a login and asks again once it is through
+    if ( nAuthentication::PasswordRequestPending() )
+    {
+        EmitError( "login: a login is waiting for its password" );
+        return 0;
+    }
+    tString const kept = config->globalID;
     if ( globalId && *globalId )
         config->globalID = FromUtf8( globalId );
     ePlayer::LogIn();
+    config->globalID = kept;
+    gBrowserLog( "login wanted for " + std::string( globalId && *globalId ? globalId : "USER_1" ) );
     return 1;
 }
 
@@ -1529,12 +1592,14 @@ std::string gBrowserApiConfigChanges( std::string const & alsoName )
             item->WriteVal( value );
         std::string & last = sg_mirroredConfig[ name ];
         std::string const now = value.str();
-        if ( last == now && name != alsoName )
+        // a hold's start or end is a change too: the mirror's export follows the saved text
+        std::string const saved = SavedJson( i->first );
+        if ( last == now + saved && name != alsoName )
             continue;
-        last = now;
+        last = now + saved;
         json += json.empty() ? "[" : ",";
         json += "{\"name\":" + JsonString( name ) + ",\"value\":" + JsonString( now )
-              + ",\"savable\":" + JsonBool( item->Save() || gBrowserSettingKept( name.c_str() ) ) + ",\"writable\":" + JsonBool( item->Writable() ) + "}";
+              + ",\"savable\":" + JsonBool( item->Save() || gBrowserSettingKept( name.c_str() ) ) + ",\"writable\":" + JsonBool( item->Writable() ) + saved + "}";
     }
     if ( !json.empty() )
         json += "]";
@@ -1571,6 +1636,7 @@ std::string gBrowserApiBootJson()
     json += ",\"actions\":" + std::string( aa_get_actions() );
     json += ",\"keys\":" + keys;
     json += ",\"votes\":" + VotesJson();
+    json += ",\"holdVersion\":" + std::to_string( aa_hold_version() );
     json += "}";
     return json;
 }
@@ -1595,8 +1661,9 @@ void gBrowserApiCall( std::string const & name, std::vector< std::string > const
     else if ( name == "aa_console" ) aa_console( s(0) );
     else if ( name == "aa_set_config" ) aa_set_config( s(0), s(1) );
     else if ( name == "aa_save_config" ) aa_save_config();
-    else if ( name == "aa_hold_config" ) aa_hold_config( s(0) );
-    else if ( name == "aa_release_config" ) aa_release_config( s(0) );
+    else if ( name == "aa_hold_config" ) aa_hold_config( s(0), s(1) );
+    else if ( name == "aa_release_config" ) aa_release_config( s(0), s(1), n(2) );
+    else if ( name == "aa_restore_holds" ) aa_restore_holds( s(0) );
     else if ( name == "aa_set_binding" ) aa_set_binding( s(0), n(1), n(2) );
     else if ( name == "aa_unbind" ) aa_unbind( n(0) );
     else if ( name == "aa_vote" ) aa_vote( n(0), n(1) );

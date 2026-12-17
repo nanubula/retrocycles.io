@@ -199,13 +199,10 @@ struct Sides
         return ( gFeedChannel15( team->R() ) << 16 ) | ( gFeedChannel15( team->G() ) << 8 ) | gFeedChannel15( team->B() );
     }
 
-    //! a team of two or more gives its colour; a rider alone on a team keeps their own cycle's
+    //! the colour the rider's cycle is drawn in: in a team their own blended with the team's
     static int Colour( ePlayerNetID const * p )
     {
-        eTeam const * team = p->CurrentTeam();
-        if ( team && team->NumPlayers() > 1 )
-            return TeamColour( team );
-        return ( gFeedChannel15( p->r ) << 16 ) | ( gFeedChannel15( p->g ) << 8 ) | gFeedChannel15( p->b );
+        return gHudDrawColour( p );
     }
 
     enum Down { Down_None, Down_Me, Down_Ally, Down_Enemy };
@@ -407,6 +404,17 @@ void Draw( Shown const & shown, gFeedEvent const * const * events )
 }
 
 Shown sg_shown;
+}
+
+int gHudDrawColour( ePlayerNetID const * p )
+{
+    REAL c[3];
+    p->Color( c[0], c[1], c[2] );
+    int rgb = 0;
+    // a colour over 15 may pass 1
+    for ( int i = 0; i < 3; ++i )
+        rgb = rgb * 256 + int( std::max( REAL( 0 ), std::min( REAL( 1 ), c[i] ) ) * 255 + .5f );
+    return rgb;
 }
 
 bool gHudFeedOn()

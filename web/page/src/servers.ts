@@ -51,6 +51,74 @@ export async function loadServers(): Promise<{ list: ServerEntry[]; ok: boolean 
   }
 }
 
+// ---- the board's last list ------------------------------------------------------------
+// The platform's list (GET /v1/servers) as it last came, and when: kept for the tab's session (sessionStorage, also over
+// a reload), so the Server Browser shows it at once and its time says how old it is. A failed read never replaces it.
+
+export interface KeptBoard {
+  list: ServerEntry[];
+  at: number; // when it came (ms)
+}
+
+const KEPT_BOARD_KEY = "rc.servers.board";
+// older than this, a kept list is not shown after a reload (the page reads a new one)
+export const KEPT_BOARD_MAX_MS = 30 * 60 * 1000;
+
+let keptBoard: KeptBoard | null | undefined;
+
+// a kept list as sessionStorage holds it, or null when it is none, not a list, empty or too old
+export function readKeptBoard(raw: string | null, now: number): KeptBoard | null {
+  if (!raw) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== "object") return null;
+    const { list, at } = value as { list?: unknown; at?: unknown };
+    if (!Array.isArray(list) || !list.length || typeof at !== "number" || !(now - at < KEPT_BOARD_MAX_MS) || at > now) return null;
+    return { list: list as ServerEntry[], at };
+  } catch {
+    return null;
+  }
+}
+
+export function loadKeptBoard(): KeptBoard | null {
+  if (keptBoard === undefined) {
+    keptBoard = null;
+    try {
+      keptBoard = readKeptBoard(sessionStorage.getItem(KEPT_BOARD_KEY), Date.now());
+    } catch {
+      // no sessionStorage (blocked): only this page load keeps it
+    }
+  }
+  return keptBoard;
+}
+
+export function storeKeptBoard(list: ServerEntry[], at: number) {
+  keptBoard = { list, at };
+  try {
+    sessionStorage.setItem(KEPT_BOARD_KEY, JSON.stringify(keptBoard));
+  } catch {
+    // full or blocked: this page load keeps it
+  }
+}
+
+// the page load's read of the platform's list, again after a failure (no answer, no session yet): 2 s, 5 s, 10 s, 20 s,
+// then every 30 s; null after the last try (the Server Browser reads it again when it opens, and every 20 s while open)
+const BOARD_RETRY_MS = [2000, 5000, 10000, 20000, 30000, 30000, 30000, 30000];
+export function boardRetryDelay(failures: number): number | null {
+  return failures >= 1 && failures <= BOARD_RETRY_MS.length ? BOARD_RETRY_MS[failures - 1] : null;
+}
+
+// ---- the board's pings ----------------------------------------------------------------
+// The Server Browser times each server's ping host and keeps the time for the page load (it comes and goes): timed again
+// once the time is PING_AGAIN_MS old; a try that failed is not kept, so the next open or list read times it again
+
+export const PING_AGAIN_MS = 5 * 60 * 1000;
+
+// whether to time a ping host now (startedAt: when its kept try started, ms; undefined: none kept)
+export function pingDue(startedAt: number | undefined, now: number): boolean {
+  return startedAt === undefined || now - startedAt >= PING_AGAIN_MS || now < startedAt;
+}
+
 // ---- invite codes ---------------------------------------------------------------------
 // Any listed server has an invite code: six characters worked out from its signalling URL, so
 // everyone gets the same code for the same server and nothing has to be stored (an invite

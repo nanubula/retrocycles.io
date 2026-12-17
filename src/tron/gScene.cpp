@@ -157,6 +157,14 @@ static REAL sg_scenePlayerSpeed = 30;
 static int sg_scenePlayerCourse = 0;
 static REAL sg_scenePlayerCourseWalls = 40;
 static bool sg_sceneCourseActive = false; // the course runs now (the camera and the look read it)
+/* SCENE_ZONE_PREVIEW 1: instead of the recorded rounds, one zone spinning in the middle of the
+   floor, drawn with the player's own ZONE_* settings (the flat SCENE_REPLAY_ZONE_HEIGHT does not
+   apply), and a cycle in the player's colour driving a square inside it, seen through the player's
+   own camera (START_CAM_1 and its settings) as in a game, with no depth of field. The play page
+   turns it on while a ZONES row of its Settings sheet has the focus. Over SCENE_PLAYER_COURSE when
+   both are on. Not saved. */
+static bool sg_sceneZonePreview = false;
+static bool sg_sceneZoneActive = false; // the zone preview runs now (the camera and the look read it)
 static REAL sg_scenePlayerSpeedScale = 1;
 static int sg_sceneReplayCameraMode = SceneCameraCinema;
 static int SceneReplayCameraMode()
@@ -348,6 +356,7 @@ static tSettingItem<bool> sg_scenePlayerCameraConf( "SCENE_PLAYER_CAMERA", sg_sc
 static tSettingItem<REAL> sg_scenePlayerSpeedConf( "SCENE_PLAYER_SPEED", sg_scenePlayerSpeed );
 static tSettingItem<int> sg_scenePlayerCourseConf( "SCENE_PLAYER_COURSE", sg_scenePlayerCourse );
 static tSettingItem<REAL> sg_scenePlayerCourseWallsConf( "SCENE_PLAYER_COURSE_WALLS", sg_scenePlayerCourseWalls );
+static tSettingItem<bool> sg_sceneZonePreviewConf( "SCENE_ZONE_PREVIEW", sg_sceneZonePreview );
 
 namespace
 {
@@ -691,6 +700,8 @@ public:
 
     void Size( REAL radius ) { SetRadius( radius ); }
     void Spin( REAL omega ) { SetRotationSpeed( omega ); }
+    //! at full strength at once, no fade in
+    void Grown() { createTime_ -= 10; }
 };
 
 // *******************************************************************************************
@@ -803,7 +814,6 @@ struct gScene
     REAL savedWallsStayUpDelay = -1;
     REAL savedArenaSize = .5;
     REAL savedExplosionRadius = 4;
-    REAL savedZoneHeight = 5;
     REAL savedExplosionRays = 1;
     REAL savedFloorReflect = 0;
     REAL savedFloorReflectSpread = 2.5;
@@ -1590,7 +1600,7 @@ void gSceneCamera::Timestep( REAL ts )
 {
     gScene & scene = sg_scene;
     gSceneCycle * subject = NULL;
-    if ( sg_sceneCameraReplay && SceneReplayCameraMode() == SceneCameraPlayer && !sg_sceneView
+    if ( sg_sceneCameraReplay && ( SceneReplayCameraMode() == SceneCameraPlayer || sg_sceneZoneActive ) && !sg_sceneView
          && scene.chaseSubject >= 0 && scene.chaseSubject < (int)scene.replayCycles.size() )
         subject = scene.replayCycles[scene.chaseSubject];
 
@@ -1613,7 +1623,15 @@ void gSceneCamera::Timestep( REAL ts )
     glancingRight = sg_scenePlayerGlance == 2;
     glancingBack = sg_scenePlayerGlance == 3;
 
-    if ( mode != CAMERA_CUSTOM || Center() != static_cast< eGameObject * >( subject ) || scene.chaseCut )
+    // the zone preview: the camera the player starts a round with; the camera preview: the custom camera
+    eCamMode want = CAMERA_CUSTOM;
+    if ( sg_sceneZoneActive && player && player->startCamera >= 0 && player->startCamera < CAMERA_COUNT )
+        want = player->startCamera;
+    // the smart camera goes in and out by itself (eCamera.cpp: CAMERA_SMART_IN up close to a wall): still the one wanted
+    if ( want == CAMERA_SMART_IN )
+        want = CAMERA_SMART;
+    eCamMode const shown = mode == CAMERA_SMART_IN ? CAMERA_SMART : mode;
+    if ( shown != want || Center() != static_cast< eGameObject * >( subject ) || scene.chaseCut )
     {
         // the clip's pace: the mean recorded speed of the cycles alive now
         REAL sum = 0;
@@ -1626,7 +1644,7 @@ void gSceneCamera::Timestep( REAL ts )
             }
         REAL const mean = alive > 0 ? sum / alive : 0;
         sg_scenePlayerSpeedScale = mean > 1 && sg_scenePlayerSpeed > 0 ? sg_scenePlayerSpeed / mean : 1;
-        if ( sg_sceneCourseActive )
+        if ( sg_sceneCourseActive || sg_sceneZoneActive )
             sg_scenePlayerSpeedScale = 1; // the course is driven at a real round's pace
 
         /* a cut: straight to where the custom camera settles behind the new subject, its
@@ -1644,6 +1662,12 @@ void gSceneCamera::Timestep( REAL ts )
         z = subject->CamZ() + up;
         rise = SceneConfigReal( "CAMERA_CUSTOM_PITCH", -.58 );
         glanceSmooth = glanceSmoothAbs = 0;
+        if ( want != CAMERA_CUSTOM )
+        {
+            // another camera: where that mode starts a round (eCamera::MyInit)
+            mode = want;
+            PlaceBehindCenter();
+        }
         scene.chaseCut = false;
     }
 
@@ -1907,8 +1931,128 @@ static void CourseStop( REAL now )
     scene.chaseCut = true;
 }
 
+// *******************************************************************************************
+// the zone preview (SCENE_ZONE_PREVIEW)
+// *******************************************************************************************
+
+#define SG_SCENE_ZONE_RADIUS 18.0f   // the zone's radius, game units
+#define SG_SCENE_ZONE_SQUARE 10.0f   // half the side of the square the cycle drives inside it
+#define SG_SCENE_ZONE_SPEED 20.0f    // the cycle's speed: a side a second, a lap in four
+#define SG_SCENE_ZONE_WALLS 40.0f    // its trail: two sides
+
+static int sg_sceneZoneLastClip = -1; //!< the clip to go on with afterwards
+static eCoord sg_sceneZoneCenter;
+
+static bool ZoneWanted()
+{
+    return sg_scene.replay && sg_sceneZonePreview && !sg_sceneView;
+}
+
+//! the square's track reaches `ahead` seconds past now: one side and a left turn at a time
+static void ZoneExtend( REAL now, REAL ahead )
+{
+    gSceneCycle * cycle = CourseCycle();
+    if ( !cycle )
+        return;
+    gSceneTrack & track = cycle->Track();
+    int guard = 0;
+    while ( sg_course.time < now + ahead && guard++ < 8 )
+    {
+        CourseLeg( track, 2 * SG_SCENE_ZONE_SQUARE, SG_SCENE_ZONE_SPEED );
+        CourseTurn( track, 1 );
+    }
+}
+
+static void ZoneStart( REAL now )
+{
+    gScene & scene = sg_scene;
+    // a camera course running: the zone takes its place, and the clips go on where the course left them
+    sg_sceneZoneLastClip = sg_course.active ? sg_course.lastClip : scene.replayClip;
+    sg_course = gSceneCourse();
+    sg_sceneCourseActive = false;
+    if ( !ReplayFreshGrid( now ) )
+        return;
+    ReplayClear();
+
+    eRectangle const floor = gStadiumFloor();
+    sg_sceneZoneCenter = ( floor.GetLow() + floor.GetHigh() ) * .5;
+
+    // the track generator of the camera course, on a square around the middle (counterclockwise)
+    gSceneCourse & c = sg_course;
+    c.heading = eCoord( 1, 0 );
+    c.pos = sg_sceneZoneCenter - eCoord( SG_SCENE_ZONE_SQUARE, SG_SCENE_ZONE_SQUARE );
+    c.time = now;
+    c.speed = SG_SCENE_ZONE_SPEED;
+
+    gSceneTrack track;
+    track.corners.push_back( c.pos );
+    track.headings.push_back( c.heading );
+    track.cornerDistance.push_back( 0 );
+    track.clockTime.push_back( c.time );
+    track.clockDistance.push_back( 0 );
+
+    ePlayer * player = ePlayer::PlayerConfig( 0 );
+    if ( player )
+        sg_BrowserSceneCycleColor( player->rgb[0] / 15.0, player->rgb[1] / 15.0, player->rgb[2] / 15.0 );
+    gSceneCycle * cycle = new gSceneCycle( scene.grid, c.pos, c.heading );
+    sg_BrowserSceneCycleColorClear();
+    cycle->Follow( track );
+    scene.replayCycles.push_back( cycle );
+
+    // the game's win zone: green, spinning at .3 rad/s
+    gSceneZone * zone = new gSceneZone( scene.grid, sg_sceneZoneCenter, 0, 1, 0 );
+    zone->Size( SG_SCENE_ZONE_RADIUS );
+    zone->Spin( .3 );
+    zone->Grown();
+    scene.replayZones.push_back( zone );
+
+    sg_sceneZoneActive = true;
+    gCycle::SetWallsLength( SG_SCENE_ZONE_WALLS );
+    scene.viewSnap = 0;
+    scene.chaseSubject = 0;
+    scene.chaseCut = true;
+    ZoneExtend( now, 4 );
+}
+
+//! back to the recorded rounds (or the camera course, if that is wanted now)
+static void ZoneStop( REAL now )
+{
+    gScene & scene = sg_scene;
+    sg_sceneZoneActive = false;
+    sg_course = gSceneCourse();
+    gCycle::SetWallsLength( SG_SCENE_REPLAY_WALLS_LENGTH );
+    scene.replayClip = sg_sceneZoneLastClip;
+    if ( CourseWanted() )
+        return; // CourseStart makes its own grid, and goes on from the same clip
+    if ( !ReplayFreshGrid( now ) )
+        return;
+    int const next = sg_sceneZoneLastClip < 0 ? 0 : ( sg_sceneZoneLastClip + 1 ) % sg_sceneReplayClipCount;
+    ReplayStart( next, now );
+    scene.chaseCut = true;
+}
+
+//! the player's camera on the square's cycle (gSceneCamera::Timestep)
+static void ZoneCamera( REAL now )
+{
+    gScene & scene = sg_scene;
+    scene.viewTime = now;
+    scene.chaseSubject = scene.replayCycles.empty() ? -1 : 0;
+    sg_sceneFollowView.valid = false;
+}
+
 void ReplayDirector( REAL now )
 {
+    if ( ZoneWanted() )
+    {
+        if ( !sg_sceneZoneActive )
+            ZoneStart( now );
+        ZoneExtend( now, 3 );
+        ZoneCamera( now );
+        return;
+    }
+    if ( sg_sceneZoneActive )
+        ZoneStop( now );
+
     if ( CourseWanted() )
     {
         if ( !sg_course.active )
@@ -2101,12 +2245,13 @@ void SceneApplyLook()
         sg_floorReflectSpread = sg_sceneFloorReflectSpread;
     }
 #ifdef AA_GLES2
-    sr_GLES2SetDepthOfField( sg_sceneDof, sg_sceneDofFocus > 0 ? sg_sceneDofFocus : sg_sceneFocus, sg_sceneDofBand,
+    // the zone preview shows the zone as a game does: no depth of field
+    sr_GLES2SetDepthOfField( sg_sceneDof && !sg_sceneZoneActive, sg_sceneDofFocus > 0 ? sg_sceneDofFocus : sg_sceneFocus, sg_sceneDofBand,
                              sg_sceneDofStrength, sg_sceneDofThreshold, sg_sceneDofGain, sg_sceneDofShape, sg_sceneDofRings,
                              sg_sceneDofNear );
 #endif
-    if ( sg_scene.replay )
-        sg_BrowserSetZoneHeight( sg_sceneReplayZoneHeight );
+    // the recorded rounds' zones flat; the zone preview's as the player's settings draw them
+    sg_BrowserSceneZoneHeight( sg_scene.replay && !sg_sceneZoneActive ? sg_sceneReplayZoneHeight : -1 );
 }
 
 void SceneRender()
@@ -2164,7 +2309,7 @@ void SceneRestoreLook()
     gCycle::SetWallsLength( scene.savedWallsLength );
     gCycle::SetWallsStayUpDelay( scene.savedWallsStayUpDelay );
     gCycle::SetExplosionRadius( scene.savedExplosionRadius );
-    sg_BrowserSetZoneHeight( scene.savedZoneHeight );
+    sg_BrowserSceneZoneHeight( -1 );
     sg_explosionRayLength = scene.savedExplosionRays;
     sg_floorReflect = scene.savedFloorReflect;
     sg_floorReflectSpread = scene.savedFloorReflectSpread;
@@ -2199,7 +2344,8 @@ void SceneOverrideLook()
         // the recorded rounds' own walls: long, a dead cycle's stays a while,
         // and a death blows the rounds' hole into them
         // (the camera course keeps a short trail)
-        gCycle::SetWallsLength( sg_sceneCourseActive ? ( sg_scenePlayerCourseWalls > 1 ? sg_scenePlayerCourseWalls : 1 ) : SG_SCENE_REPLAY_WALLS_LENGTH );
+        gCycle::SetWallsLength( sg_sceneZoneActive ? SG_SCENE_ZONE_WALLS
+                                : sg_sceneCourseActive ? ( sg_scenePlayerCourseWalls > 1 ? sg_scenePlayerCourseWalls : 1 ) : SG_SCENE_REPLAY_WALLS_LENGTH );
         gCycle::SetWallsStayUpDelay( SG_SCENE_REPLAY_WALLS_STAY_UP );
         gCycle::SetExplosionRadius( SG_SCENE_REPLAY_HOLE_RADIUS * SG_SCENE_REPLAY_SCALE );
     }
@@ -2311,7 +2457,6 @@ bool SceneSetup()
     scene.savedWallsLength = gCycle::WallsLength();
     scene.savedWallsStayUpDelay = gCycle::WallsStayUpDelay();
     scene.savedExplosionRadius = gCycle::ExplosionRadius();
-    scene.savedZoneHeight = sg_BrowserZoneHeight();
     scene.savedExplosionRays = sg_explosionRayLength;
     scene.savedFloorReflect = sg_floorReflect;
     scene.savedFloorReflectSpread = sg_floorReflectSpread;
@@ -2394,6 +2539,7 @@ void SceneTeardown()
     // a camera course running when the scene goes: the next scene starts with the replay
     sg_course = gSceneCourse();
     sg_sceneCourseActive = false;
+    sg_sceneZoneActive = false;
 
     for ( size_t i = 0; i < scene.actors.size(); ++i )
     {

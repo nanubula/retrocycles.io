@@ -55,6 +55,9 @@ public:
     //! call on the client: advance time
     static void Timestep( REAL dt );
 
+    //! call on the client: forget the lag reported so far (the return from a hidden browser tab)
+    static void ResetClient();
+
     //! the version feature telling whether this is supported
     static nVersionFeature const & Feature();
 };

@@ -3274,8 +3274,10 @@ void eCamera::ReplayOwnOff()
     for ( int i = 0; i < kOwnSettings; ++i )
         if ( items[ i ].name && ReplayTakes( i ) )
         {
-            SetItem( items[ i ], se_replayOwnSaved[ i ] );
-            tConfItemBase::Release( tString( items[ i ].name ), tConfItemBase::Hold_Replay );
+            // the held text back live only if no hold came after the replay's (a settings profile turned on meanwhile
+            // keeps its value, and gets the viewer's own for its own end)
+            if ( !tConfItemBase::Restore( tString( items[ i ].name ), tConfItemBase::Hold_Replay ) )
+                SetItem( items[ i ], se_replayOwnSaved[ i ] );
         }
     se_replayOwn = false;
     // the replay's stock field of view again, at the next step

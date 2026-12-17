@@ -108,6 +108,11 @@ std::vector< size_t > gChatHeld( gChatPaging const & paging, std::vector< gChatL
 //! a player's chat line: say, team or whisper (onlyWhenTyping.ts isPlayerChat)
 bool gChatIsPlayerChat( gChatKind kind );
 
+//! the line being typed shows as the game draws it (gHudChat.cpp): it opened `grace` seconds ago or less (its first
+//! frames), or the game drew it `stale` seconds ago or less. false: the classic line stands in for it (never
+//! a chat line that took the keys and sent, with nothing drawn). `drawnAt` < 0: not drawn yet
+bool gChatLineShown( double openedAt, double drawnAt, double now, double grace = .5, double stale = .5 );
+
 //! for a bug report, what the chat drew (gHudChat.cpp): "drawn lines=N typing=0|1", or "skipped reason=R
 //! typing=0|1" when the lines were not drawn. Never the lines' text
 struct gChatDrawNote

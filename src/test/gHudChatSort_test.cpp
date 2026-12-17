@@ -565,6 +565,24 @@ TEST_SUITE("gHudChatSort")
         CHECK( Wrap( std::vector< gChatSpan >(), 100 ).empty() );
     }
 
+    TEST_CASE("the line being typed: the game's while it draws it, else the classic line stands in")
+    {
+        // its first frames: shown, drawn or not
+        CHECK( gChatLineShown( 10, -1, 10 ) );
+        CHECK( gChatLineShown( 10, -1, 10.4 ) );
+        // never drawn after them: the classic line
+        CHECK_FALSE( gChatLineShown( 10, -1, 10.6 ) );
+        // drawn lately: the game's
+        CHECK( gChatLineShown( 10, 12, 12.3 ) );
+        // the drawing stopped: the classic line, until the game draws it again
+        CHECK_FALSE( gChatLineShown( 10, 12, 12.6 ) );
+        CHECK( gChatLineShown( 10, 13, 13 ) );
+        // a drawing from before the line opened (another line) does not count
+        CHECK_FALSE( gChatLineShown( 10, 9.9, 10.6 ) );
+        // a clock that went back counts as the first frames
+        CHECK( gChatLineShown( 10, -1, 5 ) );
+    }
+
     TEST_CASE("the bug report's CHAT line: once per change of state, at most every half second, the last state too")
     {
         gChatDrawNote note;

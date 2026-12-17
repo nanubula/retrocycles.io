@@ -90,6 +90,10 @@ public:
     //! moves to the end, showing the last lines
     void End(int last);
 
+    //! paged back (ScrolledBack, 10 lines or more from the newest): back to the lines at rest, as the scroll key down past
+    //! the newest line goes; returns whether it was paged back
+    bool ScrollBackEnd();
+
     virtual void DoCenterDisplay(const tString &s,REAL timeout=2,REAL r=1,REAL g=1,REAL b=1);
 
     virtual tString ColorString(REAL r, REAL g, REAL b) const;

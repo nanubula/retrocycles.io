@@ -52,6 +52,8 @@ public:
 
     void SyncTime();
     void Reset(REAL t=0);
+    //! a break in the client's clock: the next sync starts the estimate again, and the one waiting is dropped
+    void Resync(){ resync_ = true; sync_ = false; }
 
     // best FPS value for UI display (currently: same as StableFPS())
     int FPS() const noexcept;
@@ -140,6 +142,11 @@ enum eTimerPauseSource
 };
 
 void se_PauseGameTimer(bool p, eTimerPauseSource source);
+
+//! the client's loop runs from a slow background timer (a hidden browser tab) or at full rate again. Its frames while
+//! hidden are no measure of its frame time, and the acks it reads then waited for the tick: no ping samples. Its return
+//! is a break in its clock (eTimer::Resync), and the lag compensation starts again
+void se_ClientHidden( bool hidden );
 
 REAL se_PredictTime() noexcept;
 REAL se_AverageFrameTime() noexcept;

@@ -68,15 +68,15 @@ static tSettingItem<REAL> sg_zoneBottomConf( "ZONE_BOTTOM", sg_zoneBottom );
 static REAL sg_zoneHeight = 5.0f;
 static tSettingItem<REAL> sg_zoneHeightConf( "ZONE_HEIGHT", sg_zoneHeight );
 
-#ifdef AA_GLES2
-REAL sg_BrowserZoneHeight()
-{
-    return sg_zoneHeight;
-}
+#ifndef DEDICATED
+// the browser attract scene's zone height (sg_BrowserSceneZoneHeight), < 0: the player's ZONE_HEIGHT
+static REAL sg_zoneHeightScene = -1;
+#endif
 
-void sg_BrowserSetZoneHeight( REAL height )
+#ifdef AA_GLES2
+void sg_BrowserSceneZoneHeight( REAL height )
 {
-    sg_zoneHeight = height;
+    sg_zoneHeightScene = height;
 }
 #endif
 
@@ -488,7 +488,7 @@ void gZone::Render( const eCamera * cam )
     REAL r = Radius();
     GLfloat m[4][4]={{r*rotation_.x,r*rotation_.y,0,0},
                      {-r*rotation_.y,r*rotation_.x,0,0},
-                     {0,0,sg_zoneHeight,0},
+                     {0,0,sg_zoneHeightScene >= 0 ? sg_zoneHeightScene : sg_zoneHeight,0},
                      {pos.x,pos.y,sg_zoneBottom,1}};
 
     glMultMatrixf(&m[0][0]);

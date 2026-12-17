@@ -339,16 +339,20 @@ export function ResetForm(props: ResetProps) {
 interface HandleProps extends Common {
   suggested: string;
   authority: string;
-  onSubmit(handle: string): void;
+  // the "email me news" box: an account with an email that has not answered the news question yet, never inside the
+  // Discord Activity (Profile.tsx). Its answer goes with the handle, so the home does not ask again
+  offerNews: boolean;
+  onSubmit(handle: string, newsEmails?: boolean): void;
 }
 
 export function HandleForm(props: HandleProps) {
   const { busy, error, fields, onFields } = props;
   const [handle, setHandle] = useState(props.suggested);
+  const [newsEmails, setNewsEmails] = useState(() => newsDefault(platformState()));
   const live = handleProblem(handle);
   const go = () => {
     const h = handle ? handleProblem(handle) : t("profile.error.handle_required");
-    if (!refuse(onFields, h ? { handle: h } : {})) props.onSubmit(handle);
+    if (!refuse(onFields, h ? { handle: h } : {})) props.onSubmit(handle, props.offerNews ? newsEmails : undefined);
   };
   return (
     <form className="pf-form" id="form-handle" noValidate onSubmit={(e) => submitted(e, go)}>
@@ -367,6 +371,7 @@ export function HandleForm(props: HandleProps) {
         hint={t("profile.handle.hint")}
         first
       />
+      {props.offerNews && <NewsConfirm id="handle-news" checked={newsEmails} onChange={setNewsEmails} />}
       <Solid id="handle-submit" submit disabled={busy}>
         {t("profile.handle.submit")}
       </Solid>

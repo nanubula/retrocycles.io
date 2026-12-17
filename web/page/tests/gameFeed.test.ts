@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 
 const { sortConsole } = await import("../src/chat/sort.ts");
-const { downSide, sidesOf, victimOf } = await import("../src/components/hudSides.ts");
+const { colourOf, downSide, sidesOf, victimOf } = await import("../src/components/hudSides.ts");
 type AaPlayer = import("../src/aa/types.ts").AaPlayer;
 
 const rider = (id: number, name: string, team: string, local = false): AaPlayer => ({
@@ -40,4 +40,11 @@ test("a team of two takes the team's colour; a rider alone keeps their own", () 
   const s = sidesOf(players, teams);
   assert.equal(s.teamColour.get("1:blue"), "#0000ff");
   assert.equal(s.teamColour.has("2:red"), false);
+});
+
+test("a rider with drawColor is named in their cycle's colour (their own blended with the team's)", () => {
+  const s = sidesOf(players, teams);
+  assert.equal(colourOf(s, { ...players[1], drawColor: [38, 38, 210] }), "#2626d2");
+  assert.equal(colourOf(s, players[1]), "#0000ff");
+  assert.equal(colourOf(s, players[2]), "#ff0000");
 });

@@ -62,3 +62,27 @@ test("an online team game: split by team id; players with no team stand alone", 
   const groups = scoreGroups(players, new Map());
   assert.deepEqual(groups.map((g) => [g.name, g.score, g.players.length]), [["Team blue", 9, 2], [null, 5, 1], [null, 4, 1]]);
 });
+
+test("a team game (a team takes more than one player): split while every team has one player, each with a head", () => {
+  const players = [rider(1, "a", 4, "Team blue", 7, 4), rider(2, "b", 6, "Team gold", 8, 6), rider(3, "c", 5, null, null)];
+  const groups = scoreGroups(players, new Map([["7:Team blue", "#4477ff"]]), true);
+  assert.deepEqual(
+    groups.map((g) => [g.name, g.score, g.color, g.players.map((p) => p.name)]),
+    [["Team gold", 6, "#ff0000", ["b"]], [null, 5, null, ["c"]], ["Team blue", 4, "#4477ff", ["a"]]]
+  );
+});
+
+test("isTeamGame: a team that takes more than one player; a free for all and an older bundle are not", async () => {
+  const { isTeamGame } = await import("../src/components/hudSides.ts");
+  const team = (maxPlayers?: number) => ({ id: 1, name: "x", coloredName: "x", color: [15, 0, 0] as [number, number, number], players: 1, humans: 1, maxPlayers, joinable: false, current: false, next: false });
+  assert.equal(isTeamGame([team(1), team(4)]), true);
+  assert.equal(isTeamGame([team(1), team(1)]), false);
+  assert.equal(isTeamGame([team(undefined)]), false);
+  assert.equal(isTeamGame(undefined), false);
+});
+
+test("drawColor: the name takes the colour the cycle is drawn in, in a team too", () => {
+  const players = [{ ...rider(1, "a", 2, "Team blue", 7, 9), drawColor: [40, 90, 210] as [number, number, number] }, rider(2, "b", 1, "Team blue", 7, 9)];
+  const [g] = scoreGroups(players, new Map([["7:Team blue", "#4477ff"]]), true);
+  assert.deepEqual(g.players.map((p) => scoreNameColour(g, p)), ["#285ad2", "#4477ff"]);
+});

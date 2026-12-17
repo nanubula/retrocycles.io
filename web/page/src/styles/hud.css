@@ -14,6 +14,8 @@
   --meter-warn: var(--waiting);
   --meter-danger: var(--failed);
   --meter: var(--meter-ok);
+  --brake-full: #4da3ff;
+  --brake-dim: #2b5f9e;
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -213,7 +215,11 @@ body:not(.is-compact) .hud-speed small { font-size: calc(12 * var(--hu)); margin
 .cyclehud[data-brakes="none"] .hud-speed { justify-self: end; padding-left: 0; }
 .cyclehud[data-brakes="none"] .hud-speed::before { display: none; }
 .hud-bar { height: 7px; }
-.hud-bar b { background: var(--ink-rest); }
+/* the brake left in blue, dimming toward empty (CycleHud's --brake-mix); white while braking, amber when low */
+.hud-bar b { background: var(--brake-full); }
+@supports (background: color-mix(in oklab, red, blue)) {
+  .hud-bar b { background: var(--brake-mix, var(--brake-full)); }
+}
 
 /* the brake's words in one cell, the one of the state shown */
 .hud-brake .hud-key { display: grid; }

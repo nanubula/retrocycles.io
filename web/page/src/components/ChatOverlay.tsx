@@ -16,9 +16,10 @@
 // and commands apart), PageUp/PageDown scroll, Ctrl+F filters the lines. Leaving the panel
 // any other way (a click on the game) closes it too. Out of a game it is CONSOLE alone.
 // At rest the game's console scroll keys (MESS_UP/MESS_DOWN/MESS_END, PageUp/PageDown/End; the API's
-// `chatScroll`) page through the older lines, held on screen for PAGED_MS after the last key
-// (then they fade as the other lines do); PageDown at the newest brings the newest page into view, and End
-// goes back to the newest lines as they come.
+// `chatScroll`) page through the older lines, held on screen for PAGED_MS after the last key (then
+// they fade as the other lines do); PageDown at the newest brings the newest page into view, and End
+// goes back to the newest lines as they come; so does the menu key (Esc) while they are paged back, in place of the menu
+// (App.tsx menuKey; the next press opens it).
 // On a touch device (the touch controls' chat cell opens it, the keyboard already
 // up: softKeyboard.ts) the panel stands in what the phone's keyboard leaves of the screen
 // (visualViewport), ALL and EVENTS only (no Console), a close cell in its head, and the keyboard's
@@ -63,6 +64,8 @@ export interface ChatOverlayHandle {
   close(): void;
   // the lines at rest: a page older, a page newer (at the newest: put away), or back to the newest
   page(dir: "up" | "down" | "end"): void;
+  // the lines at rest are paged back (held on screen by PageUp/PageDown)
+  pagedBack(): boolean;
 }
 
 // the settings the Console line completes and shows (aa.listConfig / aa.getConfig)
@@ -336,7 +339,8 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
     open: (prefill: string | null) => show(tab, prefill),
     openConsole: () => show("console", null),
     close: () => close(),
-    page: (dir) => page(dir)
+    page: (dir) => page(dir),
+    pagedBack: () => !open && backTo !== null
   }));
 
   useEffect(() => onOpenChange(open, view), [open, view, onOpenChange]);

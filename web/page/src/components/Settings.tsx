@@ -32,7 +32,7 @@ import { plainGid } from "../platform/gameNames";
 import { setTronstatsNames, useTronstatsNames } from "../platform/nicknames";
 import { DesktopUpdateStatus } from "./DesktopUpdate";
 import { CAMERA_PRESETS, GLANCE_029, GLANCE_HELD, LAYOUT_ACTIONS, LAYOUTS, layoutOf, presetOf, type Layout } from "../settings/presets";
-import { ALL_ROWS, actionWords, INSTANT_CHATS, optionText, REFERENCE_SPEED, rowOf, pitchFromTilt, TAB_ROWS, TABS, tiltFromPitch, TOUCH_ROWS, TOUCH_TABS, type Option, type Placed, type Row, type SliderRow, type TabId } from "../settings/schema";
+import { ALL_ROWS, actionWords, INSTANT_CHATS, optionText, REFERENCE_SPEED, rowNames, rowOf, pitchFromTilt, TAB_ROWS, TABS, tiltFromPitch, TOUCH_ROWS, TOUCH_TABS, type Option, type Placed, type Row, type SliderRow, type TabId } from "../settings/schema";
 import { en, LANGS, setLang, t, useLang, type Lang, type PlainKey } from "../i18n";
 import { touchPrimary } from "../compact";
 import { leaveFullscreen } from "../fullscreen";
@@ -62,7 +62,7 @@ import { PasteView } from "./settings/paste";
 import { SheetClose } from "./SheetClose";
 import { privateRoomsEnabled } from "../platform/quickplay";
 import { setChallenges, unblockChallenges, useDuelSettings } from "../platform/duels";
-import { capMb, recordOn, setCapMb, setRecordOn, useRecordPrefs } from "../platform/localGames";
+import { capMb, recordOn, recordOnByDefault, setCapMb, setRecordOn, useRecordPrefs } from "../platform/localGames";
 import { CAP_CHOICES_MB, DEFAULT_CAP_MB } from "../platform/localGamesModel";
 import { BEFORE_DEFAULT, BEFORE_MAX, BEFORE_MIN, setClipBefore, setClipKey, setClipVideo, useClipPrefs } from "../platform/clipPrefs";
 import { setReplayViewSetting, useReplayViewSetting } from "../platform/replayView";
@@ -72,12 +72,20 @@ import { videoSupport } from "../platform/clipVideo";
 import { LIMIT_WORD } from "./tournaments/history/replay/ClipPanel";
 import { ClipKeyCell } from "./settings/clipKey";
 import { typedName } from "../nameRules";
+import { ProfileMarks, type ProfileMark } from "./settings/controls";
+import { controlRowId, MyControls, ProfileBand, profileRows, ProfileSwitch, settingWords } from "./settings/myControls";
+import { profileable, routeSetting } from "../settings/profiles";
+import { pageSettingOfRow } from "../settings/pageSettings";
+import { useProfiles } from "../settings/useMyControls";
 
 export const SHARED_COMPUTER_KEY = "rc.sharedComputer";
 const TAB_KEY = "rc.settingsTab";
 
 // the rows whose focus holds a glance on the preview
 const GLANCE_ROWS = new Set(["rig-glance", "g-back", "g-rise", "g-pitch", "glance-copy"]);
+
+// the GRAPHICS rows that put a zone on the home screen (SCENE_ZONE_PREVIEW) while they have the focus
+const ZONE_ROWS = new Set(["zone-style", "zone-alpha", "zone-segments", "zone-seg-length", "zone-height"]);
 
 // the part of the camera course (SCENE_PLAYER_COURSE) that shows a row at its moment: steady
 // straights for where the camera sits, S-bends for following turns, reversals for the 180
@@ -108,6 +116,7 @@ export interface SettingsPreview {
   camera: boolean; // CAMERA is open: the scene shows the player's own camera
   glance: boolean; // a glance row has the focus: the preview glances
   course: number; // the part of the camera course to drive (SCENE_PLAYER_COURSE)
+  zone: boolean; // a ZONES row has the focus (GRAPHICS): the scene shows a zone and a cycle in it
 }
 
 // the Auto quality ladder's steps (gBrowserQuality.cpp): which tier each one draws
@@ -299,7 +308,13 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   const previewCamera = shown && open && view === "tab" && !query && tab === "camera";
   const previewGlance = previewCamera && !!focusRow && GLANCE_ROWS.has(focusRow);
   const previewCourse = previewCamera ? (focusRow ? COURSE_OF[focusRow] ?? COURSE_MIXED : COURSE_MIXED) : 0;
-  useEffect(() => onPreview?.({ camera: previewCamera, glance: previewGlance, course: previewCourse }), [previewCamera, previewGlance, previewCourse, onPreview]);
+  // GRAPHICS: a focused ZONES row puts a zone on the scene, drawn with the player's settings (the focus stays on the
+  // last row the mouse or the keys gave it, so the zone stays while the pointer goes to the scene to look)
+  const previewZone = shown && open && view === "tab" && !query && tab === "graphics" && !!focusRow && ZONE_ROWS.has(focusRow);
+  useEffect(
+    () => onPreview?.({ camera: previewCamera, glance: previewGlance, course: previewCourse, zone: previewZone }),
+    [previewCamera, previewGlance, previewCourse, previewZone, onPreview]
+  );
 
   // the asked-for tab, whenever the sheet opens with one
   useEffect(() => {
@@ -418,6 +433,41 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     store.set("BROWSER_QUALITY", "-1");
   };
 
+  // the page's own HUD switches: a profile that is on takes them (settings/profiles.ts), as the store routes game settings
+  const viaProfile = (key: string, set: (on: boolean) => void) => (on: boolean) => {
+    routeSetting(key, on ? "1" : "0");
+    set(on);
+  };
+  const pSetRubberGlow = viaProfile("rc.rubberGlow", setRubberGlow);
+  const pSetAliveCount = viaProfile("rc.aliveCount", setAliveCount);
+  const pSetKillFeed = viaProfile("rc.killFeed", setKillFeed);
+  const pSetClassicKillFeed = viaProfile("rc.killFeedClassic", setClassicKillFeed);
+
+  // ---- settings profiles ------------------------------------------------------------
+
+  const profiles = useProfiles();
+  const activeProfile = profiles?.active() ?? null;
+  // the band's SHOW THEM: the rows the profile sets, in place of the tab
+  const [profileView, setProfileView] = useState(false);
+  useEffect(() => {
+    if (!activeProfile) setProfileView(false);
+  }, [activeProfile]);
+  // a row the profile sets: its mark, MAIN's value and USE MAIN; a row that cannot be in a profile: "Same in every
+  // profile". Nothing while MAIN is on
+  const markOf = (rowId: string): ProfileMark => {
+    if (!profiles || !activeProfile) return null;
+    const page = pageSettingOfRow(rowId);
+    const placed = page ? null : ALL_ROWS.find((p) => p.row.id === rowId);
+    const names = page ? [page] : placed ? rowNames(placed.row) : [];
+    if (!names.length) return null;
+    const set = names.filter((n) => profiles.sets(n));
+    if (set.length) {
+      const main = set.map((n) => settingWords(n, profiles.mainValue(n) ?? "")).join(", ");
+      return { main, onMain: () => set.forEach((n) => profiles.reset(n)) };
+    }
+    return names.some(profileable) ? null : "same";
+  };
+
   const setRow = (row: Row, text: string) => {
     if (!("name" in row) || typeof row.name !== "string") return;
     if (row.tier) ensureCustom();
@@ -426,12 +476,12 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
   };
 
   const resetRow = (row: Row) => {
-    if (row.kind === "rubber-glow") return setRubberGlow(true);
+    if (row.kind === "rubber-glow") return pSetRubberGlow(true);
     if (row.kind === "menu-background") return setMenuBackground("highlights");
     if (row.kind === "app-choice") return setAppChoice("ask");
-    if (row.kind === "alive-count") return setAliveCount(false);
-    if (row.kind === "kill-feed") return setKillFeed(true);
-    if (row.kind === "kill-feed-classic") return setClassicKillFeed(false);
+    if (row.kind === "alive-count") return pSetAliveCount(false);
+    if (row.kind === "kill-feed") return pSetKillFeed(true);
+    if (row.kind === "kill-feed-classic") return pSetClassicKillFeed(false);
     if (row.kind === "tronstats-names") return setTronstatsNames(false);
     const stock = stockText(row);
     if (stock !== null) setRow(row, stock);
@@ -651,10 +701,10 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     if (which === "controls") applyLayout(LAYOUTS[0]);
     if (which === "camera") store.setMany(Object.entries(CAMERA_PRESETS[0].values));
     if (which === "hud") {
-      setRubberGlow(true);
-      setAliveCount(false);
-      setKillFeed(true);
-      setClassicKillFeed(false);
+      pSetRubberGlow(true);
+      pSetAliveCount(false);
+      pSetKillFeed(true);
+      pSetClassicKillFeed(false);
     }
     // the clip settings (page settings of this device); the recording and its space stay as the player set them
     if (which === "replays") {
@@ -1061,7 +1111,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         // Recent games: a page setting of this device, given to the client as RECORD_LOCAL by App
         const on = recordOn();
         return (
-          <RowShell {...common} changed={on} onReset={() => setRecordOn(false)}>
+          <RowShell {...common} changed={on !== recordOnByDefault()} onReset={() => setRecordOn(recordOnByDefault())}>
             <Switch id={row.id} on={on} onChange={(x) => setRecordOn(x)} />
           </RowShell>
         );
@@ -1248,6 +1298,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
                 const next = x === "classic" ? "classic" : "modern";
                 if (next === hudStyle) return;
                 if (next === "classic") store.setMany(Object.entries(CLASSIC_HUD_VALUES));
+                routeSetting("rc.hudStyle", next);
                 setHudStyle(next);
               }}
             />
@@ -1288,22 +1339,22 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         );
       case "rubber-glow":
         return (
-          <RowShell {...common} changed={!glowOn} onReset={() => setRubberGlow(true)}>
-            <Switch id={row.id} on={glowOn} onChange={setRubberGlow} />
+          <RowShell {...common} changed={!glowOn} onReset={() => pSetRubberGlow(true)}>
+            <Switch id={row.id} on={glowOn} onChange={pSetRubberGlow} />
           </RowShell>
         );
       // MODERN's kill feed (settings/hudStyle.ts): a page choice, on by default; off, its events show in the chat
       case "kill-feed":
         return (
-          <RowShell {...common} changed={!feedOn} onReset={() => setKillFeed(true)}>
-            <Switch id={row.id} on={feedOn} onChange={setKillFeed} />
+          <RowShell {...common} changed={!feedOn} onReset={() => pSetKillFeed(true)}>
+            <Switch id={row.id} on={feedOn} onChange={pSetKillFeed} />
           </RowShell>
         );
       // CLASSIC's kill feed (settings/hudStyle.ts): a page choice, off by default (CLASSIC stays as it was)
       case "kill-feed-classic":
         return (
-          <RowShell {...common} changed={classicFeedOn} onReset={() => setClassicKillFeed(false)}>
-            <Switch id={row.id} on={classicFeedOn} onChange={setClassicKillFeed} />
+          <RowShell {...common} changed={classicFeedOn} onReset={() => pSetClassicKillFeed(false)}>
+            <Switch id={row.id} on={classicFeedOn} onChange={pSetClassicKillFeed} />
           </RowShell>
         );
       // the tronstats nicknames in the game (platform/nicknames.ts): a page choice, off by default
@@ -1316,8 +1367,8 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
       // MODERN's alive count (settings/hudStyle.ts): a page choice, off by default
       case "alive-count":
         return (
-          <RowShell {...common} changed={aliveOn} onReset={() => setAliveCount(false)}>
-            <Switch id={row.id} on={aliveOn} onChange={setAliveCount} />
+          <RowShell {...common} changed={aliveOn} onReset={() => pSetAliveCount(false)}>
+            <Switch id={row.id} on={aliveOn} onChange={pSetAliveCount} />
           </RowShell>
         );
       // CLASSIC's HUD on the desktop client (settings/hudChoice.ts): the 0.2.9 HUD or a 0.4 HUD
@@ -1473,6 +1524,11 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
           </div>
         );
       }
+      // the player's own keys; a touch device has no keys
+      case "my-controls":
+        // nor a game without the CONTROL_n actions (an older client)
+        if (TOUCH || !actions.some((a) => a.name === "CONTROL_1")) return null;
+        return <MyControls key={row.id} store={store} bindings={bindings} capture={capture} notes={notes} onCapture={setCapture} />;
       case "every-setting":
         return (
           <EverySetting
@@ -1496,6 +1552,9 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
               </button>
               <button className="st-act" type="button" data-nav="" onClick={() => fileRef.current?.click()}>
                 {t("settings.file.import")}
+              </button>
+              <button className="st-act" type="button" id="settings-paste-open" data-nav="" onClick={() => openPaste("")}>
+                {t("settings.file.paste")}
               </button>
               <button className="st-act" type="button" data-nav="" onClick={() => setConfirm("all")}>
                 {confirm === "all" ? t("settings.file.resetAllSure") : t("settings.file.resetAll")}
@@ -1564,6 +1623,23 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
           noteFrameRateSetting("SHOW_FPS", store.get("SHOW_FPS").value);
         }}
       />
+    );
+  } else if (profileView && activeProfile && !query.trim()) {
+    body = (
+      <div className="st-tabview st-found" id="settings-profile-rows">
+        <section className="st-group">
+          <h3 className="st-group-head">{t("settings.band.rows")}</h3>
+          {profileRows(profiles).map((p) =>
+            renderRow(
+              p,
+              <>
+                <span className="st-where-tab">{tabTitle(p.tab)}</span>
+                {p.group.head && <span className="st-where-group">{t(headKey(p.group.head))}</span>}
+              </>
+            )
+          )}
+        </section>
+      </div>
     );
   } else if (query.trim()) {
     // only rows of the tabs this build shows (the browser has no Interface tab: its rows are the desktop client's)
@@ -1649,6 +1725,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         <h2 className="fr-title st-title" id="settings-title">
           {t("settings.title")}
         </h2>
+        <ProfileSwitch />
         {!TOUCH && (
         <div className="pf-well st-find">
           <label className="pf-key" htmlFor="settings-find">
@@ -1676,17 +1753,12 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
           />
         </div>
         )}
-        {!TOUCH && (
-        <button className="st-act st-paste-act" type="button" id="settings-paste-open" aria-pressed={view === "paste"} onClick={() => (view === "paste" ? setView("tab") : openPaste(""))}>
-          {t("settings.import")}
-        </button>
-        )}
         <SheetClose label={t("settings.title")} onClose={onClose} />
       </header>
 
       <div className="st-tabs" role="tablist" aria-label={t("settings.title")} ref={tabsRef}>
         {SHOWN_TABS.map((x) => {
-          const on = x.id === tab && view === "tab" && !query;
+          const on = x.id === tab && view === "tab" && !query && !(profileView && activeProfile);
           return (
             <button
               key={x.id}
@@ -1698,7 +1770,10 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
               aria-controls={"settings-" + x.id}
               tabIndex={x.id === tab ? 0 : -1}
               data-nav={x.id === tab ? "" : undefined}
-              onClick={() => setTab(x.id)}
+              onClick={() => {
+                setProfileView(false);
+                setTab(x.id);
+              }}
             >
               {t(x.title)}
             </button>
@@ -1706,13 +1781,17 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
         })}
       </div>
 
+      <ProfileBand showing={profileView} onShow={() => setProfileView((x) => !x)} />
+
       <div className="pf-body st-body" ref={bodyRef}>
         <p className="pf-notice" id="settings-notice" role="status" hidden={!notice}>
           {notice || ""}
         </p>
-        <div className="pf-swap" key={view + ":" + (query ? "find" : tab)}>
-          {body}
-        </div>
+        <ProfileMarks.Provider value={markOf}>
+          <div className="pf-swap" key={view + ":" + (query ? "find" : profileView && activeProfile ? "profile" : tab)}>
+            {body}
+          </div>
+        </ProfileMarks.Provider>
       </div>
 
       <footer className="st-foot">
@@ -1774,6 +1853,8 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
 function KEY_ROW_ID(action: string): string {
   const m = /^INSTANT_CHAT_(\d+)$/.exec(action);
   if (m) return "instant-" + m[1];
+  const c = /^CONTROL_(\d+)$/.exec(action);
+  if (c) return controlRowId(Number(c[1]));
   return ALL_ROWS.find((p) => p.row.kind === "keys" && p.row.action === action)?.row.id ?? action.toLowerCase();
 }
 

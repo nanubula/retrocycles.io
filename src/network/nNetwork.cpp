@@ -3929,6 +3929,16 @@ void sn_SendPlanned()
     sn_SendPlanned2( dt );
 }
 
+void sn_PingHold( bool held )
+{
+    sn_pingBreaks.Hold( held, tSysTimeFloat() );
+}
+
+nPingBreakFilter & sn_PingBreakFilter()
+{
+    return sn_pingBreaks;
+}
+
 void sn_Receive(){
     /*
       static bool reentry=false;

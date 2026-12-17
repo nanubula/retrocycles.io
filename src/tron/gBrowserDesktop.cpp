@@ -58,6 +58,7 @@ GNU General Public License for more details.
 #include "nServerInfo.h"
 #include "nSocket.h"
 #include "ePlayer.h"
+#include "eTimer.h"
 #include "gMenus.h"
 #include "rScreen.h"
 #include "rSDL.h"
@@ -1820,7 +1821,8 @@ static void Receive( std::string const & text )
         if ( sg.masterFetching && ( name == "aa_connect" || name.compare( 0, 8, "aa_start" ) == 0 || name == "aa_scene" ) )
             MasterFetchEnd( nMasterFetchPlan::Result_Busy );
         gBrowserApiCall( name, args, isNumber );
-        if ( name == "aa_set_config" || name == "aa_console" || name == "aa_set_binding" || name == "aa_unbind" || name == "aa_import_config" )
+        if ( name == "aa_set_config" || name == "aa_console" || name == "aa_set_binding" || name == "aa_unbind" || name == "aa_import_config" ||
+             name == "aa_hold_config" || name == "aa_release_config" || name == "aa_restore_holds" )
         {
             if ( name == "aa_set_config" && args.size() > 0 )
             {
@@ -2304,6 +2306,12 @@ void gBrowserHostFrameBegin( gBrowserFrameKind )
                 sg.refocus = true;
         }
     }
+
+    // minimized or hidden: no ping samples, a fresh clock sync on the return (eTimer.h se_ClientHidden), from the window's
+    // flags once a frame; the window's events may not say the return (gArmagetron.cpp filter). Once per real return: it
+    // does nothing while the state stays
+    if ( sr_window && !gClipViewer::Viewer() )
+        se_ClientHidden( ( SDL_GetWindowFlags( sr_window ) & ( SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN ) ) != 0 );
 
     gVideoExport::Frame();
     if ( sg.appReadyBy > 0 && tRealSysTimeFloat() > sg.appReadyBy )

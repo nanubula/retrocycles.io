@@ -255,8 +255,11 @@ struct Typed
     double changedAt;
     // the text's scroll in its field, in pixels
     REAL scroll;
+    // when the line opened, when the game last drew it (-1: not yet), and whether the bug report heard it was not
+    double openedAt, drawnAt;
+    bool missNoted;
 
-    Typed(): text( NULL ), cursor( NULL ), selectFrom( NULL ), console( false ), lastCursor( -1 ), changedAt( 0 ), scroll( 0 ) {}
+    Typed(): text( NULL ), cursor( NULL ), selectFrom( NULL ), console( false ), lastCursor( -1 ), changedAt( 0 ), scroll( 0 ), openedAt( 0 ), drawnAt( -1 ), missNoted( false ) {}
 };
 Typed sg_typed;
 
@@ -360,6 +363,7 @@ bool TypedLine( tString const * text, int const * cursor, int const * selectFrom
     sg_typed.selectFrom = selectFrom;
     sg_typed.console = console;
     sg_typed.changedAt = tRealSysTimeFloat();
+    sg_typed.openedAt = sg_typed.changedAt;
     if ( console )
         GatherSettings();
     else
@@ -367,11 +371,44 @@ bool TypedLine( tString const * text, int const * cursor, int const * selectFrom
     return true;
 }
 
+// the line a menu item gave TypedLine (`text`) shows as the game draws it (gChatLineShown); the item draws the classic
+// line when not. Also not when the line it gave is no longer the one here (another line's close took it away)
+bool TypedLineShown( tString const * text )
+{
+    char const * reason = NULL;
+    if ( !gHudChatActive() )
+        reason = "off";
+    else if ( !text || sg_typed.text != text )
+        reason = "lineLost";
+    else if ( !gChatLineShown( sg_typed.openedAt, sg_typed.drawnAt, tRealSysTimeFloat() ) )
+        reason = "notDrawn";
+    if ( !reason )
+        return true;
+    // once per line, for a bug report: "CHAT: line skipped reason=R, classic line shown"
+    if ( sg_typed.text == text && !sg_typed.missNoted )
+    {
+        sg_typed.missNoted = true;
+        tConsole::DiagnosticLine( "CHAT", std::string( "line skipped reason=" ) + reason + ", classic line shown" );
+    }
+    else if ( sg_typed.text != text )
+    {
+        static double noted = -1;
+        double const now = tRealSysTimeFloat();
+        if ( noted < 0 || now - noted > 10 || now < noted )
+        {
+            noted = now;
+            tConsole::DiagnosticLine( "CHAT", std::string( "line skipped reason=" ) + reason + ", classic line shown" );
+        }
+    }
+    return false;
+}
+
 struct TypedHook
 {
     TypedHook()
     {
         se_typedLineHook = &TypedLine;
+        se_typedLineShownHook = &TypedLineShown;
         se_typedKeyHook = &gHudChatSuggestKey;
     }
 };
@@ -693,7 +730,6 @@ void DrawLine( LineShown const & shown )
     glColor4f( 1, 1, 1, 1 );
 }
 
-LineShown sg_lineShown;
 }
 
 bool gHudChatActive()
@@ -836,6 +872,11 @@ void gHudChatScroll( int dir )
     gChatPage( sg_paging, sg_lines, gChatPageable( sg_lines, !FeedUp() ), AtRest( now, false ).size(), PAGE_STEP, dir );
 }
 
+bool gHudChatPagedBack()
+{
+    return gHudChatActive() && sg_typed.text == NULL && Paged( tRealSysTimeFloat() );
+}
+
 void gHudChatDraw( int width, int height )
 {
     // TEXT_OUT is the classic console's: these lines stand for the page's, which show whatever it says
@@ -964,17 +1005,10 @@ void gHudChatLineDraw( int width, int height )
     if ( sg_suggest.Showing() != gSuggest::Nothing )
         shown.suggest = sg_suggest.Version();
 
-    static rDisplayList list;
-    if ( !( shown == sg_lineShown ) )
-    {
-        sg_lineShown = shown;
-        list.Clear();
-    }
-    if ( !list.Call() )
-    {
-        rDisplayListFiller filler( list );
-        DrawLine( shown );
-    }
+    // drawn as it is each frame, no display list: it changes every half second anyway (the caret), and a list is the one
+    // thing on some setups (NATIVE_FRAME_DIRECT 1 has real lists) that the line went through
+    DrawLine( shown );
+    typed.drawnAt = now;
 }
 
 #else
@@ -985,6 +1019,7 @@ void gHudChatSay( ePlayerNetID *, tString const & ) {}
 void gHudChatConsole( std::string const &, gFeedEvent const * ) {}
 void gHudChatDraw( int, int ) {}
 void gHudChatScroll( int ) {}
+bool gHudChatPagedBack() { return false; }
 bool gHudChatTyping() { return false; }
 void gHudChatLineDraw( int, int ) {}
 bool gHudChatSuggestKey( int, bool, tString &, int &, int ) { return false; }

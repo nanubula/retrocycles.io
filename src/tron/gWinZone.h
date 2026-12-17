@@ -326,9 +326,9 @@ tFunction & tFunction::SetSlope( REAL const & slope )
 }
 
 #ifdef AA_GLES2
-//! the browser attract scene (gScene.cpp) draws its zones flat: ZONE_HEIGHT, read and set
-REAL sg_BrowserZoneHeight();
-void sg_BrowserSetZoneHeight( REAL height );
+//! the browser attract scene (gScene.cpp) draws its zones flat: this height in place of ZONE_HEIGHT,
+//! which stays the player's; < 0 draws ZONE_HEIGHT again
+void sg_BrowserSceneZoneHeight( REAL height );
 #endif
 
 #endif

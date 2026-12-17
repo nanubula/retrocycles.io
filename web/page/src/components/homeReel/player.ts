@@ -288,9 +288,13 @@ export class ReelPlayer {
   }
 
   private undress() {
+    // the holds end with their values back (platform/replay.ts putBack)
     for (const [name, value] of this.own) {
-      this.aa.setConfig(name, value);
-      this.aa.releaseConfig?.(name);
+      if (this.aa.restoreConfig) this.aa.restoreConfig(name, value);
+      else {
+        this.aa.setConfig(name, value);
+        this.aa.releaseConfig?.(name);
+      }
     }
     this.own.clear();
     this.dressed = false;

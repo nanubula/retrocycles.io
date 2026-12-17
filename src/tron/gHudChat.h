@@ -50,6 +50,9 @@ void gHudChatConsole( std::string const & line, gFeedEvent const * event );
 //! classic console does not scroll then (gBrowserApi.cpp, su_browserMessScrollHook)
 void gHudChatScroll( int dir );
 
+//! the lines are paged back by the scroll keys and still held (gHudChatScroll( 0 ) takes them back to the newest)
+bool gHudChatPagedBack();
+
 //! draws the lines in the whole window, `width` x `height` pixels, in the window's -1..1 coordinates
 void gHudChatDraw( int width, int height );
 

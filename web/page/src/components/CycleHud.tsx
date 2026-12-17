@@ -43,6 +43,12 @@ function meterMix(left: number): string {
   return `color-mix(in oklab, var(--meter-warn) ${Math.round((left / 0.5) * 25) * 4}%, var(--meter-danger))`;
 }
 
+// the brake's colour for the share left: bright blue at full, dimming
+// toward empty; in steps of 4 %, as the rubber's (gHudModern.cpp draws the same)
+function brakeMix(left: number): string {
+  return `color-mix(in oklab, var(--brake-full) ${Math.round(left * 25) * 4}%, var(--brake-dim))`;
+}
+
 // the rail's cells for a server's CYCLE_RUBBER: one cell a unit up to ten (5
 // rubber, 5 cells); above ten, cells of 5, 10, 25, 50... units, the smallest step that keeps them at
 // ten or fewer, with a tick inside every unit (every fifth of the cell above 10-unit cells). A
@@ -154,6 +160,8 @@ export const CycleHud = memo(function CycleHud({ aa, brakes = true, players = []
     put("brake", share, () => {
       if (brakeFill.current) brakeFill.current.style.transform = "scaleX(" + share + ")";
     });
+    const brakeColour = brakeMix(brake);
+    put("brakeMix", brakeColour, () => brakeFill.current?.style.setProperty("--brake-mix", brakeColour));
     const percent = Math.round(brake * 100);
     if (figures) put("brakeText", percent, () => write(brakeText.current, String(percent)));
     const speed = Math.round(cycle.speed);

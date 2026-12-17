@@ -275,17 +275,32 @@ public:
     //! a receive at this time (sn_Receive, once a frame)
     void Receive( nTimeRolling now )
     {
+        nTimeRolling const gap = now - lastReceive_;
+        if ( held_ )
+        {
+            lastReceive_ = now;
+            return;
+        }
         // a gap is a stall when it is long and also long for this client: a client that runs under 4 fps all the
         // time still measures its ping
-        nTimeRolling const gap = now - lastReceive_;
         if ( gap > maxGap_ && gap > 4 * averageGap_ )
             breakFrom_ = lastReceive_;
         averageGap_ += ( ( gap < 1 ? gap : 1 ) - averageGap_ ) * .2;
         lastReceive_ = now;
     }
     //! whether the ack of a message first sent at this time measures the network
-    bool Usable( nTimeRolling firstSent ) const { return firstSent > breakFrom_; }
+    bool Usable( nTimeRolling firstSent ) const { return !held_ && firstSent > breakFrom_; }
+    //! the loop runs from a slow background timer (a hidden browser tab), or at full rate again: its acks wait for the
+    //! next tick, and its gaps are no measure of the gaps it has at full rate. No acks while held, and none of what was
+    //! sent before its end
+    void Hold( bool held, nTimeRolling now )
+    {
+        held_ = held;
+        breakFrom_ = now;
+        lastReceive_ = now;
+    }
 private:
+    bool held_ = false;
     static constexpr nTimeRolling maxGap_ = .25; //!< a longer gap between receives is a stall
     nTimeRolling lastReceive_ = 0;
     nTimeRolling breakFrom_ = -1E30;             //!< when the last stall began
@@ -669,6 +684,12 @@ void sn_Delay();
 
 // process the messages from all hosts and send acks
 void sn_Receive();
+
+//! the client's loop runs from a slow background timer (a hidden browser tab), or at full rate again: the ping takes
+//! no samples meanwhile (nPingBreakFilter::Hold)
+void sn_PingHold( bool held );
+//! the filter sn_Receive and the acks use (for the tests)
+nPingBreakFilter & sn_PingBreakFilter();
 
 // receive and process data from control socket (used on master server to ping servers)
 extern void sn_ReceiveFromControlSocket();

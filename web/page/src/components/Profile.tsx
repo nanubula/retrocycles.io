@@ -342,10 +342,10 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
     });
   };
 
-  const setHandle = (handle: string) =>
+  const setHandle = (handle: string, newsEmails?: boolean) =>
     apiUrl &&
     run(async () => {
-      const next = await api.chooseHandle(apiUrl, handle);
+      const next = await api.chooseHandle(apiUrl, handle, newsEmails);
       setPlatformUser(next);
       // a name the page gave, kept while the handle was only suggested, becomes the handle
       onName(signedInName(playing, next.handle));
@@ -869,7 +869,15 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       );
     else if (view === "verify") body = <Verified state={verify} error={error} onDone={() => go("home")} />;
     else if (view === "handle")
-      body = <HandleForm {...common} suggested={account?.handle ?? user?.handle ?? ""} authority={authority} onSubmit={setHandle} />;
+      body = (
+        <HandleForm
+          {...common}
+          suggested={account?.handle ?? user?.handle ?? ""}
+          authority={authority}
+          offerNews={!DISCORD && !!account?.email && account.newsEmailsAsk === true}
+          onSubmit={setHandle}
+        />
+      );
     else if (view === "account" && user && !user.isGuest)
       body = (
         <AccountView

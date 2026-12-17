@@ -1279,6 +1279,7 @@ void   ePlayer::DeleteConfitems(){
 }
 
 uActionPlayer *ePlayer::se_instantChatAction[MAX_INSTANT_CHAT];
+uActionPlayer *ePlayer::se_controlAction[MAX_MY_CONTROLS];
 
 static const tString& se_UserName()
 {
@@ -1641,8 +1642,10 @@ se_BrowserChatOpenHook * se_browserChatOpenHook = NULL;
 se_BrowserAuthHook * se_browserAuthHook = NULL;
 double se_loginTypedAt = -1;
 se_BrowserScoresHook * se_browserScoresHook = NULL;
+se_BrowserControlHook * se_browserControlHook = NULL;
 se_ScoresDrawnHook * se_scoresDrawnHook = NULL;
 se_TypedLineHook * se_typedLineHook = NULL;
+se_TypedLineShownHook * se_typedLineShownHook = NULL;
 se_ChatHandoverHook * se_chatHandoverHook = NULL;
 se_TypedKeyHook * se_typedKeyHook = NULL;
 
@@ -4523,7 +4526,13 @@ public:
             MyMenu()->Exit();
         }
 #endif
-        if ( !drawn_ )
+        // the classic line when the game does not draw it, also when the game said it would and did not (se_typedLineShownHook)
+        bool shown = drawn_;
+#ifdef AA_PAGE_HOST
+        if ( shown && se_typedLineShownHook )
+            shown = (*se_typedLineShownHook)( content );
+#endif
+        if ( !shown )
             uMenuItemStringWithHistory::Render( x, y, alpha, selected );
     }
 
@@ -4677,7 +4686,19 @@ struct eConsoleChatHook
 static eConsoleChatHook const se_consoleChatHook;
 #endif
 
+// CONTROL_n's keys down (ePlayer::Act: one press, one step)
+static bool se_controlDown[MAX_MY_CONTROLS];
+
+void se_ControlKeysUp()
+{
+    for ( int i = 0; i < MAX_MY_CONTROLS; ++i )
+        se_controlDown[i] = false;
+}
+
 void se_ChatState(ePlayerNetID::ChatFlags flag, bool cs){
+    // a chat line, the console or a menu opens: a control key's release may go to it, not to Act
+    if ( cs )
+        se_ControlKeysUp();
     for(int i=se_PlayerNetIDs.Len()-1;i>=0;i--)
     {
         ePlayerNetID *p = se_PlayerNetIDs[i];
@@ -4713,6 +4734,8 @@ static void do_chat(){
 
         se_chatter=se_chatterPlanned;
         se_chatterPlanned=NULL;
+        // whatever ends the line, an exception too: the chat key opens a line again (it does nothing while se_chatter is set)
+        struct ChatterReset { ~ChatterReset() { se_chatter = NULL; se_chatterPlanned = NULL; } } chatterReset;
         eTypedLine line( ePlayerNetID::ChatFlags_Chat );
 
         sr_con.SetHeight(15,false);
@@ -4772,6 +4795,15 @@ static nSettingItem<bool> se_allowControlDuringChatConf("ALLOW_CONTROL_DURING_CH
 
 uActionPlayer se_toggleSpectator("TOGGLE_SPECTATOR", -7);
 
+// CONTROL_n's n (1..MAX_MY_CONTROLS), 0 for any other action
+static int se_ControlNumber( uAction * act )
+{
+    for ( int i = 0; i < MAX_MY_CONTROLS; ++i )
+        if ( act == ePlayer::se_controlAction[i] )
+            return i + 1;
+    return 0;
+}
+
 bool ePlayer::Act(uAction *act,REAL x){
     eGameObject *object=NULL;
 
@@ -4789,6 +4821,20 @@ bool ePlayer::Act(uAction *act,REAL x){
         if(x>0) {
             chat( this );
         }
+        return true;
+    }
+    else if ( int n = se_ControlNumber( act ) )
+    {
+        // one press, one step: a key held (or the system's repeat of it) does nothing more
+        // (se_ControlKeysUp forgets a key whose release went elsewhere: else the next press would only be its release)
+        bool const press = x > 0 && !se_controlDown[n - 1];
+        se_controlDown[n - 1] = x > 0;
+#ifdef AA_PAGE_HOST
+        if ( press && !se_chatter && se_browserControlHook )
+            (*se_browserControlHook)( n );
+#else
+        (void)press;
+#endif
         return true;
     }
     else{
@@ -4919,6 +4965,18 @@ void ePlayer::Init(){
         //,desc,       "Issues a special instant chat macro.");
     }
 
+    for(i=MAX_MY_CONTROLS-1;i>=0;i--){
+        tString id;
+        id << "CONTROL_" << i+1;
+        tOutput desc;
+        desc.SetTemplateParameter(1, i+1);
+        desc << "$input_my_control_text";
+        tOutput help;
+        help.SetTemplateParameter(1, i+1);
+        help << "$input_my_control_help";
+        ePlayer::se_controlAction[i]=tNEW(uActionPlayer) (id, desc, help, 100);
+    }
+
 
     for(i=MAX_VIEWPORTS-1;i>=0;i--){
         tString id;
@@ -4934,6 +4992,8 @@ void ePlayer::Exit(){
     int i;
     for(i=MAX_INSTANT_CHAT-1;i>=0;i--)
         tDESTROY(ePlayer::se_instantChatAction[i]);
+    for(i=MAX_MY_CONTROLS-1;i>=0;i--)
+        tDESTROY(ePlayer::se_controlAction[i]);
 
     for(i=MAX_VIEWPORTS-1;i>=0;i--)
         tDESTROY(vpbtp[i]);

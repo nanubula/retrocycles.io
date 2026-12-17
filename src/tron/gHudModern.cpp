@@ -67,6 +67,8 @@ Colour const INK = Rgb( 0xf2, 0xf4, 0xf7 ), INK_REST = Rgb( 0xb3, 0xbf, 0xcf );
 Colour const OK = Rgb( 0x3e, 0xe0, 0x7a ), WARN = Rgb( 0xff, 0xb5, 0x47 ), DANGER = Rgb( 0xff, 0x5a, 0x5f );
 Colour const TRACK = Rgb( 142, 156, 176, .22f ), TRACK_EDGE = Rgb( 4, 6, 9, .6f ), TICK = Rgb( 4, 6, 9, .55f );
 Colour const HAIRLINE = Rgb( 142, 156, 176, .3f );
+// the brake left: bright blue at full, dimming toward empty (hud.css --brake-*)
+Colour const BRAKE_FULL = Rgb( 0x4d, 0xa3, 0xff ), BRAKE_DIM = Rgb( 0x2b, 0x5f, 0x9e );
 // the alive count's sides: the player's team in blue, the enemies in red, whatever the teams' colours
 Colour const SIDE_TEAM = Rgb( 0x4d, 0x9d, 0xff ), SIDE_ENEMIES = Rgb( 0xff, 0x5a, 0x5f );
 
@@ -358,7 +360,9 @@ void Draw( Values const & v )
         Colour const brakeColour = v.braking ? INK : brakeLow ? WARN : INK_REST;
         text.Add( brakeKey, railX, mid3 - 13 * hu * labelLine * .5f + 13 * hu * labelBase, brakeColour );
         Track( canvas, barX, mid3 - 5 * hu, barW, 10 * hu );
-        canvas.Rect( barX, mid3 - 5 * hu, barW * v.brake, 10 * hu, brakeColour );
+        // the fill: white while braking, amber when low, else blue by the share left in the page's 4 % steps (CycleHud brakeMix)
+        Colour const brakeFill = v.braking || brakeLow ? brakeColour : Mix( BRAKE_FULL, BRAKE_DIM, std::floor( Clamp01( v.brake ) * 25 + .5f ) / 25 );
+        canvas.Rect( barX, mid3 - 5 * hu, barW * v.brake, 10 * hu, brakeFill );
         {
             REAL const base = mid3 - 10 * hu + 20 * hu * figureBase;
             REAL const x = figureRight - brakeSmall.Width();

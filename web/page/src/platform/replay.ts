@@ -121,12 +121,18 @@ export function aaReplayEngine(aa: Aa, hooks: { began(): void; idle?(): void }):
       // an older bundle: the value is saved as set, as before
     }
   };
+  // the hold ends with its value back (restoreConfig): set live only if no hold came after it (a settings profile turned
+  // on meanwhile keeps its value; the game's holds end in any order)
   const putBack = (name: string, value: string) => {
-    aa.setConfig(name, value);
     try {
-      aa.releaseConfig?.(name);
+      if (aa.restoreConfig) aa.restoreConfig(name, value);
+      else {
+        aa.setConfig(name, value);
+        aa.releaseConfig?.(name);
+      }
     } catch {
       // as hold()
+      aa.setConfig(name, value);
     }
   };
   // the settings look() changed and their values before

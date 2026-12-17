@@ -534,3 +534,10 @@ void eLag::Timestep( REAL dt )
 {
     se_clientLag.Timestep( dt );
 }
+
+// the lag the server reported while the client's loop ticked slowly (a hidden browser tab) was the tick's: it would
+// keep the clock ahead for up to LAG_SLOW_TIME after the return
+void eLag::ResetClient()
+{
+    se_clientLag = nClientLag();
+}

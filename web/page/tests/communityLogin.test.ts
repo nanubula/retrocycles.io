@@ -2,7 +2,7 @@
 // servers see it, which requests are for it, and which are answered at once, asked about first, or left to the prompt.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { answerFor, asksFor, communityChoiceOf, communityLoginOf, joinLoginWanted, keptAnswerFor, loginLineOf, loginNameOf, ownAuthorityRequest, playAsWanted, teamStepOf } from "../src/platform/communityLogin.ts";
+import { TEAM_CHANGE_GAP_MS, answerFor, asksFor, communityChoiceOf, communityLoginOf, joinLoginWanted, keptAnswerFor, loginLineOf, loginNameOf, ownAuthorityRequest, playAsWanted, refusedLoginStep, teamAgainWanted, teamStepOf } from "../src/platform/communityLogin.ts";
 import type { PlatformConfig, PlatformUser } from "../src/platform/types.ts";
 
 const config = (authority: string, communityAuthority?: string) => ({ apiVersion: "1", authority, communityAuthority, features: {} }) as unknown as PlatformConfig;
@@ -203,4 +203,22 @@ test("play as: the account in use clears a linked ID; off and an unknown list ch
   assert.deepEqual(playAsWanted({ kind: "linked", login: "b@ct" }, ids), { gid: "b@ct" });
   assert.equal(playAsWanted({ kind: "off" }, ids), null);
   assert.equal(playAsWanted({ kind: "linked", login: "a@forums" }, null), null);
+});
+
+test("no team chosen again right after a team change", () => {
+  assert.ok(!teamAgainWanted(10_000, 10_000 + TEAM_CHANGE_GAP_MS - 1));
+  assert.ok(teamAgainWanted(10_000, 10_000 + TEAM_CHANGE_GAP_MS));
+  assert.ok(teamAgainWanted(0, 1_000_000));
+});
+
+test("a login the game refuses: the page's own at a join ends, no chat; the player's press gets the chat", () => {
+  // a server older than 0.2.8 (aa.login false), the page's own login: no "/login name@forums" in a chat
+  assert.equal(refusedLoginStep({ auto: true, hasLogin: true, requestWaiting: false }), "failed");
+  // a password request waits: its prompt is the login, for both
+  assert.equal(refusedLoginStep({ auto: true, hasLogin: true, requestWaiting: true }), "wait");
+  assert.equal(refusedLoginStep({ auto: false, hasLogin: true, requestWaiting: true }), "wait");
+  // LOG IN pressed: the chat with the line
+  assert.equal(refusedLoginStep({ auto: false, hasLogin: true, requestWaiting: false }), "chat");
+  // a client with no aa.login: the /login line is its only way
+  assert.equal(refusedLoginStep({ auto: true, hasLogin: false, requestWaiting: false }), "chat");
 });

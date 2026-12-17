@@ -2,7 +2,7 @@
 // focused row fills near-black with the 4u ink bar (settings.css). Every control takes the keys
 // the desktop menus taught (Left / Right change the value, Enter acts) and the pointer; Up and
 // Down are the sheet's (they move between rows), so the controls let them bubble.
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { CAMERA_LIMITS, REFERENCE_SPEED, type SliderRow } from "../../settings/schema";
 import { num, t as tr, type PlainKey } from "../../i18n";
 import { CYCLE_REAR, CYCLE_SIDE, CYCLE_TOP } from "./cycleShapes";
@@ -32,9 +32,17 @@ interface ShellProps {
   children: ReactNode;
 }
 
+// what a settings profile that is on (settings/profiles.ts) says about a row: it sets the row (the marker, MAIN's value
+// and USE MAIN), or the row cannot be in a profile ("Same in every profile"); null: nothing (no profile on). The sheet
+// provides it by the row's id
+export type ProfileMark = { main: string; onMain(): void } | "same" | null;
+export const ProfileMarks = createContext<(rowId: string) => ProfileMark>(() => null);
+
 export function RowShell({ id, label, changed, onReset, disabled, note, hint, wide, tab, children }: ShellProps) {
+  const mark = useContext(ProfileMarks)(id);
+  const set = mark && mark !== "same" ? mark : null;
   return (
-    <div className={"st-row" + (wide ? " is-wide" : "") + (disabled ? " is-off" : "")} id={"st-" + id} data-row={id}>
+    <div className={"st-row" + (wide ? " is-wide" : "") + (disabled ? " is-off" : "") + (set ? " is-profile" : "")} id={"st-" + id} data-row={id}>
       <span className="st-key" id={"st-" + id + "-key"}>
         {label}
         {tab && <span className="st-where">{tab}</span>}
@@ -50,7 +58,21 @@ export function RowShell({ id, label, changed, onReset, disabled, note, hint, wi
           </button>
         ) : null}
       </span>
-      {hint && <p className="st-hint">{hint}</p>}
+      {(hint || mark === "same") && (
+        <p className="st-hint">
+          {hint}
+          {hint && mark === "same" ? " " : null}
+          {mark === "same" && tr("settings.profile.same")}
+        </p>
+      )}
+      {set && (
+        <p className="st-hint st-main-line">
+          <span>{tr("settings.profile.mainValue", { value: set.main })}</span>
+          <button className="pf-row-act" type="button" onClick={set.onMain}>
+            {tr("settings.profile.followMain")}
+          </button>
+        </p>
+      )}
     </div>
   );
 }

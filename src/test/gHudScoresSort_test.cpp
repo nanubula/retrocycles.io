@@ -212,6 +212,74 @@ TEST_SUITE("gHudScoresSort")
         CHECK( outlook->rgb == 0xffff00 );
     }
 
+    TEST_CASE("a replay: the teams take the players they have (gScoreTeamMax), so a free-for-all has no heads")
+    {
+        // live: the server's limit, a team game before its teams fill
+        CHECK( gScoreTeamMax( 4, 1, false ) == 4 );
+        // a replay: the record's teams as they are, not the local TEAM_MAX_PLAYERS
+        CHECK( gScoreTeamMax( 3, 1, true ) == 1 );
+        CHECK( gScoreTeamMax( 3, 2, true ) == 2 );
+
+        std::vector< gScoreEntry > players;
+        players.push_back( Player( 1, "a", 4, 7 ) );
+        players.back().teamMax = gScoreTeamMax( 3, 1, true );
+        players.push_back( Player( 2, "b", 6, 8 ) );
+        players.back().teamMax = gScoreTeamMax( 3, 1, true );
+        std::vector< gScoreGroup > const groups = gScoreGroups( players );
+        REQUIRE( groups.size() == 1 );
+        CHECK_FALSE( groups[0].team );
+    }
+
+    TEST_CASE("a team game (a team takes more than one player): split while every team has one player, each with a head")
+    {
+        std::vector< gScoreEntry > players;
+        players.push_back( Player( 1, "a", 4, 7, 4 ) );
+        players.back().teamMax = 4;
+        players.back().teamB = 0;
+        players.push_back( Player( 2, "b", 6, 8, 6 ) );
+        players.back().teamMax = 4;
+        players.push_back( Player( 3, "c", 5 ) );
+        std::vector< gScoreGroup > const groups = gScoreGroups( players );
+        REQUIRE( groups.size() == 3 );
+        CHECK( groups[0].team );
+        CHECK( groups[0].name == "Team 8" );
+        CHECK_FALSE( groups[1].team ); // no team: no head
+        CHECK( groups[2].team );
+        CHECK( groups[2].name == "Team 7" );
+        CHECK( groups[2].b == 0 ); // the team's own colour
+
+        // laid out: both heads; one player says PLAYER
+        gScoreTable table;
+        table.players = players;
+        gScoreLayout const layout = gScoreLay( table, gScoreWords(), 1280, 720, FONT, &Measure );
+        CHECK( Find( layout, "TEAM 7" ) );
+        CHECK( Find( layout, "TEAM 8" ) );
+        CHECK( Find( layout, "1 PLAYER" ) );
+    }
+
+    TEST_CASE("the swatch and the name take the colour the cycle is drawn in")
+    {
+        std::vector< gScoreEntry > players;
+        players.push_back( Player( 1, "a", 4, 7, 4 ) );
+        players.back().drawRgb = 0x285ad2;
+        players.back().teamB = 0;
+        players.push_back( Player( 2, "b", 2, 7, 4 ) );
+        players.back().teamB = 0;
+        gScoreTable table;
+        table.players = players;
+        gScoreLayout const layout = gScoreLay( table, gScoreWords(), 1280, 720, FONT, &Measure );
+        gScoreText const * a = Find( layout, "a" );
+        gScoreText const * b = Find( layout, "b" );
+        REQUIRE( a );
+        REQUIRE( b );
+        CHECK( a->rgb == gFeedReadable( 0x285ad2 ) );
+        CHECK( b->rgb == 0xffff00 ); // without one, the team's
+        bool swatch = false;
+        for ( size_t i = 0; i < layout.rects.size(); ++i )
+            swatch = swatch || layout.rects[i].rgb == 0x285ad2;
+        CHECK( swatch );
+    }
+
     TEST_CASE("names in the page's order: letters without case first, then lower case first")
     {
         CHECK( gScoreNameBefore( "alpha", "Bravo" ) );

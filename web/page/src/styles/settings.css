@@ -46,7 +46,7 @@ body.is-settings-look .frame::before { opacity: 0; }
    page, and its numbers read through the sheet there (5/5 behind RESET PLAYER). The foot is solid in a game */
 .pf.st.is-game .st-foot { background: rgb(8, 11, 16); }
 
-/* ---- the plate: SETTINGS, FIND, PASTE --------------------------------------- */
+/* ---- the plate: SETTINGS, PROFILE, FIND, close ------------------------------ */
 
 .st-plate {
   align-items: center;
@@ -95,8 +95,6 @@ body.is-settings-look .frame::before { opacity: 0; }
 .st-act-ink { color: var(--ink); font-weight: 600; }
 .st-act-mark { width: calc(16 * var(--u)); height: calc(16 * var(--u)); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; stroke-linejoin: miter; }
 
-.st-paste-act { flex: none; height: calc(50 * var(--u)); }
-.st-paste-act[aria-pressed="true"] { border-color: var(--ink-quiet); color: var(--ink); }
 
 /* ---- the tab row ------------------------------------------------------------ */
 
@@ -884,7 +882,6 @@ body.is-settings-look .frame::before { opacity: 0; }
   .st-plate { flex-wrap: wrap; gap: 10px; padding: 16px 16px 0; }
   .st-title { font-size: 26px; }
   .pf-well.st-find { order: 3; flex-basis: 100%; max-width: none; height: 44px; margin-left: 0; }
-  .st-paste-act { height: 36px; margin-left: auto; font-size: 13px; }
   .st-tabs { gap: calc(20px * var(--st-tab-fit, 1)); margin: 9px 16px 0; }
   .st-tab { font-size: calc(14px * var(--st-tab-fit, 1)); padding-bottom: 10px; }
   .st-body { padding: 0 16px 6px; }
@@ -976,7 +973,7 @@ body.is-settings-look .frame::before { opacity: 0; }
 /* a well's ground stays under the transparent input */
 .cin.is-coloured:has(> .st-text) { background: rgba(4, 6, 9, 0.96); }
 
-/* the close cell after PASTE; the find already takes the free space */
+/* the close cell after FIND; the find already takes the free space */
 .st-plate .sheet-x { margin-left: 0; }
 /* ...and the find gives way to it rather than pushing the head past the sheet's right line */
 .pf-well.st-find { min-width: 0; }
@@ -1007,3 +1004,138 @@ body.is-settings-look .frame::before { opacity: 0; }
   .st.is-touch .st-tabs { gap: 10px; }
   .st.is-touch .st-tab { letter-spacing: 0.04em; font-size: 13px; }
 }
+
+/* ---- settings profiles and My controls ---------------
+   The sheet's own grammar: the PROFILE switch is a small act in the plate with a menu under it, the band a quiet line
+   under the tabs, a profile's rows a small square in --st-profile before the key and MAIN's value under it */
+
+.st { --st-profile: #f3bd45; }
+
+.st-profile { position: relative; flex: none; }
+/* PROFILE small over the name: the plate keeps room for FIND */
+.st-profile-act { display: inline-grid; grid-template-columns: auto auto; grid-template-rows: auto auto; align-items: center; column-gap: calc(10 * var(--u)); row-gap: calc(3 * var(--u)); height: calc(50 * var(--u)); padding: 0 calc(12 * var(--u)) 0 calc(14 * var(--u)); text-align: left; }
+.st-profile-key { grid-column: 1; grid-row: 1; font-size: calc(11 * var(--u)); letter-spacing: 0.14em; color: var(--ink-quiet); }
+.st-profile-name { grid-column: 1; grid-row: 2; max-width: calc(140 * var(--u)); overflow: hidden; text-overflow: ellipsis; font-size: calc(17 * var(--u)); color: var(--ink); font-weight: 600; }
+.st-profile-act .st-profile-chev { grid-column: 2; grid-row: 1 / 3; }
+.st-profile-act.is-profile .st-profile-name { color: var(--st-profile); }
+.st-profile-chev { width: calc(16 * var(--u)); height: calc(16 * var(--u)); color: var(--ink-quiet); }
+.st-profile-act[aria-expanded="true"] .st-profile-chev { transform: rotate(180deg); }
+/* the plate holds the switch too: the find keeps room for a word */
+.pf-well.st-find { min-width: calc(120 * var(--u)); }
+.st-plate:has(.st-profile) { gap: calc(14 * var(--u)); }
+
+.st-pmenu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6 * var(--u));
+  left: 0;
+  min-width: calc(260 * var(--u));
+  padding: calc(6 * var(--u)) 0;
+  border: 1px solid var(--cell-line);
+  background: rgb(6, 9, 13);
+  box-shadow: 0 calc(10 * var(--u)) calc(30 * var(--u)) rgba(0, 0, 0, 0.55);
+}
+
+.st-pmenu-item {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  width: 100%;
+  margin: 0;
+  padding: calc(11 * var(--u)) calc(18 * var(--u));
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font-label);
+  font-size: calc(18 * var(--u));
+  line-height: 1.1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-rest);
+}
+.st-pmenu-item:hover,
+.st-pmenu-item:focus { background: rgba(4, 6, 9, 0.96); color: var(--ink); outline: none; box-shadow: inset calc(4 * var(--u)) 0 0 var(--ink); }
+.st-pmenu-item.is-on { color: var(--ink); font-weight: 600; }
+.st-pmenu-item.is-ink { color: var(--ink); font-weight: 600; }
+.st-pmenu-mark { flex: none; width: calc(8 * var(--u)); height: calc(8 * var(--u)); border: 1px solid var(--ink-quiet); }
+.st-pmenu-item.is-on .st-pmenu-mark { border-color: var(--ink); background: var(--ink); }
+.st-pmenu-icon { width: calc(14 * var(--u)); height: calc(14 * var(--u)); margin: 0 calc(-3 * var(--u)); }
+.st-pmenu-line { height: 1px; margin: calc(6 * var(--u)) 0; background: var(--hairline); }
+.st-pmenu-say { margin: 0; padding: calc(10 * var(--u)) calc(18 * var(--u)); font-family: var(--font-ui); font-size: calc(15 * var(--u)); color: var(--ink-quiet); }
+.st-pmenu-name { display: flex; align-items: center; gap: calc(8 * var(--u)); padding: calc(6 * var(--u)) calc(10 * var(--u)) calc(6 * var(--u)) calc(18 * var(--u)); }
+.st-pmenu-name .st-text { width: auto; flex: 1 1 auto; min-width: 0; }
+.st-pmenu-name .st-pmenu-item { width: auto; padding-left: calc(10 * var(--u)); padding-right: calc(10 * var(--u)); }
+
+/* the band: the scope of every edit while a profile is on */
+.st-band {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: calc(18 * var(--u));
+  row-gap: calc(4 * var(--u));
+  margin: 0 calc(34 * var(--u)) 0 calc(38 * var(--u));
+  padding: calc(10 * var(--u)) calc(10 * var(--u)) calc(10 * var(--u)) calc(18 * var(--u));
+  border-bottom: 1px solid var(--hairline);
+  box-shadow: inset calc(3 * var(--u)) 0 0 var(--st-profile);
+  background: rgba(243, 189, 69, 0.06);
+}
+.st-band-say { flex: 1 1 auto; font-family: var(--font-ui); font-size: calc(15 * var(--u)); line-height: 1.4; color: var(--ink-rest); }
+.st-band-act { margin: 0; padding: 0; border: 0; background: none; cursor: pointer; font-family: var(--font-label); font-size: calc(15 * var(--u)); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-rest); }
+.st-band-act:hover,
+.st-band-act:focus,
+.st-band-act[aria-pressed="true"] { color: var(--ink); outline: none; text-decoration: underline; text-underline-offset: calc(5 * var(--u)); }
+
+/* a row the profile sets */
+.st-row.is-profile > .st-key::before {
+  content: "";
+  display: inline-block;
+  width: calc(8 * var(--u));
+  height: calc(8 * var(--u));
+  margin: 0 calc(10 * var(--u)) 0 calc(-18 * var(--u) + 5 * var(--u));
+  vertical-align: 0.15em;
+  background: var(--st-profile);
+}
+.st-main-line { display: flex; align-items: baseline; gap: calc(16 * var(--u)); margin-top: 0; text-transform: none; }
+.st-main-line > span { font-family: var(--font-label); font-size: calc(14 * var(--u)); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-rest); }
+.st-main-line .pf-row-act { padding: 0; font-size: calc(15 * var(--u)); color: var(--ink-rest); }
+
+/* MY CONTROLS: a control's row (its name, what it does under it, its keys and EDIT) */
+.st-mine-name { display: block; }
+.st-mine-sum { display: block; margin-top: calc(4 * var(--u)); font-size: calc(14 * var(--u)); letter-spacing: 0.08em; color: var(--ink-quiet); }
+.st-mine-ctl { display: flex; align-items: center; gap: calc(10 * var(--u)); }
+.st-mine-ctl .st-act { height: calc(44 * var(--u)); }
+.st-mine-adds { display: flex; flex-wrap: wrap; gap: calc(8 * var(--u)); }
+.st-mine-one.is-open > .st-row { background: rgba(4, 6, 9, 0.6); }
+
+/* the editor, under its row, set in like the instant chats */
+.st-mine-edit { margin: 0 0 calc(14 * var(--u)) calc(18 * var(--u)); padding-left: calc(14 * var(--u)); border-left: 1px solid var(--hairline); }
+.st-step { margin-top: calc(8 * var(--u)); }
+.st-step.is-dragged { opacity: 0.5; }
+.st-step > .st-row:first-child .st-key { color: var(--ink); }
+.st-step-head { display: inline-flex; align-items: center; gap: calc(10 * var(--u)); }
+.st-step-grip {
+  width: calc(10 * var(--u));
+  height: calc(18 * var(--u));
+  cursor: grab;
+  background: radial-gradient(circle, var(--ink-quiet) 1.2px, transparent 1.6px) 0 0 / calc(5 * var(--u)) calc(6 * var(--u));
+}
+.st-step-sub { display: inline-block; padding-left: calc(20 * var(--u)); font-size: calc(17 * var(--u)); }
+.st-step-acts { display: flex; align-items: center; justify-content: flex-end; gap: calc(8 * var(--u)); }
+.st-step-acts .st-text { width: calc(220 * var(--u)); }
+.st-icon-act { width: calc(44 * var(--u)); justify-content: center; padding: 0; }
+.st-icon-act svg { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
+.st-icon-act:disabled { opacity: 0.35; cursor: default; }
+.st-console { width: 100%; height: auto; min-height: calc(70 * var(--u)); padding-top: calc(9 * var(--u)); padding-bottom: calc(9 * var(--u)); resize: vertical; font-size: calc(17 * var(--u)); line-height: 1.35; }
+.st-mine-foot { display: flex; flex-wrap: wrap; align-items: center; gap: calc(8 * var(--u)); padding: calc(12 * var(--u)) 0 0; }
+.st-mine-gap { flex: 1 1 auto; }
+
+/* the setting picker: FIND, limited to the rows a control may set */
+.st-pick { padding: calc(10 * var(--u)) 0 calc(10 * var(--u)) calc(18 * var(--u)); border-bottom: 1px solid var(--hairline); }
+.pf-well.st-pick-find { max-width: none; margin-left: 0; }
+.st-pick-list { display: flex; flex-direction: column; margin-top: calc(6 * var(--u)); }
+.st-pick-item { display: flex; justify-content: space-between; gap: calc(16 * var(--u)); margin: 0; padding: calc(10 * var(--u)) calc(14 * var(--u)); border: 0; border-bottom: 1px solid var(--hairline); background: none; cursor: pointer; text-align: left; font-family: var(--font-label); font-size: calc(18 * var(--u)); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-rest); }
+.st-pick-item:hover,
+.st-pick-item:focus { background: rgba(4, 6, 9, 0.96); color: var(--ink); outline: none; box-shadow: inset calc(4 * var(--u)) 0 0 var(--ink); }
+.st-pick-tab { font-size: calc(13 * var(--u)); letter-spacing: 0.1em; color: var(--ink-quiet); }

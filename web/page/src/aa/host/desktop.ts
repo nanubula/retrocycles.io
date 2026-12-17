@@ -18,12 +18,14 @@ import { masterNote, type MasterListener, type MasterServer } from "./interface"
 import type { CommunityServer } from "../../platform/communityList";
 import { heldRoundEvent } from "../../platform/heldModel";
 import { heldSeen } from "../../platform/heldGame";
+import { HeldValues } from "../holds";
 
 interface ConfigItem {
   name: string;
   value: string;
   savable: boolean;
   writable: boolean;
+  saved?: string; // held: the value user.cfg keeps (the game's holds, the replay's and the scene's too)
 }
 
 interface Binding {
@@ -131,8 +133,21 @@ export function startDesktop(module: EmscriptenModule): void {
     replayText = JSON.stringify(replay);
   };
   const config = new Map<string, ConfigItem>();
-  // the values holdConfig keeps for the export (the account sync's copy) while the page changes them for a while
-  const heldConfig = new Map<string, string>();
+  // the page's holds ("" the page, "profile" a settings profile) as the game stacks them (tConfItemBase::Hold), so the
+  // export (the account sync's copy) and getConfig's `saved` answer before the game says; the game's own word (an
+  // item's `saved` in _boot and _config) goes first, as it knows the replay's and the scene's holds too
+  const holds = new HeldValues();
+  let holdVersion = 0; // _boot: 2 when the game ends holds in any order and restores (aa_hold_version)
+  const setLive = (key: string, value: string) => {
+    const item = config.get(key);
+    if (item) config.set(key, { ...item, value });
+  };
+  const savedOf = (item: ConfigItem) => item.saved ?? holds.saved(item.name);
+  // a game start puts the page's held values back and ends their holds (gBrowserConnect, gBrowserStartLocal); a
+  // profile's stay
+  const endPageHolds = () => {
+    for (const [key, value] of holds.releaseKind("", true)) setLive(key, value);
+  };
   // the key names with the player's layout (gKeyLayout.h): from the boot, and again when the layout changes (_keys). Two
   // names with one number keep the first for the number
   const symOfCode = new Map<string, number>();
@@ -172,12 +187,14 @@ export function startDesktop(module: EmscriptenModule): void {
         return 0;
       }
       send("aa_connect", url, ice);
+      endPageHolds();
       optimistic({ state: "connecting", url, reason: "" });
       return 1;
     },
     aa_disconnect: () => send("aa_disconnect"),
     aa_start_local: () => {
       send("aa_start_local");
+      endPageHolds();
       optimistic({ state: "local", url: "", reason: "" });
       return 1;
     },
@@ -267,7 +284,7 @@ export function startDesktop(module: EmscriptenModule): void {
     },
     aa_get_config: (name: string) => {
       const item = config.get(name.toUpperCase());
-      return item ? JSON.stringify({ ...item, requiredLevel: "Owner" }) : "null";
+      return item ? JSON.stringify({ ...item, saved: savedOf(item), requiredLevel: "Owner" }) : "null";
     },
     aa_set_config: (name: string, value: string) => {
       const key = name.toUpperCase();
@@ -286,19 +303,29 @@ export function startDesktop(module: EmscriptenModule): void {
     },
     aa_save_config: () => send("aa_save_config"),
     // an older game does not know these: it ignores them (and saves what the page set, as before)
-    aa_hold_config: (name: string) => {
+    aa_hold_config: (name: string, kind?: string) => {
       const key = name.toUpperCase();
       const item = config.get(key);
       if (!item) return 0;
-      if (!heldConfig.has(key)) heldConfig.set(key, item.value);
-      send("aa_hold_config", key);
+      const k = kind === "profile" ? "profile" : "";
+      holds.hold(key, k, item.value);
+      send("aa_hold_config", key, k);
       return 1;
     },
-    aa_release_config: (name: string) => {
+    // restore: an older game (holdVersion 0) ignores it, and aa_api.js's restoreConfig set the value itself
+    aa_release_config: (name: string, kind?: string, restore?: number) => {
       const key = name.toUpperCase();
-      heldConfig.delete(key);
-      send("aa_release_config", key);
+      const k = kind === "profile" ? "profile" : "";
+      const back = holds.release(key, k, !!restore && holdVersion >= 2);
+      if (back !== null) setLive(key, back);
+      send("aa_release_config", key, k, restore ? 1 : 0);
     },
+    aa_restore_holds: (kind: string) => {
+      const k = kind === "profile" ? "profile" : "";
+      for (const [key, value] of holds.releaseKind(k, true)) setLive(key, value);
+      send("aa_restore_holds", k);
+    },
+    aa_hold_version: () => holdVersion,
     aa_get_bindings: () => JSON.stringify(bindings),
     aa_get_actions: () => actionsText,
     aa_set_binding: (action: string, player: number, sym: number) => {
@@ -363,7 +390,7 @@ export function startDesktop(module: EmscriptenModule): void {
     // user.cfg's shape, from the mirror: what the game would write, minus what it keeps only in the file
     aa_export_config: () => {
       let text = "";
-      for (const item of config.values()) if (item.savable) text += item.name + " " + (heldConfig.get(item.name) ?? item.value) + "\n";
+      for (const item of config.values()) if (item.savable) text += item.name + " " + (savedOf(item) ?? item.value) + "\n";
       for (const b of bindings) text += "KEYBOARD " + b.keysym + " PLAYER_BIND " + b.action + " " + b.player + "\n";
       return text;
     },
@@ -552,6 +579,7 @@ export function startDesktop(module: EmscriptenModule): void {
         const boot = JSON.parse(json);
         setState(JSON.stringify(boot.state));
         applyConfig(boot.config);
+        holdVersion = Number(boot.holdVersion) || 0;
         bindings = boot.bindings;
         actionsText = JSON.stringify(boot.actions);
         votesText = JSON.stringify(boot.votes);

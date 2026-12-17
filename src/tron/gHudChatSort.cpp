@@ -453,6 +453,14 @@ size_t HeldStart( gChatPaging const & paging, std::vector< gChatLine > const & l
 }
 }
 
+bool gChatLineShown( double openedAt, double drawnAt, double now, double grace, double stale )
+{
+    // a clock that went back counts as just now
+    if ( now < openedAt || now - openedAt <= grace )
+        return true;
+    return drawnAt >= openedAt && now - drawnAt <= stale;
+}
+
 std::string gChatDrawNote::Note( char const * why, size_t lines, bool typed, double now )
 {
     std::string const r = why ? why : "";

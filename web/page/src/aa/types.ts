@@ -21,6 +21,7 @@ export interface AaTeam {
   color: [number, number, number];
   players: number;
   humans: number;
+  maxPlayers?: number; // the most players the team takes (TEAM_MAX_PLAYERS as the server sends it); absent from older bundles
   locked?: boolean; // only invited players may join; absent from older bundles
   joinable: boolean; // the player may join now (not full, the teams' balance allows it, not locked)
   current: boolean;
@@ -32,6 +33,9 @@ export interface AaPlayer {
   name: string;
   coloredName: string;
   color: [number, number, number];
+  // the colour its cycle is drawn in, 0..255: in a team, the player's own blended with the team's
+  // (ePlayerNetID::Color); absent from older bundles
+  drawColor?: [number, number, number];
   score: number;
   team: string | null;
   teamId: number | null;
@@ -294,6 +298,8 @@ export interface AaConfigItem {
   savable: boolean;
   writable: boolean;
   requiredLevel?: string;
+  // a held item's saved value (holdConfig: what user.cfg and exportConfig keep, the player's own); absent: not held
+  saved?: string;
 }
 
 export type AudioState = "none" | "suspended" | "running" | "closed";
@@ -321,6 +327,9 @@ export interface Aa {
   persistence: "idbfs" | "memfs" | "none";
   connect(url: string, options?: ConnectOptions): boolean;
   platformLogin(token: string): boolean;
+  // the game's own login (the classic menu's Login): the server gets the ID in an AuthWanted message, no chat line, and
+  // asks for the password with an authRequest. Absent on an older game
+  login?(globalId: string): boolean;
   // answer the pending authRequest; the wasm scrambles the password before it leaves
   auth(username: string, password: string): boolean;
   authCancel(): boolean;
@@ -394,8 +403,14 @@ export interface Aa {
   setConfig(name: string, value: string): boolean;
   // a value set for a while (a replay's HUD and look): saves, exportConfig and a quit keep the value it has now until
   // releaseConfig, or until a game starts; setConfig changes the value meanwhile. Absent: an older bundle
-  holdConfig?(name: string): boolean;
-  releaseConfig?(name: string): void;
+  // kind "profile": a settings profile's hold (settings/profiles.ts), which a game start keeps
+  holdConfig?(name: string, kind?: "profile"): boolean;
+  // restore: the value from before the hold back live (holdVersion 2; only if no hold came after this one)
+  releaseConfig?(name: string, kind?: "profile" | "", restore?: boolean): void;
+  // ends a hold with its value back: restore where the game can (holdVersion 2), else value set first, then released
+  restoreConfig?(name: string, value: string | null, kind?: "profile" | ""): void;
+  restoreHolds?(kind: "profile"): void; // every hold of the kind ends, its values back (holdVersion 2)
+  holdVersion?(): number; // 2: holds end in any order, restore, getConfig's `saved`; 0 an older game
   // every configuration value whose name starts with prefix (commands like SAY left out)
   listConfig(prefix: string): AaConfigItem[];
   saveConfig(): void;
