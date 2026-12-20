@@ -12,6 +12,11 @@ const SETTING: Record<InterfacePart, string> = {
 };
 
 // the desktop client's webview says so before the first script runs (src/tron/gPageHostWin32.cpp)
+// the desktop client on macOS (its web view says Macintosh)
+export function isMacDesktop(): boolean {
+  return isDesktop() && typeof navigator !== "undefined" && /Macintosh|Mac OS X/.test(navigator.userAgent);
+}
+
 export function isDesktop(): boolean {
   return typeof window !== "undefined" && !!(window as unknown as { __rcDesktop?: unknown }).__rcDesktop;
 }

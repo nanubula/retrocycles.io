@@ -25,7 +25,7 @@ import { platformState } from "../platform/session";
 import { chooseCookies, useCookieChoice } from "../googleTag";
 import { CLASSIC_HUD_VALUES, noteFrameRateSetting, setAliveCount, setClassicKillFeed, setHudStyle, setKillFeed, setRubberGlow, useAliveCount, useClassicKillFeed, useHudStyle, useKillFeed, useRubberGlow } from "../settings/hudStyle";
 import { HUD_029, classicHudChoice, classicHudOptions, classicHudValues, is04 } from "../settings/hudChoice";
-import { hostCockpitsCheck, hostQuit, isDesktop, onHostCockpits, onHostDisplays, type HostCockpit, type HostDisplay } from "../aa/host/interface";
+import { hostCockpitsCheck, hostQuit, isDesktop, isMacDesktop, onHostCockpits, onHostDisplays, type HostCockpit, type HostDisplay } from "../aa/host/interface";
 import { DISPLAY_AUTO, RATE_AUTO, displayChoice, displayOptions, refreshChoice, refreshOptions } from "../settings/displayChoice";
 import { COMMUNITY_LOGIN_KEY, type CommunityChoice } from "../platform/communityLogin";
 import { plainGid } from "../platform/gameNames";
@@ -849,6 +849,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     if (when && (value(when.name) === when.value) === !!when.not) return null;
     if (row.desktopOnly && !isDesktop()) return null;
     if (row.browserOnly && isDesktop()) return null;
+    if (row.notMac && isMacDesktop()) return null;
     // the game's own readouts: only under CLASSIC; MODERN draws its own
     if (row.classicHud && hudStyle !== "classic") return null;
     // and the page's own, only under MODERN

@@ -62,6 +62,8 @@ interface RowBase {
   desktopOnly?: boolean;
   // only in the browser (the setting is in the browser build only: UNCAPPED_FPS, gBrowserWasm.cpp)
   browserOnly?: boolean;
+  // not in the desktop client on macOS (its fullscreen keeps the display's mode: rSDL3.cpp)
+  notMac?: boolean;
   // on the desktop client, shown while this says so in place of showWhen (the frame cap: no UNCAPPED_FPS there)
   deskShowWhen?: { name: string; value: string; not?: boolean };
 }
@@ -778,7 +780,7 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           { kind: "fullscreen", id: "fullscreen", label: "settings.row.fullscreen", keywords: ["full screen", "f11"] },
           // fullscreen's display and refresh rate (rScreen.cpp; 0.4's settings, settings/displayChoice.ts)
           { kind: "fullscreen-display", id: "fullscreen-display", label: "settings.row.fullscreen-display", hint: "settings.row.fullscreen-display.hint", desktopOnly: true, keywords: ["armagetron_display_index", "monitor", "screen", "second monitor", "display"] },
-          { kind: "refresh-rate", id: "refresh-rate", label: "settings.row.refresh-rate", hint: "settings.row.refresh-rate.hint", desktopOnly: true, keywords: ["armagetron_refresh_rate", "hz", "144", "240", "monitor", "display mode"] },
+          { kind: "refresh-rate", id: "refresh-rate", label: "settings.row.refresh-rate", hint: "settings.row.refresh-rate.hint", desktopOnly: true, notMac: true, keywords: ["armagetron_refresh_rate", "hz", "144", "240", "monitor", "display mode"] },
           yes("window-borderless", "WINDOW_BORDERLESS", "0", { hint: "settings.row.window-borderless.hint", desktopOnly: true, keywords: ["borderless", "title bar", "frame", "windowed"] })
         ]
       }

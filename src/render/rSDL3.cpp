@@ -780,10 +780,12 @@ static bool sr_FullscreenMode( SDL_DisplayID display, int w, int h, SDL_DisplayM
 
 // fullscreen with a display mode: NATIVE_FULLSCREEN_EXCLUSIVE, or a refresh rate the display does not run at now. Never
 // while the page may need to show
-static bool sr_TakesMode( SDL_DisplayID display )
+// On macOS fullscreen stays borderless: a display mode leaves ANGLE's layer at the desktop's contents scale, and the
+// frame then fills only the bottom-left quarter of the screen (a 2x Retina desktop, a 1x mode). The display keeps its
+// own refresh rate.
+static bool sr_TakesMode( SDL_DisplayID )
 {
-    SDL_DisplayMode const * desktop = SDL_GetDesktopDisplayMode( display );
-    return sr_FullscreenUsesMode( sr_SDL3ExclusiveFullscreen, currentScreensetting.refreshRate, desktop ? desktop->refresh_rate : 0.0f );
+    return false;
 }
 
 static bool sr_WantsMode( SDL_DisplayID display )
