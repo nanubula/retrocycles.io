@@ -35,10 +35,17 @@ sdl_sum() {
   esac
 }
 # fetch <url> <file> <sha256>: the file, or the build stops. Three tries: a SourceForge mirror can refuse the connection.
+# fetch URL FILE SHA256 [SECOND_URL]: the second URL is tried when the first fails or sends other bytes
 fetch() {
-  for _ in 1 2 3; do wget -q -O "$2" "$1" && break; rm -f "$2"; sleep 5; done
-  [ -s "$2" ] || { echo "download failed: $1"; exit 1; }
-  echo "$3  $2" | sha256sum -c --quiet - || { echo "wrong sha256: $1"; exit 1; }
+  local url
+  for url in "$1" ${4:+"$4"}; do
+    rm -f "$2"
+    for _ in 1 2 3; do wget -q -O "$2" "$url" && break; rm -f "$2"; sleep 5; done
+    [ -s "$2" ] || { echo "download failed: $url"; continue; }
+    echo "$3  $2" | sha256sum -c --quiet - && return 0
+    echo "wrong sha256: $url"
+  done
+  exit 1
 }
 SDL=${SDL:-2}
 TEST_BUILD=${TEST_BUILD:-0}
@@ -69,7 +76,7 @@ mkdir -p $D/include $D/lib/pkgconfig $D/bin /tmp/deps
 cd /tmp/deps
 # each library once per version: a file .<name>-<version> in $D says which one the volume holds
 if [ ! -f $D/.zlib-$ZLIB_VER ]; then
-  fetch https://zlib.net/fossils/zlib-$ZLIB_VER.tar.gz zlib-$ZLIB_VER.tar.gz $ZLIB_SUM; tar xzf zlib-$ZLIB_VER.tar.gz; cd zlib-$ZLIB_VER
+  fetch https://zlib.net/fossils/zlib-$ZLIB_VER.tar.gz zlib-$ZLIB_VER.tar.gz $ZLIB_SUM https://github.com/madler/zlib/releases/download/v$ZLIB_VER/zlib-$ZLIB_VER.tar.gz; tar xzf zlib-$ZLIB_VER.tar.gz; cd zlib-$ZLIB_VER
   make -f win32/Makefile.gcc PREFIX=$H- BINARY_PATH=$D/bin INCLUDE_PATH=$D/include LIBRARY_PATH=$D/lib install > /tmp/zlib.log 2>&1 || { tail -20 /tmp/zlib.log; exit 1; }
   rm -f $D/lib/libz.dll.a $D/.libpng-* $D/.libcurl-* $D/.libxml2-* $D/.freetype-*
   touch $D/.zlib-$ZLIB_VER
