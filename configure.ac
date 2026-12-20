@@ -634,9 +634,9 @@ case "$target" in
         SYS_GLU_LIB=""
         dnl not with --enable-gles: ANGLE's entry points come from SDL at run time (rGLES2Native.h), and Apple's OpenGL would answer the game's gl* calls
         test x$build_regular = xfalse || test x$enable_gles = xyes || LIBS="$LIBS -framework OpenGL"
-        dnl the desktop client: the password store (tCredentialStore.cpp) and the page host (gPageHostMac.mm)
+        dnl the desktop client: the password store (tCredentialStore.cpp), the page host (gPageHostMac.mm) and ANGLE's layer (rMacLayer.mm)
         LIBS="$LIBS -framework Security -framework CoreFoundation"
-        test x$build_regular = xfalse || LIBS="$LIBS -framework Cocoa -framework WebKit"
+        test x$build_regular = xfalse || LIBS="$LIBS -framework Cocoa -framework WebKit -framework QuartzCore -framework CoreGraphics"
         CXXFLAGS="${CXXFLAGS} -DGL_SILENCE_DEPRECATION"
         unset OBJC
         macosx=true

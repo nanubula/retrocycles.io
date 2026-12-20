@@ -443,7 +443,7 @@ body.is-settings-look .frame::before { opacity: 0; }
 
 /* ---- key cells -------------------------------------------------------------- */
 
-.st-keys { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: calc(8 * var(--u)); }
+.st-keys { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: calc(8 * var(--u)); max-width: calc(400 * var(--u)); } /* past about 4 keys the row wraps, so the action name keeps its width */
 
 .st-keycell {
   display: inline-flex;
@@ -909,7 +909,7 @@ body.is-settings-look .frame::before { opacity: 0; }
   .st-instant.is-texts .st-row { grid-template-columns: 32px minmax(0, 1fr); column-gap: 8px; }
   .st-instant.is-texts .st-key { line-height: 40px; }
   .st-instant.is-texts .st-ctl { grid-column: 2; grid-row: 1; }
-  .st-keys { justify-content: flex-start; }
+  .st-keys { justify-content: flex-start; max-width: none; }
   .st-keycell { height: 36px; font-size: 13px; }
   .st-keyx,
   .st-keyplus { width: 14px; height: 14px; }
@@ -1109,27 +1109,89 @@ body.is-settings-look .frame::before { opacity: 0; }
 .st-mine-adds { display: flex; flex-wrap: wrap; gap: calc(8 * var(--u)); }
 .st-mine-one.is-open > .st-row { background: rgba(4, 6, 9, 0.6); }
 
+/* ADD A CONTROL's question: the picker's lines under it */
+.st-ask-q { margin: calc(2 * var(--u)) 0 calc(4 * var(--u)); font-family: var(--font-label); font-size: calc(18 * var(--u)); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
+
 /* the editor, under its row, set in like the instant chats */
 .st-mine-edit { margin: 0 0 calc(14 * var(--u)) calc(18 * var(--u)); padding-left: calc(14 * var(--u)); border-left: 1px solid var(--hairline); }
-.st-step { margin-top: calc(8 * var(--u)); }
-.st-step.is-dragged { opacity: 0.5; }
-.st-step > .st-row:first-child .st-key { color: var(--ink); }
-.st-step-head { display: inline-flex; align-items: center; gap: calc(10 * var(--u)); }
-.st-step-grip {
-  width: calc(10 * var(--u));
-  height: calc(18 * var(--u));
-  cursor: grab;
-  background: radial-gradient(circle, var(--ink-quiet) 1.2px, transparent 1.6px) 0 0 / calc(5 * var(--u)) calc(6 * var(--u));
-}
-.st-step-sub { display: inline-block; padding-left: calc(20 * var(--u)); font-size: calc(17 * var(--u)); }
-.st-step-acts { display: flex; align-items: center; justify-content: flex-end; gap: calc(8 * var(--u)); }
-.st-step-acts .st-text { width: calc(220 * var(--u)); }
-.st-icon-act { width: calc(44 * var(--u)); justify-content: center; padding: 0; }
-.st-icon-act svg { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
-.st-icon-act:disabled { opacity: 0.35; cursor: default; }
+.st-mine .st-act:disabled { opacity: 0.35; cursor: default; }
 .st-console { width: 100%; height: auto; min-height: calc(70 * var(--u)); padding-top: calc(9 * var(--u)); padding-bottom: calc(9 * var(--u)); resize: vertical; font-size: calc(17 * var(--u)); line-height: 1.35; }
 .st-mine-foot { display: flex; flex-wrap: wrap; align-items: center; gap: calc(8 * var(--u)); padding: calc(12 * var(--u)) 0 0; }
 .st-mine-gap { flex: 1 1 auto; }
+.st-vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* the press table: a line per press (its number and its menu at the left), a column per setting; wider than the sheet,
+   it scrolls sideways in its own box */
+.st-press-box { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--cell-line) transparent; }
+.st-press-box::-webkit-scrollbar { height: calc(8 * var(--u)); }
+.st-press-box::-webkit-scrollbar-thumb { background: var(--cell-line); }
+.st-press { min-width: 100%; border-collapse: collapse; }
+.st-press th,
+.st-press td { padding: calc(8 * var(--u)) calc(18 * var(--u)) calc(8 * var(--u)) 0; border-bottom: 1px solid var(--hairline); text-align: left; vertical-align: middle; white-space: nowrap; }
+.st-press thead th { padding-top: calc(14 * var(--u)); padding-bottom: calc(6 * var(--u)); vertical-align: bottom; font-family: var(--font-label); font-size: calc(14 * var(--u)); font-weight: 400; line-height: 1.1; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-quiet); }
+.st-press-head { display: inline-flex; align-items: center; gap: calc(4 * var(--u)); }
+.st-press-x { display: inline-flex; margin: 0; padding: calc(4 * var(--u)); border: 0; background: none; cursor: pointer; color: var(--ink-quiet); opacity: 0.7; }
+.st-press-x svg { width: calc(12 * var(--u)); height: calc(12 * var(--u)); }
+.st-press-x:hover,
+.st-press-x:focus { color: var(--ink); opacity: 1; outline: none; }
+.st-press-x:focus-visible { box-shadow: inset 0 calc(-2 * var(--u)) 0 var(--ink); }
+.st-press .st-press-n { width: 1%; padding-left: calc(12 * var(--u)); padding-right: calc(16 * var(--u)); font-family: var(--font-label); font-size: calc(20 * var(--u)); font-weight: 400; font-variant-numeric: tabular-nums; color: var(--ink-quiet); }
+.st-press-id { display: flex; align-items: center; gap: calc(8 * var(--u)); }
+.st-press-num { min-width: calc(14 * var(--u)); }
+/* an older control's step name, small */
+.st-press-name { max-width: calc(90 * var(--u)); overflow: hidden; text-overflow: ellipsis; font-size: calc(13 * var(--u)); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-quiet); }
+.st-press-more { display: inline-flex; align-items: center; justify-content: center; width: calc(32 * var(--u)); height: calc(32 * var(--u)); margin: 0; padding: 0; border: 1px solid transparent; background: none; cursor: pointer; color: var(--ink-quiet); transition: color 140ms ease-out, border-color 140ms ease-out; }
+.st-press-more svg { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
+.st-press-more:hover,
+.st-press-more:focus,
+.st-press-more[aria-expanded="true"] { border-color: var(--cell-line); color: var(--ink); outline: none; }
+.st-press-more:focus-visible { border-color: var(--ink); }
+.st-press-line:focus-within .st-press-more { color: var(--ink-rest); }
+/* its menu stands over the sheet, out of the table's scroll box */
+.st-pmenu.st-press-menu { position: fixed; top: auto; z-index: 30; min-width: calc(250 * var(--u)); }
+.st-press-menu .st-pmenu-item { font-size: calc(16 * var(--u)); }
+.st-press-menu .st-pmenu-item:disabled { cursor: default; color: var(--ink-quiet); opacity: 0.5; background: none; box-shadow: none; }
+/* the number stays at the left too, so a line scrolled sideways still says which press it is */
+.st-press tbody .st-press-n { position: sticky; left: 0; z-index: 1; background: rgba(9, 12, 17, 0.97); }
+
+/* the line with the focus: the sheet's focus bar on its number */
+.st-press-line { transition: background-color 140ms ease-out; }
+.st-press-line:focus-within { background: rgba(4, 6, 9, 0.97); }
+.st-press-line:focus-within > .st-press-n { color: var(--ink); background: rgba(4, 6, 9, 0.97); box-shadow: inset calc(4 * var(--u)) 0 0 var(--ink); }
+.st-press-line:focus-within .st-line-tick { background: var(--ink); }
+.st-press-line:focus-within .st-chev { color: var(--ink-rest); }
+
+/* the cells' controls, at a cell's size */
+.st-press .st-switch,
+.st-press .st-seg-opt,
+.st-press .st-choice-val,
+.st-press .st-slider-val { font-size: calc(17 * var(--u)); }
+.st-press .st-seg { flex-wrap: nowrap; justify-content: flex-start; gap: calc(14 * var(--u)); }
+.st-press .st-choice { display: inline-flex; }
+.st-press .st-choice-val { min-width: calc(112 * var(--u)); flex: none; }
+.st-press .st-slider { display: inline-flex; width: auto; gap: calc(12 * var(--u)); }
+.st-press .st-slider-val { min-width: calc(60 * var(--u)); text-align: right; }
+.st-press .st-line { flex: none; width: calc(84 * var(--u)); }
+.st-press .st-text { width: calc(180 * var(--u)); height: calc(38 * var(--u)); }
+.st-press-console .st-console { width: calc(230 * var(--u)); min-height: calc(44 * var(--u)); padding-top: calc(6 * var(--u)); padding-bottom: calc(6 * var(--u)); font-size: calc(15 * var(--u)); }
+
+/* a press that leaves a setting as it is: a quiet dash that sets it */
+.st-press-unset { min-width: calc(60 * var(--u)); height: calc(36 * var(--u)); margin: 0; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; font-family: var(--font-label); font-size: calc(19 * var(--u)); color: var(--ink-quiet); }
+.st-press-unset:hover,
+.st-press-unset:focus { color: var(--ink); outline: none; }
+.st-press-unset:disabled { cursor: default; opacity: 0.4; }
+
+.st-press-adds { padding-top: calc(10 * var(--u)); }
+.st-press-hint { margin: calc(10 * var(--u)) 0 0; }
+/* the line of help over a fresh table */
+.st-press-help { margin: calc(12 * var(--u)) 0 0; color: var(--ink-rest); }
+
+/* GO THROUGH VIEWS OR VALUES: each setting picked or not */
+.st-pick-name { display: inline-flex; align-items: center; gap: calc(12 * var(--u)); }
+.st-pick-box { display: inline-flex; align-items: center; justify-content: center; width: calc(18 * var(--u)); height: calc(18 * var(--u)); border: 1px solid var(--ink-quiet); }
+.st-pick-box svg { width: calc(14 * var(--u)); height: calc(14 * var(--u)); stroke-width: 2.5; }
+.st-pick-item.is-on { color: var(--ink); }
+.st-pick-item.is-on .st-pick-box { border-color: var(--ink); background: var(--ink); color: rgb(6, 9, 13); }
 
 /* the setting picker: FIND, limited to the rows a control may set */
 .st-pick { padding: calc(10 * var(--u)) 0 calc(10 * var(--u)) calc(18 * var(--u)); border-bottom: 1px solid var(--hairline); }
@@ -1138,4 +1200,12 @@ body.is-settings-look .frame::before { opacity: 0; }
 .st-pick-item { display: flex; justify-content: space-between; gap: calc(16 * var(--u)); margin: 0; padding: calc(10 * var(--u)) calc(14 * var(--u)); border: 0; border-bottom: 1px solid var(--hairline); background: none; cursor: pointer; text-align: left; font-family: var(--font-label); font-size: calc(18 * var(--u)); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-rest); }
 .st-pick-item:hover,
 .st-pick-item:focus { background: rgba(4, 6, 9, 0.96); color: var(--ink); outline: none; box-shadow: inset calc(4 * var(--u)) 0 0 var(--ink); }
+.st-pick-game { text-transform: none; letter-spacing: 0.02em; overflow-wrap: anywhere; }
 .st-pick-tab { font-size: calc(13 * var(--u)); letter-spacing: 0.1em; color: var(--ink-quiet); }
+
+/* a key row whose keys wrap: the action name stays level with the first line of keys */
+@media (min-width: 761px) {
+  .st-row:not(.is-wide):has(> .st-ctl > .st-keys) { align-content: center; align-items: start; }
+  .st-row:not(.is-wide):has(> .st-ctl > .st-keys) > .st-key,
+  .st-row:not(.is-wide):has(> .st-ctl > .st-keys) > .st-end { margin-top: calc(8 * var(--u)); }
+}

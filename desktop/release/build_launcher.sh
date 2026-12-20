@@ -2,7 +2,7 @@
 # Builds the launcher (desktop/launcher/launcher.c). Run from the repository root.
 #   build_launcher.sh win   <out.exe>   in aa-win: no console window, the game's icon, nothing but the C runtime
 #   build_launcher.sh linux <out>       in aa-sdl3
-#   build_launcher.sh macos <out>       on a Mac (arm64, macOS 11 and newer); desktop/mac/sign_mac.sh signs it
+#   build_launcher.sh macos <out>       on a Mac (macOS 11 and newer; arm64, or Intel with ARCH=x86_64); desktop/mac/sign_mac.sh signs it
 set -e
 kind=$1; out=$2
 src=desktop/launcher/launcher.c
@@ -25,7 +25,7 @@ linux)
   gcc $flags -s -o "$out" "$src" $state
   ;;
 macos)
-  clang $flags -arch arm64 -mmacosx-version-min=11.0 -framework CoreFoundation -framework Security -o "$out" "$src" $state
+  clang $flags -arch "${ARCH:-arm64}" -mmacosx-version-min=11.0 -framework CoreFoundation -framework Security -o "$out" "$src" $state
   strip -x "$out"
   ;;
 *)

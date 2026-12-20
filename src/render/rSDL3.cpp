@@ -27,12 +27,14 @@ GNU General Public License for more details.
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <deque>
 #include <string>
 #include <string.h>
 #include <vector>
 
 #ifdef __APPLE__
+#include <dlfcn.h>
 #include <string>
 #include <unistd.h>
 #endif
@@ -615,16 +617,50 @@ void sr_SetEventFilter( int ( *filter )( void *, sr_Event * ), void * userdata )
 // *** init ***
 
 #ifdef __APPLE__
+// ANGLE's back end (sr_SDL3Init): EGL_PLATFORM_ANGLE_TYPE_OPENGL_ANGLE or EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE
+static SDL_EGLAttrib const sr_angleOpenGL = 0x320D;
+static SDL_EGLAttrib const sr_angleMetal = 0x3489;
+static SDL_EGLAttrib sr_angleType = sr_angleOpenGL;
+
 // the attributes of eglGetPlatformDisplay; SDL frees the list
-static SDL_EGLAttrib * SDLCALL sr_AngleMetal( void * )
+static SDL_EGLAttrib * SDLCALL sr_AngleAttributes( void * )
 {
     SDL_EGLAttrib * const attributes = static_cast< SDL_EGLAttrib * >( SDL_malloc( 3 * sizeof( SDL_EGLAttrib ) ) );
     if ( !attributes )
         return NULL;
     attributes[0] = 0x3203; // EGL_PLATFORM_ANGLE_TYPE_ANGLE
-    attributes[1] = 0x3489; // EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE
+    attributes[1] = sr_angleType;
     attributes[2] = 0x3038; // EGL_NONE
     return attributes;
+}
+
+// whether Apple's OpenGL has a hardware renderer for a 4.1 core context: a virtual Mac has only the software one.
+// CGLChoosePixelFormat from the OpenGL framework, loaded for this question with its names kept local (its glGetString
+// once stood in for the game's, desktop/mac/README.md); ANGLE's OpenGL back end loads the framework itself
+static bool sr_HardwareOpenGL()
+{
+    void * const framework = dlopen( "/System/Library/Frameworks/OpenGL.framework/OpenGL", RTLD_LAZY | RTLD_LOCAL );
+    if ( !framework )
+        return false;
+    typedef int ( *ChoosePixelFormat )( int const * attributes, void ** format, int * count );
+    typedef int ( *DestroyPixelFormat )( void * format );
+    ChoosePixelFormat const choose = reinterpret_cast< ChoosePixelFormat >( dlsym( framework, "CGLChoosePixelFormat" ) );
+    DestroyPixelFormat const destroy = reinterpret_cast< DestroyPixelFormat >( dlsym( framework, "CGLDestroyPixelFormat" ) );
+    bool found = false;
+    if ( choose && destroy )
+    {
+        // kCGLPFAAccelerated, kCGLPFANoRecovery (no software fallback), kCGLPFAOpenGLProfile kCGLOGLPVersion_GL4_Core
+        int const attributes[] = { 73, 72, 99, 0x4100, 0 };
+        void * format = NULL;
+        int count = 0;
+        if ( choose( attributes, &format, &count ) == 0 && format )
+        {
+            found = true;
+            destroy( format );
+        }
+    }
+    dlclose( framework );
+    return found;
 }
 #endif
 
@@ -671,13 +707,25 @@ int sr_SDL3Init( SDL_InitFlags flags )
     SDL_RemoveEventWatch( &sr_KeymapWatch, NULL );
     SDL_AddEventWatch( &sr_KeymapWatch, NULL );
 #ifdef __APPLE__
-    // ANGLE's default display on macOS is its OpenGL back end, on Apple's deprecated OpenGL (a virtual Mac gets the software
-    // renderer there). The Metal back end, as Chrome asks for it. RC_ANGLE_BACKEND=gl keeps the default, for comparison.
-    char const * const backend = SDL_getenv( "RC_ANGLE_BACKEND" );
-    if ( !backend || SDL_strcmp( backend, "gl" ) != 0 )
+    // ANGLE's OpenGL back end, on Apple's OpenGL (itself on Metal on Apple Silicon): its frames are not held back by
+    // CAMetalLayer's few drawables, as the Metal back end's are (desktop/mac/README.md). A Mac with no hardware OpenGL (a
+    // virtual Mac) gets the Metal back end. RC_ANGLE_BACKEND=gl or metal takes that one, for comparison.
     {
+        char const * const backend = SDL_getenv( "RC_ANGLE_BACKEND" );
+        bool openGL = false;
+        char const * why = "";
+        if ( backend && SDL_strcmp( backend, "gl" ) == 0 )
+            openGL = true, why = "RC_ANGLE_BACKEND";
+        else if ( backend && SDL_strcmp( backend, "metal" ) == 0 )
+            openGL = false, why = "RC_ANGLE_BACKEND";
+        else if ( sr_HardwareOpenGL() )
+            openGL = true, why = "hardware OpenGL";
+        else
+            openGL = false, why = "no hardware OpenGL";
+        sr_angleType = openGL ? sr_angleOpenGL : sr_angleMetal;
+        printf( "NATIVE: ANGLE back end %s (%s)\n", openGL ? "OpenGL" : "Metal", why );
         SDL_GL_SetAttribute( SDL_GL_EGL_PLATFORM, 0x3202 ); // EGL_PLATFORM_ANGLE_ANGLE
-        SDL_EGL_SetAttributeCallbacks( &sr_AngleMetal, NULL, NULL, NULL );
+        SDL_EGL_SetAttributeCallbacks( &sr_AngleAttributes, NULL, NULL, NULL );
     }
 #endif
     return 0;
@@ -793,8 +841,10 @@ SDL_Window * sr_CreateWindow( char const * title, int x, int y, int w, int h, Ui
         x = y = SDL_WINDOWPOS_CENTERED_DISPLAY( display );
     }
 #ifdef __APPLE__
-    // Retina: the drawable has the display's pixels (Info.plist NSHighResolutionCapable, desktop/mac)
-    flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    // Retina: the drawable has the display's pixels (Info.plist NSHighResolutionCapable, desktop/mac), unless NATIVE_RETINA
+    // asks for points (rScreen.cpp): then SDL gives ANGLE's layer a contents scale of 1 and macOS scales the frame up
+    if ( sr_RetinaPixels() )
+        flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #endif
     // a fullscreen window fills the display its place is on
     SDL_PropertiesID const props = SDL_CreateProperties();

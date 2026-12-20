@@ -2,7 +2,7 @@
 // focused row fills near-black with the 4u ink bar (settings.css). Every control takes the keys
 // the desktop menus taught (Left / Right change the value, Enter acts) and the pointer; Up and
 // Down are the sheet's (they move between rows), so the controls let them bubble.
-import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { CAMERA_LIMITS, REFERENCE_SPEED, type SliderRow } from "../../settings/schema";
 import { num, t as tr, type PlainKey } from "../../i18n";
 import { CYCLE_REAR, CYCLE_SIDE, CYCLE_TOP } from "./cycleShapes";
@@ -224,11 +224,25 @@ interface SliderProps {
   row: Pick<SliderRow, "min" | "max" | "step" | "unit" | "words" | "say" | "def">;
   value: number;
   disabled?: boolean;
+  // keep the value's width at the widest value of the range, so the line does not move while it is dragged (the
+  // My controls table, where the column is as wide as its widest cell)
+  steady?: boolean;
   onChange(v: number): void;
 }
 
-export function Slider({ id, row, value, disabled, onChange }: SliderProps) {
+// the values a steady slider measures: every step, or 120 spread over the range, and its ends
+function steadySamples(row: Pick<SliderRow, "min" | "max" | "step">): number[] {
+  const n = Math.round((row.max - row.min) / (row.step || 1));
+  const count = Math.max(1, Math.min(n, 120));
+  const out: number[] = [];
+  for (let i = 0; i <= count; i++) out.push(clampTo(row as SliderRow, row.min + ((row.max - row.min) * i) / count));
+  return out;
+}
+
+export function Slider({ id, row, value, disabled, steady, onChange }: SliderProps) {
   const line = useRef<HTMLSpanElement>(null);
+  const val = useRef<HTMLSpanElement>(null);
+  const [steadyWidth, setSteadyWidth] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const [typing, setTyping] = useState<string | null>(null);
   const v = Number.isFinite(value) ? value : row.def;
@@ -286,6 +300,40 @@ export function Slider({ id, row, value, disabled, onChange }: SliderProps) {
     if (next !== v) onChange(next);
   };
 
+  // measure the widest value once, in a hidden copy of the value with the same look
+  useLayoutEffect(() => {
+    if (!steady) return;
+    const measure = () => {
+    const el = val.current;
+    if (!el?.parentElement) return;
+    const probe = el.cloneNode(false) as HTMLSpanElement;
+    probe.removeAttribute("style");
+    probe.style.cssText = "position:absolute;visibility:hidden;min-width:0;left:-9999px;top:0";
+    el.parentElement.appendChild(probe);
+    let widest = 0;
+    for (const x of steadySamples(row)) {
+      probe.textContent = "";
+      if (row.say) {
+        probe.append(num(Math.round(x * 100) / 100 + 0));
+        const say = document.createElement("span");
+        say.className = "st-slider-say";
+        say.textContent = row.say(x);
+        probe.append(say);
+      } else probe.textContent = sliderWords(row, x);
+      widest = Math.max(widest, probe.getBoundingClientRect().width);
+    }
+    probe.remove();
+    setSteadyWidth(Math.ceil(widest));
+    };
+    measure();
+    // the label font may come in later and be wider
+    let live = true;
+    document.fonts?.ready.then(() => live && measure());
+    return () => {
+      live = false;
+    };
+  }, [steady, row]);
+
   const words = sliderWords(row, v);
   return (
     <div
@@ -306,7 +354,7 @@ export function Slider({ id, row, value, disabled, onChange }: SliderProps) {
       {typing !== null ? (
         <TypeIn initial={typing} unit={row.unit} onDone={commit} />
       ) : (
-        <span className="st-slider-val" onDoubleClick={() => !disabled && setTyping(String(v))}>
+        <span className="st-slider-val" ref={val} style={steady && steadyWidth ? { minWidth: steadyWidth } : undefined} onDoubleClick={() => !disabled && setTyping(String(v))}>
           {row.say ? (
             <>
               {num(Math.round(v * 100) / 100 + 0)}

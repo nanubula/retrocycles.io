@@ -1246,6 +1246,9 @@ desktop_page_install_menu_help      WebKitGTK is missing: what to install to get
 
 input_pause_game_text               Pause game
 input_pause_game_help               Stops the game timer or resumes it.
+input_lag_snapshot_text             Save lag snapshot
+input_lag_snapshot_help             Keeps the last 30 seconds of your cycle's rubber, turns and network times for your next bug report.
+lag_snapshot_saved                  Lag snapshot saved. Send a bug report to include it.\n
 
 #********************************************
 #********************************************

@@ -41,6 +41,7 @@ GNU General Public License for more details.
 #include "gCycle.h"
 #include "gRouteGuide.h"
 #include "gLineup.h"
+#include "gLagLens.h"
 #include "gHudFeed.h"
 #include "gHudChat.h"
 #include "eCamera.h"
@@ -936,6 +937,12 @@ EMSCRIPTEN_KEEPALIVE char const * aa_get_players()
 EMSCRIPTEN_KEEPALIVE char const * aa_get_cycle()
 {
     return Return( CycleJson() );
+}
+
+// the lag lens (gLagLens.h): the own cycle's last 30 s now and the snapshots kept (API.md getLagRing)
+EMSCRIPTEN_KEEPALIVE char const * aa_get_lag_ring()
+{
+    return Return( gLagLens::Json() );
 }
 
 // turns the first local player's cycle `count` times (1 a single turn, 2 a double: two turns the

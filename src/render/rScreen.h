@@ -114,6 +114,10 @@ int sr_FullscreenDisplayIndex( int chosen, int displayCount );
 bool sr_RefreshRateNeedsMode( int chosen, float desktopRate );
 //! whether fullscreen takes a display mode: NATIVE_FULLSCREEN_EXCLUSIVE (exclusive), or a chosen rate that needs one
 bool sr_FullscreenUsesMode( bool exclusive, int chosen, float desktopRate );
+#ifdef __APPLE__
+//! whether a macOS window draws the display's pixels (Retina, NATIVE_RETINA 1, the default) or its points (0)
+bool sr_RetinaPixels();
+#endif
 
 //! a display mode's size and rate, as the rates list reads them
 struct rModeRate

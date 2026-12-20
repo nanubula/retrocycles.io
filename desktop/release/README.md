@@ -155,7 +155,7 @@ platform answered or the player said no. A report without an answer waits for th
 `app/release.txt`) keeps its reports and sends none. No outside service gets a report.
 
 The packages have stripped binaries. The release workflow attaches the binary before strip to the GitHub release `desktop.N` as a
-file of its own, with no expiry: `retrocycles-<version>-symbols-windows-x64.exe.gz`, `-symbols-linux-x64.gz`, `-symbols-macos-arm64.gz`
+file of its own, with no expiry: `retrocycles-<version>-symbols-windows-x64.exe.gz`, `-symbols-linux-x64.gz`, `-symbols-macos-arm64.gz`, `-symbols-macos-x64.gz`
 (`gh release download desktop.N --pattern '*-symbols-*'`). They are in SHA256SUMS, and in no package and no manifest. Between the jobs
 they travel as the artifacts `symbols-<system>` (90 days). `symbolize.sh <report> <that file, .gz or not>` gives function and line for each frame of the game's own module, after it
 checks that the build id is the same: the GNU build id on Linux, the CodeView GUID and age of `ld --build-id` on Windows (a `.buildid`
@@ -399,7 +399,7 @@ publishes its own sums, the pinned sum agrees with them. Where it does not, the 
 | SDL3, SDL3_image, SDL3_mixer sources | `build_deps_mac.sh`, `web/docker/sdl3.Dockerfile` | the commit of each release tag |
 | libdecor 0.2.2 source (headers only, Ubuntu 20.04) | `web/docker/sdl3.Dockerfile` | the commit of the release tag |
 | Khronos GLES and KHR headers | `build_deps_mac.sh` | first download, from one commit of each registry |
-| Electron v42.0.0 darwin-arm64 (ANGLE) | `build_deps_mac.sh` | the release's `SHASUMS256.txt` |
+| Electron v42.0.0 darwin-arm64 and darwin-x64 (ANGLE) | `build_deps_mac.sh` | the release's `SHASUMS256.txt` |
 | ANGLE's LICENSE | `build_deps_mac.sh` | first download, from one commit |
 | appimagetool 1.9.1, type2-runtime 20251108 | `build_appimage.sh` | the digests of the GitHub release assets |
 | jsign 7.6 | `desktop-release.yml` | the digest of the GitHub release asset; the same bytes as on Maven Central |

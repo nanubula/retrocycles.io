@@ -3,7 +3,7 @@
 // full notice in public/icons/LICENSE-lucide.txt); the play mark is filled.
 import type { ReactElement, SVGProps } from "react";
 
-export type IconName = "play" | "trophy" | "list" | "users" | "wrench" | "settings" | "bell" | "plus" | "minus" | "x" | "message" | "chevron" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-down" | "external" | "refresh" | "maximize" | "minimize" | "info" | "bookmark" | "link" | "calendar" | "clock" | "user" | "crown" | "check" | "copy" | "volume" | "volume-off";
+export type IconName = "play" | "trophy" | "list" | "users" | "wrench" | "settings" | "bell" | "plus" | "minus" | "x" | "message" | "chevron" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-down" | "external" | "refresh" | "maximize" | "minimize" | "info" | "bookmark" | "link" | "calendar" | "clock" | "user" | "crown" | "check" | "copy" | "volume" | "volume-off" | "more";
 
 const PATHS: Record<IconName, ReactElement> = {
   play: <path d="M5 2.5v19l16-9.5z" fill="currentColor" stroke="none" />,
@@ -90,6 +90,7 @@ const PATHS: Record<IconName, ReactElement> = {
   ),
   crown: <path d="M3 7l4.8 4.2L12 4l4.2 7.2L21 7l-2 11H5z" fill="currentColor" stroke="none" />,
   check: <path d="M5 12.5l4.5 4.5L19 7" />,
+  more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth={3} />,
   copy: <path d="M9 9h12v12H9zM5 15H3V3h12v2" />,
   refresh: (
     <>

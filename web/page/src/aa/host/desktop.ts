@@ -259,6 +259,8 @@ export function startDesktop(module: EmscriptenModule): void {
     aa_get_state: () => stateText,
     aa_get_players: () => JSON.stringify(state.players ?? []),
     aa_get_cycle: () => cycleText,
+    // the lag lens: the game answers host_lag_ring (interface.ts hostLagRing); no mirror
+    aa_get_lag_ring: () => "null",
     aa_turn: (dir: number, count: number) => {
       send("aa_turn", dir, count);
       return count;
@@ -659,6 +661,7 @@ export function startDesktop(module: EmscriptenModule): void {
       }
       case "_heldMarks":
       case "_bugInfo":
+      case "_lagRing":
       case "_session":
       case "_clip":
       case "_signin":

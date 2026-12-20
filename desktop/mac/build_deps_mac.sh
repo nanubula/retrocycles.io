@@ -8,12 +8,12 @@
 # because ANGLE has no release builds and its own build needs depot_tools and far more runner time. Chromium itself links ANGLE into
 # its framework since about version 143 (snapshot 1745037 has no such dylibs); Electron still ships them. ANGLE is BSD licensed
 # (LICENSE-ANGLE.txt), Electron MIT. pkg-config files for the system's libxml2, libcurl and zlib, from the SDK.
-# Arm64 only, macOS 11 and newer.
+# macOS 11 and newer; arm64, or Intel with ARCH=x86_64 (on an Apple silicon Mac too: Rosetta runs configure's test programs).
 set -e
 D=${1:?prefix}
 J=${JOBS:-4}
 export MACOSX_DEPLOYMENT_TARGET=11.0
-ARCH=arm64
+ARCH=${ARCH:-arm64}
 SDL3_TAG=release-3.4.18; SDL3_IMAGE_TAG=release-3.4.8; SDL3_MIXER_TAG=release-3.2.4
 # the commits of those tags: a clone that is not at its commit stops the build
 SDL3_COMMIT=829a65d769d935c4852f8159e964312c0957260a; SDL3_IMAGE_COMMIT=0891fc30428b518e7d018677bd6fa95c1a50f4c6
@@ -22,8 +22,13 @@ PNG_VER=1.6.59; PNG_SUM=d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf9352
 # FreeType: the same version and options as the Windows and Linux clients (desktop/release/deps.sh)
 FT_VER=2.15.0; FT_SUM=93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
 FT_CONFIGURE="--enable-static --disable-shared --without-zlib --without-bzip2 --without-png --without-harfbuzz --without-brotli"
-# its ANGLE runs on Metal. The sum is the one of the release's SHASUMS256.txt.
-ELECTRON_VER=v42.0.0; ELECTRON_SUM=3c619bb8ec6a243142e392335382a3383739a9977ca85067cb1f31599ff993e5
+# Electron, for its ANGLE: the sums are the ones of the release's SHASUMS256.txt
+ELECTRON_VER=v42.0.0
+if [ "$ARCH" = x86_64 ]; then
+  ELECTRON_ARCH=x64; ELECTRON_SUM=49f6e7ebd60f84b687af933eda5e87dce9525e1139151ff4cfd53821d3285358
+else
+  ELECTRON_ARCH=arm64; ELECTRON_SUM=3c619bb8ec6a243142e392335382a3383739a9977ca85067cb1f31599ff993e5
+fi
 # the Khronos headers and ANGLE's licence, each from one commit
 GL_REGISTRY_COMMIT=6af574a14089ccfee87efe230ebcdd8742859813; EGL_REGISTRY_COMMIT=8e56e86e65687697ef54114cdb1afabdfac756bf
 ANGLE_COMMIT=88f14a0339754507f92ea4da42a1473afd7683a4
@@ -96,7 +101,7 @@ if [ ! -f "$D/include/GLES3/gl3.h" ]; then
 fi
 
 if [ ! -f "$D/angle/libGLESv2.dylib" ]; then
-  curl -fsSL -o electron.zip "https://github.com/electron/electron/releases/download/$ELECTRON_VER/electron-$ELECTRON_VER-darwin-arm64.zip"
+  curl -fsSL -o electron.zip "https://github.com/electron/electron/releases/download/$ELECTRON_VER/electron-$ELECTRON_VER-darwin-$ELECTRON_ARCH.zip"
   check electron.zip $ELECTRON_SUM
   unzip -q electron.zip 'Electron.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/lib*' -d electron
   for lib in libEGL.dylib libGLESv2.dylib; do
@@ -113,7 +118,7 @@ if [ ! -f "$D/angle/libGLESv2.dylib" ]; then
   done
   curl -fsSL "https://chromium.googlesource.com/angle/angle/+/$ANGLE_COMMIT/LICENSE?format=TEXT" | base64 --decode > "$D/angle/LICENSE-ANGLE.txt"
   check "$D/angle/LICENSE-ANGLE.txt" bf4da21bd20bcfb5b60b7ecc67fa864a79be049e21d6178076887f178dd6c71a
-  echo "Electron $ELECTRON_VER darwin-arm64" > "$D/angle/SOURCE.txt"
+  echo "Electron $ELECTRON_VER darwin-$ELECTRON_ARCH" > "$D/angle/SOURCE.txt"
   otool -L "$D/angle/libEGL.dylib" "$D/angle/libGLESv2.dylib"
 fi
 

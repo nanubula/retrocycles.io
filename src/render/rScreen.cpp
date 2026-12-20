@@ -51,6 +51,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rSDL.h"
 #if defined( AA_GLES2 ) && !defined( __EMSCRIPTEN__ )
 #include "rGLES2Native.h"
+#ifdef __APPLE__
+#include "rMacLayer.h"
+#endif
 #endif
 
 #ifdef POWERPAK_DEB
@@ -88,6 +91,19 @@ static SDL_GLContext sr_glContext = NULL;   // and its GL context
 extern bool sr_SDL3ExclusiveFullscreen;
 extern bool sr_SDL3ExclusiveAllowed;
 static tConfItem< bool > sr_exclusiveConf( "NATIVE_FULLSCREEN_EXCLUSIVE", sr_SDL3ExclusiveFullscreen );
+#endif
+
+#if !defined(DEDICATED) && !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(3,0,0) && defined(__APPLE__)
+// macOS Retina (sr_CreateWindow, rSDL3.cpp): 1, the default, draws the display's pixels; 0 its points, as old clients
+// without high density support do (a quarter of the pixels on a 2x display; macOS scales the frame up), for a Mac whose
+// GPU cannot keep up. Read when the window is made: a change shows at the next start
+static bool sr_retina = true;
+static tConfItem< bool > sr_retinaConf( "NATIVE_RETINA", sr_retina );
+
+bool sr_RetinaPixels()
+{
+    return sr_retina;
+}
 #endif
 
 #if !defined(DEDICATED) && !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(3,0,0)
@@ -1287,6 +1303,10 @@ static bool lowlevel_sr_InitDisplay(){
 #endif
         sr_ApplyBorderless();
         sr_ApplySwapInterval();
+#if defined( __APPLE__ ) && defined( AA_GLES2 )
+        // ANGLE's OpenGL layer colour matched from sRGB, as its Metal one (rMacLayer.mm)
+        sr_MacLayerSRGB( sr_window );
+#endif
 
         SDL_GL_GetDrawableSize( sr_window, &sr_screenWidth, &sr_screenHeight );
 

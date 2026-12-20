@@ -158,7 +158,8 @@ libtron_a_SOURCES=${tron_gles} tron/gAIBase.cpp tron/gAIBase.h tron/gAICharacter
 	tron/gArenaNames.cpp tron/gArenaNames.h tron/gText.cpp tron/gText.h tron/gTextBanner.inc\
 	tron/gRecordLocal.cpp tron/gRecordLocal.h tron/gRecordLocalRound.cpp tron/gRecordLocalRound.h tron/gRecordLocalText.cpp tron/gRecordLocalText.h\
 	tron/gViewReport.cpp tron/gViewReport.h tron/gViewCapture.cpp tron/gViewCapture.h\
-	tron/gLineup.cpp tron/gLineup.h
+	tron/gLineup.cpp tron/gLineup.h\
+	tron/gLagLens.cpp tron/gLagLens.h tron/gLagLensRing.cpp tron/gLagLensRing.h
 
 libui_a_SOURCES=ui/uInput.cpp ui/uInput.h ui/uInputQueue.cpp ui/uInputQueue.h ui/uMenu.cpp ui/uMenu.h
 endif
@@ -193,7 +194,8 @@ games_PROGRAMS = $(buildmain) $(buildthemaster)
 if BUILDTESTS
 noinst_PROGRAMS = unit_tests chat_prefix_test
 # the game record's format and the replay's round reader: no game code, so these link alone
-noinst_PROGRAMS += record_test record_fuzz record_dump record_local_test view_report_test replay_view_test
+noinst_PROGRAMS += record_test record_fuzz record_dump record_local_test view_report_test replay_view_test lag_lens_test
+lag_lens_test_SOURCES = test/lag_lens_test.cpp tron/gLagLensRing.cpp tron/gLagLensRing.h
 view_report_test_SOURCES = test/view_report_test.cpp tron/gViewReport.cpp tron/gViewReport.h tron/gRecordFormat.cpp tron/gRecordFormat.h
 view_report_test_LDADD = -lz
 replay_view_test_SOURCES = test/replay_view_test.cpp tron/gReplayView.cpp tron/gReplayView.h tron/gRecordFormat.cpp tron/gRecordFormat.h
@@ -394,6 +396,18 @@ if BUILDMAIN
 libtron_a_LIBADD=gPageHostMac.$(OBJEXT)
 gPageHostMac.$(OBJEXT): $(srcdir)/tron/gPageHostMac.mm $(srcdir)/tron/gPageHost.h
 	$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(CPPFLAGS) $(libtron_a_CXXFLAGS) $(CXXFLAGS) -x objective-c++ -fobjc-arc -c -o $@ $(srcdir)/tron/gPageHostMac.mm
+endif
+endif
+endif
+
+# ANGLE's OpenGL layer on macOS in sRGB (render/rMacLayer.mm): Objective-C++ with ARC, a rule as gPageHostMac.mm's
+EXTRA_DIST+=render/rMacLayer.mm render/rMacLayer.h
+if MACOSX
+if ENABLE_GLES
+if BUILDMAIN
+librender_a_LIBADD=rMacLayer.$(OBJEXT)
+rMacLayer.$(OBJEXT): $(srcdir)/render/rMacLayer.mm $(srcdir)/render/rMacLayer.h
+	$(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(CPPFLAGS) $(librender_a_CXXFLAGS) $(CXXFLAGS) -x objective-c++ -fobjc-arc -c -o $@ $(srcdir)/render/rMacLayer.mm
 endif
 endif
 endif

@@ -54,6 +54,8 @@ let heldMarksListener: ((msg: unknown) => void) | null = null;
 let clipViewerCaps = false;
 // each hostBugInfo() waiting for the game's answer: one answer serves all of them
 const bugInfoWaiting = new Set<(info: HostBugInfo | null) => void>();
+// each hostLagRing() waiting for the game's answer (the lag lens's JSON text)
+const lagRingWaiting = new Set<(text: string | null) => void>();
 let viewerState: HostViewerState = { shown: false, autoClose: true };
 const viewerListeners = new Set<(state: HostViewerState) => void>();
 
@@ -91,6 +93,8 @@ if (isDesktop()) {
     else if (type === "_bugInfo") {
       const info = JSON.parse(json) as HostBugInfo;
       for (const answer of [...bugInfoWaiting]) answer(info);
+    } else if (type === "_lagRing") {
+      for (const answer of [...lagRingWaiting]) answer(json);
     } else if (type === "_caps") clipViewerCaps = !!(JSON.parse(json) as { clipViewer?: boolean }).clipViewer;
     else if (type === "_viewer") {
       const v = JSON.parse(json) as { shown?: boolean; autoClose?: boolean };
@@ -216,6 +220,22 @@ export function hostBugInfo(): Promise<HostBugInfo | null> {
     const timer = window.setTimeout(() => answer(null), BUG_INFO_MS);
     bugInfoWaiting.add(answer);
     hostSend("host_bug_info");
+  });
+}
+
+// The lag lens (API.md getLagRing): the game's ring of the own cycle and the snapshots it kept, as JSON text
+// (bugs/lagLens.ts parseLagRing reads it). null when the game does not answer (an older game) in time
+export function hostLagRing(): Promise<string | null> {
+  if (!isDesktop()) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const answer = (text: string | null) => {
+      window.clearTimeout(timer);
+      lagRingWaiting.delete(answer);
+      resolve(text);
+    };
+    const timer = window.setTimeout(() => answer(null), BUG_INFO_MS);
+    lagRingWaiting.add(answer);
+    hostSend("host_lag_ring");
   });
 }
 

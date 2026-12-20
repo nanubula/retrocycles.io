@@ -3,7 +3,8 @@
 #
 #   package_mac.sh <dist> <launcher> <N> <out>
 #
-# <dist>: build_client_mac.sh's output. <launcher>: desktop/release/build_launcher.sh macos. For each package (macos-arm64, macos-arm64-classic):
+# <dist>: build_client_mac.sh's output. <launcher>: desktop/release/build_launcher.sh macos. ARCH: arm64 (default) or x86_64, as the build:
+# the packages macos-arm64 and macos-arm64-classic, or macos-x64 and macos-x64-classic (a download of its own for Intel Macs). For each:
 #   retrocycles-<version>-<id>.zip and .json   the update package: Retrocycles/app/ as the updater unpacks it (make_package.py)
 #   retrocycles-<version>-<id>.dmg             what a player downloads: "Retrocycles.app" and a link to
 #                                              /Applications. That app is the launcher, with this release in Contents/Resources/app.
@@ -52,6 +53,15 @@ pack() { # package id, game folder, app name, bundle id
   if [ -n "$MAC_SIGN_IDENTITY" ]; then codesign --force --sign "$MAC_SIGN_IDENTITY" --timestamp "$base.dmg"; fi
   rm -rf "$base" "$disk"
 }
-pack macos-arm64 "$dist/armagetronad" "Retrocycles" io.retrocycles.desktop
-pack macos-arm64-classic "$dist/armagetronad-classic" "Retrocycles" io.retrocycles.desktop
+case "${ARCH:-arm64}" in
+  arm64) system=macos-arm64 ;;
+  x86_64) system=macos-x64 ;;
+  *) echo "ARCH: arm64 or x86_64" >&2; exit 2 ;;
+esac
+# the executables must be of that ARCH: an Intel package with arm64 inside would install and never start
+for exe in "$dist/armagetronad/Retrocycles.app/Contents/MacOS/armagetronad" "$launcher"; do
+  [ "$(lipo -archs "$exe")" = "${ARCH:-arm64}" ] || { echo "$exe is $(lipo -archs "$exe"), not ${ARCH:-arm64}" >&2; exit 1; }
+done
+pack $system "$dist/armagetronad" "Retrocycles" io.retrocycles.desktop
+pack $system-classic "$dist/armagetronad-classic" "Retrocycles" io.retrocycles.desktop
 ls -la "$out"

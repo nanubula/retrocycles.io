@@ -412,6 +412,8 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           { kind: "keys", id: "k-spectate", label: "settings.row.k-spectate", action: "TOGGLE_SPECTATOR", player: 1 },
           { kind: "keys", id: "k-fullscreen", label: "settings.row.k-fullscreen", action: "TOGGLE_FULLSCREEN", player: 0 },
           { kind: "keys", id: "k-pause", label: "settings.row.k-pause", action: "PAUSE_GAME", player: 0 },
+          // the lag lens: keeps the last 30 s of the own cycle for the next bug report; unbound by default
+          { kind: "keys", id: "k-lag-snapshot", label: "settings.row.k-lag-snapshot", action: "LAG_SNAPSHOT", player: 0, keywords: ["lag", "rubber", "bug report", "snapshot"] },
           { kind: "keys", id: "k-mess-up", label: "settings.row.k-mess-up", action: "MESS_UP", player: 0 },
           { kind: "keys", id: "k-mess-down", label: "settings.row.k-mess-down", action: "MESS_DOWN", player: 0 },
           { kind: "keys", id: "k-mess-end", label: "settings.row.k-mess-end", action: "MESS_END", player: 0 }

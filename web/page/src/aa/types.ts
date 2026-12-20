@@ -370,6 +370,9 @@ export interface Aa {
   getState(): AaState;
   // the cycle the camera follows, as the HUD reads it (API.md "getCycle"); absent on older bundles
   getCycle?(): AaCycle | null;
+  // the lag lens (API.md "getLagRing", bugs/lagLens.ts reads it): null on the desktop client (interface.ts hostLagRing);
+  // absent on older bundles
+  getLagRing?(): unknown;
   // a turn as the turn keys make it: dir < 0 left, else right; count 2 a double turn (API.md "turn")
   turn?(dir: number, count: 1 | 2): number;
   // the brake held (true) or let go (false), as the brake key (API.md "brake")

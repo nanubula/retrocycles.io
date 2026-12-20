@@ -14,16 +14,30 @@ from a clean checkout. The build takes committed files only (`git archive HEAD`)
     bash desktop/release/build_launcher.sh macos build/launcher && bash desktop/mac/sign_mac.sh build/launcher
     bash desktop/mac/package_mac.sh build/dist build/launcher 1 build/packages
 
-The configure line is Linux's: `--enable-sdl3 --enable-gles --enable-music`. Arm64 only, macOS 11 and newer. A universal build would
-build every library and the game twice; not done.
+The configure line is Linux's: `--enable-sdl3 --enable-gles --enable-music`. macOS 11 and newer.
 
-## Renderer: ANGLE on Metal
+Intel Macs have packages of their own (`macos-x64`, `macos-x64-classic`), not a universal app: `ARCH=x86_64` before each of the five
+lines above builds them, into another prefix and folders (`~/rcdeps-x64`, `build/dist-x64`). An Apple silicon Mac builds them too, as the
+release workflow does: Rosetta runs configure's test programs. ANGLE comes from Electron's darwin-x64 release. `package_mac.sh` checks
+that the game and the launcher are of the ARCH it packages. On an Intel Mac ANGLE's OpenGL back end runs on the GPU's own driver; 2018
+MacBook Pro 13 (Iris Plus 655, 2880x1800), Classic local game uncapped: OpenGL 818 fps with Retina pixels, 2,189 in points;
+Metal 694 and 725; stock 0.2.9.3.1 replaying a recorded Fort match 402. The standard package's Auto quality stays at Low there with the
+360 cap.
+
+## Renderer: ANGLE on Apple's OpenGL
 
 The game's renderer is `rGLES2.cpp` on OpenGL ES 3 (the browser's WebGL 2). Apple's OpenGL has no ES context, and it is the old
 desktop GL 4.1 core profile, which has none of ES's `GL_LUMINANCE`/`GL_ALPHA` textures or client side arrays that `rGLES2.cpp`
-uses. ANGLE translates ES 3 to Metal, so the renderer runs unchanged. SDL3 asks for an ES profile and loads EGL; on macOS
+uses. ANGLE translates ES 3 for it, so the renderer runs unchanged. SDL3 asks for an ES profile and loads EGL; on macOS
 `sr_SDL3Init` points `SDL_EGL_LIBRARY` and `SDL_OPENGL_LIBRARY` at `Contents/Frameworks/libEGL.dylib` and `libGLESv2.dylib`.
-`NATIVE: renderer ...` in stdout says what runs.
+
+ANGLE has two back ends on macOS. `sr_SDL3Init` (`rSDL3.cpp`) asks for its OpenGL one, on Apple's OpenGL (on Apple Silicon
+itself a layer on Metal: "OpenGL 4.1 Metal"), when Apple's OpenGL has a hardware renderer (`CGLChoosePixelFormat`, accelerated,
+no software fallback); else, as on a virtual Mac whose OpenGL is software, its Metal one. `RC_ANGLE_BACKEND=gl` or `metal`
+takes one. The Metal back end's frames wait for one of `CAMetalLayer`'s few drawables (`nextDrawable`): about 430 fps on the
+M2 Max at any quality, where the OpenGL one drew some 8,000 (On a real Mac, below). Apple deprecated OpenGL in macOS 10.14; it
+is still there in macOS 26, and the Metal back end stays the fallback. `NATIVE: ANGLE back end ...` and `NATIVE: renderer ...`
+in stdout say what runs.
 
 ANGLE has no release builds, and its own build needs depot_tools and much runner time, so `build_deps_mac.sh` takes the two dylibs from a
 pinned Electron release (v42.0.0; Chromium links ANGLE into its own framework now; ANGLE is BSD, `LICENSE-ANGLE.txt` in the bundle). Their install names are changed to `@rpath`, so
@@ -38,7 +52,12 @@ they are signed again with the bundle.
       Info.plist        desktop/mac/Info.plist.in: io.retrocycles.desktop.game, NSHighResolutionCapable
 
 Plain files only: the updater keeps no links. The window has `SDL_WINDOW_HIGH_PIXEL_DENSITY`, so the game draws in pixels on a Retina
-display; `rSDL3.cpp` scales the mouse from points. `tDirectories.cpp` finds `Resources/data` and `Resources/config` from the executable.
+display; `rSDL3.cpp` scales the mouse from points. `NATIVE_RETINA 0` draws the display's points instead, a quarter of the pixels
+on a 2x display, as old clients without high density support (the Steam build) do, and macOS scales the frame up: for a Mac
+whose GPU cannot keep up (`sr_RetinaPixels`, `rScreen.cpp`; read when the window is made, so a change shows at the next start).
+On the M2 Max the Classic look drew 8,124 fps in pixels and 8,434 in points; the standard look at Ultra 2.3 ms and 0.9 ms a
+frame. A window moved between displays of different scale may get the layer's scale back from SDL
+(`windowDidChangeBackingProperties`); not seen. `tDirectories.cpp` finds `Resources/data` and `Resources/config` from the executable.
 The player's folder is `~/Library/Application Support/Retrocycles Desktop` (not `Retrocycles`: upstream's Steam build uses it).
 The settings import looks at `~/Library/Application Support/Armagetron Advanced` (0.2.8, 0.2.9, the 0.2.9 bundle), `Armagetron
 Experimental`, `Beta`, `Alpha`, `WIP` (0.4 brand names, upstream `docker/scripts/brand.sh`) and `Armagetron`. Checked against
@@ -79,7 +98,7 @@ passwords for other IDs (`ePlayer.cpp`) are still read on the main thread when a
       Contents/MacOS/Retrocycles        the launcher (desktop/launcher/launcher.c)
       Contents/Resources/app/           the release it came with: release.txt, launcher, Retrocycles.app
 
-    ~/Library/Application Support/Retrocycles Releases/<package id>/   (macos-arm64, macos-arm64-classic): an install, as on Linux
+    ~/Library/Application Support/Retrocycles Releases/<package id>/   (macos-arm64, macos-arm64-classic, or macos-x64...): an install, as on Linux
       app/             release.txt, launcher, Retrocycles.app (the game, signed on its own)
       versions/desktop.N/, update/
 
@@ -136,7 +155,16 @@ composited then); spectating an 8-player room about 435. Low quality is no faste
 A window is composited by macOS and stays at the display's 120 Hz. `glBufferSubData` into the stream buffer made ANGLE wait for the GPU in
 each wall draw (91 fps, auto quality down to low), so macOS streams by mapping (`rGLES2.cpp` StreamMode).
 
+The same Mac, ANGLE's OpenGL back end (frames counted in `rSysDep::SwapGL` by a test build): Classic local game about 8,400 fps
+in pixels (3456x2168), the frame cap holding at 360; spectating with the page's HUD, Auto quality settles on Low, about 1,600 fps.
+Upstream 0.2.9.3.1 (the Intel build, in Rosetta) plays a recorded Fort match back with `--benchmark` at 866 fps. In that test macOS held
+every Metal layer at the display's 120 Hz, a bare `CAMetalLayer` test too, so the Metal back end was not measured again. The window
+captured (`CGWindowListCreateImage`, the game's own window) in both back ends: the same picture, the page over the game included,
+colours equal to the unit. ANGLE's `ANGLESwapCGLLayer` takes the surface's pixel size as its frame with the view's scale (2), so it is
+twice the window and its frame is copied into its lower left corner, which is the window: the picture is right, at four times the
+layer's pixels. ARMAGETRON_VSYNC 0 (on) does not pace the frames, as in every desktop build (`sr_GLES2FrameDirect` swaps at 0).
+
 ## Not done here
 
 Client integrity (`gIntegrityImage.cpp` reads ELF and PE images only), a universal build, the Dock icon when the launcher hands over to
-the game, display latency, other Macs (Intel, M1, external displays), frame rates above about 430 (drawable count, ANGLE's present path).
+the game, display latency, other Macs (Intel, M1, external displays, a window moved to a display of another scale).

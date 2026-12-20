@@ -2703,6 +2703,7 @@ gCycleMovement::gCycleMovement( eGrid * grid, const eCoord & pos, const eCoord &
         pendingTurns()
 {
     windingNumberWrapped_ = windingNumber_ = Grid()->DirectionWinding(dir);
+    rubberSpent_ = 0;
 
     MyInitAfterCreation();
 }
@@ -2726,6 +2727,7 @@ gCycleMovement::gCycleMovement( nMessage & message )
         verletSpeed_(5)
 {
     windingNumberWrapped_ = windingNumber_ = 2;
+    rubberSpent_ = 0;
 
     // MyInitAfterCreation();
 }
@@ -3650,6 +3652,8 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
 {
     // eCoord oldpos=pos;
     REAL lastSpeed=verletSpeed_;
+    // the rubber this step adds goes into rubberSpent_ (counted once, where the step ends)
+    REAL const rubberAtStart = rubber;
 
     REAL ts=(currentTime-lastTime);
 
@@ -4114,6 +4118,8 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
         acceleration = lastAcceleration;
         currentFace = lastFace;
         numTries = 0;
+        if ( rubber > rubberAtStart )
+            rubberSpent_ += rubber - rubberAtStart;
 
         // don't simulate further
         return false;
@@ -4160,6 +4166,8 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
                 currentFace = lastFace;
                 numTries = 0;
                 emergency = true;
+                if ( rubber > rubberAtStart )
+                    rubberSpent_ += rubber - rubberAtStart;
 
                 // don't simulate further
                 return false;
@@ -4221,6 +4229,10 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
     // use up brake
     brakingReservoir -= brakeUsage * ts;
     clamp( brakingReservoir, 0, 1 );
+
+    // what this step spent, before the decay gives some back
+    if ( rubber > rubberAtStart )
+        rubberSpent_ += rubber - rubberAtStart;
 
     // let rubber decay
     if ( sg_rubberCycleTime > 0 )
@@ -4327,6 +4339,7 @@ void gCycleMovement::MyInitAfterCreation( void )
     rubber=0.0f;
     rubberMalus=0.0f;
     rubberSpeedFactor=1.0f;
+    rubberSpent_=0.0f;
 
     gap_[0] = gap_[1] = 1E+30;
     keepLookingForGap_[0] = keepLookingForGap_[1] = true;

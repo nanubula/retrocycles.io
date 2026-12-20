@@ -85,6 +85,7 @@ bool gDesktopClipKey( SDL_Event const & event ); // gBrowserDesktop.cpp
 #include "gWinZone.h"
 #include "gReplay.h"
 #include "gRecordLocal.h"
+#include "gLagLens.h"
 #include "gRecordFormat.h"
 #include "gViewCapture.h"
 #include "eVoter.h"
@@ -3311,6 +3312,9 @@ void gGame::SetState(unsigned short act,unsigned short next){
     // the camera reports (gViewCapture.h): what is held goes to the room when the round leaves play
     if ( sn_GetNetState() == nCLIENT && act != GS_PLAY && state == GS_PLAY )
         gViewCapture::RoundEnd();
+    // the lag lens (gLagLens.h): the device's clock and the game time at each round's start
+    if ( sn_GetNetState() == nCLIENT && act == GS_PLAY && state != GS_PLAY )
+        gLagLens::RoundStarted();
     // the client's own recording (gRecordLocal.h): a round's setup is complete when it comes into play, and it ends
     // when it leaves play
     if ( gRecordLocal::On() && sn_GetNetState() == nCLIENT && ( act == GS_PLAY ) != ( state == GS_PLAY ) )
@@ -4696,6 +4700,8 @@ bool gGame::GameLoop(bool input){
     //tConfItemBase::LoadAll(std::cin);
     // the client's own recording (gRecordLocal.h): on or off, and the players and teams as they are
     gRecordLocal::Frame( state == GS_PLAY );
+    // the lag lens's ring (gLagLens.h): the own cycle about 20 times a second
+    gLagLens::Frame();
     // the camera reports to the room, once it asked (gViewCapture.h)
     gViewCapture::Frame();
 

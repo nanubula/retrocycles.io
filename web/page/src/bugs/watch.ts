@@ -2,10 +2,11 @@
 // (watchClient), and the page's keys, buttons and display (watchPage). One recorder per page load, in memory only; a
 // report (BugReport.tsx) reads it. App.tsx names the reasons of its screen changes through screenWhy.
 import type { Aa, AaConsoleEvent, AaErrorEvent, AaPlayer, AaState } from "../aa/types";
-import { isDesktop } from "../aa/host/interface";
+import { hostLagRing, isDesktop } from "../aa/host/interface";
 import { isTextField } from "../keyboard";
 import { stripCodes } from "../chat/sort";
 import { CHAT_LINE, ChatMask, KeyCounter, Ring, ScreenTrail, gameKeyKind, keyNamed, routeShape, stateDiff, type BugKind } from "./recorder";
+import { LAG_STORE_KEY, mergeSaved, parseLagRing, readStore, storeText, type LagRing, type LagSnapshot, type LagStore } from "./lagLens";
 
 export const recorder = new Ring();
 export const screens = new ScreenTrail(recorder);
@@ -70,6 +71,12 @@ export function watchClient(aa: Aa): () => void {
   });
   on("error", (e: AaErrorEvent) => recorder.add("note", "client error: " + stripCodes(String(e?.text ?? ""))));
   on("menuOpen", () => recorder.add("note", "client: menuOpen (the game's menu key)"));
+  // the lag lens kept a snapshot (a death the client did not expect, the LAG_SNAPSHOT key): onto the device for the next
+  // report
+  on("lagSnapshot", (e: { why?: string }) => {
+    recorder.add("note", "lag snapshot saved (" + String(e?.why ?? "?") + ")");
+    void keepLagSnapshots(aa);
+  });
   // once a second: the frame rate and the ping the client has, and the game keys' counts
   const timer = window.setInterval(() => {
     let s: AaState | null = null;
@@ -89,6 +96,54 @@ export function watchClient(aa: Aa): () => void {
     offs.forEach((off) => off());
     window.clearInterval(timer);
   };
+}
+
+// ---- the lag lens (lagLens.ts) -----------------------------------------------------------------------------------------
+
+// the game's ring now and the snapshots it kept; null without an answer (an older game)
+export async function readLagRing(aa: Aa | null): Promise<LagRing | null> {
+  if (isDesktop()) return parseLagRing(await hostLagRing());
+  try {
+    return aa?.getLagRing ? parseLagRing(aa.getLagRing()) : null;
+  } catch {
+    return null;
+  }
+}
+
+function lagStore(): LagStore {
+  try {
+    return readStore(window.localStorage.getItem(LAG_STORE_KEY));
+  } catch {
+    return { saved: [], sentUpTo: 0 };
+  }
+}
+
+function writeLagStore(store: LagStore) {
+  try {
+    window.localStorage.setItem(LAG_STORE_KEY, storeText(store));
+  } catch {
+    // no storage: the game's own copies (the last two) are still there while it runs
+  }
+}
+
+async function keepLagSnapshots(aa: Aa) {
+  const ring = await readLagRing(aa);
+  if (!ring) return;
+  const store = lagStore();
+  writeLagStore({ saved: mergeSaved(store.saved, ring.saved, store.sentUpTo), sentUpTo: store.sentUpTo });
+}
+
+// the snapshots a report sends: the device's and the game's, none a report took before
+export function lagSnapshots(ring: LagRing | null): LagSnapshot[] {
+  const store = lagStore();
+  return mergeSaved(store.saved, ring?.saved ?? [], store.sentUpTo);
+}
+
+// a report took the snapshots up to this one: no other report sends them
+export function lagSent(upTo: number) {
+  if (upTo <= 0) return;
+  const store = lagStore();
+  writeLagStore({ saved: store.saved.filter((s) => s.at > upTo), sentUpTo: Math.max(store.sentUpTo, upTo) });
 }
 
 // ---- keys and buttons ----------------------------------------------------------------------------------------------------

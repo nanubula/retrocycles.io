@@ -45,6 +45,7 @@ var AA = (function () {
         getState: ["aa_get_state", "string", []],
         getPlayers: ["aa_get_players", "string", []],
         getCycle: ["aa_get_cycle", "string", []],
+        getLagRing: ["aa_get_lag_ring", "string", []],
         turn: ["aa_turn", "number", ["number", "number"]],
         brake: ["aa_brake", "number", ["number"]],
         chat: ["aa_chat", "number", ["string"]],
@@ -465,6 +466,9 @@ var AA = (function () {
         api.getPlayers = function () { need(); return json(fns.getPlayers()); };
         // the cycle the camera follows, as the HUD reads it (API.md "getCycle"); cheap, poll it per frame
         api.getCycle = function () { need(); return json(fns.getCycle()); };
+        // the lag lens (API.md "getLagRing"): the own cycle's last 30 s and the snapshots kept; null on the desktop
+        // client (the page asks the game, host_lag_ring)
+        api.getLagRing = function () { need(); return json(fns.getLagRing()); };
         // a turn as the turn keys make it (API.md "turn"): dir < 0 left, else right; count 2 a double turn
         // the brake held (true) or let go (false), as the brake key does (API.md "brake")
         api.brake = function (on) { need(); return fns.brake(on ? 1 : 0) === 1; };

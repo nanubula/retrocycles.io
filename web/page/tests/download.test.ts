@@ -42,6 +42,9 @@ const ALL = [
   "macos-arm64.dmg",
   "macos-arm64.zip",
   "macos-arm64-classic.dmg",
+  "macos-x64.dmg",
+  "macos-x64.zip",
+  "macos-x64-classic.dmg",
   "linux-x64.AppImage",
   "linux-x64.tar.gz",
   "linux-x64.zip",
@@ -81,12 +84,13 @@ test("each edition gets its own files, main file first; update zips of macOS and
     ["windows", true, "retrocycles-0.9.1-windows-x64-setup.exe"],
     ["windows", false, "retrocycles-0.9.1-windows-x64.zip"],
     ["macos", true, "retrocycles-0.9.1-macos-arm64.dmg"],
+    ["macos", false, "retrocycles-0.9.1-macos-x64.dmg"],
     ["linux", true, "retrocycles-0.9.1-linux-x64.AppImage"],
     ["linux", false, "retrocycles-0.9.1-linux-x64.tar.gz"]
   ]);
   const classic = editionFiles(r, "classic").map((f) => f.name);
   assert.ok(classic.every((n) => n.includes("-classic")));
-  assert.equal(classic.length, 5);
+  assert.equal(classic.length, 6);
   assert.equal(editionFiles(r, "classic")[0].url, BASE + "desktop.90100/retrocycles-0.9.1-windows-x64-classic-setup.exe");
 });
 
@@ -121,6 +125,7 @@ test("the release line and the columns: a release links its files, the visitor's
   assert.match(cols, /<li class="dl-sys is-yours" data-system="macos">/);
   assert.match(cols, /macos-arm64\.dmg" data-get="macos"><span>Download<span class="dl-hide"> for macOS/);
   assert.match(cols, /windows-x64\.zip" data-get="windows">Portable zip<\/a>/);
+  assert.match(cols, /macos-x64\.dmg" data-get="macos">Intel Mac disk image<\/a>/);
   assert.match(cols, /href="#first-linux" data-help="linux">How to install/);
 
   const none = renderRelease("classic", { state: "none" });

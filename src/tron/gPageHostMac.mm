@@ -15,7 +15,7 @@ GNU General Public License for more details.
 */
 
 /* The page over the game window on macOS: a WKWebView with a clear background, the topmost
-   subview of the SDL window's content view. The game draws its frames (ANGLE on a Metal layer) below it as if
+   subview of the SDL window's content view. The game draws its frames (ANGLE's OpenGL or Metal layer) below it as if
    nothing were there. Hidden, the view is out of the window's compositing.
 
    The page is the same as on Windows (gPageHostWin32.cpp). A script at document start gives it WebView2's names:

@@ -10,6 +10,7 @@
 # RELEASE: the release number for Info.plist (default 0). UPDATE_KEYS_FILE, CHALLENGE_KEYS_FILE, BUILD_L2_INC, BUILD_SHUFFLE_SEED: see
 # desktop/release/build_client_linux.sh. TEST_BUILD=1: AA_DESKTOP_TEST_BUILD (the page is inspectable and prints its errors on stdout).
 # DEDICATED=<folder>: also builds the dedicated server into <folder> (for the tests). CC and CXX may name ccache.
+# ARCH: arm64 (default) or x86_64 for Intel Macs, with <deps> built for the same ARCH.
 set -e
 D=$(cd "${1:?deps}" && pwd)
 mkdir -p "${2:?dist}"
@@ -19,6 +20,7 @@ PAGE=${3:-}
 J=${JOBS:-4}
 RELEASE=${RELEASE:-0}
 TEST_BUILD=${TEST_BUILD:-0}
+ARCH=${ARCH:-arm64}
 export MACOSX_DEPLOYMENT_TARGET=11.0
 W=$OUT/work
 rm -rf "$W" && mkdir -p "$W/s"
@@ -34,14 +36,14 @@ sh bootstrap.sh > "$W/bootstrap.log" 2>&1 || { tail -30 "$W/bootstrap.log"; exit
 # -ffp-contract=off: on arm64 clang fuses the grid's a*b-c*d area and orientation tests into one fused multiply-add,
 # which can flip the sign of a result near zero; the faces come out flipped and a cycle jumps across the grid. Found and
 # fixed by Tom11w in his fork of Armagetron Advanced (https://gitlab.com/Tom11w/armagetronad, branch macos0.2.9.3.0, GPL-2.0)
-FLAGS="-O2 -g1 -arch arm64 -ffp-contract=off -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
+FLAGS="-O2 -g1 -arch $ARCH -ffp-contract=off -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 TEST_FLAGS=''; [ "$TEST_BUILD" = 1 ] && TEST_FLAGS='-DAA_DESKTOP_TEST_BUILD'
 configure() { # folder, options...
   local b=$1; shift
   rm -rf "$b" && mkdir -p "$b" && cd "$b"
   PKG_CONFIG_PATH="$D/lib/pkgconfig" "$W/s/configure" --prefix=/ --disable-sysinstall --disable-useradd --disable-etc --disable-desktop \
     --disable-uninstall --disable-games --disable-master "$@" CPPFLAGS="$TEST_FLAGS" CFLAGS="$FLAGS" CXXFLAGS="$FLAGS" OBJCFLAGS="$FLAGS" \
-    LDFLAGS="-arch arm64 -Wl,-rpath,@executable_path/../Frameworks -Wl,-rpath,$D/lib" LIBS="-lz" > configure.log 2>&1 || { tail -40 configure.log; grep -n "error" config.log | tail -20; exit 1; }
+    LDFLAGS="-arch $ARCH -Wl,-rpath,@executable_path/../Frameworks -Wl,-rpath,$D/lib" LIBS="-lz" > configure.log 2>&1 || { tail -40 configure.log; grep -n "error" config.log | tail -20; exit 1; }
 }
 
 # --- the client ---

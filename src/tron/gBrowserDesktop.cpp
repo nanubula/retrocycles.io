@@ -54,6 +54,7 @@ GNU General Public License for more details.
 #include "gDesktopUpdate.h"
 #include "gSettingsImport.h"
 #include "cockpit/cCockpit.h"
+#include "gLagLens.h"
 #include "nNetwork.h"
 #include "nServerInfo.h"
 #include "nSocket.h"
@@ -1657,6 +1658,8 @@ static void Receive( std::string const & text )
         cCockpitImportedRefresh();
     else if ( name == "host_bug_info" )
         PostNow( "_bugInfo", BugInfoJson() );
+    else if ( name == "host_lag_ring" )
+        PostNow( "_lagRing", gLagLens::Json() );
     else if ( name == "host_update_check" )
         gDesktopUpdateCheckNow();
     else if ( name == "host_update_seen" )

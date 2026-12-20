@@ -256,12 +256,18 @@ void rSurface::Create( SDL_Surface * surface )
     {
         // a palette image (an indexed PNG) has one byte a pixel too, but the byte is a colour's number, not a
         // grey level: it goes to the conversion below (RGBA, its colours kept)
+        // GL_RGB and GL_RGBA read the bytes in that order: a 3 or 4 byte image in another order (macOS's ImageIO, the
+        // SDL3_image back end there, gives BGRA) goes to the conversion too, else red and blue trade places (the
+        // classic arena's blue rim walls were red on the Mac)
 #if SDL_VERSION_ATLEAST(3,0,0)
-        bool const indexed = SDL_ISPIXELFORMAT_INDEXED( surface_->format );
-        switch ( indexed ? 0 : SDL_BYTESPERPIXEL(surface_->format)){
+        SDL_PixelFormat const pixels = surface_->format;
 #elif SDL_VERSION_ATLEAST(2,0,0)
-        bool const indexed = SDL_ISPIXELFORMAT_INDEXED( surface_->format->format );
-        switch ( indexed ? 0 : surface_->format->BytesPerPixel){
+        Uint32 const pixels = surface_->format->format;
+#endif
+#if SDL_VERSION_ATLEAST(2,0,0)
+        bool const indexed = SDL_ISPIXELFORMAT_INDEXED( pixels );
+        bool const byteOrder = pixels == SDL_PIXELFORMAT_RGB24 || pixels == SDL_PIXELFORMAT_RGBA32;
+        switch ( indexed || ( SDL_BYTESPERPIXEL( pixels ) >= 3 && !byteOrder ) ? 0 : SDL_BYTESPERPIXEL( pixels )){
 #else
         bool const indexed = surface_->format->palette != NULL;
         switch ( indexed ? 0 : surface_->format->BytesPerPixel){
@@ -658,6 +664,7 @@ void rISurfaceTexture::OnUnload( void )
         // std::cerr << "unloading texture " << fileName << ':' << tint_ << "\n";
         glDeleteTextures(1,&tint_);
         tint_ = 0;
+        ++s_generation_;
     }
 
     textureModeLast_=-100;
@@ -796,6 +803,7 @@ void rSurfaceTexture::OnSelect()
 
 bool rISurfaceTexture::s_reportErrors_=false;
 tList<rITexture> rITexture::s_textures_;
+unsigned int rITexture::s_generation_ = 0;
 
 int rTextureGroups::TextureMode[rTextureGroups::TEX_GROUPS]
 #ifndef DEDICATED

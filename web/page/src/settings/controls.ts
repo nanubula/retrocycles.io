@@ -183,6 +183,98 @@ export function runStep(step: Step, host: ControlHost): void {
   for (const line of step.console.split("\n")) if (line.trim() && consoleLineOk(line.trim())) host.console(line.trim());
 }
 
+// ---- the editor's table (myControls.tsx): a line per step (a press), a column per setting -------
+
+// the settings a control sets, in the order they first come: the table's setting columns
+export function controlColumns(steps: readonly Step[]): string[] {
+  const out: string[] = [];
+  for (const s of steps) for (const k of Object.keys(s.set)) if (!out.includes(k)) out.push(k);
+  return out;
+}
+
+// a step with every setting column at its value now (a value unknown here keeps the step's)
+export function fillStep(step: Step, columns: readonly string[], now: (name: string) => string | null): Step {
+  const set: Record<string, string> = { ...step.set };
+  for (const k of columns.slice(0, MAX_SETS)) {
+    const v = now(k);
+    if (v !== null) set[k] = v;
+  }
+  return { ...step, set };
+}
+
+// a new table: two presses, both with the settings at their values now (the player then changes press 2)
+export function freshSteps(columns: readonly string[], now: (name: string) => string | null): Step[] {
+  const one = fillStep({ name: "", set: {}, console: "", profile: "" }, columns, now);
+  return [one, { ...one, set: { ...one.set } }];
+}
+
+// ADD A PRESS: a copy of the last press, without its name
+export function copyLast(steps: readonly Step[]): Step {
+  const last = steps[steps.length - 1];
+  return last ? { ...last, name: "", set: { ...last.set } } : { name: "", set: {}, console: "", profile: "" };
+}
+
+// a new setting column: every press sets it, at its value now
+export function addColumn(steps: readonly Step[], name: string, value: string): Step[] {
+  if (controlColumns(steps).length >= MAX_SETS) return [...steps];
+  return steps.map((s) => (name in s.set ? s : { ...s, set: { ...s.set, [name]: value } }));
+}
+
+export function removeColumn(steps: readonly Step[], name: string): Step[] {
+  return steps.map((s) => {
+    if (!(name in s.set)) return s;
+    const set = { ...s.set };
+    delete set[name];
+    return { ...s, set };
+  });
+}
+
+export interface ControlWords {
+  label(name: string): string; // a setting's row label: FIELD OF VIEW
+  value(name: string, value: string): string; // a value as its row says it: 90°
+  profile(id: string): string; // MAIN, FORT
+  profileKey: string; // PROFILE
+  presses(n: number): string; // 3 PRESSES
+}
+
+export const AUTO_NAME_MAX = 32;
+
+// the name a control has when the player gives it none: its first column that changes and what each press puts there
+// (PREDICT OBJECTS  OFF ⇄ ON, PROFILE  MAIN → FORT); a press that does not set that column says its own name (an older
+// control's step names) or "—". Longer than AUTO_NAME_MAX: the presses' numbers (FIELD OF VIEW  1 → 2 → 3), then their
+// count (FIELD OF VIEW  9 PRESSES). "" for a control with nothing in it
+export function autoName(steps: readonly Step[], w: ControlWords): string {
+  if (!steps.length) return "";
+  const cols = controlColumns(steps);
+  const profiles = steps.some((s) => s.profile);
+  const consoles = steps.some((s) => s.console.trim());
+  const join = steps.length === 2 ? " ⇄ " : " → ";
+  let head: string;
+  let words: string[];
+  if (cols.length) {
+    // the first column whose value changes from press to press says the most
+    const lead = cols.find((k) => new Set(steps.map((s) => s.set[k] ?? "")).size > 1) ?? cols[0];
+    head = w.label(lead);
+    words = steps.map((s) => (lead in s.set ? w.value(lead, s.set[lead]) : s.name || "—"));
+  } else if (profiles) {
+    head = w.profileKey;
+    words = steps.map((s) => (s.profile ? w.profile(s.profile) : s.name || "—"));
+  } else if (consoles) {
+    head = "";
+    words = steps.map((s) => s.console.split("\n")[0].trim() || s.name || "—");
+  } else {
+    // nothing set yet: the older steps' names, else nothing to say
+    if (!steps.some((s) => s.name)) return "";
+    head = "";
+    words = steps.map((s) => s.name || "—");
+  }
+  const lead = head ? head + "  " : "";
+  for (const tail of [words.join(join), steps.map((_, i) => String(i + 1)).join(join)]) {
+    if ((lead + tail).length <= AUTO_NAME_MAX) return lead + tail;
+  }
+  return lead + w.presses(steps.length);
+}
+
 export interface Controls {
   list(): readonly Control[];
   get(id: string): Control | null;

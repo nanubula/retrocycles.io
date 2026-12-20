@@ -96,6 +96,9 @@ public:
 
     static void UnloadAll();                 //!< Unloads all textures from memory
     static void LoadAll();                   //!< Loads all active textures
+    //! goes up each time a texture's OpenGL name is deleted. A display list compiled outside rDisplayList (gStadium's)
+    //! binds the names it saw: when this changes, it must be compiled again, or it binds names other textures now use
+    static unsigned int Generation(){ return s_generation_; }
 
     inline void Select(bool enforce=false);  //!< Selects the texture for rendering
     inline void Unload();                    //!< Unloads the texture from OpenGL and memory
@@ -105,6 +108,8 @@ protected:
     virtual void OnSelect(bool enforce) = 0; //!< Selects the texture for rendering
     virtual void OnUnload() = 0;             //!< Unloads the texture from OpenGL and memory
 
+protected:
+    static unsigned int s_generation_;       //!< see Generation()
 private:
     static tList<rITexture> s_textures_;     //!< list of all textures
     int id_;                                 //!< ID number of this texture

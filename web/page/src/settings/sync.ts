@@ -281,6 +281,26 @@ export function keepEngineBlob(local: string, remote: string): string {
   return render(l);
 }
 
+// mouse motion (SDLK_MOUSE_*): the browser never binds it (browser_user.cfg), so a blob from a browser leaves it out and
+// that says nothing about the desktop's camera
+const NOT_REMOVED_KEYS: ReadonlySet<number> = new Set([324, 325, 326, 327]);
+
+// the keys this device has bound that the account's blob does not: the other device unbound them. A blob carries the
+// whole key map of the device that sent it (exportConfig writes every bound key), so a key it lacks is a free key there.
+// A blob with no key at all (an older account, an edited text) removes nothing
+export function keysRemovedBy(local: string, remote: string): number[] {
+  const l = read(local);
+  const r = read(remote);
+  if (![...r.engine.keys()].some((k) => k.startsWith("KEYBOARD "))) return [];
+  const out: number[] = [];
+  for (const k of l.engine.keys()) {
+    if (!k.startsWith("KEYBOARD ") || r.engine.has(k)) continue;
+    const sym = Number(k.slice(9));
+    if (!NOT_REMOVED_KEYS.has(sym)) out.push(sym);
+  }
+  return out.sort((a, b) => a - b);
+}
+
 // the account's blob with this device's lists merged in (a sign-in on a device that has not synced with the account:
 // its profiles and controls stay, configSync.ts)
 export function withLocalLists(remote: string, local: string): string {

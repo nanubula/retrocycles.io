@@ -7,7 +7,8 @@ import { hudStyle } from "../settings/hudStyle";
 import { runningBuild } from "../platform/pageBuild";
 import { PlatformError, sendBugReport } from "../platform/client";
 import { platformState } from "../platform/session";
-import { recorder, screens, currentDisplay, record } from "./watch";
+import { lagSent, lagSnapshots, readLagRing, recorder, screens, currentDisplay, record } from "./watch";
+import { lagContext, ringEvents, sentUpTo } from "./lagLens";
 import type { BugEvent } from "./recorder";
 import { reportSettingNames } from "./settings";
 import { SCREENSHOT_MAX, buildReport, dataUrlBytes, fitBody, mergeEvents, type BugReportBody } from "./report";
@@ -102,7 +103,8 @@ export interface ReportPlace {
 
 // the report as it would go now: the recorder's events (and the desktop game's lines), the screenshot when asked for
 export async function makeReport(aa: Aa | null, canvas: HTMLCanvasElement | null, text: string, place: ReportPlace, screenshot: string | null): Promise<BugReportBody> {
-  const host = await hostBugInfo();
+  const [host, ring] = await Promise.all([hostBugInfo(), readLagRing(aa)]);
+  const saved = lagSnapshots(ring);
   let events: BugEvent[] = recorder.events();
   if (host) events = mergeEvents(events, host.lines.map((l) => ({ t: Number(l.t) || 0, k: "log" as const, m: String(l.m ?? "") })));
   else if (isDesktop()) events = mergeEvents(events, [{ t: Date.now(), k: "note", m: "the game's own lines did not come" }]);
@@ -117,11 +119,19 @@ export async function makeReport(aa: Aa | null, canvas: HTMLCanvasElement | null
         userAgent: navigator.userAgent,
         gpu: host?.gpu || browserGpu(canvas)
       },
-      context: { at: new Date().toISOString(), screen: screens.current() || "-", room: place.room, server: place.server, unplanned: screens.unplanned() },
+      context: {
+        at: new Date().toISOString(),
+        screen: screens.current() || "-",
+        room: place.room,
+        server: place.server,
+        unplanned: screens.unplanned(),
+        game: lagContext(ring, saved)
+      },
       display: { width: d.width, height: d.height, dpr: d.dpr, canvasWidth: d.canvasWidth, canvasHeight: d.canvasHeight, fullscreen: d.fullscreen },
       settings: readSettings(aa),
       events,
-      screenshot
+      screenshot,
+      lag: ringEvents(ring, saved)
     })
   );
 }
@@ -137,6 +147,7 @@ export async function sendReport(body: BugReportBody): Promise<SendResult> {
     const id = answer && typeof answer.id === "string" ? answer.id : "";
     if (!id) return { ok: false, why: "failed" };
     record("note", "bug report sent: " + id);
+    lagSent(sentUpTo(body.events));
     return { ok: true, id };
   } catch (e) {
     if (e instanceof PlatformError) {

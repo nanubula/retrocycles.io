@@ -56,21 +56,22 @@ export interface DesktopFile {
 // refusal, a build with no network); the page then sends the player to the releases page.
 export type Releases = { state: "none" } | { state: "unknown" } | { state: "release"; release: GhRelease };
 
-const PACKAGE: Record<System, string> = { windows: "windows-x64", macos: "macos-arm64", linux: "linux-x64" };
-
-const FILES: { system: System; main: boolean; suffix: string; label: string }[] = [
-  { system: "windows", main: true, suffix: "-setup.exe", label: "Installer" },
-  { system: "windows", main: false, suffix: ".zip", label: "Portable zip" },
-  { system: "macos", main: true, suffix: ".dmg", label: "Disk image" },
-  { system: "linux", main: true, suffix: ".AppImage", label: "AppImage" },
-  { system: "linux", main: false, suffix: ".tar.gz", label: "tar.gz archive" }
+// the package of each file: Intel Macs have their own (macos-x64). A browser cannot tell an Intel Mac from an Apple silicon one
+// (Safari says "Intel Mac OS X" on both), so the macOS column offers both: Apple silicon as its button, Intel as a link.
+const FILES: { system: System; main: boolean; pkg: string; suffix: string; label: string }[] = [
+  { system: "windows", main: true, pkg: "windows-x64", suffix: "-setup.exe", label: "Installer" },
+  { system: "windows", main: false, pkg: "windows-x64", suffix: ".zip", label: "Portable zip" },
+  { system: "macos", main: true, pkg: "macos-arm64", suffix: ".dmg", label: "Apple silicon disk image" },
+  { system: "macos", main: false, pkg: "macos-x64", suffix: ".dmg", label: "Intel Mac disk image" },
+  { system: "linux", main: true, pkg: "linux-x64", suffix: ".AppImage", label: "AppImage" },
+  { system: "linux", main: false, pkg: "linux-x64", suffix: ".tar.gz", label: "tar.gz archive" }
 ];
 
 export const SYSTEM_NAME: Record<System, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
 
 const NEEDS: Record<System, string> = {
   windows: "Windows 10 or 11, 64-bit.",
-  macos: "macOS 11 or later, Apple silicon (M1 or later).",
+  macos: "macOS 11 or later. Apple silicon (M1 or later), or an Intel Mac with the Intel disk image.",
   linux: "64-bit PC (x86_64), Ubuntu 20.04, Debian 11 or newer, with WebKitGTK."
 };
 
@@ -111,7 +112,7 @@ export function editionFiles(release: GhRelease, edition: Edition): DesktopFile[
   const assets = new Map((release.assets ?? []).map((a) => [a.name, a]));
   const out: DesktopFile[] = [];
   for (const f of FILES) {
-    const name = `retrocycles-${releaseVersion(n)}-${PACKAGE[f.system]}${edition === "classic" ? "-classic" : ""}${f.suffix}`;
+    const name = `retrocycles-${releaseVersion(n)}-${f.pkg}${edition === "classic" ? "-classic" : ""}${f.suffix}`;
     const a = assets.get(name);
     if (!a || typeof a.browser_download_url !== "string" || !/^https:\/\//.test(a.browser_download_url)) continue;
     out.push({ system: f.system, main: f.main, label: f.label, name, url: a.browser_download_url, size: a.size });

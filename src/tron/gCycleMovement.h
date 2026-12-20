@@ -244,6 +244,7 @@ protected:
     REAL            rubberMalus;                //!< additional rubber usage factor
     REAL            rubberSpeedFactor;          //!< the factor by which the speed is currently multiplied by rubber
     REAL            rubberDepleteTime_;         //!< the time rubber got depleted
+    REAL            rubberSpent_;               //!< all the rubber this object's own timesteps added, never less (not copied, not synced)
 
     REAL            brakeUsage;                 //!< current brake usage
     REAL            rubberUsage;                //!< current rubber usage (not from hitting a wall, but from tunneling. Without taking efficiency into account.)
@@ -258,6 +259,7 @@ public:
     inline gCycleMovement const & GetDistance( REAL & distance ) const; //!< Gets the distance traveled so far
     inline REAL GetRubber( void ) const;    //!< Gets the amount rubber used up by the cycle
     inline gCycleMovement const & GetRubber( REAL & rubber ) const; //!< Gets the amount rubber used up by the cycle
+    REAL GetRubberSpent( void ) const { return rubberSpent_; } //!< all the rubber this object's own timesteps added (the lag lens, gLagLens.h)
     inline unsigned short GetTurns( void ) const;   //!< Gets the number of turns taken so far
     inline gCycleMovement const & GetTurns( unsigned short & turns ) const; //!< Gets the number of turns taken so far
     inline unsigned short GetBraking( void ) const; //!< Gets flag indicating status of brakes ( on/off )

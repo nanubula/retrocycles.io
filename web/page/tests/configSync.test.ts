@@ -505,3 +505,21 @@ test("an account already synced here wins its lists as they are (a profile delet
   await createConfigSync(again.deps).start();
   assert.equal(again.deps.readPage("rc.profiles"), null);
 });
+
+test("a key unbound on the other device is unbound here when the account's settings are applied", async () => {
+  const r = rig({ gets: [{ status: "ok", text: remoteText, version: 4 }] });
+  r.setExport(DEVICE_EXPORT + "\nKEYBOARD\t98\tPLAYER_BIND\tCYCLE_TURN_RIGHT\t1\nKEYBOARD\t325\tPLAYER_BIND\tCAMERA_RIGHT\t1");
+  await createConfigSync(r.deps).start();
+  const lines = r.calls.imported[0].split("\n");
+  assert.ok(lines.includes("KEYBOARD 97 PLAYER_BIND NONE 1")); // the account has no key 97: it was unbound there
+  assert.ok(!lines.some((l) => l.startsWith("KEYBOARD 98 PLAYER_BIND NONE"))); // the account still binds 98
+  assert.ok(!lines.some((l) => l.startsWith("KEYBOARD 325"))); // mouse motion: a browser never sends it
+  assert.ok(lines.indexOf("KEYBOARD 97 PLAYER_BIND NONE 1") < lines.indexOf("KEYBOARD 98 PLAYER_BIND CYCLE_TURN_RIGHT 1"));
+});
+
+test("an account blob with no keys at all unbinds nothing", async () => {
+  const noKeys = buildBlob("COLOR_R_1 3", { "rc.lang": "de" });
+  const r = rig({ gets: [{ status: "ok", text: noKeys, version: 4 }] });
+  await createConfigSync(r.deps).start();
+  assert.doesNotMatch(r.calls.imported[0], /NONE/);
+});

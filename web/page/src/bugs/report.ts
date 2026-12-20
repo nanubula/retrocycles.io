@@ -1,8 +1,9 @@
 // A bug report's body, as the platform takes it: the player's words, the client, where
 // the page was, the display, the graphics and HUD settings, the recorder's events and maybe one screenshot. Pure
-// (tests/bugRecorder.test.ts): the caller hands in what it read.
+// (tests/bugRecorder.test.ts): the caller hands in what it read. The lag lens's snapshots (lagLens.ts) come as events.
 import type { BugEvent } from "./recorder";
 import { oneLine } from "./recorder";
+import { isLagEvent, type LagContext } from "./lagLens";
 
 export const TEXT_MAX = 2000;
 export const EVENTS_MAX = 5000;
@@ -24,6 +25,10 @@ export interface BugContext {
   room: string | null;
   server: string | null;
   unplanned: boolean;
+  // the game the report comes from: its game time, the client's number and player id, the round's stem (no
+  // server sends one yet) and the device clock against the game time at recent round starts. The platform does not keep
+  // it yet: the lag lens's first event carries the same
+  game?: LagContext | null;
 }
 
 export interface BugDisplay {
@@ -73,10 +78,15 @@ export function buildReport(parts: {
   settings: Record<string, string>;
   events: BugEvent[];
   screenshot: string | null;
+  lag?: BugEvent[]; // the lag lens's events (lagLens.ts ringEvents): after the others, never cut by their limit
 }): BugReportBody {
   const settings: Record<string, string> = {};
   for (const [name, value] of Object.entries(parts.settings).slice(0, SETTINGS_MAX)) settings[name] = oneLine(String(value), 200);
-  const events = parts.events.slice(-EVENTS_MAX).map((e) => ({ t: Math.round(e.t), k: e.k, m: oneLine(e.m), ...(e.d ? { d: e.d } : {}) }));
+  const lag = (parts.lag ?? []).slice(-EVENTS_MAX);
+  const keep = EVENTS_MAX - lag.length;
+  const events = (keep > 0 ? parts.events.slice(-keep) : [])
+    .concat(lag)
+    .map((e) => ({ t: Math.round(e.t), k: e.k, m: oneLine(e.m), ...(e.d ? { d: e.d } : {}) }));
   return {
     text: parts.text.trim().slice(0, TEXT_MAX),
     client: { ...parts.client, userAgent: parts.client.userAgent.slice(0, 500) },
@@ -88,12 +98,18 @@ export function buildReport(parts: {
   };
 }
 
-// over the platform's 1 MB: the oldest events go first, then the screenshot
+// over the platform's 1 MB: the oldest of the other events go first, then the screenshot, then the lag lens's events
 export function fitBody(body: BugReportBody): BugReportBody {
   let b = body;
   const size = (x: BugReportBody) => new TextEncoder().encode(JSON.stringify(x)).length;
-  while (size(b) > BODY_MAX && b.events.length > 0) b = { ...b, events: b.events.slice(Math.ceil(b.events.length / 10)) };
+  const lag = b.events.filter(isLagEvent);
+  let other = b.events.filter((e) => !isLagEvent(e));
+  while (size(b) > BODY_MAX && other.length > 0) {
+    other = other.slice(Math.ceil(other.length / 10));
+    b = { ...b, events: other.concat(lag) };
+  }
   if (size(b) > BODY_MAX) b = { ...b, screenshot: null };
+  while (size(b) > BODY_MAX && b.events.length > 0) b = { ...b, events: b.events.slice(Math.ceil(b.events.length / 10)) };
   return b;
 }
 

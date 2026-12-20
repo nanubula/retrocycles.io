@@ -298,21 +298,34 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  # Apple silicon (macos-arm64 packages) and Intel Macs (macos-x64, a download of its own), both built on an Apple silicon runner: the
+  # build scripts and the launcher take ARCH, and Rosetta runs configure's test programs for x86_64
   macos:
-    name: macOS packages
+    name: macOS packages (${{ matrix.arch }})
     needs: check
     runs-on: macos-15
     environment: desktop-release
     timeout-minutes: 90
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            artifact: macos
+          - arch: x86_64
+            artifact: macos-x64
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
       - name: Tools
         run: brew install autoconf automake libtool pkgconf ninja > /dev/null
+      - name: Rosetta, for configure's x86_64 test programs
+        if: matrix.arch == 'x86_64'
+        run: arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
       # no cache: a release builds its libraries from the pinned sources each time (about 10 minutes), so nothing that another workflow
       # saved in the cache goes into a signed package
       - name: Libraries (SDL3, ANGLE, libpng)
@@ -378,14 +391,14 @@ jobs:
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: macos
+          name: ${{ matrix.artifact }}
           path: build/out/*
           if-no-files-found: error
       # the game before strip, for desktop/release/symbolize.sh: the release job attaches it to the release as a file of its own (no
       # expiry), never inside a package or in the manifest
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: symbols-macos
+          name: symbols-${{ matrix.artifact }}
           path: build/dist/symbols/armagetronad
           if-no-files-found: error
           retention-days: 90
@@ -405,7 +418,7 @@ jobs:
         with:
           path: dist
           # the packages only: the symbols-* artifacts never go on the release
-          pattern: '{windows,linux,macos}'
+          pattern: '{windows,linux,macos,macos-x64}'
           merge-multiple: true
       - name: Manifest
         run: |
@@ -456,6 +469,7 @@ jobs:
           gzip -9 -n -c symbols/symbols-windows/armagetronad.exe > "dist/retrocycles-$v-symbols-windows-x64.exe.gz"
           gzip -9 -n -c symbols/symbols-linux/armagetronad > "dist/retrocycles-$v-symbols-linux-x64.gz"
           gzip -9 -n -c symbols/symbols-macos/armagetronad > "dist/retrocycles-$v-symbols-macos-arm64.gz"
+          gzip -9 -n -c symbols/symbols-macos-x64/armagetronad > "dist/retrocycles-$v-symbols-macos-x64.gz"
       - name: Sums for people who download by hand
         run: |
           (cd dist && sha256sum -- * > SHA256SUMS)

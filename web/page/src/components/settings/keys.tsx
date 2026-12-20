@@ -12,7 +12,7 @@ import { actionWords } from "../../settings/schema";
 import { Icon } from "../Icons";
 import { t } from "../../i18n";
 
-const MAX_KEYS = 4; // + ADD KEY goes once an action has this many
+const MAX_KEYS = 8; // + ADD KEY goes once an action has this many; the row wraps to a second line
 
 // keys the browser keeps (API.md "Setup", reserved keys): never offered to the game
 export function reservedKey(e: KeyboardEvent): string | null {

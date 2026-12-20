@@ -55,6 +55,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gArena.h"
 #include "gReplay.h"
 #include "gRecordLocal.h"
+#include "gLagLens.h"
 #include "gRecordFormat.h"
 #include "gViewCapture.h"
 #include "gTrailEndFade.h"
@@ -1527,7 +1528,12 @@ void gCycle::OnNotifyNewDestination( gDestination* dest )
 
     //  if (sn_GetNetState()==nSERVER || ::sn_myNetID == owner)
     if (sn_GetNetState()==nCLIENT && ::sn_myNetID == Owner())
+    {
         BroadCastNewDestination(this,dest);
+#ifndef DEDICATED
+        gLagLens::DestinationSent( dest->gameTime, dest->braking, GetRubberSpent() );
+#endif
+    }
 
     if ( extrapolator_ )
     {
@@ -5163,7 +5169,7 @@ void gCycle::Render(const eCamera *cam){
     }
 }
 
-static REAL fadeOutNameAfter = 5.0f;	/* 0: never show, < 0 always show */
+static REAL fadeOutNameAfter = -1;	/* 0: never show, < 0 always show (the default: names always shown) */
 //static int fadeOutNameMode = 1;			// 0: never show, 1: show for fadeOutNameAfter, 2: always show
 static bool showOwnName = 0;			// show name on own cycle?
 
@@ -5802,6 +5808,10 @@ void gCycle::SyncFromExtrapolator()
 
     // smooth position correction
     correctPosSmooth = correctPosSmooth + oldPos - pos;
+#ifndef DEDICATED
+    if ( sn_GetNetState() == nCLIENT && Owner() == sn_myNetID )
+        gLagLens::Corrected( sqrt( ( oldPos - pos ).NormSquared() ), rubber );
+#endif
 
 #ifdef DEBUG
     if ( correctPosSmooth.NormSquared() > .1f )
@@ -5956,6 +5966,11 @@ void gCycle::ReadSync( nMessage &m )
     }
     previousSyncMessage_ = lastSyncMessage_;
     lastSyncMessage_ = sync;
+#ifndef DEDICATED
+    // the lag lens (gLagLens.h): the client's rubber before the sync overwrites it, and the sync's
+    if ( sn_GetNetState() == nCLIENT && Owner() == sn_myNetID )
+        gLagLens::Synced( lastTime, GetRubber(), sync.time, sync.rubber, GetRubberSpent(), Alive() && sync_alive != 1 );
+#endif
     if ( gRecordLocal::On() )
         gRecordLocal::CycleSynced( *this, sync_alive == 1 );
 
@@ -6170,6 +6185,9 @@ void gCycle::ReadSync( nMessage &m )
         }
 
         correctPosSmooth = correctPosSmooth + pos - newPos;
+#ifndef DEDICATED
+        gLagLens::Corrected( sqrt( ( pos - newPos ).NormSquared() ), rubber );
+#endif
         distance += eCoord::F( newPos - pos, Direction() )/Direction().NormSquared();
 
         MoveSafely( newPos, lastTime, lastTime );
@@ -6215,8 +6233,15 @@ void gCycle::ReadSync( nMessage &m )
         {
             // same algorithm, but update smooth position correction so that there is no immediate visual change
             eCoord oldPos = pos + correctPosSmooth;
+#ifndef DEDICATED
+            eCoord const posBefore = pos;
+#endif
             SyncEnemy( lastSyncMessage_.lastTurn );
             correctPosSmooth = oldPos - pos;
+#ifndef DEDICATED
+            if ( sn_GetNetState() == nCLIENT )
+                gLagLens::Corrected( sqrt( ( pos - posBefore ).NormSquared() ), rubber );
+#endif
         }
 
         // restore rubber meter

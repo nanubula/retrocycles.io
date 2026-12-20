@@ -1110,8 +1110,9 @@ struct ListKey
     bool valid;
     bool model;
     int coneWalls;
+    unsigned int textures;  // rITexture::Generation() after the lists were compiled: they bind texture names
 };
-ListKey sg_listKey = { eRectangle(), eRectangle(), 0, 0, 0, std::string(), false, false, 0 };
+ListKey sg_listKey = { eRectangle(), eRectangle(), 0, 0, 0, std::string(), false, false, 0, 0 };
 GLuint sg_lists = 0; // four: the reflections, the bowl, what glows, the light cones and pools
 
 bool SameBounds( eRectangle const & a, eRectangle const & b )
@@ -1874,6 +1875,15 @@ void Render( eGrid *, eCamera const * camera )
     glEnable( GL_DEPTH_TEST );
     glDepthFunc( GL_LEQUAL );
 
+    // a texture was unloaded since the lists were compiled (an error box, RELOAD_TEXTURES, a texture mode change):
+    // the lists bind its old name, which another texture (a wall, a cycle) can have now. The stands then showed the
+    // wrong pictures and the light pools purple blotches until the arena changed
+    if ( sg_lists && key.textures != rITexture::Generation() )
+    {
+        glDeleteLists( sg_lists, 4 );
+        sg_lists = 0;
+    }
+
     if ( !sg_lists )
     {
         // textures are uploaded outside a list (an upload is not compiled)
@@ -1921,6 +1931,7 @@ void Render( eGrid *, eCamera const * camera )
                 DrawLightCones( layout, intensity );
             RenderEnd();
             glEndList();
+            key.textures = rITexture::Generation();
         }
     }
     bool const lists = sg_lists != 0;

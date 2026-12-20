@@ -3,7 +3,7 @@
 // (the platform calls, the game's config API, the page's storage, timers), so the tests drive it
 // with mocks; useConfigSync.ts is the hook that wires the real ones. What travels is decided in
 // sync.ts (allowlist, blob, hash, merge); here only allowlisted lines reach importConfig.
-import { buildBlob, hashBlob, keepEngineBlob, mergeBlobs, parseBlob, SYNCED_PAGE_KEYS, SYNC_STATE_KEY, withListsOf, withLocalLists } from "./sync.ts";
+import { buildBlob, hashBlob, keepEngineBlob, keysRemovedBy, mergeBlobs, parseBlob, SYNCED_PAGE_KEYS, SYNC_STATE_KEY, withListsOf, withLocalLists } from "./sync.ts";
 
 export const PUT_AFTER_MS = 5000;
 const KEEPALIVE_MAX_CHARS = 30000; // a keepalive body is capped at 64 KB (and the text may escape)
@@ -122,12 +122,17 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
 
   // only allowlisted lines pass parseBlob: nothing else reaches importConfig or the page
   // false when the game did not take the lines: nothing is then recorded as applied
-  function apply(text: string): boolean {
+  // replacing: the account's settings take the place of this device's, so a key unbound on the other device is unbound
+  // here too (an unknown action clears a key, as browser_user.cfg does). Without it the key stayed bound here, went back
+  // to the account with this device's next save, and came back on the device that had unbound it
+  function apply(text: string, replacing = false): boolean {
     const parsed = parseBlob(text);
-    if (parsed.engineLines.length) {
+    const removed = replacing ? keysRemovedBy(localBlob(), text).map((sym) => `KEYBOARD ${sym} PLAYER_BIND NONE 1`) : [];
+    const lines = [...removed, ...parsed.engineLines];
+    if (lines.length) {
       let ok = false;
       try {
-        ok = deps.importConfig(parsed.engineLines.join("\n") + "\n");
+        ok = deps.importConfig(lines.join("\n") + "\n");
       } catch (e) {
         deps.log("settings sync: import threw: " + String(e));
       }
@@ -272,7 +277,7 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
         // settings (or none of this one's) are on this device. A device that never synced with the account keeps its
         // profiles and controls besides the account's (merged by id, sync.ts mergeList), and sends them
         const text = synced ? remote.text : withLocalLists(remote.text, localBlob());
-        if (!apply(text)) return; // not recorded, not ready to send: the next sign-in tries again
+        if (!apply(text, true)) return; // not recorded, not ready to send: the next sign-in tries again
         const local = localBlob();
         const h = hashBlob(withListsOf(local, remote.text));
         remember({ v: remote.version, h });

@@ -25,7 +25,7 @@ ROOT = "Retrocycles"
 # the Linux client's page helpers, beside the game (src/tron/gPageHostLinux.cpp): WebKitGTK 4.1, and 4.0 for older systems
 PAGE_HOSTS = ("retrocycles-page-host", "retrocycles-page-host-4.0")
 FIXED = (2020, 1, 1, 0, 0, 0)
-ID = re.compile(r"(windows-x64|linux-x64|macos-arm64)(-classic)?\Z")
+ID = re.compile(r"(windows-x64|linux-x64|macos-arm64|macos-x64)(-classic)?\Z")
 # the game's bundle in app/ on macOS (desktop/launcher/launcher.c GAME_EXE)
 MAC_APP = "Retrocycles.app"
 
@@ -43,7 +43,7 @@ def stage(a):
     if not match:
         sys.exit("bad package id: " + a.id)
     windows = match.group(1) == "windows-x64"
-    macos = match.group(1) == "macos-arm64"
+    macos = match.group(1).startswith("macos-")
     classic = bool(match.group(2))
     root = os.path.join(a.out, ROOT)
     if os.path.exists(a.out):

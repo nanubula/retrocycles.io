@@ -1,8 +1,8 @@
 // My controls (src/settings/controls.ts): the next step, matching, the run, caps.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanConsole, consoleLineOk, CONTROLS_KEY, createControls, MAX_CONSOLE, MAX_CONTROLS, MAX_PROFILE_STEPS, MAX_STEPS, nextStep, parseControls, sameValue, serializeControls } from "../src/settings/controls.ts";
-import type { Control, ControlHost, Step } from "../src/settings/controls.ts";
+import { addColumn, AUTO_NAME_MAX, autoName, cleanConsole, consoleLineOk, controlColumns, CONTROLS_KEY, copyLast, createControls, fillStep, freshSteps, MAX_CONSOLE, MAX_CONTROLS, MAX_PROFILE_STEPS, MAX_SETS, MAX_STEPS, nextStep, parseControls, removeColumn, sameValue, serializeControls } from "../src/settings/controls.ts";
+import type { Control, ControlHost, ControlWords, Step } from "../src/settings/controls.ts";
 
 const step = (name: string, set: Record<string, string> = {}, more: Partial<Step> = {}): Step => ({ name, set, console: "", profile: "", ...more });
 
@@ -188,4 +188,77 @@ test("a profile cycle holds MAIN and all 8 profiles; other cycles 8 steps", () =
   assert.equal(parseControls(r.store[CONTROLS_KEY])[0].steps.length, 9);
   const d = r.c.add("cycle", "", nine)!;
   assert.equal(d.steps.length, MAX_STEPS);
+});
+
+// ---- the editor's table (myControls.tsx) ----
+
+const words: ControlWords = {
+  label: (n) => ({ START_FOV_1: "FIELD OF VIEW", PREDICT_OBJECTS: "PREDICT OBJECTS", START_CAM_1: "START CAMERA" })[n] ?? n,
+  value: (n, v) => (n === "START_FOV_1" ? v + "°" : n === "PREDICT_OBJECTS" ? (v === "1" ? "ON" : "OFF") : v),
+  profile: (id) => (id === "main" ? "MAIN" : id.toUpperCase()),
+  profileKey: "PROFILE",
+  presses: (n) => n + " PRESSES"
+};
+
+test("columns are the settings of all presses, in the order they first come", () => {
+  assert.deepEqual(controlColumns([step("", { START_CAM_1: "1" }), step("", { START_FOV_1: "90", START_CAM_1: "4" }), step("")]), ["START_CAM_1", "START_FOV_1"]);
+  assert.deepEqual(controlColumns([]), []);
+});
+
+test("the automatic name: the column that changes and each press's value there, short", () => {
+  assert.equal(autoName([step("", { PREDICT_OBJECTS: "0" }), step("", { PREDICT_OBJECTS: "1" })], words), "PREDICT OBJECTS  OFF ⇄ ON");
+  assert.equal(autoName([step("", {}, { profile: "main" }), step("", {}, { profile: "fort" })], words), "PROFILE  MAIN ⇄ FORT");
+  assert.equal(autoName([step("", { START_FOV_1: "90" }), step("", { START_FOV_1: "110" })], words), "FIELD OF VIEW  90° ⇄ 110°");
+  // the first column that changes leads; no list of the others
+  const fov = [step("", { START_CAM_1: "1", START_FOV_1: "90" }), step("", { START_CAM_1: "1", START_FOV_1: "110" })];
+  assert.equal(autoName(fov, words), "FIELD OF VIEW  90° ⇄ 110°");
+  // too long for 32: the presses' numbers, then their count
+  const three = [step("", { START_FOV_1: "90" }), step("", { START_FOV_1: "110" }), step("", { START_FOV_1: "100" }), step("", { START_FOV_1: "70" })];
+  assert.equal(autoName(three, words), "FIELD OF VIEW  1 → 2 → 3 → 4");
+  const nine = Array.from({ length: 9 }, (_, i) => step("", { START_FOV_1: String(60 + i * 10) }));
+  assert.equal(autoName(nine, words), "FIELD OF VIEW  9 PRESSES");
+  for (const x of [three, nine, fov]) assert.ok(autoName(x, words).length <= AUTO_NAME_MAX);
+  // a press that leaves the column says its name, else a dash
+  assert.equal(autoName([step("", { START_CAM_1: "1" }), step("close", {}), step("", { START_CAM_1: "5" })], words), "START CAMERA  1 → close → 5");
+  // an older control with named steps and nothing set yet keeps its names; an empty one has none
+  assert.equal(autoName([step("near"), step("far")], words), "near ⇄ far");
+  assert.equal(autoName([step(""), step("")], words), "");
+  assert.equal(autoName([], words), "");
+  assert.equal(autoName([step("", {}, { console: "INCLUDE a.cfg\nX 1" }), step("", {}, { console: "INCLUDE b.cfg" })], words), "INCLUDE a.cfg ⇄ INCLUDE b.cfg");
+});
+
+test("a new table: two presses at the values now; ADD A PRESS copies the last press; use my settings now", () => {
+  const now = (n: string) => ({ START_CAM_1: "4", START_FOV_1: "105" })[n] ?? null;
+  const fresh = freshSteps(["START_CAM_1", "START_FOV_1", "UNKNOWN_ONE"], now);
+  assert.deepEqual(fresh, [0, 1].map(() => ({ name: "", set: { START_CAM_1: "4", START_FOV_1: "105" }, console: "", profile: "" })));
+  assert.notEqual(fresh[0].set, fresh[1].set);
+  const steps = [step("near", { START_FOV_1: "90" }), step("far", { START_FOV_1: "110" }, { console: "X 1", profile: "fort" })];
+  const copy = copyLast(steps);
+  assert.deepEqual(copy, { name: "", set: { START_FOV_1: "110" }, console: "X 1", profile: "fort" });
+  assert.notEqual(copy.set, steps[1].set);
+  assert.deepEqual(copyLast([]), { name: "", set: {}, console: "", profile: "" });
+  const s = step("near", { START_CAM_1: "1" }, { console: "X 1", profile: "fort" });
+  assert.deepEqual(fillStep(s, ["START_CAM_1", "START_FOV_1", "UNKNOWN_ONE"], now), { name: "near", set: { START_CAM_1: "4", START_FOV_1: "105" }, console: "X 1", profile: "fort" });
+});
+
+test("a column added goes into every press at the value now; removed from every press", () => {
+  const steps = [step("", { START_CAM_1: "1" }), step("", { START_CAM_1: "4", START_FOV_1: "80" })];
+  const added = addColumn(steps, "START_FOV_1", "90");
+  assert.deepEqual(added.map((s) => s.set), [{ START_CAM_1: "1", START_FOV_1: "90" }, { START_CAM_1: "4", START_FOV_1: "80" }]);
+  assert.deepEqual(removeColumn(added, "START_CAM_1").map((s) => s.set), [{ START_FOV_1: "90" }, { START_FOV_1: "80" }]);
+  // at 8 columns no more
+  const full = [step("", Object.fromEntries(Array.from({ length: MAX_SETS }, (_, i) => ["SET_" + i, "1"])))];
+  assert.equal(Object.keys(addColumn(full, "ONE_MORE", "1")[0].set).length, MAX_SETS);
+});
+
+test("a press table control keeps the saved format: names, sets, console, profile per step", () => {
+  const r = rig();
+  const [one, two] = freshSteps(["START_FOV_1"], (n) => r.values[n] ?? null);
+  r.c.add("cycle", "", [one, { ...two, set: { START_FOV_1: "110" } }]);
+  const saved = JSON.parse(r.store[CONTROLS_KEY]);
+  assert.deepEqual(saved[0].steps[0], { name: "", set: { START_FOV_1: "90" }, console: "", profile: "" });
+  assert.equal(r.c.press(1), 1);
+  assert.equal(r.values.START_FOV_1, "110");
+  assert.equal(r.c.press(1), 0);
+  assert.equal(r.values.START_FOV_1, "90");
 });
