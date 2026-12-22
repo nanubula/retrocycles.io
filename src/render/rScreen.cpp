@@ -93,12 +93,16 @@ extern bool sr_SDL3ExclusiveAllowed;
 static tConfItem< bool > sr_exclusiveConf( "NATIVE_FULLSCREEN_EXCLUSIVE", sr_SDL3ExclusiveFullscreen );
 #endif
 
-#if !defined(DEDICATED) && !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(3,0,0) && defined(__APPLE__)
+#if !defined(DEDICATED) && !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(3,0,0)
 // macOS Retina (sr_CreateWindow, rSDL3.cpp): 1, the default, draws the display's pixels; 0 its points, as old clients
 // without high density support do (a quarter of the pixels on a 2x display; macOS scales the frame up), for a Mac whose
-// GPU cannot keep up. Read when the window is made: a change shows at the next start
+// GPU cannot keep up. Read when the window is made: a change shows at the next start. Known on every desktop system, so
+// that the Classic package's classic.cfg sets it without an error; only macOS reads it
 static bool sr_retina = true;
 static tConfItem< bool > sr_retinaConf( "NATIVE_RETINA", sr_retina );
+#endif
+
+#if !defined(DEDICATED) && !defined(__EMSCRIPTEN__) && SDL_VERSION_ATLEAST(3,0,0) && defined(__APPLE__)
 
 bool sr_RetinaPixels()
 {
@@ -828,6 +832,27 @@ static void sr_NoteWindowResize()
 
 static rPerFrameTask sr_noteWindowResize( &sr_NoteWindowResize );
 
+#if defined( __APPLE__ ) && defined( AA_GLES2 )
+// the window's layers at the drawable's scale (rMacLayer.mm): at once after a resize, else four times a second, for a
+// change SDL made no event for (a fullscreen transition)
+static bool sr_layerScalePending = false;
+static double sr_layerScaleAt = -1;
+
+static void sr_KeepLayerScale()
+{
+    if ( !sr_window || !sr_glContext )
+        return;
+    double const at = tRealSysTimeFloat();
+    if ( !sr_layerScalePending && sr_layerScaleAt >= 0 && at - sr_layerScaleAt < .25 && at >= sr_layerScaleAt )
+        return;
+    sr_layerScalePending = false;
+    sr_layerScaleAt = at;
+    sr_MacLayerScale( sr_window );
+}
+
+static rPerFrameTask sr_keepLayerScale( &sr_KeepLayerScale );
+#endif
+
 void sr_WindowResized()
 {
 #if SDL_VERSION_ATLEAST(2,0,0)
@@ -845,6 +870,9 @@ void sr_WindowResized()
             sr_resizeNotedH = sr_screenHeight;
         }
         sr_resizePending = true;
+#if defined( __APPLE__ ) && defined( AA_GLES2 )
+        sr_layerScalePending = true;
+#endif
         // the display lists keep the screen's coordinates of the old size, the classic console's lines among them
         // (sr_ChangeWindowInPlace clears them at once). Here at the next safe moment: a drag can change the size
         // while a list is made
@@ -1306,6 +1334,7 @@ static bool lowlevel_sr_InitDisplay(){
 #if defined( __APPLE__ ) && defined( AA_GLES2 )
         // ANGLE's OpenGL layer colour matched from sRGB, as its Metal one (rMacLayer.mm)
         sr_MacLayerSRGB( sr_window );
+        sr_MacLayerScale( sr_window );
 #endif
 
         SDL_GL_GetDrawableSize( sr_window, &sr_screenWidth, &sr_screenHeight );

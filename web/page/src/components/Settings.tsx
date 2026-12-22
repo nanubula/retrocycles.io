@@ -850,6 +850,7 @@ export const Settings = forwardRef<SettingsHandle, SettingsProps>(function Setti
     if (row.desktopOnly && !isDesktop()) return null;
     if (row.browserOnly && isDesktop()) return null;
     if (row.notMac && isMacDesktop()) return null;
+    if (row.macOnly && !isMacDesktop()) return null;
     // the game's own readouts: only under CLASSIC; MODERN draws its own
     if (row.classicHud && hudStyle !== "classic") return null;
     // and the page's own, only under MODERN

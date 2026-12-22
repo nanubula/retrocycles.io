@@ -64,6 +64,8 @@ interface RowBase {
   browserOnly?: boolean;
   // not in the desktop client on macOS (its fullscreen keeps the display's mode: rSDL3.cpp)
   notMac?: boolean;
+  // only in the desktop client on macOS (NATIVE_RETINA: rScreen.cpp)
+  macOnly?: boolean;
   // on the desktop client, shown while this says so in place of showWhen (the frame cap: no UNCAPPED_FPS there)
   deskShowWhen?: { name: string; value: string; not?: boolean };
 }
@@ -781,7 +783,9 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           // fullscreen's display and refresh rate (rScreen.cpp; 0.4's settings, settings/displayChoice.ts)
           { kind: "fullscreen-display", id: "fullscreen-display", label: "settings.row.fullscreen-display", hint: "settings.row.fullscreen-display.hint", desktopOnly: true, keywords: ["armagetron_display_index", "monitor", "screen", "second monitor", "display"] },
           { kind: "refresh-rate", id: "refresh-rate", label: "settings.row.refresh-rate", hint: "settings.row.refresh-rate.hint", desktopOnly: true, notMac: true, keywords: ["armagetron_refresh_rate", "hz", "144", "240", "monitor", "display mode"] },
-          yes("window-borderless", "WINDOW_BORDERLESS", "0", { hint: "settings.row.window-borderless.hint", desktopOnly: true, keywords: ["borderless", "title bar", "frame", "windowed"] })
+          yes("window-borderless", "WINDOW_BORDERLESS", "0", { hint: "settings.row.window-borderless.hint", desktopOnly: true, keywords: ["borderless", "title bar", "frame", "windowed"] }),
+          // the Retina screen's pixels, or its points (a quarter of the pixels, as 0.2.9); read when the window is made
+          yes("native-retina", "NATIVE_RETINA", "1", { hint: "settings.row.native-retina.hint", desktopOnly: true, macOnly: true, keywords: ["native_retina", "retina", "resolution", "pixels", "points", "hidpi", "fps", "frame rate"] })
         ]
       }
     ]

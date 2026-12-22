@@ -24,4 +24,9 @@ struct SDL_Window;
 //! a window without such a layer
 void sr_MacLayerSRGB( SDL_Window * window );
 
+//! macOS: the window's view layer and ANGLE's OpenGL layer under it at the drawable's pixels per point (the display's
+//! scale with SDL_WINDOW_HIGH_PIXEL_DENSITY, else 1), so that the frame fills the window after a change of display or of
+//! display mode (rMacLayer.mm). Cheap; call after a resize and now and then
+void sr_MacLayerScale( SDL_Window * window );
+
 #endif

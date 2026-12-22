@@ -399,6 +399,8 @@ export const settings = {
   "settings.row.fullscreen": "fullscreen",
   "settings.row.window-borderless": "borderless window",
   "settings.row.window-borderless.hint": "No title bar when not in fullscreen. Hold Alt and drag to move the window. Drag an edge to change its size.",
+  "settings.row.native-retina": "Retina resolution",
+  "settings.row.native-retina.hint": "Draws the game with all the pixels of a Retina screen. Off: a quarter of the pixels and more frames per second, as in older versions of the game. The change shows at the next start.",
   "settings.row.fullscreen-display": "fullscreen display",
   "settings.row.fullscreen-display.hint": "The display that fullscreen uses. Automatic uses the display that the window is on. If the display is not connected, the game uses automatic.",
   "settings.row.refresh-rate": "refresh rate",

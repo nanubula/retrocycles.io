@@ -18,8 +18,12 @@ GNU General Public License for more details.
    (ANGLESwapCGLLayer) added under the layer of the SDL window's view when the surface is made. ANGLE gives it no colour
    space, and a CAOpenGLLayer without one is not colour matched: the game's sRGB colours went to a wide gamut (P3) display
    as they were, stronger than in the browser or on the Metal back end, whose CAMetalLayer ANGLE makes sRGB. Nor is it
-   opaque, so macOS blended each frame with what is behind the window. Built only on macOS, as Objective-C++ with ARC
-   (src/Makefile.am). */
+   opaque, so macOS blended each frame with what is behind the window.
+   Its scale is the view layer's when the surface is made, and ANGLE never sets it again; the surface's size (the view
+   layer's frame times its scale) follows the view. After a change of scale (the window on a 1x display, or a display mode
+   of another scale) the frame went to the bottom-left quarter of the window: the layer's pixels are 2x but the frame's 1x.
+   SDL sets the view layer's scale when the backing changes, but not during a fullscreen transition, and to the display's scale also for a window without SDL_WINDOW_HIGH_PIXEL_DENSITY (NATIVE_RETINA 0), whose
+   drawable is in points. Built only on macOS, as Objective-C++ with ARC (src/Makefile.am). */
 
 #include "rMacLayer.h"
 
@@ -54,6 +58,39 @@ void sr_MacLayerSRGB( SDL_Window * window )
     CGColorSpaceRelease( srgb );
     if ( changed )
         printf( "NATIVE: OpenGL layer in sRGB and opaque\n" );
+}
+
+void sr_MacLayerScale( SDL_Window * window )
+{
+    if ( !window )
+        return;
+    @autoreleasepool
+    {
+        NSWindow * const nsWindow = (__bridge NSWindow *)SDL_GetPointerProperty( SDL_GetWindowProperties( window ),
+                                                                                 SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, NULL );
+        CALayer * const root = nsWindow.contentView.layer;
+        if ( !root )
+            return;
+        // the drawable's pixels per point, as SDL_GetWindowSizeInPixels counts them
+        CGFloat const scale = ( SDL_GetWindowFlags( window ) & SDL_WINDOW_HIGH_PIXEL_DENSITY ) ? nsWindow.backingScaleFactor : 1;
+        if ( scale <= 0 )
+            return;
+        bool changed = false;
+        if ( root.contentsScale != scale )
+        {
+            root.contentsScale = scale;
+            changed = true;
+        }
+        for ( CALayer * layer in root.sublayers )
+        {
+            if ( ![layer isKindOfClass:[CAOpenGLLayer class]] || layer.contentsScale == scale )
+                continue;
+            layer.contentsScale = scale;
+            changed = true;
+        }
+        if ( changed )
+            printf( "NATIVE: window layers at scale %g\n", (double)scale );
+    }
 }
 
 #endif

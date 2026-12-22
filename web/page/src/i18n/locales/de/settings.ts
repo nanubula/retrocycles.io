@@ -359,6 +359,8 @@ export const settings = {
   "settings.row.fullscreen": "Vollbild",
   "settings.row.window-borderless": "randloses Fenster",
   "settings.row.window-borderless.hint": "Ohne Titelleiste, wenn nicht im Vollbild. Alt gedrückt halten und ziehen, um das Fenster zu verschieben. Am Rand ziehen, um die Größe zu ändern.",
+  "settings.row.native-retina": "Retina-Auflösung",
+  "settings.row.native-retina.hint": "Zeichnet das Spiel mit allen Pixeln eines Retina-Bildschirms. Aus: ein Viertel der Pixel und mehr Bilder pro Sekunde, wie in älteren Versionen des Spiels. Gilt ab dem nächsten Start.",
   "settings.row.fullscreen-display": "Bildschirm für Vollbild",
   "settings.row.fullscreen-display.hint": "Der Bildschirm, den das Vollbild benutzt. Automatisch benutzt den Bildschirm, auf dem das Fenster ist. Ist der Bildschirm nicht angeschlossen, benutzt das Spiel automatisch.",
   "settings.row.refresh-rate": "Bildwiederholrate",

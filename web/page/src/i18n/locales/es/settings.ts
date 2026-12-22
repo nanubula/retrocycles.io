@@ -353,6 +353,8 @@ export const settings = {
   "settings.row.fullscreen": "pantalla completa",
   "settings.row.window-borderless": "ventana sin bordes",
   "settings.row.window-borderless.hint": "Sin barra de título fuera de pantalla completa. Mantén Alt y arrastra para mover la ventana. Arrastra un borde para cambiar su tamaño.",
+  "settings.row.native-retina": "resolución Retina",
+  "settings.row.native-retina.hint": "Dibuja el juego con todos los píxeles de una pantalla Retina. Desactivado: una cuarta parte de los píxeles y más fotogramas por segundo, como en versiones antiguas del juego. Se aplica en el próximo inicio.",
   "settings.row.fullscreen-display": "monitor de pantalla completa",
   "settings.row.fullscreen-display.hint": "El monitor que usa la pantalla completa. Automático usa el monitor donde está la ventana. Si el monitor no está conectado, el juego usa automático.",
   "settings.row.refresh-rate": "frecuencia de actualización",

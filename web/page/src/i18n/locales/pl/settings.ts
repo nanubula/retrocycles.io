@@ -353,6 +353,8 @@ export const settings = {
   "settings.row.fullscreen": "pełny ekran",
   "settings.row.window-borderless": "okno bez ramki",
   "settings.row.window-borderless.hint": "Bez paska tytułu poza pełnym ekranem. Przytrzymaj Alt i przeciągnij, aby przesunąć okno. Przeciągnij krawędź, aby zmienić jego rozmiar.",
+  "settings.row.native-retina": "rozdzielczość Retina",
+  "settings.row.native-retina.hint": "Rysuje grę wszystkimi pikselami ekranu Retina. Wyłączone: jedna czwarta pikseli i więcej klatek na sekundę, jak w starszych wersjach gry. Zmiana działa od następnego uruchomienia.",
   "settings.row.fullscreen-display": "monitor pełnego ekranu",
   "settings.row.fullscreen-display.hint": "Monitor, którego używa pełny ekran. Automatycznie oznacza monitor, na którym jest okno. Jeśli monitor nie jest podłączony, gra używa ustawienia automatycznie.",
   "settings.row.refresh-rate": "częstotliwość odświeżania",

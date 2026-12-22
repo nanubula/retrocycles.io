@@ -353,6 +353,8 @@ export const settings = {
   "settings.row.fullscreen": "tela cheia",
   "settings.row.window-borderless": "janela sem bordas",
   "settings.row.window-borderless.hint": "Sem barra de título fora da tela cheia. Segure Alt e arraste para mover a janela. Arraste uma borda para mudar o tamanho.",
+  "settings.row.native-retina": "resolução Retina",
+  "settings.row.native-retina.hint": "Desenha o jogo com todos os pixels de uma tela Retina. Desligado: um quarto dos pixels e mais quadros por segundo, como nas versões antigas do jogo. Vale a partir da próxima abertura.",
   "settings.row.fullscreen-display": "monitor da tela cheia",
   "settings.row.fullscreen-display.hint": "O monitor que a tela cheia usa. Automático usa o monitor onde a janela está. Se o monitor não estiver conectado, o jogo usa automático.",
   "settings.row.refresh-rate": "taxa de atualização",

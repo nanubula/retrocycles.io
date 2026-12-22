@@ -55,9 +55,12 @@ Plain files only: the updater keeps no links. The window has `SDL_WINDOW_HIGH_PI
 display; `rSDL3.cpp` scales the mouse from points. `NATIVE_RETINA 0` draws the display's points instead, a quarter of the pixels
 on a 2x display, as old clients without high density support (the Steam build) do, and macOS scales the frame up: for a Mac
 whose GPU cannot keep up (`sr_RetinaPixels`, `rScreen.cpp`; read when the window is made, so a change shows at the next start).
+A new Classic install starts with 0 (classic.cfg, the Steam build's resolution): on an M5 the Classic look drew 800 fps in pixels
+where the Steam build draws 1500 in points. An existing install keeps the value in its user.cfg.
 On the M2 Max the Classic look drew 8,124 fps in pixels and 8,434 in points; the standard look at Ultra 2.3 ms and 0.9 ms a
-frame. A window moved between displays of different scale may get the layer's scale back from SDL
-(`windowDidChangeBackingProperties`); not seen. `tDirectories.cpp` finds `Resources/data` and `Resources/config` from the executable.
+frame. ANGLE's OpenGL layer takes the view layer's scale only when the surface is made: on a 1x display (or a display mode
+of another scale) the frame filled the bottom-left quarter, so `sr_MacLayerScale` (rMacLayer.mm) keeps both
+layers at the drawable's pixels per point. `tDirectories.cpp` finds `Resources/data` and `Resources/config` from the executable.
 The player's folder is `~/Library/Application Support/Retrocycles Desktop` (not `Retrocycles`: upstream's Steam build uses it).
 The settings import looks at `~/Library/Application Support/Armagetron Advanced` (0.2.8, 0.2.9, the 0.2.9 bundle), `Armagetron
 Experimental`, `Beta`, `Alpha`, `WIP` (0.4 brand names, upstream `docker/scripts/brand.sh`) and `Armagetron`. Checked against
