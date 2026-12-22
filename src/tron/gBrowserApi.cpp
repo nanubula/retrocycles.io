@@ -219,7 +219,7 @@ char const * StateName( gBrowserState state )
 // its id (a local game's are all 0); a player who left is dropped (PlayersJson). Cleared when the
 // session ends, and when the scores went back to 0 (a new match: the client is not told of one)
 std::map< ePlayerNetID const *, int > sg_deaths;
-// a round started with points on the board since the deaths were last cleared
+// points on the board since the deaths were last cleared
 bool sg_scoresSeen = false;
 
 std::string PlayerJson( ePlayerNetID const * p )
@@ -559,12 +559,16 @@ void FirstTurnFrame()
 }
 #endif
 
-// no player and no team has a point: a match starts, or nobody scored yet
+// no player in the game and no team has a point: a match starts, or nobody scored yet. A player out of the game (spectating,
+// or on no team: a pickup's waiting players) may keep the points of an earlier match
 bool NoScores()
 {
     for ( int i = 0; i < se_PlayerNetIDs.Len(); ++i )
-        if ( se_PlayerNetIDs(i)->Score() != 0 )
+    {
+        ePlayerNetID const * p = se_PlayerNetIDs(i);
+        if ( p->Score() != 0 && !p->IsSpectating() && p->CurrentTeam() )
             return false;
+    }
     for ( int i = 0; i < eTeam::teams.Len(); ++i )
         if ( eTeam::teams(i)->Score() != 0 )
             return false;
@@ -588,19 +592,21 @@ void RoundFrame()
         gHudFeedClear();
         return;
     }
+    // the deaths start again when the scores went back to 0: a new match. Every frame, not at a round's start: the reset
+    // can come after the new match's first round started, and then the deaths were never cleared (a pickup room)
+    if ( !NoScores() )
+        sg_scoresSeen = true;
+    else if ( sg_scoresSeen )
+    {
+        sg_deaths.clear();
+        sg_scoresSeen = false;
+    }
     bool started = false;
     while ( sg_BrowserTakeRoundEvent( started ) )
     {
         if ( started == sg_roundInPlay )
             continue;
         sg_roundInPlay = started;
-        if ( started && !NoScores() )
-            sg_scoresSeen = true;
-        else if ( started && sg_scoresSeen )
-        {
-            sg_deaths.clear();
-            sg_scoresSeen = false;
-        }
 #ifndef __EMSCRIPTEN__
         if ( started )
             sg_turnCycle = NULL;

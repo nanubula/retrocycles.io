@@ -57,14 +57,29 @@ test("a free for all: every name in the player's own colour", () => {
   assert.deepEqual(all.players.map((p) => scoreNameColour(all, p)), ["#ff0000", "#00ffff"]);
 });
 
-test("an online team game: split by team id; players with no team stand alone", () => {
-  const players = [rider(1, "a", 1, "Team blue", 7, 9), rider(2, "b", 2, "Team blue", 7, 9), rider(3, "c", 5, null, null), rider(4, "d", 4, null, null)];
+// on no team now, but with one for the next round: joins at the next round
+const joining = (p: AaPlayer): AaPlayer => ({ ...p, nextTeamId: 9 });
+
+test("an online team game: split by team id; players joining at the next round stand alone", () => {
+  const players = [rider(1, "a", 1, "Team blue", 7, 9), rider(2, "b", 2, "Team blue", 7, 9), joining(rider(3, "c", 5, null, null)), joining(rider(4, "d", 4, null, null))];
   const groups = scoreGroups(players, new Map());
   assert.deepEqual(groups.map((g) => [g.name, g.score, g.players.length]), [["Team blue", 9, 2], [null, 5, 1], [null, 4, 1]]);
 });
 
+test("not in the game: spectating, or on no team and none for the next round (a pickup's waiting players)", () => {
+  const players = [
+    rider(1, "a", 3, "Team blue", 7, 5),
+    rider(2, "b", 2, "Team gold", 8, 4),
+    rider(3, "waiting", 6, null, null),
+    { ...rider(4, "spectator", 9, "Team gold", 8, 4), spectating: true },
+    joining(rider(5, "joining", 0, null, null))
+  ];
+  const groups = scoreGroups(players, new Map(), true);
+  assert.deepEqual(groups.flatMap((g) => g.players.map((p) => p.name)), ["a", "b", "joining"]);
+});
+
 test("a team game (a team takes more than one player): split while every team has one player, each with a head", () => {
-  const players = [rider(1, "a", 4, "Team blue", 7, 4), rider(2, "b", 6, "Team gold", 8, 6), rider(3, "c", 5, null, null)];
+  const players = [rider(1, "a", 4, "Team blue", 7, 4), rider(2, "b", 6, "Team gold", 8, 6), joining(rider(3, "c", 5, null, null))];
   const groups = scoreGroups(players, new Map([["7:Team blue", "#4477ff"]]), true);
   assert.deepEqual(
     groups.map((g) => [g.name, g.score, g.color, g.players.map((p) => p.name)]),

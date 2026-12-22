@@ -33,8 +33,14 @@ export function scoreNameColour(g: ScoreGroup, p: AaPlayer): string {
   return g.name !== null && g.color ? g.color : hex15(p.color);
 }
 
+// not in the game: spectating, or on no team now and none for the next round (a pickup room's players wait so until
+// they are picked: TEAM assignment by hand). A player with a next team joins at the next round and shows
+export function watching(p: AaPlayer): boolean {
+  return p.spectating || (p.teamId == null && p.nextTeamId == null);
+}
+
 export function scoreGroups(players: AaPlayer[], teamColour: ReadonlyMap<string, string>, teamGame = false): ScoreGroup[] {
-  const playing = players.filter((p) => !p.spectating);
+  const playing = players.filter((p) => !watching(p));
   const byScore = (a: AaPlayer, b: AaPlayer) => b.score - a.score || a.name.localeCompare(b.name);
   const teams = new Map<string, AaPlayer[]>();
   playing.forEach((p, i) => {

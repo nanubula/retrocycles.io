@@ -110,7 +110,9 @@ void Read( gScoreTable & table )
         entry.bot = !p->IsHuman();
         eNetGameObject * object = p->Object();
         entry.alive = object && object->Alive();
-        entry.spectating = p->IsSpectating();
+        // not in the game: spectating, or on no team now and none for the next round (a pickup room's players wait so
+        // until they are picked); the page's watching() (hudSides.ts)
+        entry.spectating = p->IsSpectating() || ( !team && !p->NextTeam() );
         table.players.push_back( entry );
     }
 }
