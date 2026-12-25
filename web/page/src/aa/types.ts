@@ -99,6 +99,11 @@ export interface ReplayState {
   teams: ReplayTeam[];
   view?: "game" | "orbit" | "chase" | "fly" | "pose" | "split" | "frame"; // the scripted camera (replayView); absent on older bundles
   posePath?: boolean; // the client takes replayView "pose" with "path" (newer bundles)
+  // what this client's replay can do (absent on older bundles and on the desktop client): prepare: replayPrepare and
+  // replaySwap, dropIn: replayDropIn
+  caps?: { prepare?: boolean; dropIn?: boolean };
+  // the viewer drives a cycle (API.md "Drop in"); null without one, absent on older bundles
+  dropIn?: ReplayDropInState | null;
   // the player's own view: the players of this round whose view file came (replayViews),
   // the player whose view is shown (-1: none) and the glance key that player holds now (0 forward, 1 back, 2 right,
   // 3 left; -1 none)
@@ -153,6 +158,80 @@ export type ReplayViewSpec = { blend?: number; fov?: number } & (
 
 export type GlanceWay = "forward" | "back" | "right" | "left";
 
+// API.md "Drop in": a driven cycle's state
+export interface ReplayDropInRow {
+  t: number;
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  speed: number;
+  rubber: number;
+  brake: boolean;
+  d: number; // from the run's start
+  kind: "start" | "turn" | "brake" | "sample" | "end" | "crash";
+  turn?: "left" | "right";
+}
+// API.md "Drop in": the viewer drives a recorded cycle
+export type ReplayDropInWho = { player: number };
+export interface ReplayDropInOptions {
+  mode: "running";
+  countdown?: number;
+  walls?: "pass" | "solid"; // "solid": the recorded cycles die on the driven cycle's wall
+}
+export interface ReplayDropInState {
+  player: number; // the taken cycle's player
+  mode: "running";
+  alive: boolean;
+  lingering: boolean; // after the crash: the result is out (dropInEnd), the world still shows the crash
+  t: number; // the driven cycle's own round time
+  from: number;
+  countdown: number; // seconds until control starts; 0: the viewer drives
+  row: ReplayDropInRow;
+  walls?: "pass" | "solid";
+  felled?: number[]; // solid walls: the players whose cycles died on the driven cycle's wall, in order
+  judge?: ReplayDropInJudge | null; // REPLAY_DROPIN_JUDGE 1 only (API.md "Drop in judge"); null before the drive
+}
+// a drop in's judge: the viewer's cycle as a server holds it; times from the round's start
+export interface ReplayDropInJudge {
+  t: number;
+  now: number;
+  x: number;
+  y: number;
+  distance: number;
+  speed: number;
+  rubber: number;
+  rubberMax: number;
+  effectiveness: number;
+  rubberSpeedFactor: number;
+  ping: number;
+  lag: number;
+  credit: number;
+  tolerance: number;
+  pending: number | null;
+  onTheWay: number;
+  decision: "alive" | "hold" | "death";
+  ownRunOut: number | null; // the driven cycle's own rubber run-out; null: not used up
+  stampOffset: number | null; // the stamp model's difference (s); null: the model is off
+  death: { now: number; t: number; x: number; y: number; seen: number } | null;
+}
+// a drop in's result: replayDropInEnd's answer and the dropInEnd event's detail
+export interface ReplayDropInResult {
+  player: number;
+  mode: "running";
+  from: number;
+  rows: ReplayDropInRow[];
+  crash: { t: number; x: number; y: number } | null;
+  end: number;
+  reason: "crash" | "ended" | "seek" | "load" | "close" | "end";
+  // true in the dropInEnd event after a crash: the drop in is still on (the crash is shown) and takes no call until the
+  // dropInLeft event
+  lingering?: boolean;
+}
+// the dropInLeft event's detail: the drop in is left, the replay is back and takes the next call
+export interface ReplayDropInLeft {
+  reason: ReplayDropInResult["reason"];
+}
 export interface ReplayFlyInput {
   move?: [number, number, number]; // forward, right, up; each -1..1, held until the next call
   look?: [number, number]; // yaw, pitch in radians, added now
@@ -367,6 +446,14 @@ export interface Aa {
   replayFly?(input: ReplayFlyInput): void;
   // a glance key of the viewer down or up (API.md "replayGlance"); false: nothing to glance from; absent on older bundles
   replayGlance?(which: GlanceWay, down: boolean): boolean;
+  // a round held ready in a slot and the cut to it (API.md "A round held ready"), only where replayState().caps.prepare;
+  // false: refused (an error event says why)
+  replayPrepare?(bytes: ArrayBuffer | Uint8Array | null, to: { slot: number; t?: number }): boolean;
+  replaySwap?(to: { slot: number; t?: number }): boolean;
+  // a drop in (API.md "Drop in"), only where replayState().caps.dropIn; false: refused (an error event says why).
+  // replayState().dropIn has its state, the dropInEnd event (a ReplayDropInResult) its result; replayDropInEnd too
+  replayDropIn?(who: ReplayDropInWho, options: ReplayDropInOptions): boolean;
+  replayDropInEnd?(): ReplayDropInResult | null;
   getState(): AaState;
   // the cycle the camera follows, as the HUD reads it (API.md "getCycle"); absent on older bundles
   getCycle?(): AaCycle | null;

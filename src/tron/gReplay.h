@@ -95,6 +95,19 @@ bool Glance( int key, bool down );
 
 //! The name a cycle's name tag shows for this player name of the record, if the page gives one (REPLAY_NAMES).
 bool ShownName( std::string const & recorded, std::string & shown );
+
+//! Reads a round and holds it ready in a slot (0 to 7; web/wasm/API.md "A round held ready"), for a cut to it: Swap.
+//! t: the round time the cut goes to if it names none. It replaces the round the slot held; no data empties the slot.
+//! Only while a replay runs; the slots are emptied when it ends. In the browser the round's map is fetched now if it
+//! is not in the cache. False with a reason for a file the player cannot play; the slot is then as it was.
+bool Prepare( uint8_t const * data, size_t size, int slot, double t, std::string & error );
+//! A cut to the round held in a slot, at round time t (not finite: the time Prepare was given): the game's next frame
+//! builds that round's world at that time, once, and draws it; the clock plays or stands as it did. The round shown
+//! goes back to its own slot, if it came from one (so a cut back needs no file). False with a reason: nothing held
+//! there, or no round is shown now (one is being built).
+bool Swap( int slot, double t, std::string & error );
+//! a cut waits for the game to build its round (gGame does it in the frame that asked)
+bool SwapNow();
 //! The replay viewer's name labels are on (REPLAY_NAME_PX > 0, their capitals' height in pixels of a 1080-line
 //! picture): over each live cycle its name in its team's colour with a dark outline, steady, never over another
 //! label, drawn over the finished picture. 0: the game's own labels; below 0: no labels at all.
@@ -185,6 +198,7 @@ inline bool SinglePlayer() { return false; }
 inline std::string const & MapFile( std::string const & ) { static std::string const none; return none; }
 inline void SetupRound( eGrid * ) {}
 inline bool PlayFrame( gGame * ) { return false; }
+inline bool SwapNow() { return false; }
 inline bool HandleKey( Key ) { return false; }
 inline bool Discarded( gCycle const * ) { return false; }
 }

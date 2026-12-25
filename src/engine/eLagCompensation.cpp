@@ -205,8 +205,14 @@ public:
 
     void Reset()
     {
+        Reset( tSysTimeFloat() );
+    }
+
+    //! as Reset, at this time of the clock the credit is counted on
+    void Reset( double time )
+    {
         creditUsed_ = se_lagCreditSweetSpot * Credit();
-        lastTime_ = lastLag_ = tSysTimeFloat();
+        lastTime_ = lastLag_ = time;
         client_ = 0;
         lagRatio_.Reset();
         lagRatio_.Add(0,5);
@@ -297,6 +303,12 @@ public:
         
     REAL TakeCredit( REAL lag )
     {
+        return TakeCredit( lag, tSysTimeFloat() );
+    }
+
+    //! as TakeCredit, at this time of the clock the credit is counted on (the credit comes back by it)
+    REAL TakeCredit( REAL lag, double time )
+    {
         lag -= se_lagThreshold;
 
         se_lagAverager.Add( lag, 1 );
@@ -329,7 +341,6 @@ public:
                 se_lagCreditTime = EPS;
 
             // timestep credit
-            double time = tSysTimeFloat();
             REAL dt = time - lastTime_;
             lastTime_ = time;
             creditUsed_ -= dt * credit/se_lagCreditTime;
@@ -459,6 +470,47 @@ REAL eLag::TakeCredit( int client, REAL lag )
     tVERIFY( 1 <= client && client <= MAXCLIENTS );
 
     return se_serverLag[client].TakeCredit( lag );
+}
+
+// *******************************************************************************
+// *
+// *	eLagPool
+// *
+// *******************************************************************************
+
+eLagPool::eLagPool()
+    : lag_( new nServerLag() )
+{
+}
+
+eLagPool::~eLagPool()
+{
+    delete lag_;
+}
+
+void eLagPool::Reset( double time, REAL spread )
+{
+    lag_->Reset( time );
+    // the spread of the lags asked for: none, as a server that has just started has it; else as a server that has
+    // seen many lags of that spread from its other clients (LAG_CREDIT_VARIANCE times their deviation)
+    se_lagAverager.Reset();
+    REAL const deviation = spread > 0 && se_lagCreditVariance > 0 ? spread / se_lagCreditVariance : REAL( .1 );
+    REAL const weight = spread > 0 ? 10 : .1f;
+    se_lagAverager.Add( -deviation, weight );
+    se_lagAverager.Add( deviation, weight );
+    se_lagCreditVarianceCache = spread;
+}
+
+REAL eLagPool::TakeCredit( REAL lag, double time )
+{
+    return lag_->TakeCredit( lag, time );
+}
+
+REAL eLagPool::Credit() const
+{
+    REAL credit = lag_->CreditLeft();
+    nServerLag::ClampSingleCredit( credit );
+    return credit;
 }
 
 

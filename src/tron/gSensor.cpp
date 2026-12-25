@@ -29,6 +29,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gSensor.h"
 #include "gWall.h"
 #include "eDebugLine.h"
+#include "ePlayer.h"
+#include "gReplayWhatIf.h"
 
 extern REAL sg_delayCycle;
 
@@ -45,7 +47,8 @@ void gSensor::PassEdge(const eWall *ww,REAL time,REAL a,int r){
         if (w)
         {
             gCycle *owner=w->Cycle();
-            if (owner && owner->IsMe( owned ) )
+            // (a replay's drop in judge, gReplayWhatIf.h: the driven cycle's wall is its own)
+            if (owner && ( owner->IsMe( owned ) || ( se_replayMode && gReplayWhatIf::OwnWall( owned, *owner ) ) ) )
             {
                 type=gSENSOR_SELF;
             }

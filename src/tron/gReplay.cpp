@@ -22,6 +22,7 @@ GNU General Public License for more details.
 
 #include "gReplayRound.h"
 #include "gReplayView.h"
+#include "gReplayWhatIf.h"
 #include "gArenaNames.h"
 
 #include "eAdvWall.h"
@@ -48,6 +49,9 @@ GNU General Public License for more details.
 #include "nConfig.h"
 #include "tConfiguration.h"
 #include "tSysTime.h"
+#ifdef __EMSCRIPTEN__
+#include "tResourceManager.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -133,6 +137,40 @@ bool s_haveCurrent = false, s_haveNext = false;
 bool s_startWanted = false;     // a round waits for its game
 bool s_on = false;              // the game is a replay
 bool s_leaving = false;
+
+// rounds held ready (gReplay::Prepare, API.md "A round held ready"): read and checked, each in a slot. The game has one
+// grid, so a round held is its record, not its world: a cut to it (gReplay::Swap) builds the world once, at the cut's
+// time, in the frame that asks for it. The round shown is moved out of its slot and comes back to it when another
+// takes its place, so the page can cut to and fro between the rounds of its slots without giving a file again.
+int const kHeldSlots = 8;
+struct Held
+{
+    bool have = false;
+    bool out = false;           //!< its round is the one shown (s_current)
+    gReplay::Round round;
+    double at = 0;              //!< the round time a cut goes to, if the cut names none
+};
+Held s_held[ kHeldSlots ];
+int s_currentSlot = -1;         // the slot the shown round came from; -1: none (replayLoad's round)
+bool s_swapWanted = false;      // a cut to s_swapSlot at s_swapAt: the next frame starts it (PlayFrame, BeginRound)
+int s_swapSlot = -1;
+double s_swapAt = 0;
+bool s_swapPending = false;     // the cut's round is set up: its first frame goes to the cut's time
+double s_swapStarted = 0;
+#ifdef __EMSCRIPTEN__
+bool s_prefetching = false;     // a held round's map is being fetched ahead (polled by PlayFrame)
+#endif
+
+//! the shown round back into the slot it came from, before another round takes its place
+void CurrentHome()
+{
+    if ( s_currentSlot >= 0 && s_held[ s_currentSlot ].have && s_held[ s_currentSlot ].out )
+    {
+        s_held[ s_currentSlot ].round = std::move( s_current );
+        s_held[ s_currentSlot ].out = false;
+    }
+    s_currentSlot = -1;
+}
 
 // *** the clock
 
@@ -635,7 +673,9 @@ void Apply( Event & e )
         ApplyPlayer( e.player );
         break;
     case Ev_PlayerGone:
-        RemovePlayer( e.id );
+        // a driven cycle's end is its own (gReplayWhatIf)
+        if ( !gReplayWhatIf::Driven( e.id ) )
+            RemovePlayer( e.id );
         break;
     case Ev_Zone:
         ApplyZone( e.zone );
@@ -647,7 +687,7 @@ void Apply( Event & e )
     {
         ++s_tracks[ e.cycle.player ].applied;
         auto it = s_players.find( e.cycle.player );
-        if ( it == s_players.end() || !it->second || !s_grid )
+        if ( it == s_players.end() || !it->second || !s_grid || gReplayWhatIf::Driven( e.cycle.player ) )
             break;
         tJUST_CONTROLLED_PTR< gCycle > & cycle = s_cycles[ e.cycle.player ];
         if ( cycle && cycle->Alive() )
@@ -661,7 +701,7 @@ void Apply( Event & e )
     {
         ++s_tracks[ e.cycle.player ].applied;
         auto it = s_cycles.find( e.cycle.player );
-        if ( it == s_cycles.end() || !it->second || !it->second->Alive() )
+        if ( it == s_cycles.end() || !it->second || !it->second->Alive() || gReplayWhatIf::Driven( e.cycle.player ) )
             break;
         gCycle & cycle = *it->second;
         gReplayAccess::StepTo( cycle, e.cycle.t );
@@ -683,7 +723,7 @@ void Apply( Event & e )
     case Ev_Death:
     {
         auto it = s_cycles.find( e.death.player );
-        if ( it == s_cycles.end() || !it->second || !it->second->Alive() )
+        if ( it == s_cycles.end() || !it->second || !it->second->Alive() || gReplayWhatIf::Driven( e.death.player ) )
             break;
         gCycle & cycle = *it->second;
         gReplayAccess::StepTo( cycle, e.death.t );
@@ -773,7 +813,7 @@ void Interpolate( float t )
         return;
     for ( auto & c : s_cycles )
     {
-        if ( !c.second || !c.second->Alive() )
+        if ( !c.second || !c.second->Alive() || gReplayWhatIf::Driven( c.first ) )
             continue;
         auto tr = s_tracks.find( c.first );
         if ( tr == s_tracks.end() || tr->second.applied == 0 || tr->second.applied >= tr->second.states.size() )
@@ -819,7 +859,7 @@ void HoldBeforeDeath( float t )
         return;
     for ( auto & c : s_cycles )
     {
-        if ( !c.second || !c.second->Alive() )
+        if ( !c.second || !c.second->Alive() || gReplayWhatIf::Driven( c.first ) )
             continue;
         auto tr = s_tracks.find( c.first );
         if ( tr == s_tracks.end() || tr->second.applied == 0 || tr->second.applied > tr->second.states.size() )
@@ -1360,6 +1400,12 @@ void PlaceCamera( eCamera * cam, V3 const & eye, V3 const & look, REAL fov )
 
 std::map< uint32_t, gReplayView::Views > s_viewFiles;
 int s_own = -1;                  // the player whose view is shown; -1: none
+// a drop in (gReplayWorld, below)
+gGame * s_game = 0;              // the replay's game, from its first frame on
+bool s_driving = false;          // a drop in: the viewer's camera is the game's own; no scripted view is applied
+int s_drivingOwn = -1;           // s_own before it
+double s_keptClock = 0;          // gReplayWorld::Keep
+bool s_keptAtStart = false, s_keptMeasure = false;
 float s_ownAt = 0;               // the game time up to which the view's events are applied
 
 gReplayView::Track const * OwnTrack( int player )
@@ -2193,7 +2239,7 @@ void FlyStep( REAL dt, V3 & eye, V3 & look )
 void ApplyView( REAL dt, REAL played )
 {
     eCamera::nearFloor = 0;
-    if ( s_view == View_Game )
+    if ( s_view == View_Game || s_driving )
         return;
     eCamera * cam = ViewerCamera();
     if ( !cam )
@@ -2616,6 +2662,13 @@ struct LabelMemory
 LabelMemory s_labelMemory[2];
 int s_labelView = 0;             //!< the half drawn (the split view's), else 0
 
+//! the labels start afresh at their next picture: no glide from where they were, no fade (a cut)
+void LabelsAfresh()
+{
+    for ( LabelMemory & memory : s_labelMemory )
+        memory = LabelMemory();
+}
+
 struct Label
 {
     std::string text;
@@ -3037,6 +3090,7 @@ bool gReplay::Load( uint8_t const * data, size_t size, std::string & error )
     std::printf( "REPLAY: round %u, %d players, %.3f s%s, %u states retimed%s\n", round.begin.serial, round.players, round.end - round.start,
                  round.partial ? ", damaged at the end" : "", unsigned( retimed ), s_retime ? "" : " (REPLAY_RETIME 0)" );
     std::fflush( stdout );
+    gReplayWhatIf::DropInEnd( "load" );
     if ( !s_on && !s_startWanted )
     {
         s_current = std::move( round );
@@ -3049,6 +3103,8 @@ bool gReplay::Load( uint8_t const * data, size_t size, std::string & error )
     }
     s_next = std::move( round );
     s_haveNext = true;
+    // (a cut that has not started gives way to this round)
+    s_swapWanted = false;
     // the current round is over: on to this one now
     if ( s_roundLive && s_clock >= EndTime() && s_queue.Empty() )
     {
@@ -3058,8 +3114,92 @@ bool gReplay::Load( uint8_t const * data, size_t size, std::string & error )
     return true;
 }
 
+bool gReplay::Prepare( uint8_t const * data, size_t size, int slot, double t, std::string & error )
+{
+    if ( slot < 0 || slot >= kHeldSlots )
+    {
+        error = "slot: 0 to " + std::to_string( kHeldSlots - 1 );
+        return false;
+    }
+    Round round;
+    if ( data && size )
+    {
+        if ( !s_on )
+        {
+            error = "no replay";
+            return false;
+        }
+        if ( !ReadRound( data, size, round, error ) )
+            return false;
+        // a held round's state times as a loaded round's (REPLAY_RETIME)
+        if ( s_retime )
+            RetimeRound( round );
+    }
+    // the slot is emptied (the round shown, if it is this slot's, plays on)
+    if ( s_currentSlot == slot )
+        s_currentSlot = -1;
+    if ( s_swapWanted && s_swapSlot == slot )
+        s_swapWanted = false;
+    Held & h = s_held[ slot ];
+    h = Held();
+    if ( !data || !size )
+        return true;
+    h.have = true;
+    h.at = std::isfinite( t ) && t > 0 ? t : 0;
+#ifdef __EMSCRIPTEN__
+    // its map into the cache now, so the cut does not wait for it (not while the game itself fetches one)
+    if ( s_roundLive && !s_prefetching && round.mapFile.empty() )
+    {
+        std::string map = round.begin.map, value;
+        if ( SettingOf( round.settings, "MAP_FILE", value ) )
+            map = value;
+        if ( !map.empty() && map.find( '\n' ) == std::string::npos )
+            s_prefetching = tResourceManager::BrowserPrefetchBegin( NULL, map.c_str() );
+    }
+#endif
+    h.round = std::move( round );
+    return true;
+}
+
+bool gReplay::Swap( int slot, double t, std::string & error )
+{
+    if ( slot < 0 || slot >= kHeldSlots || !s_held[ slot ].have )
+    {
+        error = "no round is held in that slot";
+        return false;
+    }
+    if ( !s_on || !s_roundLive || s_leaving )
+    {
+        error = "no round is shown";
+        return false;
+    }
+    Held const & h = s_held[ slot ];
+    double const to = std::isfinite( t ) ? t : h.at;
+    // the round shown is that slot's: only its time
+    if ( h.out && s_currentSlot == slot )
+    {
+        s_swapWanted = false;
+        Seek( to );
+        return true;
+    }
+    gReplayWhatIf::DropInEnd( "load" );
+    s_seekWanted = false;
+    s_swapWanted = true;
+    s_swapSlot = slot;
+    s_swapAt = to;
+    return true;
+}
+
+bool gReplay::SwapNow()
+{
+    return s_swapWanted;
+}
+
 void gReplay::Play()
 {
+    // a drop in holds the clock or runs it itself
+    if ( gReplayWhatIf::DropInOn() )
+        return;
     s_playing = true;
     // at the end: from the start again, or on to the next round
     if ( s_roundLive && s_clock >= EndTime() )
@@ -3073,6 +3213,8 @@ void gReplay::Play()
 
 void gReplay::Pause()
 {
+    if ( gReplayWhatIf::DropInOn() )
+        return;
     s_playing = false;
 }
 
@@ -3080,6 +3222,7 @@ void gReplay::Seek( double t )
 {
     if ( !std::isfinite( t ) )
         return;
+    gReplayWhatIf::DropInEnd( "seek" );
     double const length = EndTime() - StartTime();
     if ( t < 0 )
         t = 0;
@@ -3091,7 +3234,7 @@ void gReplay::Seek( double t )
 
 void gReplay::Speed( double x )
 {
-    if ( !std::isfinite( x ) )
+    if ( !std::isfinite( x ) || gReplayWhatIf::DropInOn() )
         return;
     s_speed = x < 1. / 16 ? 1. / 16 : x > 16 ? 16 : x;
 }
@@ -3100,6 +3243,7 @@ void gReplay::Step( double seconds )
 {
     if ( !std::isfinite( seconds ) )
         return;
+    gReplayWhatIf::DropInEnd( "seek" );
     s_playing = false;
     double const base = s_seekWanted ? s_seekTo : s_clock;
     Seek( base + seconds - StartTime() );
@@ -3107,6 +3251,9 @@ void gReplay::Step( double seconds )
 
 bool gReplay::Follow( int playerId )
 {
+    // a drop in's camera is the driver's
+    if ( gReplayWhatIf::DropInOn() )
+        return false;
     ViewOff();
     eCamera * cam = ViewerCamera();
     if ( !cam || playerId < 0 )
@@ -3121,6 +3268,8 @@ bool gReplay::Follow( int playerId )
 
 bool gReplay::Camera( std::string const & what )
 {
+    if ( gReplayWhatIf::DropInOn() )
+        return false;
     ViewOff();
     eCamera * cam = ViewerCamera();
     if ( !cam )
@@ -3152,6 +3301,7 @@ bool gReplay::Camera( std::string const & what )
 
 void gReplay::Close()
 {
+    gReplayWhatIf::DropInEnd( "close" );
     OwnOff();
     s_viewFiles.clear();
     s_startWanted = false;
@@ -3187,6 +3337,8 @@ int gReplay::OwnView()
 
 bool gReplay::View( std::string const & spec )
 {
+    if ( gReplayWhatIf::DropInOn() )
+        return false;
     std::map< std::string, std::vector< double > > numbers;
     std::map< std::string, std::string > strings;
     if ( !ReadFlatJson( spec, numbers, strings ) )
@@ -3490,7 +3642,8 @@ bool gReplay::Glance( int key, bool down )
     if ( !s_on || !cam || key < 0 || key > 3 )
         return false;
     // a scripted view (orbit, fly, a fixed spot, the auto camera's wide shots) has no cycle to look from
-    if ( down && ( s_view != View_Game || cam->ModeNumber() == CAMERA_FREE || Followed() < 0 ) )
+    // (a drop in's camera is the game's own, on the driven cycle)
+    if ( down && !s_driving && ( s_view != View_Game || cam->ModeNumber() == CAMERA_FREE || Followed() < 0 ) )
         return false;
     return cam->GlanceKey( key, down );
 }
@@ -3548,7 +3701,8 @@ std::string gReplay::InfoJson( uint8_t const * data, size_t size )
         char b[96];
         REAL const len = sqrt( c.dx * c.dx + c.dy * c.dy );
         REAL const dx = len > 1e-4f ? c.dx / len : 0, dy = len > 1e-4f ? c.dy / len : 0;
-        std::snprintf( b, sizeof b, "%.2f,%.2f,%.2f,%.3f,%.3f,%.2f", c.t - start, c.x, c.y, dx, dy, c.speed );
+        // (the time to 0.1 ms: in steps of 10 ms a camera on the path shakes against the cycle)
+        std::snprintf( b, sizeof b, "%.4f,%.2f,%.2f,%.3f,%.3f,%.2f", c.t - start, c.x, c.y, dx, dy, c.speed );
         std::string & out = paths[ c.player ];
         if ( !out.empty() )
             out += ",";
@@ -3977,6 +4131,11 @@ std::string gReplay::StateJson()
     json += ",\"start\":" + Num( start );
     json += ",\"length\":" + Num( EndTime() - start );
     json += ",\"playing\":" + std::string( s_playing ? "true" : "false" );
+    json += ",\"dropIn\":" + gReplayWhatIf::DropInStateJson();
+#ifdef __EMSCRIPTEN__
+    // what the page may ask of this client (the desktop client's page has no way to these calls)
+    json += ",\"caps\":{\"prepare\":true,\"dropIn\":true}";
+#endif
     {
         auto const views = s_viewFiles.find( s_current.begin.serial );
         json += ",\"views\":[";
@@ -4014,14 +4173,15 @@ std::string gReplay::StateJson()
     json += ",\"view\":" + JsonString( s_viewNames[ s_view ] );
     // this client takes a pose's path (replayView "pose" with "path")
     json += ",\"posePath\":true";
-    if ( s_view != View_Game && s_viewStarted )
+    // (a drop in's camera is the game's: no scripted view is applied)
+    if ( s_view != View_Game && s_viewStarted && !s_driving )
         json += ",\"eye\":[" + Num( s_eye.x ) + "," + Num( s_eye.y ) + "," + Num( s_eye.z ) + "]";
     else if ( cam )
         json += ",\"eye\":[" + Num( cam->CameraPos().x ) + "," + Num( cam->CameraPos().y ) + "," + Num( cam->CameraZ() ) + "]";
     else
         json += ",\"eye\":null";
     // the point the camera looks at (a scripted view's, else the game camera's ten units ahead)
-    if ( s_view != View_Game && s_viewStarted )
+    if ( s_view != View_Game && s_viewStarted && !s_driving )
         json += ",\"look\":[" + Num( s_look.x ) + "," + Num( s_look.y ) + "," + Num( s_look.z ) + "]";
     else if ( cam )
     {
@@ -4112,6 +4272,8 @@ void gReplay::GameStarted()
 
 void gReplay::GameEnded()
 {
+    gReplayWhatIf::DropInEnd( "close", false );
+    s_game = 0;
     OwnOff();
     ClearWorld();
     for ( auto & p : s_players )
@@ -4133,6 +4295,10 @@ void gReplay::GameEnded()
     s_follow = s_cameraMode = -1;
     s_view = View_Game;
     eCamera::nearFloor = 0;
+    for ( Held & h : s_held )
+        h = Held();
+    s_currentSlot = -1;
+    s_swapWanted = s_swapPending = s_building = false;
     se_replayMode = false;
     nConfItemBase::s_RevertToSavedValues();
     if ( s_check )
@@ -4148,12 +4314,34 @@ void gReplay::BeginRound()
 {
     if ( !s_on )
         return;
-    if ( s_nextWanted && s_haveNext )
+    // (the game asks for the round's settings more than once: the cut is taken at the first)
+    if ( s_swapWanted && s_held[ s_swapSlot ].have && !s_held[ s_swapSlot ].out )
     {
+        // a cut to a round held ready: its setup leaves the cycles to the cut's time (BuildAt), but in the round's
+        // first seconds, which are played from the start as a seek there is (kSeekPlayUpTo)
+        CurrentHome();
+        Held & h = s_held[ s_swapSlot ];
+        s_current = std::move( h.round );
+        h.round = Round();
+        h.out = true;
+        s_currentSlot = s_swapSlot;
+        s_shadeOf.clear();
+        s_swapAt = std::max( 0., std::min( s_swapAt, double( s_current.end - s_current.start ) ) );
+        s_swapPending = true;
+        s_building = s_swapAt > kSeekPlayUpTo;
+    }
+    else if ( s_nextWanted && s_haveNext )
+    {
+        CurrentHome();
         s_current = std::move( s_next );
         s_haveNext = false;
         s_shadeOf.clear();
     }
+    s_swapWanted = false;
+#ifdef __EMSCRIPTEN__
+    // (the game fetches the round's map itself now)
+    s_prefetching = false;
+#endif
     s_nextWanted = false;
     s_roundLive = false;
     // the player's view goes on in the next round from its state there (if it has the player's views)
@@ -4431,7 +4619,7 @@ bool ShortBack( gGame * game, float t )
 {
     s_shortWhy = s_shortBack <= 0 ? "off" : t >= s_simulated || !s_grid ? "not back" : s_simulated - t > s_shortBack ? "too far"
                : t < s_backFrom ? ( s_backFromType ? EventInBetween() : "not far enough in the past kept" )
-               : s_discarded.size() >= kDiscardMost ? "many cycles left behind" : "";
+               : gReplayWhatIf::DropInOn() ? "a drop in" : s_discarded.size() >= kDiscardMost ? "many cycles left behind" : "";
     if ( *s_shortWhy )
         return false;
     size_t keep = s_history.size();
@@ -4476,7 +4664,7 @@ bool ShortBack( gGame * game, float t )
     for ( auto & c : s_cycles )
     {
         gCycle * cycle = c.second;
-        if ( !cycle || !cycle->Alive() )
+        if ( !cycle || !cycle->Alive() || gReplayWhatIf::Driven( c.first ) )
             continue;
         if ( cycle->LastTime() <= t && !back.count( c.first ) )
             continue;
@@ -4616,11 +4804,52 @@ bool gReplay::PlayFrame( gGame * game )
         game->ReplaySetTime( REAL( StartTime() ) );
     }
 
+    // a cut to a round held ready (Swap): the round's setup is made, now its world at the cut's time, as a seek's
+    // rebuild makes it (RebuildWorld) but with the one setup
+    bool const cut = s_swapPending;
+    if ( s_swapPending )
+    {
+        s_swapPending = false;
+        double const to = StartTime() + s_swapAt;
+        s_measure = false;
+        if ( s_building )
+        {
+            s_building = false;
+            game->ReplaySetTime( REAL( to ) );
+            BuildAt( float( to ) );
+        }
+        else
+        {
+            game->ReplaySetTime( REAL( StartTime() ) );
+            Advance( game, float( to ) );
+        }
+        s_clock = to;
+        s_viewSnap = true;
+        LabelsAfresh();
+        std::printf( "REPLAY: cut to round %u at %.3f s took %.1f ms\n", s_current.begin.serial, s_swapAt, ( tRealSysTimeFloat() - s_swapStarted ) * 1000 );
+        std::fflush( stdout );
+    }
+
     if ( s_atStart )
     {
         s_atStart = false;
-        s_measure = s_check != 0;
+        s_measure = s_check != 0 && !cut;
         RestoreCamera();
+    }
+#ifdef __EMSCRIPTEN__
+    if ( s_prefetching && tResourceManager::BrowserPrefetchPoll() )
+        s_prefetching = false;
+#endif
+
+    // a drop in's countdown, its cycle's own step, its end
+    s_game = game;
+    gReplayWhatIf::DropInFrame( game, dt );
+
+    if ( s_swapWanted )
+    {
+        KeepCamera();
+        s_swapStarted = tRealSysTimeFloat();
+        return true;
     }
 
     if ( s_nextWanted && s_haveNext )
@@ -4701,7 +4930,7 @@ bool gReplay::PlayFrame( gGame * game )
     s_clock = target;
 
     // the round's end: the next one, if it is here
-    if ( s_clock >= EndTime() && s_queue.Empty() && s_playing )
+    if ( s_clock >= EndTime() && s_queue.Empty() && s_playing && !gReplayWhatIf::DropInOn() )
     {
         if ( s_haveNext )
         {
@@ -4748,7 +4977,8 @@ bool gReplay::PlayFrame( gGame * game )
 
 bool gReplay::HandleKey( Key key )
 {
-    if ( !s_on )
+    // a drop in: the keys are the game's
+    if ( !s_on || gReplayWhatIf::DropInOn() )
         return false;
     double const now = ( s_seekWanted ? s_seekTo : s_clock ) - StartTime();
     switch ( key )
@@ -4786,6 +5016,150 @@ bool gReplay::HandleKey( Key key )
     default:
         return false;
     }
+}
+
+// *** the world for a drop in (gReplayWhatIf.h)
+
+gGame * gReplayWorld::Game()
+{
+    return s_on ? s_game : nullptr;
+}
+
+eGrid * gReplayWorld::Grid()
+{
+    return s_grid;
+}
+
+double gReplayWorld::Start()
+{
+    return StartTime();
+}
+
+double gReplayWorld::End()
+{
+    return EndTime();
+}
+
+bool gReplayWorld::SeekPending()
+{
+    return s_seekWanted || s_nextWanted || s_rebuildWanted || s_swapWanted || s_swapPending;
+}
+
+void gReplayWorld::SetPlaying( bool playing )
+{
+    s_playing = playing;
+}
+
+double gReplayWorld::Speed()
+{
+    return s_speed;
+}
+
+void gReplayWorld::SetSpeed( double speed )
+{
+    s_speed = speed;
+}
+
+void gReplayWorld::Keep()
+{
+    KeepCameraPose();
+    s_keptClock = s_clock;
+    s_keptAtStart = s_atStart;
+    s_keptMeasure = s_measure;
+}
+
+void gReplayWorld::Restore( gGame * game )
+{
+    eCamera::Pose const pose = s_cameraPose;
+    bool const havePose = s_havePose;
+    // the setup puts the clock at the round's start
+    RebuildWorld( game, s_keptClock );
+    s_clock = s_keptClock;
+    // the camera on its cycle and in its mode (RestoreCamera), then exactly where it stood, in every mode
+    s_havePose = false;
+    RestoreCamera();
+    if ( havePose )
+        if ( eCamera * cam = ViewerCamera() )
+            cam->SetPose( pose );
+    // a round not yet begun begins as it would have; at its start the world is the one played from the start
+    if ( s_keptAtStart )
+        s_atStart = true;
+    if ( s_keptClock <= StartTime() )
+        s_measure = s_keptMeasure;
+}
+
+void gReplayWorld::DriveCamera( bool on )
+{
+    if ( on && !s_driving )
+    {
+        // a player's own view (replayView mode player) comes back afterwards
+        s_drivingOwn = s_own;
+        OwnOff();
+        s_driving = true;
+        if ( eCamera * cam = ViewerCamera() )
+        {
+            // the viewer's own camera settings, as in a game (ReplayOwnSettings keeps the values it is not given),
+            // with the viewer's own field of view
+            float values[ eCamera::kOwnSettings ] = {};
+            bool have[ eCamera::kOwnSettings ] = {};
+            values[ 0 ] = cam->OwnSetting( 0 );
+            have[ 0 ] = true;
+            eCamera::ReplayOwnSettings( values, have );
+            cam->StopGlance();
+            // on the driven cycle in the viewer's start camera. The camera takes them by itself only when its center
+            // changes: not when it centered on this cycle already (a scripted view holds the free camera there)
+            if ( ePlayer * const p = ePlayer::PlayerConfig( 0 ) )
+            {
+                if ( p->netPlayer && p->netPlayer->Object() )
+                    cam->WatchObject( p->netPlayer->Object() );
+                SetCameraMode( int( p->startCamera ) );
+            }
+        }
+    }
+    else if ( !on && s_driving )
+    {
+        s_driving = false;
+        eCamera::ReplayOwnOff();
+        s_own = s_drivingOwn;
+        s_ownSync = true;
+    }
+}
+
+void gReplayWorld::StepCycle( gCycle & c, double t )
+{
+    gReplayAccess::StepTo( c, float( t ) );
+}
+
+gCycle * gReplayWorld::CycleOf( int player )
+{
+    auto const it = s_cycles.find( uint16_t( player ) );
+    return it != s_cycles.end() ? (gCycle *)it->second : nullptr;
+}
+
+std::vector< CycleState > const * gReplayWorld::StatesOf( int player )
+{
+    auto const it = s_tracks.find( uint16_t( player ) );
+    return it != s_tracks.end() ? &it->second.states : nullptr;
+}
+
+double gReplayWorld::Shown()
+{
+    return s_clock;
+}
+
+bool gReplayWorld::Live()
+{
+    return s_on && s_roundLive && s_grid;
+}
+
+void gReplayWorld::Crash( gCycle & c, float t, eCoord const & place )
+{
+    Death d;
+    d.t = t;
+    d.x = place.x;
+    d.y = place.y;
+    d.distance = c.GetDistance();
+    gReplayAccess::Die( c, d );
 }
 
 // *** private state

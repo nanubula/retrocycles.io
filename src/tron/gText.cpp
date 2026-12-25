@@ -22,6 +22,7 @@ GNU General Public License for more details.
 #include "rRender.h"
 #include "rGL.h"
 #include "rSDL.h"
+#include "tSysTime.h"
 
 #include <algorithm>
 #include <cstring>
@@ -156,8 +157,8 @@ int BannerIndex( char c )
 class gTextTexture: public rISurfaceTexture
 {
 public:
-    gTextTexture( std::string const & text, gTextFace face )
-    : rISurfaceTexture( rTextureGroups::TEX_OBJ, false, false, true ), text_( text ), face_( face ), pixels_( 0 )
+    gTextTexture( std::string const & text, gTextFace face, bool half = false )
+    : rISurfaceTexture( rTextureGroups::TEX_OBJ, false, false, true ), text_( text ), face_( face ), pixels_( 0 ), half_( half )
     {
         // a text has no untextured look: with Models off (TEXTURE_MODE_2 -1) every name tag drew as a box of its colour
         LoadAlways();
@@ -183,6 +184,9 @@ public:
     int Pixels() const { return pixels_; }
     int Width() const { return width_; }
     int Height() const { return height_; }
+    //! what it takes on the graphics card, with its mipmaps
+    size_t Bytes() const { return size_t( width_ ) * height_ * 4 * 4 / 3 / ( half_ ? 4 : 1 ); }
+    double seen = 0; //!< when it was last asked for (gTextFor)
     //! texture coordinates of a point `column` font pixels along the text, `row` down the crop
     REAL U( REAL column ) const { return ( TX_PAD + column * TX_K ) / REAL( width_ ); }
     REAL V( REAL row ) const { return ( TX_PAD + row * TX_K ) / REAL( height_ ); }
@@ -271,9 +275,22 @@ protected:
                                || on( X - TX_BOLD, Y + TX_BOLD ) || on( X + TX_BOLD, Y + TX_BOLD );
                 rgba[ ( Y * width_ + X ) * 4 + 3 ] = v ? 255 : 0;
             }
+        int tw = width_, th = height_;
+        if ( half_ )
+        {
+            // the first mipmap as the texture: the same picture in a quarter of the memory
+            tw /= 2;
+            th /= 2;
+            for ( int Y = 0; Y < th; ++Y )
+                for ( int X = 0; X < tw; ++X )
+                {
+                    int const at = ( 2 * Y * width_ + 2 * X ) * 4 + 3, down = width_ * 4;
+                    rgba[ ( Y * tw + X ) * 4 + 3 ] = (unsigned char)( ( rgba[at] + rgba[ at + 4 ] + rgba[ at + down ] + rgba[ at + down + 4 ] + 2 ) / 4 );
+                }
+        }
         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
         glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
-        gluBuild2DMipmaps( GL_TEXTURE_2D, GL_RGBA, width_, height_, GL_RGBA, GL_UNSIGNED_BYTE, &rgba[0] );
+        gluBuild2DMipmaps( GL_TEXTURE_2D, GL_RGBA, tw, th, GL_RGBA, GL_UNSIGNED_BYTE, &rgba[0] );
         Anisotropic();
     }
 
@@ -282,21 +299,49 @@ private:
     gTextFace face_;
     int pixels_;
     int width_, height_;
+    bool half_; //!< drawn on the screen, never larger than half of the texels above: kept at half the size
 };
+
+// the names of the rounds before: a page that plays a hundred rounds had all of them on the graphics card, 5 to 11 MB
+// each, and a phone's browser ended it. Over this many bytes the ones not asked for lately go, the oldest first
+size_t const TX_KEEP_BYTES = 64 * 1024 * 1024, TX_KEEP = 200;
+double const TX_KEEP_SECS = 1;
 
 gTextTexture * gTextFor( std::string const & original, gTextFace face )
 {
     static std::vector< gTextTexture * > made;
+    double const now = tSysTimeFloat();
     std::string text = original;
     if ( (int)text.size() > TX_MAX_CHARS )
         text.resize( TX_MAX_CHARS );
     for ( size_t i = 0; i < made.size(); ++i )
         if ( made[i]->Text() == text && made[i]->Face() == face )
+        {
+            made[i]->seen = now;
             return made[i];
-    if ( !FontLoad( face ) || made.size() > 200 )
+        }
+    if ( !FontLoad( face ) )
         return NULL;
-    made.push_back( new gTextTexture( text, face ) );
-    return made.back();
+    gTextTexture * const fresh = new gTextTexture( text, face, face == gTextGame );
+    fresh->seen = now;
+    size_t bytes = fresh->Bytes();
+    for ( size_t i = 0; i < made.size(); ++i )
+        bytes += made[i]->Bytes();
+    while ( !made.empty() && ( bytes > TX_KEEP_BYTES || made.size() >= TX_KEEP ) )
+    {
+        size_t old = 0;
+        for ( size_t i = 1; i < made.size(); ++i )
+            if ( made[i]->seen < made[old]->seen )
+                old = i;
+        if ( now - made[old]->seen < TX_KEEP_SECS )
+            break;
+        RenderEnd( true );
+        bytes -= made[old]->Bytes();
+        delete made[old];
+        made.erase( made.begin() + old );
+    }
+    made.push_back( fresh );
+    return fresh;
 }
 
 REAL gTextWidth( gTextTexture const * text, REAL size )

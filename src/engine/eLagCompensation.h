@@ -62,4 +62,28 @@ public:
     static nVersionFeature const & Feature();
 };
 
+class nServerLag;
+
+//! One client's lag credit outside a server's connections, by the rules of a server's (eLag::TakeCredit,
+//! eLag::Credit): a replay's drop in judge (gReplayWhatIf.cpp). Its clock is the caller's (seconds), not the system's.
+//! The spread of the lags asked for is the one a server keeps for all its clients (a client process has no other use
+//! for it); Reset sets it as a server that has just started has it.
+class eLagPool
+{
+public:
+    eLagPool();
+    ~eLagPool();
+    //! the credit a new client of a server has, at this time; spread: the most credit it gives at once (the spread of
+    //! the lags the server has seen; 0: none seen yet, as a server that has just started)
+    void Reset( double time, REAL spread );
+    //! as eLag::TakeCredit
+    REAL TakeCredit( REAL lag, double time );
+    //! as eLag::Credit
+    REAL Credit() const;
+private:
+    eLagPool( eLagPool const & );
+    eLagPool & operator=( eLagPool const & );
+    nServerLag * lag_;
+};
+
 #endif

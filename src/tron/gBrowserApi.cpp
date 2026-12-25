@@ -35,6 +35,7 @@ GNU General Public License for more details.
 #include "gGame.h"
 #include "gScene.h"
 #include "gReplay.h"
+#include "gReplayWhatIf.h"
 #include "gHudScoresSort.h"
 #include "gRecordLocal.h"
 #include "gViewReport.h"
@@ -874,6 +875,11 @@ EMSCRIPTEN_KEEPALIVE void aa_replay_seek( double t )
 
 EMSCRIPTEN_KEEPALIVE void aa_replay_speed( double x )
 {
+    if ( gReplayWhatIf::DropInOn() && x != 1 )
+    {
+        EmitError( "replaySpeed: refused (a drop in runs at speed 1)" );
+        return;
+    }
     gReplay::Speed( x );
 }
 
@@ -906,6 +912,47 @@ EMSCRIPTEN_KEEPALIVE void aa_replay_close()
 EMSCRIPTEN_KEEPALIVE void aa_record_flush()
 {
     gRecordLocal::Flush();
+}
+
+// a round held ready in a slot for a cut to it (gReplay.h Prepare, API.md "A round held ready"); t: the round time a
+// cut goes to if it names none. size 0: the slot is emptied
+EMSCRIPTEN_KEEPALIVE int aa_replay_prepare( uint8_t const * data, int size, int slot, double t )
+{
+    std::string error;
+    if ( !gReplay::Prepare( size > 0 ? data : 0, size > 0 ? size_t( size ) : 0, slot, t, error ) )
+    {
+        EmitError( "replayPrepare: " + error );
+        return 0;
+    }
+    return 1;
+}
+
+// the cut to the round held in a slot, at round time t (NaN: the time aa_replay_prepare was given)
+EMSCRIPTEN_KEEPALIVE int aa_replay_swap( int slot, double t )
+{
+    std::string error;
+    if ( !gReplay::Swap( slot, t, error ) )
+    {
+        EmitError( "replaySwap: " + error );
+        return 0;
+    }
+    return 1;
+}
+
+// a drop in (API.md "Drop in"): the viewer drives a cycle of the replay. The request as JSON
+EMSCRIPTEN_KEEPALIVE int aa_replay_dropin( char const * request )
+{
+    std::string error;
+    if ( gReplayWhatIf::DropInStart( request ? request : "", error ) )
+        return 1;
+    EmitError( "replayDropIn: " + error );
+    return 0;
+}
+
+// ends the drop in: its result as JSON (the dropInEnd event has it too), "null" without one
+EMSCRIPTEN_KEEPALIVE char const * aa_replay_dropin_end()
+{
+    return Return( gReplayWhatIf::DropInEnd( "ended" ) );
 }
 
 // a round file's summary, read on its own: the replay is not touched

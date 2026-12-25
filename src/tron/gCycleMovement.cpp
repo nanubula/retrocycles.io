@@ -48,6 +48,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gWall.h"
 #include "gSensor.h"
 #include "gAIBase.h"
+#include "gReplayWhatIf.h"
 
 #include "uInput.h"
 
@@ -1139,6 +1140,11 @@ void gCycleMovement::AddDestination( void )
         //	dest->position = dest->position + dest->direction.Turn( 0, 10.0f );
         AddDestination( dest );
     }
+    // a replay's drop in with a judge: the driven cycle's command goes to the judge as a client sends it to the server
+    else if ( se_replayMode && gReplayWhatIf::AsClient( *this ) )
+    {
+        gReplayWhatIf::Send( *this );
+    }
 }
 
 // *******************************************************************************************
@@ -1302,8 +1308,10 @@ REAL gCycleMovement::DistanceToDestination( gDestination & dest ) const
 void gCycleMovement::OnNotifyNewDestination( gDestination * dest )
 {
     // go back one destination if the new destination appears to be older than the current one
+    // (a replay's drop in judge, gReplayWhatIf.h, is a server's cycle of a client's player)
+    bool const judge = se_replayMode && gReplayWhatIf::IsJudge( *this );
     if ((!currentDestination || currentDestination == dest->next ) &&
-            sn_GetNetState()!=nSTANDALONE && ( Owner() != ::sn_myNetID || !destinationList ) )
+            ( sn_GetNetState()!=nSTANDALONE || judge ) && ( Owner() != ::sn_myNetID || judge || !destinationList ) )
     {
         currentDestination=dest;
         // con << "setting new cd\n";
@@ -2058,13 +2066,26 @@ static nVersionFeature sg_AntiLag( 5 );
 static bool sg_fairAntiLagSliding=true;
 static nSettingItem<bool> c_fals("CYCLE_FAIR_ANTILAG",sg_fairAntiLagSliding);
 
+// the client of the object sends the time of its commands. A replay's drop in judge (gReplayWhatIf.h) is a server's
+// cycle of a current client, but in the standalone process it runs in there is no connection for its owner to ask
+static bool sg_OwnerSendsCommandTime( const eNetGameObject* obj )
+{
+    if ( se_replayMode )
+    {
+        gCycleMovement const * cycle = dynamic_cast< gCycleMovement const * >( obj );
+        if ( cycle && gReplayWhatIf::IsJudge( *cycle ) )
+            return true;
+    }
+    return sg_CommandTime.Supported( obj->Owner() );
+}
+
 // check if we should apply anti-lag-sliding code
 static bool sg_UseAntiLagSliding( const eNetGameObject* obj )
 {
     tASSERT( obj );
 
     // cant do anyting for old clients that don't send the time of commands
-    if ( !sg_CommandTime.Supported( obj->Owner() ) )
+    if ( !sg_OwnerSendsCommandTime( obj ) )
         return false;
 
     // likewise if the server does not support anti lag code and this is the client
@@ -2271,7 +2292,8 @@ bool gCycleMovement::Timestep( REAL currentTime )
 
             sg_ArchiveReal( dist_to_dest, 9 );
 
-            REAL simulateAhead = MaxSimulateAhead();
+            // (a replay's drop in judge steps ahead as a dedicated server's cycle: MAX_SIMULATE_AHEAD)
+            REAL simulateAhead = ( se_replayMode && gReplayWhatIf::IsJudge( *this ) ? gReplayWhatIf::JudgeSimulateAhead() : MaxSimulateAhead() );
 
             if ( dist_to_dest > ( ts + simulateAhead ) * avgspeed && currentTime < latestTurnTime )
             {
@@ -2279,7 +2301,7 @@ bool gCycleMovement::Timestep( REAL currentTime )
                 break; // no need to worry; we won't reach the next destination
             }
 
-            if ( currentTime + simulateAhead < earliestTurnTime && sg_CommandTime.Supported( Owner() ) )
+            if ( currentTime + simulateAhead < earliestTurnTime && sg_OwnerSendsCommandTime( this ) )
             {
                 vetoSimulationRequest = true;
                 break; // the turn is too far in the future
@@ -2646,7 +2668,7 @@ bool gCycleMovement::Timestep( REAL currentTime )
     // request the function gets called again right away.
     if( !vetoSimulationRequest &&
         ( currentDestination || 
-          ( !pendingTurns.empty() && GetNextTurn( pendingTurns.front() ) < currentTime + MaxSimulateAhead() )
+          ( !pendingTurns.empty() && GetNextTurn( pendingTurns.front() ) < currentTime + ( se_replayMode && gReplayWhatIf::IsJudge( *this ) ? gReplayWhatIf::JudgeSimulateAhead() : MaxSimulateAhead() ) )
             )
         )
     {
@@ -3650,6 +3672,15 @@ static nSettingItemWatched<bool> sg_cycleRubberDepleteRimConf("CYCLE_RUBBER_DEPL
 
 bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration )
 {
+    // the game's time for the lag checks below. A replay's driven cycle (gReplayWhatIf.h: the one cycle a replay lets die)
+    // is stepped apart from the game's clock, behind it or ahead of it: as in a game on its own, the time it is stepped to
+    // is the time now (else it waits for a wall's owner, or for a turn that never comes, for good). A drop in's judge steps
+    // its lag behind the server's clock it has, as a server's cycle
+    REAL const lagNow = se_replayMode && Vulnerable() ? gReplayWhatIf::ServerNow( *this, currentTime ) : se_GameTime();
+    // with a judge (REPLAY_DROPIN_JUDGE) a drop in's driven cycle is a client's own: its rubber does not end it, it stands
+    // at the wall with its rubber used up while the judge decides
+    bool const asClient = sn_GetNetState() == nCLIENT || ( se_replayMode && gReplayWhatIf::AsClient( *this ) );
+
     // eCoord oldpos=pos;
     REAL lastSpeed=verletSpeed_;
     // the rubber this step adds goes into rubberSpent_ (counted once, where the step ends)
@@ -3761,7 +3792,7 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
     tASSERT( rubber >= 0 );
 
     // TODO: solve smooth position correction trouble with rubber
-    if ( player && ( rubber_granted > rubber || sn_GetNetState() == nCLIENT || !Vulnerable() ) && sg_rubberCycleSpeed > 0 && step > -EPS && ( sn_GetNetState() == nCLIENT || rubberEffectiveness > 0 ) )
+    if ( player && ( rubber_granted > rubber || asClient || !Vulnerable() ) && sg_rubberCycleSpeed > 0 && step > -EPS && ( asClient || rubberEffectiveness > 0 ) )
     {
         // ignore zero effectiveness, this happens only on the client
         if ( rubberEffectiveness <= 0 )
@@ -3850,7 +3881,7 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
                     REAL cycleDist = wall->CycleMovement()->distance;
                     // comparing these two gives an accurate criterion whether the wall is extrapolated
 
-                    REAL minLag = se_GameTime() - lastTime - LagThreshold();
+                    REAL minLag = lagNow - lastTime - LagThreshold();
                     if ( cycleDist < wallDist && ( minLag < Lag() || minLag < wall->CycleMovement()->Lag() ) )
                     {
                         // it is an extrapolation wall and we are allowed to delay simulation a bit.
@@ -3951,7 +3982,7 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
 
             // clamp rubberneeded to the amout of rubber available
             REAL rubberAvailable = ( rubber_granted - rubber ) * rubberEffectiveness;
-            if ( sn_GetNetState() != nCLIENT && rubberneeded > rubberAvailable && Vulnerable() )
+            if ( !asClient && rubberneeded > rubberAvailable && Vulnerable() )
             {
                 // rubber will run out this frame.
                 // split simulation into two parts, one up to the point rubber runs out
@@ -3988,7 +4019,8 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
             if (pWall)
             {
                 gCycle *cycle = pWall->Cycle();
-                if (cycle == this)
+                // (a replay's drop in judge, gReplayWhatIf.h: the driven cycle's wall is its own)
+                if (cycle == this || ( se_replayMode && cycle && gReplayWhatIf::OwnWall( this, *cycle ) ) )
                 {
                     if (sg_cycleRubberDepleteSelf)
                     {
@@ -4047,7 +4079,7 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
             // the destination must have come from a 0.2.6 or cheating client with a wrong time set;
             // the control code calling this has no clue that the cycle has entered the rubber gap
             // and would respect the destination's position, allowing for extremely deep grinds.
-            if( sn_GetNetState() != nCLIENT &&
+            if( !asClient &&
                 currentDestination && !currentDestination->hasBeenUsed && 
                 rubberneeded >= rubberAvailable &&
                 space * 1.25 < (currentDestination->gameTime - lastTime) * verletSpeed_)
@@ -4142,6 +4174,9 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
                 // add lag credit on top of that
                 if ( Owner() > 0 )
                     tolerance += eLag::Credit( Owner() );
+                // (a drop in's judge: its own client's credit)
+                else if ( se_replayMode && gReplayWhatIf::IsJudge( *this ) )
+                    tolerance += gReplayWhatIf::JudgeCredit();
 
                 // add lag fluctuation to the mix
                 if ( sn_GetNetState() == nSERVER && player && player->Owner() != 0 )
@@ -4154,7 +4189,7 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
                 }
 
                 // if time has not progressed beyond tolerance, protection may be in effect
-                toleratePacketLoss = ( se_GameTime() - Lag() - lastTimeAlive_ < tolerance );
+                toleratePacketLoss = ( lagNow - Lag() - lastTimeAlive_ < tolerance );
             }
 
             // ... and apply it.
@@ -4215,7 +4250,7 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration 
     bool rubberUsedUp = false;
     if ( rubber > rubber_granted )
     {
-        if ( sn_GetNetState() != nCLIENT )
+        if ( !asClient )
         {
             throw gCycleDeath( pos );
         }

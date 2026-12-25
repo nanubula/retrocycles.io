@@ -76,6 +76,7 @@ struct gRealColor {
 class gCycleMovement : public eNetGameObject
 {
     friend struct gReplayAccess;
+    friend struct gReplayWhatIfAccess;
     friend struct gRecordLocalAccess;
 public:
     // accessors
@@ -312,6 +313,7 @@ class gDestination{
     friend class gCycleMovement;
     friend class gCycle;				// todo: remove me
     friend class gCycleExtrapolator;	// todo: remove me
+    friend struct gReplayWhatIfAccess;	// a drop in's commands (gReplayWhatIf.cpp)
 
     eCoord position;			// position of turn/brake command
     eCoord direction;			// driving direction after the command

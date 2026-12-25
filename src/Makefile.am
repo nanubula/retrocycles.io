@@ -155,7 +155,7 @@ libtron_a_SOURCES=${tron_gles} tron/gAIBase.cpp tron/gAIBase.h tron/gAICharacter
   tron/cockpit/cLabel.cpp tron/cockpit/cLabel.h tron/cockpit/cMap.cpp tron/cockpit/cMap.h\
   tron/cockpit/cRectangle.cpp tron/cockpit/cRectangle.h tron/cockpit/cValue.cpp tron/cockpit/cValue.h\
   tron/cockpit/cWidgetBase.cpp tron/cockpit/cWidgetBase.h tron/cockpit/cXml.cpp tron/cockpit/cXml.h\
-	tron/gRecordFormat.cpp tron/gRecordFormat.h tron/gReplayRound.cpp tron/gReplayRound.h tron/gReplayView.cpp tron/gReplayView.h tron/gReplay.cpp tron/gReplay.h\
+	tron/gRecordFormat.cpp tron/gRecordFormat.h tron/gReplayRound.cpp tron/gReplayRound.h tron/gReplayView.cpp tron/gReplayView.h tron/gReplay.cpp tron/gReplay.h tron/gReplayWhatIf.cpp tron/gReplayWhatIf.h\
 	tron/gArenaNames.cpp tron/gArenaNames.h tron/gText.cpp tron/gText.h tron/gTextBanner.inc\
 	tron/gRecordLocal.cpp tron/gRecordLocal.h tron/gRecordLocalRound.cpp tron/gRecordLocalRound.h tron/gRecordLocalText.cpp tron/gRecordLocalText.h\
 	tron/gViewReport.cpp tron/gViewReport.h tron/gViewCapture.cpp tron/gViewCapture.h\

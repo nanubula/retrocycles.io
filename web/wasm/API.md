@@ -228,6 +228,9 @@ All functions throw if called before the `ready` event.
 | `replayFollow(playerId)` | `true` if the camera moved | the camera follows this player's cycle (`playerId` from `replayState().players`, the record's ids). `false` while the player has no cycle |
 | `replayCamera(what)` | `true` if done | `"next"` / `"prev"`: the next or previous living cycle, as the turn keys do; `"mode"`: the next camera, as the switch view key does; or a camera by name: `inside`, `custom`, `free`, `follow`, `smart`, `server`, `smartin` (`false` if the local player's settings do not allow it) |
 | `replayClose()` | – | ends the replay at the next frame; the state becomes `disconnected` with reason `requested` |
+| `replayPrepare(bytes, { slot, t })`, `replaySwap({ slot, t })` | `true` if taken | a round held ready in a slot, and the cut to it in one frame; see "A round held ready" |
+| `replayDropIn(who, options)` | `true` if started | the viewer drives a cycle of the replay, see "Drop in" |
+| `replayDropInEnd()` | `{ player, mode, from, rows, crash, end, reason, lingering }` or `null` | ends the drop in; the replay is back where it started; see "Drop in" |
 | `getState()` | state object (below) | the same object the `state` event carries; cheap, poll it for ping/fps |
 | `getPlayers()` | array of player objects | the `players` field of the state alone |
 | `turn(dir, count)` | turns taken (0-2) | turns the first local player's cycle as its turn keys do, whatever they are bound to: `dir` < 0 left, else right; `count` 2 a double turn (two turns the cycle queues, as two quick presses), else 1. Nothing during chat, before the round starts or without a living cycle (`ePlayer::Act`). The play page's touch buttons (`web/page/src/components/TouchControls.tsx`) |
@@ -587,6 +590,8 @@ the file took).
   camera: "smart",       // inside, custom, free, follow, smart, server, smartin
   view: "game",          // the scripted view (replayView): game, orbit, chase, fly, pose, split, frame
   posePath: true,        // the client takes replayView "pose" with "path" (newer bundles)
+  caps: { prepare: true, dropIn: true },  // replayPrepare and replaySwap, replayDropIn (newer bundles of the browser client)
+  dropIn: null,          // a drop in ("Drop in" below): null, or { player, mode, alive, lingering, t, from, countdown, row, ... }
   views: [1646],         // the players whose own view came for this round (replayViews; newer bundles)
   ownView: -1,           // the player whose own view is shown (replayView mode player), or -1
   glance: -1,            // that player's glance key held now: 0 forward, 1 back, 2 right, 3 left; -1 none
@@ -769,6 +774,174 @@ GLANCE_* bindings do in a game, with the player's own glance settings (CAMERA_GL
 CAMERA_GLANCE_RETURN and the others). Only the game's cameras on a cycle glance: a press in a
 scripted view or the free camera does nothing and gives `false`; a release always ends the
 glance. A scripted view that starts ends a held glance.
+
+### A round held ready (`replayPrepare()`, `replaySwap()`)
+
+For a page that cuts from a round to another. The game has one world (one grid), so a second round cannot be built
+beside the one shown. What can be made ready is all that does not need the world: the round's file read and checked, and
+its map in the cache. The cut then builds the new round's world once, at the cut's time, in the frame that asks for it.
+Only where `replayState().caps.prepare` is true (the browser client).
+
+```js
+aa.replayPrepare(bytes, { slot: 1, t: 62.5 });   // the round of this file held in slot 1; a cut goes to 62.5 s
+aa.replaySwap({ slot: 1 });                      // the cut: the game's next frame shows that round at 62.5 s
+aa.replaySwap({ slot: 0, t: 12 });               // a cut with a time of its own
+aa.replayPrepare(null, { slot: 1 });             // the slot is emptied
+```
+
+- `replayPrepare(bytes, { slot, t })`: `bytes` as `replayLoad`'s, `slot` 0 to 7 (0 without one), `t` the round time a
+  cut goes to if it names none (0 without one). It replaces what the slot held. Only while a replay runs. `false` with
+  an `error` event (`replayPrepare: <reason>`) for a file the client cannot play; the slot is then as it was. The
+  round's map is fetched now if it is not in the cache (the fetch takes its time: prepare some seconds
+  before the cut; a cut that comes first waits for the map as any new round does, `loading: true`).
+- `replaySwap({ slot, t })`: the game's next frame shows the slot's round at `t` (without `t`: the time `replayPrepare`
+  was given): that one frame builds the world and draws it, and `replayState()` after it has the new round's `serial`,
+  `time` and `loading: false`. The clock plays or stands as it did; the camera's choice and a scripted view
+  stay. `false` with an `error` event (`replaySwap: <reason>`) with nothing held in the
+  slot, and while a round is being built. A cut to the slot of the round shown only moves the clock (`replaySeek`).
+  A cut ends a drop in ("Drop in"): its `dropInEnd` has the reason `load`.
+- The round shown goes back to the slot it came from when another takes its place, so a page cuts to and fro between
+  its slots with no file read again. A round from `replayLoad` has no slot: it is gone after a cut. `replayLoad`'s
+  one next round still works as before.
+- The slots are emptied when the replay ends.
+- A cut's picture is the picture a seek to that time gives. The name labels start afresh at a cut (no glide, no fade).
+
+### Drop in (`replayDropIn()`, `replayDropInEnd()`)
+
+The viewer drives a cycle inside the replay, from the shown time on, with the game's own turn and
+brake keys (the bindings of a game; `turn()` and `brake()` work too) and the game's own camera with
+the viewer's camera settings. Only where `replayState().caps.dropIn` is true (the browser client).
+
+```js
+aa.replayDropIn({ player: 1646 }, { mode: "running", countdown: 3 });      // take a recorded cycle
+var result = aa.replayDropInEnd();
+// { player, mode, from, rows, crash, end, reason, lingering }
+// rows: the driven cycle's states, each { t, x, y, dx, dy, speed, rubber, brake, d, kind, turn? }: t from the round's
+// start, d the distance from the run's start, kind start, turn, brake, sample, end or crash; crash: { t, x, y } or null
+```
+
+- **Take a cycle** (`player`): the cycle leaves the record now with its speed, rubber and brake (and
+  its player's ping for the rubber). Its recorded line after this time is not driven or drawn; the
+  page draws it from `replayInfo().paths` (the rows after `from`) if it wants a ghost.
+- `mode`: `"running"`, the replay plays on at speed 1. The recorded cycles pass through the driven
+  cycle's wall and never die from it; the driven cycle dies on any wall. The record's end ends the run.
+- `countdown`: seconds before control starts (default 3, 0 to 10); the world is held meanwhile and
+  `replayState().dropIn.countdown` counts down for the page to show.
+- The driven cycle's rubber grows with its player's ping (`CYCLE_PING_RUBBER` of the record's settings). The
+  cycle has its recorded player's ping. `setConfig("REPLAY_DROPIN_PING", "0.03")`
+  (seconds, never saved, read when a drop in starts) gives the viewer that ping for the whole run in its place
+  (0 to 1; below 0, the default: as before). The viewer's own ping is put back when the drop in is left.
+- `REPLAY_DROPIN_RUBBER` (never saved, `setConfig` before the drop in; default -1: a taken cycle keeps the rubber its
+  record says is used; 0 or more: at most that much is used at the start, 0 being a fresh tank).
+- `walls` (default `"pass"`): with `"solid"` a recorded cycle that crosses the wall
+  the driven cycle laid since the drop in started dies there, as in a game (explosion, its wall ends at
+  the crossing; `dropIn.felled` lists those players in order). The check is made once a frame, on each
+  recorded cycle's way since the last frame against the driven cycle's way, as far back as its wall is
+  long and for as long as its wall stands after its own crash. The record's later rows of a cycle that
+  died so find no living cycle; a respawn of the record brings it back. No scores and no events for it
+  either. The wall the taken cycle laid before the drop in is the record's: nothing dies on it.
+- The physics are the room's as recorded: turn delay, rubber, brake, wall acceleration. Zones do
+  nothing to the driven cycle and it does nothing to them (no conquest, no collapse, no death zone).
+  No scores, no kill messages, no `round` or platform events, no recording.
+- While a drop in is on, `replaySpeed()` other than 1, `replayPlay()`, `replayPause()`,
+  `replayFollow()`, `replayCamera()` and `replayView()` are refused (the camera
+  switch key of the game works). `replayGlance()` works.
+- **The end**: the driven cycle's death, `replayDropInEnd()`, a `replaySeek()` or `replayStep()`,
+  `replayClose()`, another `replayLoad()`, or the record's end. A `dropInEnd` event
+  carries the result once, with `reason` `crash`, `ended`, `seek`, `load`, `close` or `end`.
+  After a crash the event comes at once (`lingering` `true`) and the world shows the crash for 1.5 s
+  (`dropIn.alive` is `false` and `dropIn.lingering` `true`);
+  the drop in is still on then, so a `replayDropIn()` from the event's handler is
+  refused. It then goes back by itself; `replayDropInEnd()` takes it back at once (and gives the
+  crash's result again). A `dropInLeft` event (`{ reason }`, the `dropInEnd`'s) says the drop in is
+  left: `replayState().dropIn` is `null` and the next `replayDropIn()` is taken.
+  It comes at the replay's next frame, after the seek that ended the drop in if one did; at once
+  when the replay closes; and before a `replayDropIn()` runs that the page makes earlier. Then the
+  replay is at the round time where the drop in started, paused, at the speed it had, its world built
+  again from the record, the camera where it was. `replayDropInEnd()` gives the result too, `null`
+  when no drop in is on.
+- Refused with `false` and an `error` event: no replay, a drop in already on, a seek not yet done, the
+  round not started or over, another `mode`, a player without a living cycle now, a `countdown` outside
+  0 to 10.
+
+`replayState().dropIn` is `null` without a drop in, else:
+
+```js
+{ player: 1646,        // the taken cycle's player
+  mode: "running", alive: true,
+  lingering: false,    // true after the crash: the result is out, the world still shows the crash
+  t: 14.3,             // the driven cycle's own round time
+  from: 12.5,          // the round time the drop in started at
+  countdown: 0,        // seconds until control starts; 0: the viewer drives
+  walls: "pass",       // or "solid"
+  felled: [],          // solid walls: the players whose cycles died on the driven cycle's wall
+  row: { t, x, y, dx, dy, speed, rubber, brake, d, kind },  // the driven cycle now, as a result row
+  judge: { ... } }     // with REPLAY_DROPIN_JUDGE 1 only ("Drop in judge"); null before the drive starts
+```
+
+### Drop in judge (`REPLAY_DROPIN_JUDGE`)
+
+Online a player's own client never ends their cycle: the server decides. `setConfig("REPLAY_DROPIN_JUDGE", "1")`
+before `replayDropIn()` gives a drop in that judge (default 0: the driven cycle decides for itself, as in a game of
+one's own). Its one parameter is the viewer's ping, `REPLAY_DROPIN_PING` (s).
+
+- The driven cycle (the one the viewer sees and steers) runs by a client's rules for its own cycle: keys at once, and
+  it never dies by its own decision (with its rubber used up it stands at the wall; a wall it should not pass it
+  passes, as a client's cycle does until the server's word comes).
+- A hidden second cycle, the judge, is that player's cycle as a server holds it, run by the server's own code
+  (gCycleMovement, gCycle::OnNotifyNewDestination, eLagCompensation): it gets each turn and brake change half a ping
+  after the viewer made it, stamped as a client stamps it (place, distance, game time; with the rubber used up the
+  time it ran out); it is stepped `REPLAY_DROPIN_JUDGE_FPS` times a second (40, the rooms' `DEDICATED_FPS`; the drop
+  in starts at `REPLAY_DROPIN_JUDGE_PHASE` of a step, below 0 a random place) to the server's clock less its `Lag()`
+  (half the ping, at most the viewer's `PING_CHARITY`), stepping up to `REPLAY_DROPIN_JUDGE_AHEAD` (s, 0.1, the
+  rooms' `MAX_SIMULATE_AHEAD`) ahead to reach a turn; it takes turns within `CYCLE_TIME_TOLERANCE`, moves a late
+  turn back with its own lag credit, and dies when its rubber is used up and the time since is past the packet loss
+  tolerance (`Lag()` x `CYCLE_PACKETLOSS_TOLERANCE` + the lag credit). `REPLAY_DROPIN_CREDIT` (s, default 0, at most
+  `LAG_CREDIT_SINGLE` 0.1) is the spread of the late turns the server has seen from its other players (its lag
+  variance x `LAG_CREDIT_VARIANCE`), which is the most credit it gives at once: 0 a quiet server that has seen no
+  late turns (the credit then stays 0), about 0.065 a room with players on uneven links. The credit pool (the
+  rooms' `LAG_CREDIT`, `LAG_SWEET_SPOT`, `LAG_CREDIT_TIME`) starts as a new client's and is spent and refilled by
+  the server's code over the whole drive; the credit at a wall only holds the death off, it is spent only by a turn
+  that is moved back. `REPLAY_DROPIN_CLOCK` (s, default 0) is how far the viewer's game clock runs ahead of the
+  server's (a client's clock synced to its server runs ahead by about the time the server takes to answer; 5 to
+  8 ms measured on a real room): the judge's server runs that much behind the viewer, the stamps stay the
+  viewer's.
+- `REPLAY_DROPIN_JUDGE_STAMP` (default 1) is a model, not the server's code: a turn made after the driven cycle's
+  rubber ran out is stamped with the cycle's own run-out (taken between its frames) plus a difference drawn once a
+  drop in from the 83 measured on a real room (stamp minus the server's held time, -0.1 to 17.9 ms, 32 of them at
+  most 1.01 ms). A real client stamps such a turn with the end of its frame in which the rubber ran out, and a
+  server that holds the cycle at the wall takes the turn only if that stamp is at most about 1.2 ms after its own
+  run-out; the viewer's frames here are 7 to 17 ms long, so without the model (0) the frame alone decides. With it, about 30 to 40 % of the turns that reach a holding judge are
+  taken, as measured.
+- The judge meets the recorded walls and its own; the recorded cycles die on its wall (`walls: "solid"`); the
+  driven cycle and the judge never meet each other's walls. The driven cycle's wall from before the judge's start
+  is the judge's own past wall (its sensors and rubber count it as their own; the part attached at the start is
+  its last wall until it turns), so the wall acceleration (`CYCLE_ACCEL`) does not make the judge faster than the
+  driven cycle. Its death reaches the driven cycle half a ping later: the driven cycle dies at the judge's place
+  then (the crash the viewer sees).
+- Not modelled: a ping that changes, loss, jitter (the server's ping variance term is 0), a ping estimate above the
+  true one, the server's place corrections while the cycle lives (its syncs: the driven cycle keeps its own place;
+  with a steady ping the judge turns where the viewer turned, so they are small), the other players' lag (their
+  walls are as recorded, at the world's time).
+
+The year review's film uses it; to compare, its address takes `?dropjudge=0` (the judge off), `?dropping=<s>` the ping, `?dropcredit=<s>` the room's spread and
+`?droprubber=<n>`.
+
+`dropIn.judge` (also the result's `judge`), times from the round's start:
+
+```js
+{ t: 14.27,            // the judge's own time (the server's clock less its lag)
+  now: 14.3,           // the server's clock at its last step
+  x, y, distance, speed,
+  rubber: 4.1, rubberMax: 5.09, effectiveness: 1.018, rubberSpeedFactor: 0.2,
+  ping: 0.03, lag: 0.015, credit: 0, tolerance: 0,
+  pending: 14.21,      // the game time of the turn it aims for, null: none
+  onTheWay: 0,         // the viewer's commands not there yet
+  decision: "alive",   // "hold": its rubber used up, the death held off; "death"
+  ownRunOut: 14.25,    // the driven cycle's own rubber run-out (between its frames), null: not used up
+  stampOffset: 0.0007, // the stamp model's difference for this drop in (s), null: the model is off
+  death: { now, t, x, y, seen } }   // or null; seen: when the viewer sees it
+```
 
 ### Keys while a replay plays (test page)
 

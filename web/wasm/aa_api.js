@@ -42,6 +42,10 @@ var AA = (function () {
         replayViews: ["aa_replay_views", "number", ["number", "number"]],
         replayFly: ["aa_replay_fly", null, ["number", "number", "number", "number", "number", "number", "number"]],
         replayGlance: ["aa_replay_glance", "number", ["number", "number"]],
+        replayPrepare: ["aa_replay_prepare", "number", ["number", "number", "number", "number"]],
+        replaySwap: ["aa_replay_swap", "number", ["number", "number"]],
+        replayDropIn: ["aa_replay_dropin", "number", ["string"]],
+        replayDropInEnd: ["aa_replay_dropin_end", "string", []],
         getState: ["aa_get_state", "string", []],
         getPlayers: ["aa_get_players", "string", []],
         getCycle: ["aa_get_cycle", "string", []],
@@ -461,6 +465,65 @@ var AA = (function () {
             var key = GLANCES[which];
             return key !== undefined && fns.replayGlance(key, down ? 1 : 0) === 1;
         };
+        // a round held ready in a slot (0 to 7) for a cut to it (API.md "A round held ready"): bytes as replayLoad's,
+        // { slot, t }: t the round time a cut goes to if it names none. bytes null: the slot is emptied. False (an
+        // error event says why) for a file the client cannot play, and on a client without it (caps.prepare)
+        api.replayPrepare = function (bytes, options) {
+            need();
+            var slot = options && Number(options.slot) || 0;
+            var t = options && Number(options.t) || 0;
+            if (!Module._aa_replay_prepare)
+                return false;
+            if (!bytes)
+                return fns.replayPrepare(0, 0, slot, 0) === 1;
+            var data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+            if (!data.length) {
+                dispatch("error", { text: "replayPrepare: empty file" });
+                return false;
+            }
+            var ptr = Module._malloc(data.length);
+            if (!ptr) {
+                dispatch("error", { text: "replayPrepare: out of memory" });
+                return false;
+            }
+            try {
+                Module.HEAPU8.set(data, ptr);
+                return fns.replayPrepare(ptr, data.length, slot, t) === 1;
+            } finally {
+                Module._free(ptr);
+            }
+        };
+        // the cut to the round held in a slot (API.md "A round held ready"): { slot, t }; without t, at the time
+        // replayPrepare was given. The game's next frame shows that round at that time. False (an error event says
+        // why) with nothing held there or while a round is being built
+        api.replaySwap = function (to) {
+            need();
+            if (!Module._aa_replay_swap)
+                return false;
+            return fns.replaySwap(to && Number(to.slot) || 0, to && to.t !== undefined && to.t !== null ? Number(to.t) : NaN) === 1;
+        };
+        // a drop in (API.md "Drop in"): the viewer drives a cycle of the replay from the shown time on
+        // ({ player: id }); options { mode: "running", countdown?, walls? }. False when refused (an error event says why) and on a client without it
+        // (caps.dropIn)
+        api.replayDropIn = function (who, options) {
+            need();
+            if (!Module._aa_replay_dropin)
+                return false;
+            who = who || {};
+            options = options || {};
+            var request = { mode: options.mode };
+            if (who.player !== undefined && who.player !== null)
+                request.player = who.player;
+            if (options.countdown !== undefined)
+                request.countdown = options.countdown;
+            if (options.walls !== undefined)
+                request.walls = options.walls;
+            var text = JSON.stringify(request);
+            return text.length <= 4096 && fns.replayDropIn(text) === 1;
+        };
+        // ends the drop in: { player, mode, from, rows, crash, end, reason } (the dropInEnd event has it too), null
+        // without one
+        api.replayDropInEnd = function () { need(); return Module._aa_replay_dropin_end ? json(fns.replayDropInEnd()) : null; };
 
         api.getState = function () { need(); return json(fns.getState()); };
         api.getPlayers = function () { need(); return json(fns.getPlayers()); };

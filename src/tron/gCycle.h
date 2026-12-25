@@ -166,6 +166,7 @@ class gCycle: public gCycleMovement
     friend class gDestination;
     friend class gCycleWallRenderer;
     friend struct gReplayAccess;
+    friend struct gReplayWhatIfAccess;
     friend struct gRecordLocalAccess;
 
     eSoundPlayer *engine;
@@ -307,6 +308,8 @@ public:
 
     virtual bool Timestep(REAL currentTime);
     virtual bool TimestepCore(REAL currentTime,bool calculateAcceleration = true);
+
+    virtual REAL Lag() const;
 
     virtual void InteractWith(eGameObject *target,REAL time,int recursion=1);
 

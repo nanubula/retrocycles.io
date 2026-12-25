@@ -34,7 +34,7 @@ enum gTextFace
     gTextBanner     //!< Akshar Bold, its own widths and a little space between the letters
 };
 
-//! the texture of a text (made once and kept; at most 30 characters); null if the font cannot be read
+//! the texture of a text (made once and kept while it is asked for: ask in every frame, do not hold it; at most 30 characters); null if the font cannot be read
 gTextTexture * gTextFor( std::string const & text, gTextFace face = gTextGame );
 
 //! where a text stands: centred on `origin` (the middle of its capitals), reading along `right`, its top towards

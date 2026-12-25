@@ -4864,7 +4864,18 @@ bool gGame::GameLoop(bool input){
     if ( state == GS_PLAY && gReplay::On() )
     {
         if ( gReplay::PlayFrame( this ) )
+        {
+            // a cut to a round held ready (gReplay::Swap): the round is built now, so this frame draws it, not the
+            // next one (a map that must be fetched first: the frames wait in GS_CREATE_GRID, as at any round)
+            bool const cut = gReplay::SwapNow();
             SetState( GS_PLAY, GS_DELETE_OBJECTS );
+            if ( cut )
+            {
+                StateUpdate();
+                if ( state == GS_PLAY && gReplay::On() )
+                    gReplay::PlayFrame( this );
+            }
+        }
         gtime = se_GameTime();
     }
 

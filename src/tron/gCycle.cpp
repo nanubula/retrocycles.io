@@ -54,6 +54,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "eLagCompensation.h"
 #include "gArena.h"
 #include "gReplay.h"
+#include "gReplayWhatIf.h"
 #include "gRecordLocal.h"
 #include "gLagLens.h"
 #include "gRecordFormat.h"
@@ -1545,16 +1546,20 @@ void gCycle::OnNotifyNewDestination( gDestination* dest )
     // resimulate_ = ( sn_GetNetState() == nCLIENT );
 
     // detect lag slides
-    if( sn_GetNetState() == nSERVER )
+    // (a replay's drop in judge, gReplayWhatIf.h, is a server's cycle: its clock is the server's it has, its credit its own
+    // client's; it tells no client of the lag, and its client knows the move back, as all clients since 0.2.8 do)
+    bool const judge = se_replayMode && gReplayWhatIf::IsJudge( *this );
+    if( sn_GetNetState() == nSERVER || judge )
     {
         // see how far we should be simulated in an ideal world
-        REAL simTime=se_GameTime() - Lag();
+        REAL simTime=( judge ? gReplayWhatIf::ServerNow( *this, lastTime ) : se_GameTime() ) - Lag();
 
         REAL lag = simTime - dest->gameTime;  // the real lag
         REAL lagOffset = simTime - lastTime;  // difference between real lag and practical lag (what we need to compensate)
-        if ( sn_GetNetState() == nSERVER )
+        if ( sn_GetNetState() == nSERVER || judge )
         {
-            eLag::Report( Owner(), lag );
+            if ( !judge )
+                eLag::Report( Owner(), lag );
             if ( currentWall && currentWall->Wall() && rubberSpeedFactor >= 1-EPS )
             {
                 lag -= lagOffset; // switch to practical lag
@@ -1585,13 +1590,13 @@ void gCycle::OnNotifyNewDestination( gDestination* dest )
 
                 // ask lag compensation how much we are allowed to go back; switch to real lag
                 // for the credit
-                lag = eLag::TakeCredit( Owner(), lag + lagOffset ) - lagOffset;
+                lag = ( judge ? gReplayWhatIf::JudgeTakeCredit( lag + lagOffset ) : eLag::TakeCredit( Owner(), lag + lagOffset ) ) - lagOffset;
 
                 // don't go back further than last sync to the owner.
                 // old clients get doubly confused and produce an extra
                 // evil lag slide.
                 static nVersionFeature noConfusionFromMoveBack( 16 );
-                if( !noConfusionFromMoveBack.Supported( Owner() ) && 
+                if( !judge && !noConfusionFromMoveBack.Supported( Owner() ) &&
                     lastTime - lag < lastSyncOwnerGameTime_ )
                 {
                     lag = lastTime - lastSyncOwnerGameTime_;
@@ -2241,6 +2246,9 @@ public:
 private:
     virtual void Render( eCamera const * camera )
     {
+        // a replay's drop in judge is never seen (gReplayWhatIf.h)
+        if ( se_replayMode && gReplayWhatIf::IsJudge( *cycle_ ) )
+            return;
         cycle_->displayList_.RenderAll( camera, cycle_ );
     }
 
@@ -2706,6 +2714,10 @@ REAL gCycle::CalculatePredictPosition( gPredictPositionData & data )
 }
 
 bool gCycle::Timestep(REAL currentTime){
+    // a drop in's judge steps by its server's clock (gReplayWhatIf), not with the replay's world
+    if ( se_replayMode && gReplayWhatIf::Held( *this ) )
+        return false;
+
     // clear out dangerous info when we're done
     gMaxSpaceAheadHitInfoClearer hitInfoClearer( maxSpaceHit_ );
 
@@ -3403,6 +3415,13 @@ void gCycle::KillAt( const eCoord& deathPos){
         return;
     }
 
+    // a drop in's driven cycle (gReplayWhatIf): it dies as a recorded death, with no scores and no events
+    if ( se_replayMode )
+    {
+        gReplayWhatIf::Crashed( *this, deathPos );
+        return;
+    }
+
     // find the killer from the enemy influence storage
     ePlayerNetID const * constHunter = enemyInfluence.GetEnemy();
     ePlayerNetID * hunter = Player();
@@ -3516,6 +3535,11 @@ bool gCycle::EdgeIsDangerous(const eWall* ww, REAL time, REAL a) const{
     if ( w )
     {
         if ( !Vulnerable() )
+            return false;
+
+        // a replay's drop in judge and the cycle the viewer drives (gReplayWhatIf.h) are one player's cycle as the server
+        // and as the client have it: neither meets the other's wall
+        if ( se_replayMode && !gReplayWhatIf::WallFor( *this, *w, a ) )
             return false;
 
         gNetPlayerWall *nw = w->NetWall();
@@ -3815,7 +3839,8 @@ bool gCycle::Act(uActionPlayer *Act, REAL x){
 
 bool gCycle::ActNow(uActionPlayer *Act, REAL x){
     // don't accept premature input
-    if (se_mainGameTimer && ( se_mainGameTimer->speed <= 0 || se_mainGameTimer->Time() < -1 ) )
+    // (a replay's clock stands between its frames: a drop in's cycle takes its driver's keys all the same)
+    if (se_mainGameTimer && ( se_mainGameTimer->speed <= 0 || se_mainGameTimer->Time() < -1 ) && !gReplayWhatIf::Steered( *this ) )
         return false;
 
     if (!Alive() && sn_GetNetState()==nSERVER)
@@ -3907,12 +3932,19 @@ bool gCycle::DoTurn(int d)
         {
             sg_ArchiveCoord( pos, 1 );
 
+            // a drop in's driven cycle: the turn's row
+            if ( se_replayMode )
+                gReplayWhatIf::Turned( *this, d );
+
             skewDot+=4*d;
 
             if (sn_GetNetState() == nCLIENT && Owner() == ::sn_myNetID)
             {
                 AddDestination();
             }
+            // a replay's drop in with a judge: the driven cycle sends its turn as a client does (gReplayWhatIf.h)
+            else if ( se_replayMode && gReplayWhatIf::AsClient( *this ) )
+                AddDestination();
 
             if (sn_GetNetState()!=nCLIENT)
             {
@@ -3984,6 +4016,13 @@ void gCycle::DropWall( bool buildNew )
 void gCycle::Kill(){
     // keep this cycle alive
     tJUST_CONTROLLED_PTR< gCycle > keep( this->GetRefcount()>0 ? this : 0 );
+
+    // a drop in's driven cycle (gReplayWhatIf), killed without a crash place (far outside the rim): as in KillAt
+    if ( se_replayMode && gReplayWhatIf::Driven( *this ) )
+    {
+        gReplayWhatIf::Crashed( *this, pos );
+        return;
+    }
 
     if (sn_GetNetState()!=nCLIENT){
         RequestSync(true);
@@ -4679,6 +4718,10 @@ void gCycle::Render2D(eCoord scale) const {
 }
 
 void gCycle::Render(const eCamera *cam){
+    // a replay's drop in judge is never seen (gReplayWhatIf.h)
+    if ( se_replayMode && gReplayWhatIf::IsJudge( *this ) )
+        return;
+
     /*
     // for use when there's rendering problems on one specific occasion
     static int counter = 0;
@@ -5239,6 +5282,9 @@ void gCycle::RenderName( const eCamera* cam ) {
     // the replay viewer draws its own labels (gReplay.h LabelsOn)
     if ( gReplay::LabelsOn() )
         return;
+    // a replay's drop in judge is never seen (gReplayWhatIf.h)
+    if ( se_replayMode && gReplayWhatIf::IsJudge( *this ) )
+        return;
 
     float modelviewMatrix[16], projectionMatrix[16];
     float x, y, z, w;
@@ -5364,6 +5410,9 @@ bool gCycle::RenderCockpitFixedBefore(bool){
 
 void gCycle::SoundMix(Uint8 *dest,unsigned int len,
                       int viewer,REAL rvol,REAL lvol){
+    // a replay's drop in judge is never heard (gReplayWhatIf.h)
+    if ( se_replayMode && gReplayWhatIf::IsJudge( *this ) )
+        return;
     if (Alive()){
         /*
           if (!cycle_run.alt){
@@ -6849,10 +6898,19 @@ REAL gCycleExtrapolator::DoGetDistanceSinceLastTurn( void ) const
 //!
 // *******************************************************************************************
 
+REAL gCycle::Lag() const
+{
+    // a replay's drop in judge: the lag a server gives the viewer's ping (gReplayWhatIf.h)
+    REAL lag = 0;
+    if ( se_replayMode && gReplayWhatIf::JudgeLag( *this, lag ) )
+        return lag;
+    return eNetGameObject::Lag();
+}
+
 bool gCycle::Vulnerable() const
 {
-    // a replay's cycles die when the record says so, and at no other time
-    if ( se_replayMode )
+    // a replay's cycles die when the record says so, and at no other time; a drop in's driven cycle as in a game
+    if ( se_replayMode && !gReplayWhatIf::Driven( *this ) )
         return false;
     return Alive() && lastTime > spawnTime_ + sg_cycleInvulnerableTime;
 }
