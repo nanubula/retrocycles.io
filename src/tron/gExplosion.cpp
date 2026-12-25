@@ -35,6 +35,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "tRandom.h"
 #include "tMath.h"
 #include "tConfiguration.h"
+#include "nConfig.h"
 #include <algorithm>
 #include <vector>
 #include "eCamera.h"
@@ -66,6 +67,15 @@ static eCoord s_explosionCoord;
 static REAL   s_explosionRadius;
 static REAL	  s_explosionTime;
 static gExplosion * s_holer = 0;
+
+// a 0.4 server's: the faster the cycle, the bigger the hole
+static REAL sg_explosionSpeedFactor = 0;
+static nReceivedSetting< REAL > sg_explosionSpeedFactorConf( "EXPLOSION_RADIUS_SPEED_FACTOR", sg_explosionSpeedFactor );
+
+REAL gExplosion::Radius() const
+{
+    return gCycle::ExplosionRadius() + extraRadius_;
+}
 
 // blow a hole centered at s_explosionCoord with radius s_explosionRadius into wall w
 static void S_BlowHoles( eWall * w )
@@ -152,6 +162,7 @@ gExplosion::gExplosion(eGrid *grid, const eCoord &pos,REAL time, gRealColor& col
         owner_(owner) 
 {
     holeAccountedFor_ = false;
+    extraRadius_ = owner && sg_explosionSpeedFactor != 0 ? owner->Speed() * sg_explosionSpeedFactor : 0;
 
     lastTime = time;
     explosion_r = color.r;
@@ -223,7 +234,7 @@ bool gExplosion::Timestep(REAL currentTime){
 
         s_explosionCoord  = pos;
         REAL factor = expansion / REAL( expansionSteps );
-        s_explosionRadius = gCycle::ExplosionRadius() * sqrt(factor);
+        s_explosionRadius = Radius() * sqrt(factor);
         s_explosionTime = currentTime;
         s_holer = this;
 
@@ -302,7 +313,7 @@ void gExplosion::OnNewWall( eWall* w )
         {
             // e is a already completed explosion
             s_explosionCoord  = e->pos;
-            s_explosionRadius = gCycle::ExplosionRadius();
+            s_explosionRadius = e->Radius();
             s_explosionTime = e->createTime;
 
             S_BlowHoles( w );
@@ -527,7 +538,7 @@ void FxWallColor( gPlayerWall const * w, REAL & r, REAL & g, REAL & b )
 /* The explosion at p, `age` game seconds after the death, `scale` (1 the normal size), `seed` its own noise,
    `now` the walls' time (for the holes): a flash, a shock ring on the floor, the hole's edges glowing, the
    cycle's shards thrown up and bouncing, and a burst of sparks. */
-void FxBoom( eCamera const * cam, eGrid * grid, eCoord const & p, REAL cr, REAL cg, REAL cb, REAL age, REAL scale, unsigned seed, REAL now )
+void FxBoom( eCamera const * cam, eGrid * grid, eCoord const & p, REAL cr, REAL cg, REAL cb, REAL age, REAL scale, unsigned seed, REAL now, REAL hole )
 {
     if ( age < 0 )
         return;
@@ -617,7 +628,7 @@ void FxBoom( eCamera const * cam, eGrid * grid, eCoord const & p, REAL cr, REAL 
     // white hot, cooling to the wall's colour
     if ( age > .04 && age < 2 )
     {
-        REAL const rh = gCycle::ExplosionRadius();
+        REAL const rh = hole;
         REAL const cool = FxSmooth( 0, 1.1, age ), fade = 1 - FxSmooth( .7, 2, age );
         FxWallsNear( grid, p, rh + .5 );
         BeginQuads();
@@ -769,7 +780,7 @@ void gExplosion::RenderAfterWorld( eCamera const * cam )
         if ( age < 0 || age > 4 )
             continue;
         unsigned const seed = unsigned( int( e->pos.x * 8 ) * 73856093 ) ^ unsigned( int( e->pos.y * 8 ) * 19349663 );
-        FxBoom( cam, e->Grid(), e->pos, e->explosion_r, e->explosion_g, e->explosion_b, age, sg_explosionSize, seed, e->lastTime );
+        FxBoom( cam, e->Grid(), e->pos, e->explosion_r, e->explosion_g, e->explosion_b, age, sg_explosionSize, seed, e->lastTime, e->Radius() );
     }
     RenderEnd();
 #ifdef AA_GLES2

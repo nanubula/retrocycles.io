@@ -466,6 +466,15 @@ death's distance (on its line, else the death's place), stands there as rubber h
 death's time, and its wall ends there; the explosion is at the death's place. Seeks too. `REPLAY_DEATH_HOLD 0` (never
 saved) drives on as before, for comparing.
 
+**State times.** A cycle is drawn between two of its recorded states at that stretch's mean speed. A pickup round's
+places are exact but its times are not (a log's samples and turns are stamped up to ~30 ms off), so where two states
+lie a few ms apart a cycle hopped: 2-3 times its speed for a frame or three, or a frame standing; in some rounds a
+player's turns are all 30-60 ms early, and the cycle surged and stood at every turn. When a round is loaded its cycles'
+state times are moved (places, turns, spawns and deaths stay): a life whose turns are off together has them moved by
+their median (at most 0.12 s), then all its states move (at most 50 ms more) to the times that agree best with the
+distances at the recorded speeds (`gReplay.cpp` "REPLAY_RETIME"); the round's line on the output says how many.
+`setConfig("REPLAY_RETIME", "0")` (never saved) before `replayLoad()` keeps the record's times, for comparing.
+
 **Untrusted input.** The record's codec checks every length and number; the
 player also refuses numbers the game cannot use (positions beyond 100,000 units,
 speeds beyond 10,000, rounds longer than 4 hours, more than 256 players or teams,

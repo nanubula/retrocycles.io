@@ -11,6 +11,7 @@ import type { HomeBackground } from "../../platform/homeModel";
 import { ReelPlayer, type ReelLine } from "./player";
 import { avoidValue, freeSpan, lensShift, type Box } from "./camera";
 import { reelPaused } from "../../platform/homeModel";
+import type { HomeBefore } from "../yearReady/useYearReady";
 
 export type { ReelLine } from "./player";
 
@@ -70,6 +71,7 @@ export function useHomeReel(o: {
   active: boolean; // the home screen is bare
   paused: boolean; // the page is hidden (reelPaused)
   began(): void; // the list's replay took the client
+  before?: HomeBefore | null; // what plays once before the list, on the same client (the year review's announcement)
 }): HomeReel {
   const [line, setLine] = useState<ReelLine | null>(null);
   const [veil, setVeil] = useState({ on: false, ms: 0 });
@@ -78,7 +80,7 @@ export function useHomeReel(o: {
   const began = useRef(o.began);
   began.current = o.began;
 
-  const player = useMemo(() => {
+  const made = useMemo(() => {
     if (!o.aa || !o.ready) return null;
     const engine = aaReplayEngine(o.aa, {
       began: () => {
@@ -87,8 +89,17 @@ export function useHomeReel(o: {
       }
     });
     if (!engine) return null;
-    return new ReelPlayer(o.aa, engine, { line: setLine, veil: (on, ms) => setVeil({ on, ms }), failed: () => setFailed((f) => f ?? "list"), frame: frameNow }, still);
+    const player = new ReelPlayer(o.aa, engine, { line: setLine, veil: (on, ms) => setVeil({ on, ms }), failed: () => setFailed((f) => f ?? "list"), frame: frameNow }, still);
+    return { aa: o.aa, engine, player };
   }, [o.aa, o.ready]);
+  const player = made?.player ?? null;
+  const first = useRef<HomeBefore | null>(null); // holds the client now
+  const leaving = useRef<Promise<void>>(Promise.resolve()); // its stop, which a game that starts waits for as well
+  const dismiss = useCallback((): Promise<void> | null => {
+    const was = first.current;
+    first.current = null;
+    return was ? (leaving.current = was.stop()) : null;
+  }, []);
 
   // the pack, fetched once the list is wanted
   const segments = o.bg.kind === "segments" ? o.bg : null;
@@ -123,17 +134,36 @@ export function useHomeReel(o: {
 
   const free = useCallback(async () => {
     if (!player) return;
+    const was = dismiss();
+    await (was ?? leaving.current);
     await player.stop();
     setHolds(false);
-  }, [player]);
+    // (what played before the list left the picture dark)
+    if (was) setVeil({ on: false, ms: 500 });
+  }, [player, dismiss]);
 
   const ready = wanted && !!segments && pack?.url === segments.pack;
-  const play = ready && o.active;
+  const before = o.active ? o.before ?? null : null;
+  const play = ready && o.active && !before;
   useEffect(() => {
-    if (!player) return;
-    if (play && segments && pack) player.start(segments, pack.pack);
-    else void free();
-  }, [player, play, segments, pack, free]);
+    if (!player || !made) return;
+    let live = true;
+    if (before) {
+      if (first.current !== before)
+        void Promise.all([player.stop(), leaving.current]).then(() => {
+          if (!live) return;
+          first.current = before;
+          before.start(made.aa, made.engine, (on, ms) => setVeil({ on, ms }));
+        });
+    } else if (play && segments && pack) {
+      // also when an earlier run of this effect sent it away and it is still closing its replay
+      const was = dismiss();
+      void (was ?? leaving.current).then(() => live && player.start(segments, pack.pack));
+    } else void free();
+    return () => {
+      live = false;
+    };
+  }, [player, made, before, play, segments, pack, free, dismiss]);
 
   useEffect(() => player?.pause(o.paused), [player, o.paused]);
 

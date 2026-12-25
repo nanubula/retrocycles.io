@@ -83,7 +83,11 @@ public:
     virtual void NetReadVal(nMessage &m)=0;
     virtual void NetWriteVal(nMessage &m)=0;
 
+    //! writes one of the values into the message, as NetReadVal reads it: the one that has the setting's type
+    virtual void NetWriteConverted( nMessage & m, int i, REAL f, tString const & s ) const=0;
+
     static void s_GetConfigMessage(nMessage &m);
+    static bool s_TranslateConfig(nMessage &m); //!< writes a 0.4 server's setting (nMessage::Proto()) in the old format; false: we do not have it
 
     virtual void WasChanged(bool nonDefault);
     virtual void WasChanged();
@@ -108,6 +112,52 @@ private:
     virtual void OnRevertToSavedValue()=0;    //!< reverts to the saved value
 };
 
+
+// one of three values, the one that has the type of a setting: switches and enumerations are whole numbers
+inline void sn_WriteConverted( nMessage & m, tString const *, int, REAL, tString const & s ){ m << s; }
+inline void sn_WriteConverted( nMessage & m, REAL const *, int, REAL f, tString const & ){ m << f; }
+inline void sn_WriteConverted( nMessage & m, double const *, int, REAL f, tString const & ){ m << f; }
+template< class T > void sn_WriteConverted( nMessage & m, T const *, int i, REAL, tString const & ){ m << static_cast< T >( i ); }
+
+//! a setting that only a 0.4 server has: it is read when one sends it and never sent, so no other client hears of it.
+//! It goes back to its default when the connection ends
+class nReceivedSettingBase
+{
+public:
+    explicit nReceivedSettingBase( char const * title );
+    virtual ~nReceivedSettingBase();
+
+    virtual void NetReadVal( nMessage & m ) = 0;
+    virtual void NetWriteConverted( nMessage & m, int i, REAL f, tString const & s ) const = 0;
+    virtual void Reset() = 0;
+
+    void Receive( nMessage & m );                   //!< reads the value, unless a later message had one already
+    static nReceivedSettingBase * Find( tString const & title );   //!< NULL: there is none
+    static void ResetAll();
+private:
+    nReceivedSettingBase( nReceivedSettingBase const & );
+    nReceivedSettingBase & operator=( nReceivedSettingBase const & );
+
+    char const * title_;
+    unsigned long lastMessage_;
+    nReceivedSettingBase * next_;
+};
+
+template< class T > class nReceivedSetting: public nReceivedSettingBase
+{
+public:
+    nReceivedSetting( char const * title, T & target ): nReceivedSettingBase( title ), target_( target ), default_( target ){}
+
+    void NetReadVal( nMessage & m ) override { m >> target_; }
+    void NetWriteConverted( nMessage & m, int i, REAL f, tString const & s ) const override
+    {
+        sn_WriteConverted( m, static_cast< T const * >( 0 ), i, f, s );
+    }
+    void Reset() override { target_ = default_; }
+private:
+    T & target_;
+    T const default_;
+};
 
 template<class T> class nConfItem
             : public nConfItemBase,
@@ -148,6 +198,11 @@ public:
     virtual void NetWriteVal( nMessage& m ) override
     {
         m << *this->target;
+    }
+
+    virtual void NetWriteConverted( nMessage & m, int i, REAL f, tString const & s ) const override
+    {
+        sn_WriteConverted( m, static_cast< T const * >( 0 ), i, f, s );
     }
 
     void Set( const T& newval )

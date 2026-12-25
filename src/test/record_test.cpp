@@ -1704,9 +1704,79 @@ static void MapFiles()
     }
 }
 
+// the times of the states made to agree with their places (gReplayRound.h, RetimeRound)
+void Retiming()
+{
+    auto const state = []( uint8_t type, CycleKind kind, float t, float distance )
+    {
+        Event e;
+        e.type = type;
+        e.cycle.player = 1;
+        e.cycle.kind = kind;
+        e.cycle.t = t;
+        e.cycle.distance = distance;
+        e.cycle.x = distance;
+        e.cycle.speed = 30;
+        return e;
+    };
+    auto const inOrder = []( gReplay::Round const & r, size_t from )
+    {
+        for ( size_t k = from + 1; k < r.events.size(); ++k )
+        {
+            CycleState const & a = r.events[k - 1].cycle, & b = r.events[k].cycle;
+            // the order stands, and no two places have one time
+            if ( b.t < a.t || ( b.t - a.t <= 1e-4f && b.distance - a.distance > .3f ) )
+                return false;
+        }
+        return true;
+    };
+    // a turn each 0.4 s, stamped 60 ms early, but one of them on time with a sample 20 ms behind it
+    {
+        gReplay::Round r;
+        r.ended = true;
+        r.end = 100;
+        r.events.push_back( state( Ev_Spawn, Cycle_Turn, 0, 0 ) );
+        for ( int i = 1; i <= 40; ++i )
+        {
+            float const at = i * .1f;
+            bool const turn = i % 4 == 0;
+            r.events.push_back( state( Ev_Cycle, turn ? Cycle_Turn : Cycle_Sample, turn && i != 20 ? at - .06f : at, at * 30 ) );
+            if ( i == 20 )
+                r.events.push_back( state( Ev_Cycle, Cycle_Sample, at + .02f, ( at + .02f ) * 30 ) );
+        }
+        CHECK( gReplay::RetimeRound( r ) > 0 );
+        CHECK( inOrder( r, 0 ) );
+        for ( Event const & e : r.events )
+            CHECK( std::fabs( e.cycle.t - e.cycle.distance / 30 ) < .03f );
+    }
+    // a file without the round's end: no state goes behind the last event
+    {
+        gReplay::Round r;
+        r.events.push_back( state( Ev_Spawn, Cycle_Turn, 0, 0 ) );
+        for ( int i = 1; i <= 20; ++i )
+            r.events.push_back( state( Ev_Cycle, Cycle_Sample, i * .1f, i == 20 ? 61.2f : i * 3.f ) );
+        r.end = 2;
+        CHECK( gReplay::RetimeRound( r ) > 0 );
+        CHECK( r.events.back().cycle.t <= r.end );
+    }
+    // a tournament's round: the spawn has a later time than the way after it, which keeps its times
+    {
+        gReplay::Round r;
+        r.ended = true;
+        r.end = 100;
+        r.events.push_back( state( Ev_Spawn, Cycle_Turn, 13, 0 ) );
+        for ( int i = 1; i <= 20; ++i )
+            r.events.push_back( state( Ev_Cycle, Cycle_Sample, i * .1f, i * 3.f ) );
+        gReplay::RetimeRound( r );
+        CHECK( inOrder( r, 1 ) );
+        CHECK( std::fabs( r.events[1].cycle.t - .1f ) < .05f && std::fabs( r.events[20].cycle.t - 2 ) < .05f );
+    }
+}
+
 int main()
 {
     MapFiles();
+    Retiming();
     Views();
     PingCharities();
     Auths();

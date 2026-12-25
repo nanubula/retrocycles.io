@@ -131,8 +131,22 @@
 <dt>Email</dt>
 <dd>
 <p>We email you about your account: to confirm your address and to reset your password. Sent through {{emailProvider}}.</p>
-<p id="news-emails"><b>News emails</b>, only if you ask for them: tick "email me news" when you sign up, answer yes when your account asks you once, or turn them on in your account. They are sent occasionally, about new modes, events and game updates. Every one has a link to unsubscribe, and you can turn them off in your account at any time. We keep when and where you asked for them, and the words you agreed to, as proof of your consent; they go only to a confirmed email address.</p>
+<p id="news-emails"><b>News emails</b>, if "email me news" is ticked when you sign up, if you answer yes when your account asks you once, or if you turn them on in your account. Outside the European Economic Area, the UK and Switzerland the box can already be ticked when you sign up, and you can untick it. They are sent occasionally, about new modes, events and game updates, through {{emailProvider}}. For these we give {{emailProvider}} your email address, your handle and the link to your page in the year review, if you have one. Every one has a link to unsubscribe, and you can turn them off in your account at any time. We keep when and where they were turned on, and the words shown to you then; they go only to a confirmed email address.</p>
 <p class="quiet">We stop sending them as soon as you unsubscribe or turn them off. Signing in with Google or Discord never turns them on.</p>
+</dd>
+
+<dt id="problem-reports">Problem reports</dt>
+<dd>
+<p>You can report a problem from the game menu. Nothing is sent until you press "send", and "show what is sent" shows you the whole report first. A report has:</p>
+<ul>
+<li>what you write, and a picture of the game view if you tick that box (it is off until you do)</li>
+<li>up to the last 5 minutes of the game's log: what the game did, which screens you opened, some of the keys you pressed in the menus, how often you turned and braked, your frame rate and your ping. The log can have the names of the players in your game. It never has their chat, or what you type in a text field.</li>
+<li>the last 30 seconds of your own cycle: when you turned and braked, your speed, your rubber, and the timing between your game and the server. It can also have up to 2 <a href="#lag-recordings">earlier recordings of this kind</a> that the game kept on your device.</li>
+<li>the room or server you were in, the version of the game, your browser and operating system, your graphics card, your window's size, and your graphics and display settings</li>
+<li>your guest or account ID, and your country. We look up the country from your IP address and do not keep the address with the report.</li>
+</ul>
+<p>Our staff read reports only to find and fix problems in the game. You get a short report ID, which you can give us when you ask about it.</p>
+<p class="quiet">Deleted after 180 days. To have a report deleted sooner, write to {{contactEmail:mail}} with its ID. When an account is deleted, its reports stay until then without a link to the account.</p>
 </dd>
 
 <dt id="reports">Reports and appeals</dt>
@@ -158,13 +172,13 @@
 <h2 id="device">On your device</h2>
 <ul>
 <li><b>Cookies.</b> The platform's session cookie (<code>rc_session</code>) and, for the few minutes a Google or Discord sign-in takes, <code>rc_external</code>; both are needed for the service to work. <a href="#google-analytics">Google Analytics'</a> cookies (<code>_ga</code>, <code>_ga_*</code>) are set unless you decline them; in the EU, the UK and Switzerland, only after you accept them. No advertising cookies.</li>
-<li><b>Browser storage.</b> The game keeps its settings, key bindings, your player name and downloaded maps in your browser. Only your player name leaves your device. The page also remembers that you have seen the one-line code of conduct, and your answer about Google Analytics' cookies. When "save games on this device" is on in Settings, the game also keeps replays of your recent games in your browser, up to the space you choose. It is on by default on a computer and off by default on a phone or tablet. You can delete them in Replays. If you are signed in, the page also sends each of these rounds to us, without the chat (see <a href="#saved-games">Saved games</a>).</li>
+<li><b>Browser storage.</b> The game keeps its settings, key bindings, your player name and downloaded maps in your browser. Of these, only your player name leaves your device. <span id="lag-recordings">When your cycle dies and your game did not expect it, the game also keeps a recording of your cycle's last 30 seconds</span>: at most 2, for up to 7 days. They leave your device only with a <a href="#problem-reports">problem report</a> that you send. The page also remembers that you have seen the one-line code of conduct, and your answer about Google Analytics' cookies. When "save games on this device" is on in Settings, the game also keeps replays of your recent games in your browser, up to the space you choose. It is on by default on a computer and off by default on a phone or tablet. You can delete them in Replays. If you are signed in, the page also sends each of these rounds to us, without the chat (see <a href="#saved-games">Saved games</a>).</li>
 </ul>
 
 <h2 id="share">Who else sees it</h2>
 <ul>
 <li><b>Vultr</b> hosts our servers, the database and its backups, in New Jersey, USA.</li>
-<li><b>{{emailProvider}}</b> sends our account emails.</li>
+<li><b>{{emailProvider}}</b> sends our account emails and our <a href="#news-emails">news emails</a>. It also keeps the list of who gets news emails and who unsubscribed.</li>
 <li><b>Google and Discord</b>, if you sign in with them: they learn that you signed in to us. Inside Discord, Discord also carries your connection to us (see <a href="#discord">Playing inside Discord</a>).</li>
 <li><b>Google</b>, through <a href="#google-analytics">Google Analytics</a>: your visits to the page, as described there.</li>
 <li><b>GitHub</b>, if you open a download page of the desktop game: the page asks GitHub for the newest release, and the files come from GitHub. The desktop game's update checks and updates also go to GitHub. GitHub sees your address, as any website would.</li>
@@ -191,7 +205,7 @@
 <li><b>Replays.</b> Delete a share link you made in Replays. Players can watch replays of the official rooms, and saved games, for 7 days. To stop sending your games, turn off "save games on this device" or sign out. To have one deleted sooner, write to {{contactEmail:mail}}.</li>
 <li><b>Complain.</b> You can complain to the data protection authority where you live.</li>
 </ul>
-<p>Where the GDPR or UK GDPR applies, we use your data to provide the service you asked for (guest, account, sessions, progress), for our legitimate interests (the security log, backups, moderation, replays of your games, the desktop game's integrity check), with your consent (usage statistics, Google Analytics' cookies, crash reports and news emails), and where the law requires it.</p>
+<p>Where the GDPR or UK GDPR applies, we use your data to provide the service you asked for (guest, account, sessions, progress), for our legitimate interests (the security log, backups, moderation, problem reports, replays of your games, the desktop game's integrity check), with your consent (usage statistics, Google Analytics' cookies, crash reports and news emails), and where the law requires it.</p>
 
 <h2 id="changes">Changes</h2>
 <p>When this policy changes we will update it here, with a new effective date. If a change matters, we will say so on the site before it applies.</p>

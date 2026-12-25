@@ -23,8 +23,9 @@ GNU General Public License for more details.
    forced to each recorded state at its time, deaths, scores, teams and zones
    come from the record. The local players are spectators with the normal
    cameras. The clock is the player's own: play, pause, speed, seek (a seek
-   back rebuilds the round from its start and runs forward without drawing),
-   step. The next round can be given while one plays.
+   back rebuilds the round from its start and runs forward without drawing; a
+   short one takes the cycles back on their lines, gReplay.cpp "The short way
+   back"), step. The next round can be given while one plays.
 
    The page API (web/wasm/API.md "Replays") and the native `--replay <file>`
    both call the functions below. Nothing here writes a setting to the
@@ -37,6 +38,8 @@ GNU General Public License for more details.
 #include <cstddef>
 #include <cstdint>
 #include <string>
+
+class gCycle;
 
 class eGrid;
 class gGame;
@@ -161,6 +164,9 @@ enum Key
     Key_End,            //!< End: the end of the round
 };
 bool HandleKey( Key key );
+//! A cycle a short seek back left behind (another one of the record took its place): it and its walls are not drawn
+//! and its walls stop nothing (gNetPlayerWall, gReplayMarks' hidden cycles), until the next world is built
+bool Discarded( gCycle const * cycle );
 }
 
 #else
@@ -180,6 +186,7 @@ inline std::string const & MapFile( std::string const & ) { static std::string c
 inline void SetupRound( eGrid * ) {}
 inline bool PlayFrame( gGame * ) { return false; }
 inline bool HandleKey( Key ) { return false; }
+inline bool Discarded( gCycle const * ) { return false; }
 }
 
 #endif // DEDICATED

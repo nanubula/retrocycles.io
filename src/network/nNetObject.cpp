@@ -1249,6 +1249,14 @@ nNetObject *nNetObject::ObjectDangerous(int i ){
     return NULL;
 }
 
+REAL nNetObject::TimeSinceDeletion() const
+{
+    nDeletedInfos::const_iterator const found = sn_netObjectsDeleted.find( id );
+    if ( found == sn_netObjectsDeleted.end() || (*found).second.object_ != this )
+        return -1;
+    return tSysTimeFloat() - (*found).second.time_;
+}
+
 void nNetObject::ClearDeleted( unsigned short id )
 {
     // clear object from info arrays
@@ -1503,6 +1511,11 @@ static void net_sync_handler(nMessage &m){
 }
 
 static nDescriptor net_sync(24,net_sync_handler,"net_sync");
+
+nDescriptor & nNetObject::SyncDescriptor()
+{
+    return net_sync;
+}
 
 bool nNetObject::AcceptClientSync() const{
     return AcceptClientSyncStatic();

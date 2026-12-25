@@ -55,6 +55,8 @@ GNU General Public License for more details.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -88,6 +90,17 @@ struct gReplayAccess
     static void Place( gCycle & c, float t, eCoord const & place, float distance, float speed, float rubber, float brakeReservoir );
     //! a cycle driven past this distance is put back at the place, standing (HoldBeforeDeath)
     static void Hold( gCycle & c, float t, eCoord const & place, float distance );
+    //! a short seek back (ShortBack): the cycle at its recorded state a, as it was then (its line, its brake)
+    static void Back( gCycle & c, CycleState const & a );
+    //! its wall changed after time t (a turn, its first wall, a part of it dropped into the grid): it is built again
+    static bool WallSince( gCycle const & c, float t );
+    //! left behind by a short seek back: dead with no explosion and nothing said, its wall given to the grid (where it
+    //! stops nothing: gReplay::Discarded)
+    static void Discard( gCycle & c );
+    //! its current wall's ends (false: none)
+    static bool WallEnds( gCycle const & c, eCoord & beg, eCoord & end );
+    //! a zone back at time t (a short seek back): its turn and its place then
+    static void ZoneBack( gZone & z, float t );
 };
 
 namespace
@@ -148,8 +161,89 @@ struct Track
     std::vector< CycleState > states;
     size_t applied = 0;
     std::vector< Death > deaths;   //!< the cycle's deaths in the round, in time order
+    std::vector< size_t > spawns;  //!< the indices of its spawns in states
 };
 std::map< uint16_t, Track > s_tracks;
+
+// *** the short way back. A seek back builds the world again (RebuildWorld: 15 to 80 ms, in a round's first 30 s the
+// more the later). A seek back of at most REPLAY_SHORT_BACK seconds over which nothing happened but the cycles' states
+// (and the players' and teams' looks and scores) takes the cycles back on their lines instead, as the game's lag
+// compensation steps a cycle back on its wall (gCycle.cpp), and keeps the events it took back to apply them again
+// (s_redo). A cycle whose wall changed in between (a turn) is built again from its own states, as BuildAt builds each
+// cycle, and the old one is left behind: not drawn, its walls stop nothing (gReplay::Discarded), until the next world.
+// Anything else in between (a spawn, a death, a zone, the settings, the round's end), a drop in, a what-if, the
+// player's own view, or many cycles left behind already: the world built again, as before
+struct Applied
+{
+    float at = 0;       //!< when it was due
+    Event e;
+    Zone before;        //!< Ev_Zone: the zone as it was (put back when the event is taken back)
+};
+std::deque< Applied > s_history;    //!< the events applied that a short way back takes back, oldest first
+float s_backFrom = -1e9f;           //!< no short way back to before this time (s_history does not reach further)
+int s_backFromType = 0;             //!< the event there, if it was one (the seek's log line)
+std::deque< Applied > s_redo;       //!< taken back: applied again before anything in the queue (which comes after)
+std::vector< tJUST_CONTROLLED_PTR< gCycle > > s_discarded;
+std::set< gCycle const * > s_discardedSet;
+size_t const kDiscardMost = 64;
+// (0: off, until gCycle.cpp leaves the walls of a cycle left behind undrawn and a wall's tail is put back: without that the picture has
+// walls that are not driven yet, and trails that are too short)
+REAL s_shortBack = 0;
+tSettingItem< REAL > s_shortBackConf( "REPLAY_SHORT_BACK", s_shortBack );
+// the check of the short way back: after each one the world is built again the long way and the two are compared
+// (stdout "REPLAY: short back check"); never saved
+bool s_shortBackCheck = false;
+size_t s_shortAgain = 0;          // the cycles the last short way back built again (the seek's log line)
+tSettingItem< bool > s_shortBackCheckConf( "REPLAY_SHORT_BACK_CHECK", s_shortBackCheck );
+
+//! an event applied (ApplyDue): kept for a short way back, or the point no short way back goes past. before: a zone's
+//! state before its event (none: a new zone, which a short way back does not take away)
+void Remember( float at, Event const & e, Zone const * before = nullptr )
+{
+    switch ( e.type )
+    {
+    case Ev_Zone:
+        if ( !before )
+        {
+            s_backFrom = std::max( s_backFrom, at );
+            s_backFromType = e.type;
+            s_history.clear();
+            break;
+        }
+        // fall through
+    case Ev_Cycle:
+    case Ev_Player:
+    case Ev_Team:
+    {
+        Applied a;
+        a.at = at;
+        a.e = e;
+        if ( before )
+            a.before = *before;
+        s_history.push_back( std::move( a ) );
+        // a little more than the most a short way back goes
+        float const keep = float( s_shortBack ) + 1;
+        while ( !s_history.empty() && s_history.front().at < at - keep )
+        {
+            s_backFrom = std::max( s_backFrom, s_history.front().at );
+            s_backFromType = 0;
+            s_history.pop_front();
+        }
+        break;
+    }
+    // nothing in the world (Apply leaves them)
+    case Ev_SetupDone:
+    case Ev_Clock:
+    case Ev_Text:
+        break;
+    default:
+        s_backFrom = std::max( s_backFrom, at );
+        s_backFromType = e.type;
+        s_history.clear();
+        break;
+    }
+}
+
 bool s_interpolate = true;
 tSettingItem< bool > s_interpolateConf( "REPLAY_INTERPOLATE", s_interpolate );
 // a cycle after its last recorded state before its death: the game drives it on, and a replay's cycles cannot die
@@ -158,6 +252,12 @@ tSettingItem< bool > s_interpolateConf( "REPLAY_INTERPOLATE", s_interpolate );
 // for comparing; never saved
 bool s_holdDeath = true;
 tSettingItem< bool > s_holdDeathConf( "REPLAY_DEATH_HOLD", s_holdDeath );
+
+// the states' times made to agree with their places (RetimeRound, gReplayRound.h). 0: the times of the record, as before
+// (read when a round is loaded: a round loaded before keeps its times). Never saved
+bool s_retime = true;
+tSettingItem< bool > s_retimeConf( "REPLAY_RETIME", s_retime );
+
 float s_simulated = 0;          // the world is simulated and its events applied up to here
 std::map< uint16_t, tCONTROLLED_PTR( gReplayPlayer ) > s_players;
 std::map< uint16_t, tJUST_CONTROLLED_PTR< gCycle > > s_cycles;
@@ -619,17 +719,44 @@ void WriteFinal()
     std::fflush( s_check );
 }
 
+//! a zone's state before its event is applied (Remember)
+Zone const * ZoneBefore( Event const & e, Zone & keep )
+{
+    if ( e.type != Ev_Zone )
+        return nullptr;
+    auto const it = s_zoneStates.find( e.zone.id );
+    if ( it == s_zoneStates.end() || !s_zones.count( e.zone.id ) )
+        return nullptr;
+    keep = it->second;
+    return &keep;
+}
+
 //! applies the events due at time t
 void ApplyDue( float t )
 {
+    // what a short way back took back was before everything in the queue
+    while ( !s_redo.empty() && s_redo.front().at <= t )
+    {
+        Applied a = std::move( s_redo.front() );
+        s_redo.pop_front();
+        Zone keep;
+        Zone const * before = ZoneBefore( a.e, keep );
+        Apply( a.e );
+        Remember( a.at, a.e, before );
+    }
+    if ( !s_redo.empty() )
+        return;
     while ( !s_queue.Empty() && s_queue.FrontDue( t ) )
     {
         Event & e = s_queue.Front().e;
         bool const end = e.type == Ev_RoundEnd;
         if ( end )
             s_winner = e.roundEnd.winnerTeam;
+        Zone keep;
+        Zone const * before = end ? nullptr : ZoneBefore( e, keep );
         if ( !end )
             Apply( e );
+        Remember( s_queue.Front().at, e, before );
         s_queue.Pop();
         if ( end && s_measure )
         {
@@ -749,15 +876,60 @@ void Advance( gGame * game, float to )
 //! length lost its oldest stretch after a seek back. So the cycle starts twice the length back (at least
 //! 200 more), and the walls' drawing cuts the trail to its real length, as it does in play.
 //! The setup ran before (SetupRound with s_building: no cycles yet).
+struct Life
+{
+    bool have = false, dead = false;
+    CycleState spawn;
+    std::vector< CycleState > states;
+    Death death;
+};
+
+//! a player's cycle of one life at time t, from the record (BuildAt; ShortBack for one cycle): made at a recorded
+//! state from before its visible trail starts, then driven through its later states
+void BuildLife( uint16_t id, Life const & l, float t )
+{
+    REAL const length = gCycle::WallsLength();
+    REAL const keep = length > 0 ? std::max( 2 * length, length + 200 ) : 0;
+    REAL const stayUp = gCycle::WallsStayUpDelay();
+    auto const player = s_players.find( id );
+    if ( !l.have || player == s_players.end() || !player->second || !s_grid )
+        return;
+    // a cycle that died long ago left nothing to see
+    if ( l.dead && stayUp >= 0 && t - l.death.t > stayUp + 3 )
+        return;
+
+    // the distance at t, and the last state from which the trail still shows
+    CycleState const & last = l.states.empty() ? l.spawn : l.states.back();
+    float const reach = l.dead ? l.death.distance : last.distance + ( t > last.t ? ( t - last.t ) * last.speed : 0 );
+    size_t first = 0;   // states[first - 1] is where the cycle starts; 0: the spawn
+    if ( keep > 0 )
+    {
+        for ( size_t k = l.states.size(); k > 0; --k )
+            if ( l.states[ k - 1 ].distance <= reach - keep - 5 && l.states[ k - 1 ].kind != Cycle_Sample )
+            {
+                first = k;
+                break;
+            }
+    }
+    CycleState start = first ? l.states[ first - 1 ] : l.spawn;
+    start.spawnTime = l.spawn.spawnTime;
+    start.kind = Cycle_Sample;
+    tJUST_CONTROLLED_PTR< gCycle > & cycle = s_cycles[ id ];
+    cycle = gReplayAccess::Spawn( s_grid, player->second, start );
+    // a cycle's first wall comes with its first timestep, and there is none here: without it the trail began at
+    // the first turn (an invisible wall)
+    gReplayAccess::FirstWall( *cycle );
+    for ( size_t k = first; k < l.states.size(); ++k )
+    {
+        gReplayAccess::ApplyState( *cycle, l.states[k] );
+        gReplayAccess::FirstWall( *cycle );
+    }
+    if ( l.dead )
+        gReplayAccess::Die( *cycle, l.death );
+}
+
 void BuildAt( float t )
 {
-    struct Life
-    {
-        bool have = false, dead = false;
-        CycleState spawn;
-        std::vector< CycleState > states;
-        Death death;
-    };
     std::map< uint16_t, Life > lives;
     // the lives before a player's present one, in the order they ended: a dead cycle's walls stand for
     // CYCLE_WALLS_STAY_UP_DELAY, past its player's respawn (else a clip of a respawn round begins without them)
@@ -837,51 +1009,10 @@ void BuildAt( float t )
         s_queue.Pop();
     }
 
-    REAL const length = gCycle::WallsLength();
-    REAL const keep = length > 0 ? std::max( 2 * length, length + 200 ) : 0;
-    REAL const stayUp = gCycle::WallsStayUpDelay();
-    auto const build = [&]( uint16_t id, Life const & l )
-    {
-        auto const player = s_players.find( id );
-        if ( !l.have || player == s_players.end() || !player->second || !s_grid )
-            return;
-        // a cycle that died long ago left nothing to see
-        if ( l.dead && stayUp >= 0 && t - l.death.t > stayUp + 3 )
-            return;
-
-        // the distance at t, and the last state from which the trail still shows
-        CycleState const & last = l.states.empty() ? l.spawn : l.states.back();
-        float const reach = l.dead ? l.death.distance : last.distance + ( t > last.t ? ( t - last.t ) * last.speed : 0 );
-        size_t first = 0;   // states[first - 1] is where the cycle starts; 0: the spawn
-        if ( keep > 0 )
-        {
-            for ( size_t k = l.states.size(); k > 0; --k )
-                if ( l.states[ k - 1 ].distance <= reach - keep - 5 && l.states[ k - 1 ].kind != Cycle_Sample )
-                {
-                    first = k;
-                    break;
-                }
-        }
-        CycleState start = first ? l.states[ first - 1 ] : l.spawn;
-        start.spawnTime = l.spawn.spawnTime;
-        start.kind = Cycle_Sample;
-        tJUST_CONTROLLED_PTR< gCycle > & cycle = s_cycles[ id ];
-        cycle = gReplayAccess::Spawn( s_grid, player->second, start );
-        // a cycle's first wall comes with its first timestep, and there is none here: without it the trail began at
-        // the first turn (an invisible wall)
-        gReplayAccess::FirstWall( *cycle );
-        for ( size_t k = first; k < l.states.size(); ++k )
-        {
-            gReplayAccess::ApplyState( *cycle, l.states[k] );
-            gReplayAccess::FirstWall( *cycle );
-        }
-        if ( l.dead )
-            gReplayAccess::Die( *cycle, l.death );
-    };
     for ( auto const & entry : past )
-        build( entry.first, entry.second );
+        BuildLife( entry.first, entry.second, t );
     for ( auto const & entry : lives )
-        build( entry.first, entry.second );
+        BuildLife( entry.first, entry.second, t );
 
     // the living ones on their segment at t, or driven on from their last state
     Interpolate( t );
@@ -890,6 +1021,8 @@ void BuildAt( float t )
             gReplayAccess::StepTo( *c.second, t );
     HoldBeforeDeath( t );
     s_simulated = t;
+    s_backFrom = t;
+    s_backFromType = 0;
 }
 
 void ClearWorld()
@@ -900,6 +1033,12 @@ void ClearWorld()
     s_queue.Clear();
     s_tracks.clear();
     s_setupSpawns.clear();
+    s_history.clear();
+    s_redo.clear();
+    s_backFrom = -1e9f;
+    s_backFromType = 0;
+    s_discardedSet.clear();
+    s_discarded.clear();
 }
 
 int CameraModeByName( std::string const & name )
@@ -2892,9 +3031,11 @@ bool gReplay::Load( uint8_t const * data, size_t size, std::string & error )
         con << "REPLAY: cannot play this file: " << error.c_str() << "\n";
         return false;
     }
+    // the states' times made to agree with their places (REPLAY_RETIME)
+    size_t const retimed = s_retime ? RetimeRound( round ) : 0;
     // the log lines of the player go to the output, not to the game's console
-    std::printf( "REPLAY: round %u, %d players, %.3f s%s\n", round.begin.serial, round.players, round.end - round.start,
-                 round.partial ? ", damaged at the end" : "" );
+    std::printf( "REPLAY: round %u, %d players, %.3f s%s, %u states retimed%s\n", round.begin.serial, round.players, round.end - round.start,
+                 round.partial ? ", damaged at the end" : "", unsigned( retimed ), s_retime ? "" : " (REPLAY_RETIME 0)" );
     std::fflush( stdout );
     if ( !s_on && !s_startWanted )
     {
@@ -3374,6 +3515,9 @@ std::string gReplay::InfoJson( uint8_t const * data, size_t size )
     std::string error;
     if ( !data || !size || !ReadRound( data, size, round, error ) )
         return "null";
+    // the page plans its cameras from these paths: at the times the cycles are drawn at (Load)
+    if ( s_retime )
+        RetimeRound( round );
     float const start = round.start;
 
     struct TeamInfo
@@ -4193,7 +4337,12 @@ void gReplay::SetupRound( eGrid * grid )
     // each cycle's states, for the steps between them
     for ( Event const & e : events )
         if ( e.type == Ev_Spawn || e.type == Ev_Cycle )
-            s_tracks[ e.cycle.player ].states.push_back( e.cycle );
+        {
+            Track & tr = s_tracks[ e.cycle.player ];
+            if ( e.type == Ev_Spawn )
+                tr.spawns.push_back( tr.states.size() );
+            tr.states.push_back( e.cycle );
+        }
         else if ( e.type == Ev_Death )
             s_tracks[ e.death.player ].deaths.push_back( e.death );
 
@@ -4210,6 +4359,239 @@ void gReplay::SetupRound( eGrid * grid )
     s_atStart = true;
     s_winner = -1;
     s_lastWall = -1;
+}
+
+namespace
+{
+//! one cycle of time t built again from its own states (its wall changed after t); the old one left behind. False:
+//! it has no spawn to start from (nothing was changed)
+bool BuildAgain( uint16_t id, float t )
+{
+    Track const & tr = s_tracks[ id ];
+    size_t spawn = tr.states.size();
+    for ( size_t k : tr.spawns )
+        if ( k < tr.applied )
+            spawn = k;
+    if ( spawn >= tr.states.size() )
+        return false;
+    Life l;
+    l.have = true;
+    l.spawn = tr.states[ spawn ];
+    l.states.assign( tr.states.begin() + spawn + 1, tr.states.begin() + tr.applied );
+    tJUST_CONTROLLED_PTR< gCycle > & slot = s_cycles[ id ];
+    tJUST_CONTROLLED_PTR< gCycle > old = slot;
+    slot = nullptr;
+    if ( old )
+    {
+        gReplayAccess::Discard( *old );
+        s_discardedSet.insert( old );
+        s_discarded.push_back( old );
+    }
+    BuildLife( id, l, t );
+    auto const it = s_cycles.find( id );
+    if ( it != s_cycles.end() && it->second && it->second->Alive() )
+        gReplayAccess::StepTo( *it->second, t );
+    return true;
+}
+
+//! the short way back to game time t (above, s_history); false: too far or something else happened in between, and
+//! nothing was changed (the world is built again)
+//! the event that stops a short way back, for the seek's log line
+char const * EventInBetween()
+{
+    static char text[48];
+    std::snprintf( text, sizeof text, "an event in between (type %d)", s_backFromType );
+    return text;
+}
+
+//! the world built again at game time t (a seek's rebuild)
+void RebuildWorld( gGame * game, double target )
+{
+    s_measure = false;
+    bool const replay = target - StartTime() <= kSeekPlayUpTo;
+    s_building = !replay;
+    game->ReplayRebuild( StartTime() );
+    s_building = false;
+    if ( replay )
+    {
+        game->ReplaySetTime( REAL( StartTime() ) );
+        Advance( game, float( target ) );
+    }
+    else
+    {
+        game->ReplaySetTime( REAL( target ) );
+        BuildAt( float( target ) );
+    }
+    s_atStart = false;
+}
+
+char const * s_shortWhy = "";   // why the last seek back took the long way (the seek's log line)
+
+bool ShortBack( gGame * game, float t )
+{
+    s_shortWhy = s_shortBack <= 0 ? "off" : t >= s_simulated || !s_grid ? "not back" : s_simulated - t > s_shortBack ? "too far"
+               : t < s_backFrom ? ( s_backFromType ? EventInBetween() : "not far enough in the past kept" )
+               : s_discarded.size() >= kDiscardMost ? "many cycles left behind" : "";
+    if ( *s_shortWhy )
+        return false;
+    size_t keep = s_history.size();
+    while ( keep > 0 && s_history[ keep - 1 ].at > t )
+        --keep;
+    // each player's states taken back: its track has them as its last applied ones, after its spawn
+    std::map< uint16_t, size_t > back;
+    for ( size_t k = keep; k < s_history.size(); ++k )
+        if ( s_history[k].e.type == Ev_Cycle )
+            ++back[ s_history[k].e.cycle.player ];
+    for ( auto const & b : back )
+    {
+        auto const tr = s_tracks.find( b.first );
+        if ( tr == s_tracks.end() || tr->second.applied < b.second + 1 )
+        {
+            s_shortWhy = "a track out of step";
+            return false;
+        }
+        for ( size_t k : tr->second.spawns )
+            if ( k + b.second >= tr->second.applied && k < tr->second.applied )
+            {
+                s_shortWhy = "a spawn in between";
+                return false;
+            }
+    }
+
+    // from here on the world changes
+    for ( size_t k = s_history.size(); k > keep; --k )
+    {
+        Applied & a = s_history[ k - 1 ];
+        if ( a.e.type == Ev_Cycle )
+            --s_tracks[ a.e.cycle.player ].applied;
+        else if ( a.e.type == Ev_Zone )
+            ApplyZone( a.before );
+        s_redo.push_front( std::move( a ) );
+    }
+    s_history.erase( s_history.begin() + keep, s_history.end() );
+
+    eCamera * cam = ViewerCamera();
+    int rewatch = -1;
+    std::vector< uint16_t > again;
+    for ( auto & c : s_cycles )
+    {
+        gCycle * cycle = c.second;
+        if ( !cycle || !cycle->Alive() )
+            continue;
+        if ( cycle->LastTime() <= t && !back.count( c.first ) )
+            continue;
+        Track const & tr = s_tracks[ c.first ];
+        if ( tr.applied == 0 || tr.applied > tr.states.size() )
+            continue;
+        if ( gReplayAccess::WallSince( *cycle, t ) )
+            again.push_back( c.first );
+        else
+        {
+            gReplayAccess::Back( *cycle, tr.states[ tr.applied - 1 ] );
+            gReplayAccess::StepTo( *cycle, t );
+        }
+    }
+    for ( uint16_t id : again )
+    {
+        bool const watched = cam && cam->Center() == static_cast< eGameObject * >( s_cycles[ id ] );
+        if ( BuildAgain( id, t ) && watched )
+            rewatch = id;
+    }
+    s_shortAgain = again.size();
+    for ( auto & z : s_zones )
+        if ( z.second && z.second->LastTime() > t )
+            gReplayAccess::ZoneBack( *z.second, t );
+    Interpolate( t );
+    HoldBeforeDeath( t );
+    game->ReplaySetTime( REAL( t ) );
+    s_simulated = t;
+    // the camera on the cycle it watched, built again
+    if ( rewatch >= 0 && cam )
+    {
+        auto const it = s_cycles.find( uint16_t( rewatch ) );
+        if ( it != s_cycles.end() && it->second )
+            cam->WatchObject( it->second );
+    }
+    if ( s_check )
+        std::fprintf( s_check, "SHORT_BACK %.3f again=%u left=%u\n", t - StartTime(), unsigned( again.size() ), unsigned( s_discarded.size() ) );
+    return true;
+}
+}
+
+namespace
+{
+//! each living cycle as the check of the short way back compares them: place, distance, way, its wall's ends
+struct CycleLook
+{
+    eCoord pos, dir, beg, end;
+    float distance = 0;
+    bool wall = false;
+};
+std::map< uint16_t, CycleLook > LookOfCycles()
+{
+    std::map< uint16_t, CycleLook > out;
+    for ( auto const & c : s_cycles )
+    {
+        gCycle const * cycle = c.second;
+        if ( !cycle || !cycle->Alive() )
+            continue;
+        CycleLook & l = out[ c.first ];
+        l.pos = cycle->Position();
+        l.dir = cycle->Direction();
+        l.distance = cycle->GetDistance();
+        l.wall = gReplayAccess::WallEnds( *cycle, l.beg, l.end );
+    }
+    return out;
+}
+
+void CompareLooks( double t, std::map< uint16_t, CycleLook > const & a, std::map< uint16_t, CycleLook > const & b )
+{
+    float pos = 0, dist = 0, end = 0, beg = 0;
+    int posAt = -1, endAt = -1, begAt = -1, ways = 0, walls = 0, missing = 0;
+    for ( auto const & x : b )
+    {
+        auto const y = a.find( x.first );
+        if ( y == a.end() )
+        {
+            ++missing;
+            continue;
+        }
+        float const p = ( x.second.pos - y->second.pos ).Norm();
+        if ( p > pos )
+        {
+            pos = p;
+            posAt = x.first;
+        }
+        dist = std::max( dist, std::fabs( x.second.distance - y->second.distance ) );
+        if ( ( x.second.dir - y->second.dir ).NormSquared() > 1e-4f )
+            ++ways;
+        if ( x.second.wall != y->second.wall )
+            ++walls;
+        else if ( x.second.wall )
+        {
+            float const e = ( x.second.end - y->second.end ).Norm(), g = ( x.second.beg - y->second.beg ).Norm();
+            if ( e > end )
+            {
+                end = e;
+                endAt = x.first;
+            }
+            if ( g > beg )
+            {
+                beg = g;
+                begAt = x.first;
+            }
+        }
+    }
+    missing += int( a.size() ) - int( b.size() - missing );
+    std::printf( "REPLAY: short back check at %.3f s: %d cycles, place %.3f (%d), distance %.3f, wall end %.3f (%d), wall start %.3f (%d), ways %d, walls %d, missing %d\n",
+                 t - StartTime(), int( b.size() ), pos, posAt, dist, end, endAt, beg, begAt, ways, walls, missing );
+    std::fflush( stdout );
+}
+}
+
+bool gReplay::Discarded( gCycle const * cycle )
+{
+    return !s_discardedSet.empty() && s_discardedSet.count( cycle ) > 0;
 }
 
 bool gReplay::PlayFrame( gGame * game )
@@ -4257,36 +4639,52 @@ bool gReplay::PlayFrame( gGame * game )
         target = s_seekTo;
         double const started = tRealSysTimeFloat();
         bool rebuilt = false;
-        if ( target < s_simulated || target > s_simulated + 1 )
+        bool const must = false;   // (the review line's rebuild on demand is not in this build)
+        bool shortBack = false;
+        std::string longWay;   // why a seek back took the long way
+        if ( target < s_simulated )
+        {
+            if ( must )
+                longWay = "asked";
+            else if ( ShortBack( game, float( target ) ) )
+            {
+                shortBack = true;
+                if ( s_shortBackCheck )
+                {
+                    std::map< uint16_t, CycleLook > const quick = LookOfCycles();
+                    KeepCameraPose();
+                    RebuildWorld( game, target );
+                    RestoreCamera();
+                    CompareLooks( target, quick, LookOfCycles() );
+                }
+            }
+            else
+                longWay = s_shortWhy;
+        }
+        if ( !shortBack && ( must || target < s_simulated || target > s_simulated + 1 ) )
         {
             // back, or far on: the world built again at its time. In a round's first kSeekPlayUpTo seconds it is
             // played again from the start, in steps, drawing nothing: the very world of play (a rebuild from the
             // record left gaps in young trails there). Later, built from the record with no timesteps
             KeepCameraPose();
-            s_measure = false;
-            bool const replay = target - StartTime() <= kSeekPlayUpTo;
-            s_building = !replay;
-            game->ReplayRebuild( StartTime() );
-            s_building = false;
-            if ( replay )
+            // back, built from the record: built a little earlier and played on, so the next seeks back (a timeline
+            // dragged back, a Redraw line drawn back) find their short way back (ShortBack)
+            double const from = target - std::max( 0., double( s_shortBack ) );
+            if ( !must && target < s_simulated && from - StartTime() > kSeekPlayUpTo && from < target )
             {
-                game->ReplaySetTime( REAL( StartTime() ) );
+                RebuildWorld( game, from );
                 Advance( game, float( target ) );
             }
             else
-            {
-                game->ReplaySetTime( REAL( target ) );
-                BuildAt( float( target ) );
-            }
-            s_atStart = false;
+                RebuildWorld( game, target );
             RestoreCamera();
             s_viewSnap = true;
             rebuilt = true;
         }
-        else
+        else if ( !shortBack )
             Advance( game, float( target ) );
         double const took = tRealSysTimeFloat() - started;
-        std::printf( "REPLAY: seek to %.3f s took %.1f ms%s\n", target - StartTime(), took * 1000, rebuilt ? " (rebuilt)" : "" );
+        std::printf( "REPLAY: seek to %.3f s took %.1f ms%s\n", target - StartTime(), took * 1000, rebuilt ? ( longWay.empty() ? std::string( " (rebuilt)" ) : " (rebuilt: " + longWay + ")" ).c_str() : shortBack ? ( " (short way back, " + std::to_string( s_shortAgain ) + " built again)" ).c_str() : "" );
         std::fflush( stdout );
         if ( s_check )
             std::fprintf( s_check, "SEEK %.3f %.3f ms rebuilt=%d\n", target - StartTime(), took * 1000, rebuilt ? 1 : 0 );
@@ -4414,6 +4812,53 @@ void gReplayAccess::Hold( gCycle & c, float t, eCoord const & place, float dista
     if ( c.distance <= distance )
         return;
     Place( c, t, place, distance, 0, c.rubber, c.brakingReservoir );
+}
+
+void gReplayAccess::Back( gCycle & c, CycleState const & a )
+{
+    // its wall's end comes back with it (gNetPlayerWall::real_Update drops what lies past it)
+    Place( c, a.t, eCoord( a.x, a.y ), a.distance, a.speed, a.rubber, a.brakeReservoir );
+    c.rubberMalus = a.rubberMalus;
+    c.turns = a.turns;
+    c.pendingTurns.clear();
+    if ( c.braking != a.braking )
+    {
+        c.braking = a.braking;
+        c.AccelerationDiscontinuity();
+    }
+}
+
+bool gReplayAccess::WallSince( gCycle const & c, float t )
+{
+    gNetPlayerWall const * w = c.currentWall;
+    return !w || w->inGrid || w->lastWall_ || w->tBeg > t + 1e-4f;
+}
+
+void gReplayAccess::ZoneBack( gZone & z, float t )
+{
+    // the zone's own step (its turn is by the time passed, here less than none), not the game's with its encounters
+    z.gZone::Timestep( t );
+}
+
+bool gReplayAccess::WallEnds( gCycle const & c, eCoord & beg, eCoord & end )
+{
+    gNetPlayerWall const * w = c.currentWall;
+    if ( !w )
+        return false;
+    beg = w->beg;
+    end = w->end;
+    return true;
+}
+
+void gReplayAccess::Discard( gCycle & c )
+{
+    if ( c.Alive() )
+        c.Die( c.lastTime );
+    if ( c.currentWall )
+    {
+        c.currentWall->CopyIntoGrid( 0 );
+        c.currentWall = NULL;
+    }
 }
 
 void gReplayAccess::StepTo( gCycle & c, float t )

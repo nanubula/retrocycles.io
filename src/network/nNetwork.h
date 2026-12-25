@@ -47,6 +47,7 @@ class nServerInfoBase;
 extern nBasicNetworkSystem sn_BasicNetworkSystem;
 
 class nMessage;
+class nProtoMessage;
 class tCrypt;
 class tOutput;
 
@@ -129,6 +130,8 @@ void sn_DisconnectPeer(nAddress const & peer, const tOutput& reason); //!< serve
 bool sn_IsPeerConnected(nAddress const & peer); //!< server: true if a logged in user is at peer
 
 void sn_GetAdr(int user,  tString& name);
+nAddress const & sn_PeerAddress( int user ); //!< where the messages of a user come from
+bool sn_VersionProbeActive();       //!< true while a refused login asks the server for its protocols
 unsigned int sn_GetPort(int user);
 bool sn_IsVirtualPeer(int user);    //!< true when the user is reached through an nTransport (browser client), not a socket
 std::string sn_PeerTicket(int user); //!< the private room ticket the user's transport connection brought, empty if none
@@ -486,6 +489,8 @@ protected:
 
     unsigned int readOut;
 
+    std::shared_ptr< nProtoMessage const > proto_; // a 0.4 server's message, with all it holds (nProtoBridge.h)
+
     ~nMessage();
 public:
     unsigned short Descriptor() const{
@@ -512,6 +517,15 @@ public:
         return data(n);
     }
 
+    //! the message as a 0.4 server sent it, NULL for one of the old format: for values the old format has no place for
+    nProtoMessage const * Proto() const{
+        return proto_.get();
+    }
+
+    void BendDescriptor( unsigned short id ){ // changes the type of the message. Use with extreme caution.
+        descriptor = id;
+    }
+
     void ClearMessageID(){ // clear the message ID so no acks are sent for it
         messageIDBig_ = 0;
     }
@@ -523,6 +537,8 @@ public:
     nMessage(const nDescriptor &);  // create a new message
     nMessage(unsigned short*& buffer, short sn_myNetID, int lenLeft );
     // read a message from the network stream
+    nMessage( unsigned short descriptorID, unsigned short messageID, unsigned short sender, std::shared_ptr< nProtoMessage const > const & proto );
+    // a message of a 0.4 server, its data still to be written (nProtoBridge.cpp)
 
     // immediately send the message WITHOUT the queue; dangerous!
     void SendImmediately(int peer,bool ack=true);

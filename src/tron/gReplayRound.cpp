@@ -325,4 +325,211 @@ float SizeFromSpawns( std::vector< Spot > const & points, std::vector< Spot > co
     // the first cycle sits on its point
     return best >= 0 && best < .25f ? size : 0;
 }
+
+// *** the states' times made to agree with their places (RetimeRound)
+// A cycle is drawn between two of its recorded states at the segment's mean speed (Interpolate), and is at each state
+// at that state's time. The places and distances of a pickup round's states are good to 1/256 unit, but their times are
+// not: a log's periodic sample is stamped up to ~16 ms off the time of its place and a logged turn's time is off by up
+// to ~30 ms as well (the converter's EvenTimes, which keeps a logged turn at its time, leaves these next to the turns).
+// Where two states are 5 to 30 ms apart, such an error makes that segment's speed 2 to 3 times the cycle's (or nearly
+// nought), and a cycle followed by the camera hops for a frame or three, about every 1.5 s
+// (every hop was one such segment of the record). Here, once a round is read, each life's state
+// times are moved (positions, distances, speeds, turns, spawns and deaths stay). First, a life whose turns are all
+// early or late against the samples next to them (by the median, more than kTurnNoise; 30-60 ms early for many players
+// in some rounds, likely turns stamped at the client's time) has all its turns moved by that median. Then the times
+// that agree best with the distance between the states at their recorded speeds, held to those times: the least squares
+// of (t' - t) at each state plus kLam times (t'b - t'a - distance / mean speed) on each link (a link longer than kRef
+// counts less: the speed changes along it). A link whose time and distance disagree by more than the noise (a cycle
+// held by its rubber at a wall, a jump) is no link, and its states keep their times. The smoothing moves a state at
+// most kMaxShift, never before the state before it, never past its life's death.
+namespace retime
+{
+double const kLam = 40;         //!< a link's weight against a state's own time
+double const kTol = .05;        //!< s: more between a link's time and its distance at its speeds is no noise ...
+double const kTolShare = .25;   //!< ... plus this share of the link's time
+double const kHoldTime = .04;   //!< s: a link this long that went less than kHoldShare of its speed's way is a hold
+double const kHoldShare = .4;
+double const kRef = .12;        //!< s: a link longer than this counts less, by the square
+double const kMaxShift = .05;   //!< s: the most the smoothing moves a state (after the turns' move)
+size_t const kTurnsMin = 5;     //!< a life's turns move together when it has this many next to samples ...
+double const kTurnNoise = .008; //!< s: ... and their median is off by more than this ...
+double const kTurnMost = .12;   //!< s: ... by that median, at most this
+double const kTurnFar = .3;     //!< s: a sample further away from a turn than this does not count for the median
+
+//! one life's states (its spawn first, if it has one); death: its death's time (infinity: none). The number moved
+size_t RetimeLife( std::vector< CycleState * > const & st, bool spawned, double death )
+{
+    size_t const n = st.size();
+    if ( n < 3 )
+        return 0;
+    std::vector< double > t( n ), gap( n, 0 ), weight( n, 0 );
+    std::vector< bool > back( n, false );      // back[k]: the record has k before k-1
+    std::vector< bool > linked( n, false );    // linked[k]: k-1 and k are linked
+    for ( size_t k = 0; k < n; ++k )
+    {
+        t[k] = st[k]->t;
+        back[k] = k > 0 && t[k] < t[k - 1];
+    }
+    // the turns' own clock: in some rounds a player's turns are all early against the samples around them, by 30 to
+    // 60 ms (the turn at the client's time, its place at the server's), so that every turn
+    // made its cycle surge and stand. A life whose turns are off by more than the noise in the median has them all
+    // moved by that first
+    {
+        std::vector< double > off;
+        for ( size_t k = 1; k < n; ++k )
+        {
+            CycleState const & a = *st[k - 1], & b = *st[k];
+            double const v = ( double( a.speed ) + b.speed ) * .5, dd = double( b.distance ) - a.distance;
+            double const dt = t[k] - t[k - 1];
+            // a cycle that stood at a wall, and a long way at a speed that changed, say nothing about a turn's clock
+            if ( v <= 5 || dt > kTurnFar || ( dt > kHoldTime && dd < kHoldShare * v * dt ) )
+                continue;
+            if ( b.kind == Cycle_Turn && a.kind != Cycle_Turn && !( spawned && k == 1 ) )
+                off.push_back( t[k] - ( t[k - 1] + dd / v ) );
+            else if ( a.kind == Cycle_Turn && b.kind != Cycle_Turn )
+                off.push_back( t[k - 1] - ( t[k] - dd / v ) );
+        }
+        if ( off.size() >= kTurnsMin )
+        {
+            std::nth_element( off.begin(), off.begin() + off.size() / 2, off.end() );
+            double const median = std::min( std::max( off[ off.size() / 2 ], -kTurnMost ), kTurnMost );
+            // a turn that is less early (or late) than the others stays the way that lies between it and the next state
+            // away from it: it must not pass that one, or two places have one time and the cycle jumps
+            auto const way = [&st]( size_t k )    // seconds from state k-1 to k at their speeds
+            {
+                CycleState const & a = *st[k - 1], & b = *st[k];
+                double const v = ( double( a.speed ) + b.speed ) * .5, dd = double( b.distance ) - a.distance;
+                return v > 1 && dd > 0 ? dd / v : 0;
+            };
+            if ( median > kTurnNoise )
+            {
+                for ( size_t k = 0; k < n; ++k )
+                    if ( st[k]->kind == Cycle_Turn )
+                        t[k] = std::max( t[k] - median, k > 0 ? std::min( t[k], t[k - 1] + way( k ) ) : t[k] );
+            }
+            else if ( median < -kTurnNoise )
+            {
+                for ( size_t k = n; k-- > 0; )
+                    if ( st[k]->kind == Cycle_Turn )
+                        t[k] = std::min( t[k] - median, k + 1 < n ? std::max( t[k], t[k + 1] - way( k + 1 ) ) : t[k] - median );
+            }
+        }
+    }
+    for ( size_t k = 1; k < n; ++k )
+    {
+        CycleState const & a = *st[k - 1], & b = *st[k];
+        double const dt = t[k] - t[k - 1], dd = double( b.distance ) - a.distance, v = ( double( a.speed ) + b.speed ) * .5;
+        if ( v <= 1 || dd < 0 || dt < 0 )
+            continue;
+        if ( std::fabs( dd / v - dt ) > kTol + kTolShare * dt || ( dt > kHoldTime && dd < kHoldShare * v * dt ) )
+            continue;
+        linked[k] = true;
+        gap[k] = dd / v;
+        weight[k] = kLam * ( dt > kRef ? ( kRef / dt ) * ( kRef / dt ) : 1 );
+    }
+    std::vector< double > out( t );
+    // each run of linked states: min sum (x - t)^2 + sum weight (x_k - x_k-1 - gap)^2, a tridiagonal system
+    size_t first = 0;
+    for ( size_t k = 1; k <= n; ++k )
+    {
+        if ( k < n && linked[k] )
+            continue;
+        size_t const m = k - first;
+        if ( m >= 3 )
+        {
+            std::vector< double > lo( m, 0 ), mid( m, 0 ), up( m, 0 ), r( m, 0 );
+            for ( size_t j = 0; j < m; ++j )
+            {
+                // the spawn keeps its time
+                double const own = ( spawned && first + j == 0 ) ? 1e6 : 1;
+                mid[j] = own;
+                r[j] = own * t[first + j];
+            }
+            for ( size_t j = 1; j < m; ++j )
+            {
+                double const w = weight[first + j], g = gap[first + j];
+                mid[j] += w;
+                mid[j - 1] += w;
+                lo[j] -= w;
+                up[j - 1] -= w;
+                r[j] += w * g;
+                r[j - 1] -= w * g;
+            }
+            for ( size_t j = 1; j < m; ++j )
+            {
+                double const f = lo[j] / mid[j - 1];
+                mid[j] -= f * up[j - 1];
+                r[j] -= f * r[j - 1];
+            }
+            std::vector< double > x( m );
+            x[m - 1] = r[m - 1] / mid[m - 1];
+            for ( size_t j = m - 1; j > 0; --j )
+                x[j - 1] = ( r[j - 1] - up[j - 1] * x[j] ) / mid[j - 1];
+            for ( size_t j = 0; j < m; ++j )
+            {
+                double const was = t[first + j];
+                out[first + j] = std::min( std::max( x[j], was - kMaxShift ), was + kMaxShift );
+            }
+        }
+        first = k;
+    }
+    size_t moved = 0;
+    for ( size_t k = 0; k < n; ++k )
+    {
+        if ( spawned && k == 0 )
+            out[k] = t[k];
+        // never before the state before it, unless the record has it so (tournament packs: a spawn with a later time
+        // than the way after it, which must not wait for that time)
+        if ( k > 0 && out[k] < out[k - 1] && !back[k] )
+            out[k] = out[k - 1];
+        if ( out[k] > death )
+            out[k] = std::max( death, k > 0 ? out[k - 1] : death );
+        float const now = float( out[k] );
+        if ( now != st[k]->t )
+        {
+            st[k]->t = now;
+            ++moved;
+        }
+    }
+    return moved;
+}
+}
+
+size_t RetimeRound( Round & round )
+{
+    struct Open
+    {
+        std::vector< CycleState * > states;
+        bool spawned = false;
+    };
+    std::map< uint16_t, Open > open;
+    size_t moved = 0;
+    double const none = std::numeric_limits< double >::infinity();
+    for ( Event & e : round.events )
+    {
+        if ( e.type == Ev_Spawn )
+        {
+            Open & o = open[ e.cycle.player ];
+            moved += retime::RetimeLife( o.states, o.spawned, e.cycle.t );
+            o = Open();
+            o.spawned = true;
+            o.states.push_back( &e.cycle );
+        }
+        else if ( e.type == Ev_Cycle )
+            open[ e.cycle.player ].states.push_back( &e.cycle );
+        else if ( e.type == Ev_Death )
+        {
+            auto const it = open.find( e.death.player );
+            if ( it != open.end() )
+            {
+                moved += retime::RetimeLife( it->second.states, it->second.spawned, e.death.t );
+                open.erase( it );
+            }
+        }
+    }
+    // without an end in the file the last event is the end (ReadRound): a state behind it would never be played
+    for ( auto & o : open )
+        moved += retime::RetimeLife( o.second.states, o.second.spawned, round.ended ? none : double( round.end ) );
+    return moved;
+}
 }

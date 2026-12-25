@@ -70,6 +70,7 @@ libnetwork_a_SOURCES=network/md5.cpp network/md5.h network/nAuthentication.cpp\
 	network/nAuthentication.h network/nConfig.cpp network/nConfig.h\
 	network/nKrawall.cpp network/nKrawall.h network/nKrawallPrivate.cpp\
 	network/nNetObject.cpp network/nNetObject.h network/nNetwork.cpp network/nNetwork.h\
+	network/nProtoBridge.cpp network/nProtoBridge.h network/nProtoWire.cpp network/nProtoWire.h network/nProtoSchema.inc\
 	network/nObserver.cpp network/nObserver.h network/nPriorizing.cpp network/nPriorizing.h\
 	network/nMasterFetch.h network/nServerInfo.cpp network/nServerInfo.h network/nSimulatePing.h network/nSocket.cpp\
 	network/nSocket.h network/nSpamProtection.cpp network/nSpamProtection.h\
@@ -146,7 +147,7 @@ libtron_a_SOURCES=${tron_gles} tron/gAIBase.cpp tron/gAIBase.h tron/gAICharacter
 	tron/gMenus.cpp tron/gMenus.h tron/gParser.cpp tron/gParser.h tron/gParticles.cpp tron/gParticles.h\
 	tron/gSensor.cpp tron/gSensor.h tron/gServerBrowser.cpp tron/gServerBrowser.h tron/gSparks.cpp tron/gSparks.h\
 	tron/gSpawn.cpp tron/gSpawn.h tron/gStuff.cpp tron/gStuff.h tron/gTeam.cpp tron/gTeam.h tron/gWall.cpp tron/gTrailEndFade.h\
-	tron/gWall.h tron/gWinZone.cpp tron/gWinZone.h tron/gRouteGuide.cpp tron/gRouteGuide.h\
+	tron/gWall.h tron/gWinZone.cpp tron/gWinZone.h tron/gShapeZone.cpp tron/gShapeZone.h tron/gRouteGuide.cpp tron/gRouteGuide.h\
 	tron/gFriends.h tron/gFriends.cpp\
 	tron/gServerFavorites.h tron/gServerFavorites.cpp\
   tron/cockpit/cCockpit.cpp tron/cockpit/cCockpit.h tron/cockpit/cCockpitFiles.cpp tron/cockpit/cCockpitFiles.h\
@@ -248,7 +249,7 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/eTimer_test.cpp test/eTimer_sync_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp test/eCamera_view_test.cpp test/eCamera_sound_test.cpp test/eSound_pause_test.cpp test/gGame_endSound_test.cpp test/uKeyCodes_test.cpp test/uMenuItemString_test.cpp \
 	test/ePath_test.cpp test/gRouteGuide_test.cpp test/gTrailEndFade_test.cpp test/gHudFeedSort_test.cpp test/gHudChatSort_test.cpp test/gHudChatLine_test.cpp test/gHudSuggest_test.cpp test/gHudScoresSort_test.cpp test/gHudMenuSort_test.cpp test/gInterfacePart_test.cpp \
 	test/ePlayer_test.cpp test/ePlayerNetID_test.cpp test/eTeam_test.cpp test/gLineup_test.cpp \
-	test/nSocket_test.cpp test/nNetwork_test.cpp test/nMessage_test.cpp \
+	test/nSocket_test.cpp test/nNetwork_test.cpp test/nMessage_test.cpp test/ProtoEncoder.h test/nProtoWire_test.cpp test/gShapeZone_test.cpp \
 	test/nTransport_test.cpp test/nTransportRtc_test.cpp \
 	test/nNetObject_test.cpp test/nServerInfo_test.cpp test/nMasterFetch_test.cpp test/tCrypt_test.cpp \
 	test/tConfiguration_test.cpp test/gMapSetting_test.cpp \

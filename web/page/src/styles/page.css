@@ -1900,13 +1900,32 @@ body.is-friends .ck-banner { display: none; }
   .hs-hint, .ck-banner { bottom: max(9vh, calc(var(--discord-safe-area-inset-bottom, env(safe-area-inset-bottom)) + 48px)); }
 }
 
+/* ---- a short upright phone (an iPhone with Safari's bars up is 390 by 664): with Fortress and Challenge a friend in it, the menu ran
+   over the sentence and the documents line at the foot. The lanes are lower, as low as a finger needs (44 px), the
+   sentence goes, and the documents stand in one line. */
+@media (max-width: 760px) and (max-height: 780px) and (orientation: portrait) {
+  .home-menu { top: calc(max(12vh, 60px) + 44px + 12px - 40 * var(--u) + 1.2vh); }
+  .tile { height: clamp(44px, 7.8svh, 54px); }
+  .tile[data-mode="quick"] { height: clamp(54px, 9.4svh, 70px); font-size: 36px; }
+  .tile-small, .tile.is-secondary { height: clamp(44px, 7.3svh, 52px); font-size: 24px; }
+  .tile-line { bottom: 3px; }
+  .tile.has-line .tile-label { transform: translateY(-7px); }
+  .tile.is-group-start { margin-top: 1.4svh; }
+  .strip-more { margin-top: 1.8svh; }
+  .home-say:not(.home-reel, .home-reel-note) { visibility: hidden; }
+  .home-foot { gap: 6px 14px; }
+  .docs-line { gap: 6px 12px; }
+  .docs-link { font-size: 12px; letter-spacing: 0.04em; }
+}
+
 /* ---- a phone on its side (short, landscape; over the 760 px phone layout too) --------------
    The composition scales from the width (and under 760 px stacks for an upright phone), which
    leaves too little height: the wordmark ran into Quick Play. Here the wordmark, the lanes and
    their type follow the height, the lanes start under the wordmark, the status cells go back to
    the top right, and the queue keeps clear of the hint and the documents line. */
 @media (max-height: 540px) and (orientation: landscape) {
-  .status { left: auto; right: max(1.9%, var(--discord-safe-area-inset-right, env(safe-area-inset-right))); top: max(3.4vh, var(--discord-safe-area-inset-top, env(safe-area-inset-top))); }
+  /* (the menu's box is wider than its words and lies over the bar on a small phone: the bar is above it) */
+  .status { z-index: 3; left: auto; right: max(1.9%, var(--discord-safe-area-inset-right, env(safe-area-inset-right))); top: max(3.4vh, var(--discord-safe-area-inset-top, env(safe-area-inset-top))); }
   .chip { flex: none; }
   .home-menu { width: max(46%, calc(520 * var(--u))); }
   .mark {

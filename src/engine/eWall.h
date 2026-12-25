@@ -131,6 +131,9 @@ public:
     // can we delete the eWall now?
     virtual bool Deletable() const;
 
+    // does the eWall leave its edge to a new wall laid over it? (a replay's cycle left behind, gPlayerWall)
+    virtual bool GivesWay() const { return false; }
+
     // split the eWall in two with ratio a : 1-a
     virtual void Split(eWall *& w1,eWall *& w2,REAL a);
 

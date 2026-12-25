@@ -158,6 +158,9 @@ public:
 
     virtual nDescriptor& CreatorDescriptor() const=0;
 
+    REAL TimeSinceDeletion() const;  //!< seconds since this object was deleted by the server (it can still be found by its id for a while); -1: it was not
+    static nDescriptor & SyncDescriptor();  //!< the descriptor of the sync messages of all objects
+
     nNetObject(int owner=-1); // sn_netObjects can be normally created on the server
     // and will
     // send the clients a notification that

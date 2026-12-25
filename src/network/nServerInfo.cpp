@@ -39,6 +39,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nSocket.h"
 
 #include "nServerInfo.h"
+#include "nProtoBridge.h"
 #include "nNetObject.h"
 
 #include <fstream>
@@ -232,7 +233,9 @@ void nServerInfo::CalcScore()
         score -= 400;
     }
 
-    score -= abs( this->Version().Max() - sn_MyVersion().Max() ) * 10;
+    // servers of 0.4 speak our protocol too, in their way
+    if ( this->Version().Max() < sn_protoVersionFirst )
+        score -= abs( this->Version().Max() - sn_MyVersion().Max() ) * 10;
 
     score += scoreBias_;
 }
@@ -1294,6 +1297,25 @@ void nServerInfo::GetBigServerInfo(nMessage &m)
 {
     if ( !sn_IsMaster && sn_GetNetState() == nSERVER )
         return;
+
+    // the protocols the server speaks, for a login to it (nProtoBridge.h)
+    {
+        nServerInfoBase base;
+        base.NetRead( m );
+        tString name;
+        int users;
+        m >> name;
+        m >> users;
+        if ( !m.End() )
+        {
+            nVersion version;
+            m >> version;
+            sn_NoteServerVersion( sn_PeerAddress( m.SenderID() ), version );
+        }
+        m.Reset();
+        if ( sn_VersionProbeActive() )
+            return;
+    }
 
     nServerInfo * server = GetBigServerInfoCommon( m );
 
@@ -2772,7 +2794,9 @@ nServerInfo::Compat	nServerInfo::Compatibility() const
         return Compat_Downgrade;
     }
 
-    if ( sn_MyVersion().Max() < version_.Min() )
+    // a client logs in to a 0.4 server with that server's protocol (nProtoBridge.h)
+    int const newest = sn_GetNetState() == nSERVER ? sn_MyVersion().Max() : sn_MaxLoginVersion();
+    if ( newest < version_.Min() )
     {
         return Compat_Upgrade;
     }

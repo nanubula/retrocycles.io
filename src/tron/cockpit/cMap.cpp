@@ -299,7 +299,7 @@ void Map::DrawMap(bool rimWalls, bool cycleWalls,
         tList<eGameObject> const &objects = cp->GetFocusCycle()->Grid()->GameObjects();
         for(int i = objects.Len() - 1; i >= 0; --i) {
             gZone const *zone = dynamic_cast<gZone const *>(objects(i));
-            if (!zone) continue;
+            if (!zone || !zone->Visible()) continue;
             zoneFound = true;
             eCoord const position = zone->GetPosition();
             const float radius = zone->GetRadius();

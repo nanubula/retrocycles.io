@@ -836,6 +836,9 @@ void PendingZones()
 
 void gRecordLocal::ZoneSynced( gZone & zone )
 {
+    // the record knows round zones only: a polygon (gShapePolygon) would come out as a circle
+    if ( !zone.Round() )
+        return;
     if ( !s_round )
         OpenJoined();
     if ( !s_round )

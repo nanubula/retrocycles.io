@@ -149,6 +149,9 @@ import { HomeScreenHint, homeScreenHintSeen } from "./components/HomeScreenHint"
 import { CookieBanner, useCookieBanner } from "./components/CookieBanner";
 import { lowGraphics, usePagePaused, useHomeReel } from "./components/homeReel/useHomeReel";
 import { HomeReelLine } from "./components/homeReel/HomeReelLine";
+import { useYearReady } from "./components/yearReady/useYearReady";
+import { YearCell, YearShow } from "./components/yearReady/YearReady";
+import { playedOnDevice, yearName } from "./components/yearReady/whose";
 import { useHomeBackground } from "./platform/home";
 import { setMenuBackground, useMenuBackground } from "./settings/menuBackground";
 import { escapeInFullscreen, toggleFullscreen, fullscreenOnPlay, iphoneSafari, nudgeScroll, standalone } from "./fullscreen";
@@ -752,15 +755,24 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [reelHidNote]);
   const pagePaused = usePagePaused();
+  // the bare home screen: no stage, no sheet, no game, nothing on its way
+  const bareHome =
+    !mode && !stageOpen && !inGame && !loading && !finding && !pendingJoin && !tourLink && !profile && !settingsUp &&
+    !((sharedReplay || sharedClip || sharedMatch) && !sharedOpened.current) && (real === "scene" || real === "idle" || real === "disconnected");
+  // the year review is ready: said once on the grid behind the menu, then a cell in the status bar. Not to a new visitor
+  const [yearWho, setYearWho] = useState<{ handle: string | null; api: string | null } | null>(null);
+  const year = useYearReady({
+    who: EMBED || DISCORD ? null : yearWho, // (in another site's frame: nothing of it, the cell neither)
+    bare: bareHome && phase === "ready" && !newsUp && !friendsUp && !cookieBanner && !EMBED && !DISCORD,
+    grid: !!aa && !lowGraphics(aa)
+  });
   const reel = useHomeReel({
     aa,
+    before: year.before,
     ready: phase === "ready",
     bg: homeBg,
     allowed: !DISCORD && !EMBED && menuBg === "highlights" && !!aa && !lowGraphics(aa),
-    // the bare home screen: no stage, no sheet, no game, nothing on its way
-    active:
-      !mode && !stageOpen && !inGame && !loading && !finding && !pendingJoin && !tourLink && !profile && !settingsUp &&
-      !((sharedReplay || sharedClip || sharedMatch) && !sharedOpened.current) && (real === "scene" || real === "idle" || real === "disconnected"),
+    active: bareHome,
     paused: pagePaused,
     began: () => {
       reelOwned.current = true;
@@ -4803,6 +4815,12 @@ export function App() {
   }, [platformUserId]);
   // the level the platform has for whoever plays now (the chip, the player card)
   const myLevel = progression && platform.mode === "platform" && platform.user && progressionOwner() === platform.user.id ? progression.level : null;
+  // a player who has played: an account, or a guest over level 1. The desktop client has no guests: one who is not signed in, with games on the device
+  const yearUser = platform.mode === "platform" ? platform.user : null, yearHandle = yearUser && !yearUser.isGuest ? yearUser.handle ?? null : null;
+  const yearHere = useMemo(() => isDesktop() && platform.mode === "platform" && playedOnDevice(), [platform]);
+  const yearKnown = yearUser ? !yearUser.isGuest || (myLevel ?? 0) > 1 : yearHere;
+  const yearApi = platform.mode === "platform" ? platform.apiUrl : null;
+  useEffect(() => setYearWho(yearKnown ? { handle: yearHandle, api: yearApi } : null), [yearKnown, yearHandle, yearApi]);
 
   // for checks: the line and the summary on screen now, and how many of each came so far
   const seen = useRef({ lineKey: 0, lines: 0, total: 0, summaryKey: 0, summaries: 0 });
@@ -5064,8 +5082,8 @@ export function App() {
       return;
     }
     // the home screen's duel panel: Enter or Space on ACCEPT, DECLINE or CANCEL
-    // and the invite's choice of the app or the browser (AppChoice)
-    const duelAct = (e.target as HTMLElement | null)?.closest?.("#duel-home-slot button, #app-choice-slot button, #app-choice-slot a") as HTMLButtonElement | null;
+    // and the invite's choice of the app or the browser (AppChoice); the year review's "Not now" and its cell (yearReady)
+    const duelAct = (e.target as HTMLElement | null)?.closest?.("#duel-home-slot button, #app-choice-slot button, #app-choice-slot a, .year-show button, button.status-year") as HTMLButtonElement | null;
     if (!inGame && duelAct && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
       if (!duelAct.disabled) duelAct.click();
@@ -5268,6 +5286,7 @@ export function App() {
             openProfile();
           }}
         />
+        {!inGame && <YearCell year={year} />}
         {friendsLive && (
           <FriendsCell
             ref={friendsCellRef}
@@ -5293,6 +5312,8 @@ export function App() {
         </div>
 
         <Strip ref={stripRef} focused={focused} note={note} offline={offline} onUnavailable={checkConnection} live={live} says={laneEvent ? { tours: laneLine(laneEvent) } : undefined} onFocusTile={focusTile} onSelect={(m) => select(m)} />
+
+        <YearShow year={year} name={yearName(player.name, yearHandle)} />
 
         {/* what the game is, in words a reader (and a search engine) sees on the home screen; the desktop client's
             players have the game already, so there is no line */}

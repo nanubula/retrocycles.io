@@ -116,6 +116,12 @@ inline void eHalfEdge::SetWall(eWall *w){
         return;
     }
 
+    // a wall that gives way leaves the edge to the new one (a replay's cycle built again over its old trail)
+    if ( other && other->GetWall() && other->GetWall()->GivesWay() )
+        other->eWallHolder::SetWall( 0 );
+    if ( GetWall() && GetWall()->GivesWay() )
+        eWallHolder::SetWall( 0 );
+
     // get other wall
     eWall* otherWall = 0;
     if ( other )

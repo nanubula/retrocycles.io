@@ -31,7 +31,7 @@ TOOLS_SOURCES := \
 # nTransportLoopback.cpp (tests only)
 NETWORK_SOURCES := \
 	md5.cpp nAuthentication.cpp nConfig.cpp nKrawall.cpp nKrawallPrivate.cpp \
-	nNetObject.cpp nNetwork.cpp nObserver.cpp nPriorizing.cpp nServerInfo.cpp \
+	nNetObject.cpp nNetwork.cpp nObserver.cpp nPriorizing.cpp nProtoBridge.cpp nProtoWire.cpp nServerInfo.cpp \
 	nSocket.cpp nSpamProtection.cpp nTransport.cpp nTransportRtcJs.cpp
 
 # libengine.a
@@ -58,7 +58,7 @@ TRON_SOURCES := \
 	gHudChat.cpp gHudChatSort.cpp gHudChatLine.cpp gHudSuggest.cpp gHudScores.cpp gHudScoresSort.cpp gHudMenu.cpp gHudMenuSort.cpp \
 	gLanguageMenu.cpp \
 	gLogo.cpp gMenus.cpp gParser.cpp gParticles.cpp gSensor.cpp gServerBrowser.cpp \
-	gSparks.cpp gSpawn.cpp gStuff.cpp gTeam.cpp gWall.cpp gWinZone.cpp gRouteGuide.cpp \
+	gSparks.cpp gSpawn.cpp gStuff.cpp gTeam.cpp gWall.cpp gWinZone.cpp gShapeZone.cpp gRouteGuide.cpp \
 	gFriends.cpp gServerFavorites.cpp \
 	cockpit/cCockpit.cpp cockpit/cCockpitFiles.cpp cockpit/cGauges.cpp cockpit/cGradient.cpp cockpit/cLabel.cpp \
 	cockpit/cMap.cpp cockpit/cRectangle.cpp cockpit/cValue.cpp cockpit/cWidgetBase.cpp cockpit/cXml.cpp \

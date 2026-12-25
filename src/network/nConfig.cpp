@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "nConfig.h"
+#include "nProtoWire.h"
 #include "nNetObject.h"
 #include "tConsole.h"
 #include "tSysTime.h"
@@ -52,6 +53,12 @@ void nConfItemBase::s_GetConfigMessage(nMessage &m){
         m >> name;
 
         //con << "got conf message for " << name << "\n";
+
+        if ( nReceivedSettingBase * received = nReceivedSettingBase::Find( name ) )
+        {
+            received->Receive( m );
+            return;
+        }
 
         tConfItemMap & confmap = ConfItemMap();
         tConfItemMap::iterator iter = confmap.find( name );
@@ -94,6 +101,89 @@ void nConfItemBase::s_GetConfigMessage(nMessage &m){
     }
 }
 
+
+bool nConfItemBase::s_TranslateConfig(nMessage &m){
+    nProtoMessage const & config = *m.Proto();
+    tString const name( nProto_Latin1( config.String( "name" ) ).c_str() );
+
+    // a whole number for a setting that is none here, or the other way round
+    int i = int( config.Number( "int_value" ) );
+    REAL f = config.Real( "float_value" );
+    if ( !config.Has( "float_value" ) )
+        f = i;
+    else if ( !config.Has( "int_value" ) && fabs( f ) < 2E9 )
+        i = int( f );
+    tString const s( nProto_Latin1( config.String( "string_value" ) ).c_str() );
+
+    m << name;
+    if ( nReceivedSettingBase * received = nReceivedSettingBase::Find( name ) )
+    {
+        received->NetWriteConverted( m, i, f, s );
+        return true;
+    }
+
+    // 0.4 has settings that we do not have: nothing to warn about
+    tConfItemMap & confmap = ConfItemMap();
+    tConfItemMap::iterator iter = confmap.find( name );
+    nConfItemBase * item = iter != confmap.end() ? dynamic_cast< nConfItemBase * >( (*iter).second ) : NULL;
+    if ( !item )
+        return false;
+    item->NetWriteConverted( m, i, f, s );
+    return true;
+}
+
+// *******************************************************************************************
+// settings that only 0.4 servers have
+// *******************************************************************************************
+
+static nReceivedSettingBase * & sn_ReceivedSettings()
+{
+    static nReceivedSettingBase * first = NULL;
+    return first;
+}
+
+nReceivedSettingBase::nReceivedSettingBase( char const * title )
+        : title_( title ), lastMessage_( 0 ), next_( sn_ReceivedSettings() )
+{
+    sn_ReceivedSettings() = this;
+}
+
+nReceivedSettingBase::~nReceivedSettingBase()
+{
+    for ( nReceivedSettingBase ** run = &sn_ReceivedSettings(); *run; run = &(*run)->next_ )
+    {
+        if ( *run == this )
+        {
+            *run = next_;
+            break;
+        }
+    }
+}
+
+void nReceivedSettingBase::Receive( nMessage & m )
+{
+    if ( lastMessage_ != 0 && !sn_Update( lastMessage_, m.MessageIDBig() ) )
+        return;
+    lastMessage_ = m.MessageIDBig();
+    NetReadVal( m );
+}
+
+nReceivedSettingBase * nReceivedSettingBase::Find( tString const & title )
+{
+    for ( nReceivedSettingBase * run = sn_ReceivedSettings(); run; run = run->next_ )
+        if ( title == run->title_ )
+            return run;
+    return NULL;
+}
+
+void nReceivedSettingBase::ResetAll()
+{
+    for ( nReceivedSettingBase * run = sn_ReceivedSettings(); run; run = run->next_ )
+    {
+        run->Reset();
+        run->lastMessage_ = 0;
+    }
+}
 
 static nDescriptor transferConfig(60,nConfItemBase::s_GetConfigMessage,
                                   "transfer config");

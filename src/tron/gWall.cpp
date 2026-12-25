@@ -44,6 +44,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gExplosion.h"
 #include "tMath.h"
 #include "ePlayer.h"
+#include "gReplay.h"
 #include "eTess2.h"
 #include "nConfig.h"
 #include "gRecordLocal.h"
@@ -721,6 +722,11 @@ bool gPlayerWall::RunsParallelActive( eWall* oldWall )
 }
 
 bool gPlayerWall::Splittable() const{return 1;}
+
+bool gPlayerWall::GivesWay() const
+{
+    return se_replayMode && cycle_ && gReplay::Discarded( cycle_ );
+}
 
 bool gPlayerWall::Deletable() const{
     CHECKWALL;
@@ -2496,6 +2502,10 @@ bool gNetPlayerWall::IsDangerousAnywhere( REAL time ) const
     if ( !cycle_ )
         return false;
 
+    // a cycle a short seek back of the replay left behind
+    if ( se_replayMode && gReplay::Discarded( cycle_ ) )
+        return false;
+
     // is the player dead?
     if ( gCycle::WallsStayUpDelay() >= 0 )
     {
@@ -2520,6 +2530,10 @@ bool gNetPlayerWall::IsDangerousAnywhere( REAL time ) const
 bool gNetPlayerWall::IsDangerousApartFromHoles( REAL a, REAL time ) const
 {
     CHECKWALL;
+
+    // a cycle a short seek back of the replay left behind
+    if ( se_replayMode && gReplay::Discarded( cycle_ ) )
+        return false;
 
     // test for disappearing after death
     if ( gCycle::WallsStayUpDelay() >= 0.0f )

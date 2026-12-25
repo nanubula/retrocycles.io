@@ -1,0 +1,6 @@
+retrocycles-io.png: the logo at the top of our emails, 770x64, shown at 385x32. Emails that were
+sent already point at this address, so keep the file and its name.
+
+What it is: "RETROCYCLES.IO" in the game's own bitmap font (../fonts/armagetron.ttf), in white on
+the emails' header colour (#0b0d12), emboldened and spaced the way the page draws its wordmark
+(.mark in src/styles/page.css).

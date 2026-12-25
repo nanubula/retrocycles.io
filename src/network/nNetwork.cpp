@@ -38,6 +38,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nTransportRtc.h"
 #include "nConfig.h"
 #include "nKrawall.h"
+#include "nProtoBridge.h"
+#include "nProtoWire.h"
 #include "tSysTime.h"
 #include "tRecorder.h"
 #include "tRandom.h"
@@ -604,6 +606,10 @@ void nDescriptor::HandleMessage(nMessage &message){
 #endif
         nDescriptor *nd = 0;
 
+        // a 0.4 server's message: now the objects before it in the queue are there, and it can be written in our format
+        if ( message.proto_ && !sn_TranslateProtoMessage( message ) )
+            return;
+
         // z-man: security check ( thanks, Luigi Auriemma! )
         if ( message.descriptor  < MAXDESCRIPTORS )
             nd=descriptors[message.descriptor];
@@ -1096,6 +1102,18 @@ senderID(sender),readOut(0){
 #endif
 }
 
+nMessage::nMessage( unsigned short descriptorID, unsigned short messageID, unsigned short sender, std::shared_ptr< nProtoMessage const > const & proto )
+        :descriptor( descriptorID ), messageIDBig_( sn_ExpandMessageID( messageID, sender ) ),
+senderID( sender ), readOut( 0 ), proto_( proto )
+{
+#ifdef NET_DEBUG
+    nMessages++;
+#endif
+
+    tRecorderSync< unsigned long >::Archive( "_MESSAGE_ID_IN", 3, messageIDBig_ );
+    tRecorderSync< unsigned short >::Archive( "_MESSAGE_DECL_IN", 3, descriptor );
+}
+
 nMessage::nMessage(const nDescriptor &d)
         :descriptor(d.id),
 senderID(::sn_myNetID), readOut(0){
@@ -1575,6 +1593,9 @@ nServerInfoBase * sn_PeekRedirectTo()
     return sn_redirectTo.get();
 }
 
+// true: the server has no login of ours, so there is nobody to log out (sn_SetNetState)
+static bool sn_noLogout = false;
+
 void login_deny_handler(nMessage &m){
     // only the server is allowed to send this
     if(m.SenderID() != 0)
@@ -1610,9 +1631,12 @@ void login_deny_handler(nMessage &m){
     if (!login_failed)
         con << tOutput("$network_login_denial");
     if (sn_GetNetState()!=nSERVER){
+        // a refused login: the server has no user to log out
+        sn_noLogout = !login_succeeded && sn_myNetID == 0;
         login_failed=true;
         login_succeeded=false;
         sn_SetNetState(nSTANDALONE);
+        sn_noLogout = false;
     }
 }
 
@@ -1679,6 +1703,7 @@ void login_accept_handler(nMessage &m){
         if ( !m.End() )
         {
             m >> sn_Connections[0].version;
+            sn_NoteServerVersion( peers[0], sn_Connections[0].version );
 
 // #ifdef DEBUG
 #define NOEXPIRE
@@ -2604,6 +2629,42 @@ static int rec_packet( unsigned int peer, unsigned short * buff, int maxrec, nAd
     return nTransport::ReadPacket( reinterpret_cast<int8 *>(buff), maxrec*2, addrFrom );
 }
 
+// the client reads packets byte by byte: a 0.4 server's messages (nProtoBridge.h) have any length
+static bool sn_IsProtoMessage( unsigned char const * read, unsigned char const * end )
+{
+    return sn_GetNetState() == nCLIENT && end - read >= 2 && ( read[0] << 8 & sn_protoFlag );
+}
+
+// true if there can be one more message in a packet
+static bool sn_MessageLeft( unsigned char const * read, unsigned char const * end )
+{
+    return end - read >= ( sn_IsProtoMessage( read, end ) ? 4 : 6 );
+}
+
+// reads the next message of a packet; NULL: this one can't be read, but there may be more behind it
+static tJUST_CONTROLLED_PTR< nMessage > sn_NextMessage( unsigned char const * & read, unsigned char const * end, unsigned short sender )
+{
+    if ( sn_IsProtoMessage( read, end ) )
+        return sn_ReadProtoMessage( read, end, sender );
+
+    int const words = int( end - read ) / 2;
+    if ( reinterpret_cast< size_t >( read ) % sizeof( unsigned short ) == 0 )
+    {
+        unsigned short * b = reinterpret_cast< unsigned short * >( const_cast< unsigned char * >( read ) );
+        tJUST_CONTROLLED_PTR< nMessage > message = tNEW( nMessage )( b, sender, words );
+        read = reinterpret_cast< unsigned char const * >( b );
+        return message;
+    }
+
+    // behind a message of odd length
+    std::vector< unsigned short > aligned( words );
+    memcpy( &aligned[0], read, words * sizeof( unsigned short ) );
+    unsigned short * b = &aligned[0];
+    tJUST_CONTROLLED_PTR< nMessage > message = tNEW( nMessage )( b, sender, words );
+    read += ( b - &aligned[0] ) * sizeof( unsigned short );
+    return message;
+}
+
 static void rec_peer(unsigned int peer, nDrainSource source = nDrain_All){
     tASSERT( sn_Connections[peer].socket );
 
@@ -2714,12 +2775,14 @@ static void rec_peer(unsigned int peer, nDrainSource source = nDrain_All){
                 }
 
                 unsigned short *b=buff;
-                unsigned short *bend=buff+(len/2-1);
+                // a client's packets can have an odd length (sn_NextMessage)
+                unsigned char const * read = reinterpret_cast< unsigned char const * >( buff );
+                unsigned char const * const readEnd = read + ( sn_GetNetState() == nCLIENT ? len - 2 : ( len/2 - 1 ) * 2 );
 
                 sn_ReceivedPackets++;
                 sn_ReceivedBytes  += len + OVERHEAD;
 
-                unsigned short claim_id=ntohs(*bend);
+                unsigned short claim_id = static_cast< unsigned short >( readEnd[0] << 8 | readEnd[1] );
 
                 // z-man: security check ( thanks, Luigi Auriemma! )
                 if ( claim_id > MAXCLIENTS+1 )
@@ -2838,18 +2901,15 @@ static void rec_peer(unsigned int peer, nDrainSource source = nDrain_All){
 
                 //	 if (peer!=id)
                 //  con << "Changed incoming address.\n";
-                int lenleft = bend - b;
-
 #ifndef NOEXCEPT
                 try
                 {
 #endif
-                    while( lenleft >= 3 ){
-                        tJUST_CONTROLLED_PTR< nMessage > pmess;
-                        pmess = tNEW( nMessage )(b,id,lenleft);
+                    while( sn_MessageLeft( read, readEnd ) ){
+                        tJUST_CONTROLLED_PTR< nMessage > pmess = sn_NextMessage( read, readEnd, id );
+                        if ( !pmess )
+                            continue;
                         nMessage& mess = *pmess;
-
-                        lenleft = bend - b;
 
                         bool mess_is_new=true;
                         // see if we have got this packet before
@@ -3174,7 +3234,7 @@ void sn_SetNetState(nNetState x){
             clear_owners();
             for(int i=MAXCLIENTS+1;i>=0;i--){
                 if(sn_Connections[i].socket){
-                    if (i==0 && current_state!=nSERVER)
+                    if (i==0 && current_state!=nSERVER && !sn_noLogout)
                     { // logout: fire and forget
                         con << tOutput("$network_logout_process");
                         for(int j=3;j>=0;j--){ // just to make sure
@@ -3242,6 +3302,107 @@ void sn_Bend( tString const & server, unsigned int port)
 
     // delegate
     sn_Bend( address );
+}
+
+// *******************************************************************************************
+// After a refused login to a server whose protocols are not known (Direct Connect, a link, a favorite): ask it for them,
+// as the server browser does. A 0.4 server that shuts older clients out gets a second login with its protocol, everybody
+// else's refusal stands.
+// *******************************************************************************************
+
+namespace
+{
+struct sn_VersionProbeState
+{
+    bool active = false;
+    nAddress server;
+    nTimeRolling timeout = 0;
+    nTimeRolling nextSend = 0;
+    int sent = 0;
+    tString denyReason;
+};
+sn_VersionProbeState sn_versionProbe;
+}
+
+// disconnects without the four logout packets: with the login and the questions they are more than a server takes from
+// one address in a second (its flood protection), and the next login would have to wait
+static void sn_EndRefusedLogin()
+{
+    sn_noLogout = true;
+    sn_SetNetState( nSTANDALONE );
+    sn_noLogout = false;
+}
+
+bool sn_VersionProbeActive()
+{
+    // an abandoned login leaves it behind
+    return sn_versionProbe.active && tSysTimeFloat() <= sn_versionProbe.timeout;
+}
+
+static void sn_VersionProbeSend( nDescriptor & descriptor )
+{
+    tJUST_CONTROLLED_PTR< nMessage > request = tNEW( nMessage )( descriptor );
+    request->ClearMessageID();
+    request->SendImmediately( 0, false );
+    nMessage::SendCollected( 0 );
+}
+
+// false: there is nothing to ask, the refusal stands
+static bool sn_VersionProbeBegin( nAddress const & server, nLoginType loginType, nSocket const * socket )
+{
+    // a master server is no game server
+    if ( loginType == Login_Post0252 || sn_redirectTo.get() || sn_KnowsServerVersion( server ) )
+        return false;
+
+    sn_versionProbe = sn_VersionProbeState();
+    sn_versionProbe.server = server;
+    sn_versionProbe.denyReason = sn_DenyReason;
+
+    sn_EndRefusedLogin();
+    sn_SetNetState( nCLIENT );
+    if ( socket )
+        sn_Connections[0].socket = socket;
+    if ( !sn_Connections[0].socket )
+    {
+        sn_SetNetState( nSTANDALONE );
+        return false;
+    }
+    peers[0] = server;
+    sn_myNetID = 0;
+    login_succeeded = false;
+
+    sn_versionProbe.active = true;
+    sn_versionProbe.timeout = tSysTimeFloat() + 3;
+    return true;
+}
+
+// true: the answer is there, or none came
+static bool sn_VersionProbePoll()
+{
+    sn_VersionProbeState & probe = sn_versionProbe;
+    if ( !probe.active || sn_GetNetState() != nCLIENT || sn_KnowsServerVersion( probe.server ) || tSysTimeFloat() > probe.timeout )
+        return true;
+
+    // a server that is on no master list answers the big request only after a small one, and two in one packet are too
+    // many for it
+    if ( tSysTimeFloat() > probe.nextSend )
+    {
+        sn_VersionProbeSend( probe.sent % 2 ? RequestBigServerInfoDescriptor : RequestSmallServerInfoDescriptor );
+        probe.nextSend = tSysTimeFloat() + ( probe.sent % 2 ? .8 : .1 );
+        ++probe.sent;
+    }
+    sn_Receive();
+    return false;
+}
+
+// true: a login with another protocol is worth it. False: all is as it was after the refusal
+static bool sn_VersionProbeEnd()
+{
+    sn_VersionProbeState & probe = sn_versionProbe;
+    probe.active = false;
+    sn_DenyReason = probe.denyReason;
+    sn_EndRefusedLogin();
+    return sn_KnowsServerVersion( probe.server ) && sn_LoginVersion( probe.server ) != sn_MyVersion();
 }
 
 nConnectError sn_Connect( nAddress const & server, nLoginType loginType, nSocket const * socket ){
@@ -3318,7 +3479,7 @@ nConnectError sn_Connect( nAddress const & server, nLoginType loginType, nSocket
     }
 
     // write our version
-    (*mess) << sn_MyVersion();
+    (*mess) << sn_LoginVersion( server );
     
     // write our supported authentication methods
     (*mess) << nKrawall::nMethod::SupportedMethods();
@@ -3364,6 +3525,19 @@ nConnectError sn_Connect( nAddress const & server, nLoginType loginType, nSocket
     }
     if (login_failed)
     {
+        // shut out for our protocol? Then again, with the one the server wants
+        if ( sn_VersionProbeBegin( server, loginType, socket ) )
+        {
+            while ( !sn_VersionProbePoll() )
+            {
+                tAdvanceFrame(10000);
+                if ( tConsole::Idle(true) )
+                    break;
+            }
+            if ( sn_VersionProbeEnd() )
+                return sn_Connect( server, loginType, socket );
+        }
+
         con << tOutput("$network_login_failed");
         sn_SetNetState(nSTANDALONE);
         return nDENIED;
@@ -3435,6 +3609,8 @@ struct sn_ConnectState
     nTimeRolling timeout = 0;
     nTimeAbsolute nextSend = 0;
     bool active = false;
+    REAL wait = 0;
+    bool probing = false;   // refused, asking the server for its protocols (sn_VersionProbeBegin)
 };
 sn_ConnectState sn_connectState;
 
@@ -3452,6 +3628,9 @@ void sn_ConnectBegin( nAddress const & server, nLoginType loginType, nSocket con
     st.loginType = loginType;
     st.socket = socket;
     st.active = true;
+    st.wait = wait;
+    st.probing = false;
+    sn_versionProbe.active = false;
 
     sn_DenyReason = "";
     sn_redirectTo.reset();
@@ -3501,7 +3680,7 @@ void sn_ConnectBegin( nAddress const & server, nLoginType loginType, nSocket con
         big_brother=false;
     }
 
-    (*mess) << sn_MyVersion();
+    (*mess) << sn_LoginVersion( server );
     (*mess) << nKrawall::nMethod::SupportedMethods();
     nKrawall::RandomSalt( loginSalt );
     nKrawall::WriteScrambledPassword( loginSalt, *mess );
@@ -3529,6 +3708,22 @@ bool sn_ConnectPoll( nConnectError & result )
         return true;
     }
 
+    if ( st.probing )
+    {
+        if ( !sn_VersionProbePoll() )
+            return false;
+        st.probing = false;
+        if ( sn_VersionProbeEnd() )
+        {
+            sn_ConnectBegin( st.server, st.loginType, st.socket, st.wait );
+            return false;
+        }
+        st.active = false;
+        con << tOutput("$network_login_failed");
+        result = nDENIED;
+        return true;
+    }
+
     if ( sn_GetNetState()==nCLIENT && tSysTimeFloat()<st.timeout && !login_failed && !login_succeeded )
     {
         if ( tSysTimeFloat() > st.nextSend )
@@ -3542,8 +3737,16 @@ bool sn_ConnectPoll( nConnectError & result )
         return false;
     }
 
-    st.active = false;
     st.mess = NULL;
+
+    // shut out for our protocol? Then again, with the one the server wants
+    if ( login_failed && sn_VersionProbeBegin( st.server, st.loginType, st.socket ) )
+    {
+        st.probing = true;
+        return false;
+    }
+
+    st.active = false;
 
     if (login_failed)
     {
@@ -4316,6 +4519,12 @@ REAL nConnectionInfo::PacketLoss() const     //!< returns the average packet los
         return 0;
     REAL ret = packetLoss_.GetAverage();
     return ret > 0 ? ret : 0;
+}
+
+nAddress const & sn_PeerAddress( int user )
+{
+    tASSERT( user >= 0 && user <= MAXCLIENTS+1 );
+    return peers[ user ];
 }
 
 void sn_GetAdr(int user,  tString& name)

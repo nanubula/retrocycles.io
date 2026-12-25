@@ -66,6 +66,17 @@ private:
 nMessage & operator << ( nMessage & m, tFunction const & f ); //! function network message writing operator
 nMessage & operator >> ( nMessage & m, tFunction & f );       //! function network message reading operator
 
+//! how the player and the server want zones to look (ZONE_BOTTOM and so on)
+struct gZoneLook
+{
+    REAL bottom, height;
+    int segments;
+    REAL segmentLength;
+    REAL alpha, alphaServer;
+    bool useAlpha;          //!< filled walls; false: their edges
+};
+gZoneLook sg_ZoneLook();
+
 //! basic zone class: handles rendering and entwork syncing
 class gZone: public eNetGameObject
 {
@@ -96,6 +107,9 @@ public:
     gZone &         SetRotationAcceleration( REAL rotationAcceleration );	        //!< Sets the current acceleration of the rotation
     REAL            GetRotationAcceleration( void ) const;	                        //!< Gets the current acceleration of the rotation
     gZone const &   GetRotationAcceleration( REAL & rotationAcceleration ) const;	//!< Gets the current acceleration of the rotation
+
+    virtual bool    Visible             ( void ) const { return true; } //!< false for a zone that is there, but not drawn
+    virtual bool    Round               ( void ) const { return true; } //!< false if the radius is only the circle around the zone
 protected:
     gRealColor color_;           //!< the zone's color
     REAL createTime_;            //!< the time the zone was created at
@@ -113,7 +127,9 @@ protected:
 private:
     virtual void WriteCreate(nMessage &m); //!< writes data for network constructor
     virtual void WriteSync(nMessage &m);   //!< writes sync data
+protected:
     virtual void ReadSync(nMessage &m);    //!< reads sync data
+private:
 
     virtual void InteractWith( eGameObject *target,REAL time,int recursion=1 ); //!< looks for objects inzide the zone and reacts on them
 

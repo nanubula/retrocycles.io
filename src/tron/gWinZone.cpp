@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rSDL.h"
 
 #include "gWinZone.h"
+#include "gShapeZone.h"
 #include "eFloor.h"
 #include "eTimer.h"
 #include "eGrid.h"
@@ -419,6 +420,9 @@ void gZone::OnEnter( gCycle * target, REAL time )
 // the zone's network initializator
 static nNOInitialisator<gZone> zone_init(340,"zone");
 
+// the zones of 0.4 servers register themselves (gShapeZone.h)
+static struct gShapeZoneUser{ gShapeZoneUser(){ sg_UseShapeZones(); } } sg_shapeZoneUser;
+
 // *******************************************************************************
 // *
 // *	CreatorDescriptor
@@ -601,6 +605,23 @@ void gZone::Render2D(eCoord) const {
 #endif
 }
 
+
+gZoneLook sg_ZoneLook()
+{
+    gZoneLook look;
+    look.bottom = sg_zoneBottom;
+    look.height = sg_zoneHeight;
+#ifndef DEDICATED
+    if ( sg_zoneHeightScene >= 0 )
+        look.height = sg_zoneHeightScene;
+#endif
+    look.segments = sg_zoneSegments < 1 ? 11 : sg_zoneSegments;
+    look.segmentLength = sg_zoneSegLength <= 0 ? .5 : sg_zoneSegLength;
+    look.alpha = sg_zoneAlpha;
+    look.alphaServer = sg_zoneAlphaServer;
+    look.useAlpha = sr_alphaBlend ? !sg_zoneAlphaToggle : sg_zoneAlphaToggle;
+    return look;
+}
 
 // *******************************************************************************
 // *

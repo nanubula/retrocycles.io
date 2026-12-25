@@ -48,6 +48,10 @@ struct Round
 //! Reads one round from a record file. False with a reason for a file the player cannot play; round is then undefined.
 bool ReadRound( uint8_t const * data, size_t size, Round & round, std::string & error );
 
+//! Moves the times of the cycles' states so that they agree with their places, each by a few hundredths of a second (the
+//! record's times are less exact than its places, and the cycle would hop). The number of states moved.
+size_t RetimeRound( Round & round );
+
 //! The value of one setting in a round's setting lines ("NAME value"). False if the lines do not set it.
 bool SettingOf( std::string const & settings, std::string const & name, std::string & value );
 

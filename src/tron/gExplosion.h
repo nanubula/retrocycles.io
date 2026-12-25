@@ -87,6 +87,9 @@ private:
     static int	expansionSteps;
     static REAL expansionTime;
 
+    REAL Radius() const;     //!< the radius of the hole
+    REAL extraRadius_;       //!< what the speed of the cycle adds to it (EXPLOSION_RADIUS_SPEED_FACTOR of 0.4 servers)
+
     bool holeAccountedFor_;  //!< flag indicating whether we already gave the player credit for making a hole for his teammates
 
     int 		listID;

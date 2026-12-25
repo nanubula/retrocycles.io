@@ -90,6 +90,16 @@ export const home = {
   // after it
   "home.reel.hide": "Hide highlights",
   "home.reel.hidden": "You can turn highlights on again in Settings, Graphics.",
+  // the year review's announcement (yearReady/YearReady.tsx): its words under the number, and the cell in the status bar
+  "home.year.own": "Your year on the grid",
+  "home.year.all": "The year on the grid",
+  "home.year.ownSay": "{name}, your 2026 review is ready. The community's is too.",
+  "home.year.allSay": "The 2026 review is ready.",
+  "home.year.watch": "Watch",
+  "home.year.watchOwn": "Your review",
+  "home.year.watchAll": "Community review",
+  "home.year.later": "Not now",
+  "home.year.cellAll": "The 2026 review",
 
   // the documents line (links to the English documents)
   "home.docs.aria": "About and policies",

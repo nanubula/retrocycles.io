@@ -360,7 +360,11 @@ export const ServerBrowser = forwardRef<ServerBrowserHandle, ServerBrowserProps>
   const classicDone = useRef(kept.classic.length > 0);
   if (classic.length > 0 && !classicBusy) classicDone.current = true;
   const classicIn = classic.length > 0 ? (classicDone.current ? 2 : 1) : 0;
-  const stamp = JSON.stringify([filters, query, sort, Array.from(bookmarks), reorder, loaded, counted, mine, classicIn]);
+  // until then, the order is also taken again when the number of classic servers with players changes: the saved list
+  // comes first with no players, the platform's counts half a second later, and the busy servers must not wait under
+  // EMPTY for the whole poll
+  const classicLive = classicDone.current ? -1 : classic.filter((s) => (s.lobby?.players ?? 0) > 0).length;
+  const stamp = JSON.stringify([filters, query, sort, Array.from(bookmarks), reorder, loaded, counted, mine, classicIn, classicLive]);
   // the board: its groups (a tier's head and rows; one untitled group when there are no heads),
   // then the empty rooms, which fold
   const board = useMemo<{ main: Section[]; empty: ServerView[] }>(() => {

@@ -90,6 +90,7 @@ public:
 
     virtual bool Splittable() const;
     virtual bool Deletable() const;
+    virtual bool GivesWay() const; //!< a replay's cycle left behind (gReplay::Discarded)
 
     virtual void Split(eWall *& w1,eWall *& w2,REAL a);
 
