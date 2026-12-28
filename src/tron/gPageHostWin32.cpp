@@ -680,7 +680,10 @@ void gPageHostPost( std::string const & text )
    about half the frames of the driver's own swap (desktop/win/README.md, "Present paths") and are gone.
    Nothing else stops the flip (measured): another window over the game (a pixel, a square of 64, topmost or
    owned, layered or not), or the window one row higher with its size kept. Capture programs see each change of size and
-   path (README, "Present paths"). */
+   path (README, "Present paths"), and some monitors go black for a moment at each (every Esc of a
+   spectator, whose Esc menu is the page's). So while the player only watches, the row stays once it is there (sg_keepRow):
+   no fps lost, 8 to 15 ms more to the screen (measured). */
+static bool sg_keepRow = false;
 static void sg_Overhang()
 {
     if ( !sg_window )
@@ -700,10 +703,18 @@ static void sg_Overhang()
     int height = 0;
     if ( want && r.bottom == m.bottom )
         height = m.bottom - m.top + 1;
-    else if ( !want && r.bottom == m.bottom + 1 )
+    else if ( !want && !sg_keepRow && r.bottom == m.bottom + 1 )
         height = m.bottom - m.top;
     if ( height )
         SetWindowPos( sg_window, nullptr, m.left, m.top, m.right - m.left, height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER );
+}
+
+void gPageHostKeepSize( bool keep )
+{
+    if ( keep == sg_keepRow )
+        return;
+    sg_keepRow = keep;
+    sg_Overhang();
 }
 
 void gPageHostSetVisible( bool visible )
@@ -987,6 +998,10 @@ void gPageHostPost( std::string const & )
 }
 
 void gPageHostSetVisible( bool )
+{
+}
+
+void gPageHostKeepSize( bool )
 {
 }
 

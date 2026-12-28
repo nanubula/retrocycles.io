@@ -1,3 +1,6 @@
+#include <cstdio>
+#include <fstream>
+#include <string>
 #include "doctest.h"
 #include "tDirectories.h"
 #include "tString.h"
@@ -41,6 +44,33 @@ TEST_SUITE("tDirectories")
                 CHECK(included.Len() >= 5);
             }
         }
+    }
+
+    TEST_CASE("MoveInPlace puts a new file over the old one, or changes nothing")
+    {
+        auto const write = []( tString const & path, char const * text ) { std::ofstream( static_cast< char const * >( path ) ) << text; };
+        auto const read = []( tString const & path ) {
+            std::ifstream f( static_cast< char const * >( path ) );
+            std::string text;
+            std::getline( f, text );
+            return text;
+        };
+        std::ofstream made; // makes the folder
+        REQUIRE( tDirectories::Var().Open( made, "move_test.cfg" ) );
+        made.close();
+        tString const to = tDirectories::Var().GetWritePath( "move_test.cfg" );
+        tString const from = tDirectories::Var().GetWritePath( "move_test.cfg.new" );
+        write( to, "old" );
+        write( from, "new" );
+
+        CHECK( tPath::MoveInPlace( from, to ) );
+        CHECK( read( to ) == "new" );
+        CHECK( !std::ifstream( static_cast< char const * >( from ) ).good() );
+
+        // no new file: the old one stays
+        CHECK( !tPath::MoveInPlace( from, to ) );
+        CHECK( read( to ) == "new" );
+        remove( to );
     }
 
     TEST_CASE("tDirectories static methods")

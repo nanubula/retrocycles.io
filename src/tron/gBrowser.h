@@ -104,6 +104,9 @@ bool gBrowserMessage( tOutput const & title, tOutput const & body, float timeout
    user.cfg and flushes the mount to IndexedDB. */
 void gBrowserPersistRestore();
 void gBrowserPersistSave();
+//! once a frame in a game: gBrowserPersistSave after a menu was left and when the player's cycle is gone, if a setting
+//! changed since the last save. A game that ends hard loses no setting changed in it before that
+void gBrowserPersistInGame();
 //! the settings gBrowserPersistSave writes to var/autoexec.cfg (tSettingItems the page edits,
 //! not part of user.cfg), as "NAME value" lines; exportConfig appends them
 std::string gBrowserSettingsText();

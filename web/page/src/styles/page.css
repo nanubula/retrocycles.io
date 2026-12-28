@@ -1902,8 +1902,9 @@ body.is-friends .ck-banner { display: none; }
 
 /* ---- a short upright phone (an iPhone with Safari's bars up is 390 by 664): with Fortress and Challenge a friend in it, the menu ran
    over the sentence and the documents line at the foot. The lanes are lower, as low as a finger needs (44 px), the
-   sentence goes, and the documents stand in one line. */
-@media (max-width: 760px) and (max-height: 780px) and (orientation: portrait) {
+   sentence goes, and the documents stand in one line. (850: Safari's bar floats over the page, so its height here is the one
+   without the bar, 809 on a phone of 393 by 852, while 717 are free) */
+@media (max-width: 760px) and (max-height: 850px) and (orientation: portrait) {
   .home-menu { top: calc(max(12vh, 60px) + 44px + 12px - 40 * var(--u) + 1.2vh); }
   .tile { height: clamp(44px, 7.8svh, 54px); }
   .tile[data-mode="quick"] { height: clamp(54px, 9.4svh, 70px); font-size: 36px; }

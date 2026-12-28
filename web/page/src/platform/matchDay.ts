@@ -30,6 +30,7 @@ export function presenceOf(e: TournamentDetail): TeamPresence | null {
 }
 import { finalMatchOf, managesTeam } from "./tournamentRules.ts";
 import { announcementOf } from "./announce.ts";
+import { feederOf, isSolo, playerFaces, soloEnd, winnerOf } from "./solo.ts";
 
 // ---- the panel ---------------------------------------------------------------------------------
 
@@ -92,6 +93,13 @@ interface Base {
   waitingOn: Match | null; // the match mine waits for (scheduled or between), for the estimate
   desktopOnly: boolean; // the event is played in the desktop client only (clients "desktop")
   announcement: Announcement | null; // the organiser's newest (round 6): a line under the head
+  solo: SoloPart | null; // a 1v1 event: the panel's words are about players, not teams
+}
+
+export interface SoloPart {
+  faces: ReadonlyMap<string, string>; // the players' pictures (solo.ts playerFaces)
+  winnerOf: { a: string; b: string } | null; // my next opponent is the winner of this match
+  lost: { by: string; label: string; final: boolean } | null; // the match that put me out
 }
 
 // the room a GO TO MATCH goes to, and the other one (BACKUP ROOM, or MAIN ROOM once the backup is active)
@@ -153,13 +161,20 @@ export function roomsOf(m: Match): Rooms {
 // is the page in one of this match's rooms now?
 export function inMatchRoom(m: Match, where: Where): boolean {
   if (!where.inGame) return false;
-  if (where.viaMatch === m.id) return true;
-  if (!where.serverId) return false;
-  return [m.mainRoom, m.backupRoom].some((r) => !!r?.serverId && r.serverId === where.serverId);
+  const rooms = [m.mainRoom, m.backupRoom].flatMap((r) => (r?.serverId ? [r.serverId] : []));
+  if (where.serverId && rooms.includes(where.serverId)) return true;
+  if (where.viaMatch !== m.id) return false;
+  // joined for this match, and the organizer moved it to another room since: not there any more
+  return !(where.serverId && rooms.length && (m.activeRoom === "main" || m.activeRoom === "backup"));
 }
 
 const LIVE_STATES = new Set(["ready", "live"]);
 const CLOSED = new Set(["done", "forfeit", "walkover", "cancelled"]);
+
+// the match is over (a player who stays in its room is not asked to be ready for the next one there)
+export function matchOver(events: readonly TournamentDetail[], matchId: string | null): boolean {
+  return !!matchId && events.some((e) => allMatches(e).some((m) => m.id === matchId && CLOSED.has(m.state)));
+}
 
 // the panel for one event, or null (no part in it, in the match itself, nothing to say)
 export function panelOf(e: TournamentDetail, where: Where): MatchPanel | null {
@@ -169,8 +184,15 @@ export function panelOf(e: TournamentDetail, where: Where): MatchPanel | null {
   const canHelp = !!teamId || !!me.freeAgentId;
   if (!teamId) return null; // a free agent without a team has no match
   const matches = allMatches(e);
-  const m = me.matchId ? matches.find((x) => x.id === me.matchId) ?? null : null;
+  const one = isSolo(e);
+  let m = me.matchId ? matches.find((x) => x.id === me.matchId) ?? null : null;
+  // a bracket knows my next match as soon as I won (the other side comes later)
+  if (!m && one) m = matches.find((x) => sideOf(x, teamId) && !CLOSED.has(x.state)) ?? null;
   const side = m ? sideOf(m, teamId) : null;
+  // my opponent is not known yet: the match that decides it, and what the estimate waits for
+  const feeder = one && m && side && !(side === "a" ? m.b : m.a) ? feederOf(e, m, side === "a" ? "b" : "a") : null;
+  if (m && feeder && !m.waitingOn && !CLOSED.has(feeder.state)) m = { ...m, waitingOn: feeder.id };
+  const end = one ? soloEnd(e, teamId) : null;
   const opp = m && side ? (side === "a" ? m.b : m.a) : null;
   const base: Base = {
     slug: e.slug,
@@ -185,7 +207,14 @@ export function panelOf(e: TournamentDetail, where: Where): MatchPanel | null {
     canAddPlayers: managesTeam(me) && me.canAddPlayers === true,
     waitingOn: m?.waitingOn ? matches.find((x) => x.id === m.waitingOn) ?? null : null,
     desktopOnly: e.clients === "desktop",
-    announcement: announcementOf(e)
+    announcement: announcementOf(e),
+    solo: one
+      ? {
+          faces: playerFaces(e.signups, e.teams),
+          winnerOf: feeder?.a && feeder.b ? { a: feeder.a.name, b: feeder.b.name } : null,
+          lost: end?.out ? { by: winnerOf(end.out)?.name ?? "?", label: end.out.label, final: end.out.id === finalMatch(e)?.id } : null
+        }
+      : null
   };
   const played = matches.some((x) => sideOf(x, teamId) && CLOSED.has(x.state) && x.state !== "cancelled");
 
@@ -225,7 +254,7 @@ export function panelOf(e: TournamentDetail, where: Where): MatchPanel | null {
   const inFinal = !!f && !!sideOf(f, teamId);
   const finalOn = !!f && (f.state === "live" || f.state === "ready" || f.state === "done");
   const out = !!rr && rr.state === "done" && !!f && !!f.a && !!f.b && !inFinal;
-  if (e.state === "finished" || (inFinal && f?.state === "done") || out) {
+  if (e.state === "finished" || (inFinal && f?.state === "done") || out || end?.out) {
     const place = placeOf(e, teamId);
     return { ...base, match: null, label: "", opponent: null, opponentName: "", kind: "done", place, won: place === 1 && inFinal, final: f, finalOn };
   }

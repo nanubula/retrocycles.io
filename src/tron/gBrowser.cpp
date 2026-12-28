@@ -49,6 +49,7 @@ GNU General Public License for more details.
 #include "tException.h"
 #include "tLocale.h"
 #include "tSysTime.h"
+#include "uMenu.h"
 #ifdef AA_SDL3
 #include "gCrashReport.h"
 #endif
@@ -558,6 +559,9 @@ void gBrowserFrame( gBrowserFrameKind kind )
             break;
         }
 
+        if ( loop.state == Loop_Connecting || loop.state == Loop_Local )
+            gBrowserPersistInGame();
+
         gBrowserApiFrame();
         BrowserNotifyState();
         gBrowserHostFrameEnd();
@@ -996,6 +1000,44 @@ bool gBrowserSettingKept( char const * name )
     return false;
 }
 
+namespace
+{
+//! what gBrowserPersistSave writes: user.cfg and the page's settings
+std::string SettingsNow()
+{
+    std::ostringstream s;
+    tConfItemBase::SaveAll( s );
+    return s.str() + gBrowserSettingsText();
+}
+
+std::string sg_settingsSaved; //!< SettingsNow at the last look, "" before the first
+}
+
+void gBrowserPersistInGame()
+{
+    // a replay plays with its record's settings
+    if ( gReplay::On() )
+        return;
+
+    static int menusLeft = 0;
+    static bool wasAlive = false;
+
+    ePlayer * player = ePlayer::PlayerConfig( 0 );
+    eNetGameObject const * own = player && player->netPlayer ? player->netPlayer->Object() : NULL;
+    bool const alive = own && own->Alive();
+    bool const died = wasAlive && !alive;
+    wasAlive = alive;
+
+    int const left = uMenu::MenusLeft();
+    bool const menuLeft = left != menusLeft && !uMenu::MenuActive();
+    if ( !uMenu::MenuActive() )
+        menusLeft = left;
+
+    if ( ( !menuLeft && !died ) || SettingsNow() == sg_settingsSaved )
+        return;
+    gBrowserPersistSave();
+}
+
 void gBrowserPersistSave()
 {
     // the attract scene forces TEXT_OUT, SHOW_HUD, the sky and the overlays off
@@ -1003,6 +1045,7 @@ void gBrowserPersistSave()
     // (FLOOR_REFLECT among the page's own settings is one of those)
     gSceneSuspendLook();
     st_SaveConfig();
+    sg_settingsSaved = SettingsNow();
     std::string const settings = gBrowserSettingsText();
     gSceneResumeLook();
 

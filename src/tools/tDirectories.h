@@ -47,6 +47,9 @@ public:
     tString GetReadPath   ( const char* filename   ) const; // finds the full path to a file to read
     tString GetWritePath  ( const char* filename   ) const; // finds the full path to a file to write
     static bool IsValidPath( char const * filename ); //!< checks whether filename is valid, i.e. does not endanger system security.
+    //! puts the file `from` in the place of `to` in one step: `to` is always the old file or the new one, never half of
+    //! one. Both are full paths on one drive. false: nothing changed
+    static bool MoveInPlace( tString const & from, tString const & to );
 
     tString GetPaths(void) const; //!< Puts all paths into a tString for outputting to the user
     tString GetPaths(char const * delimiter, char const * finalizer) const; //!< Puts all paths into a tString for outputting to the user

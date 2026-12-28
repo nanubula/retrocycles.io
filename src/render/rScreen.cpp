@@ -282,7 +282,21 @@ static tConfItem<rResolution> screenresLast("ARMAGETRON_LAST_SCREENMODE",lastSuc
 static tConfItem<rResolution> winsize("ARMAGETRON_WINDOWSIZE",currentScreensetting.windowSize.res);
 static tConfItem<rResolution> winsizeLast("ARMAGETRON_LAST_WINDOWSIZE",lastSuccess.windowSize.res);
 
-static tConfItem<rVSync> vSync("ARMAGETRON_VSYNC",currentScreensetting.vSync);
+// ARMAGETRON_VSYNC from the console or the settings page while the game runs: the new swap interval at once, no restart
+// (sr_VSyncChanged). While the config loads there is no context yet, and only the value changes
+static void sr_VSyncChanged();
+class rVSyncConf : public tConfItem< rVSync >
+{
+public:
+    rVSyncConf( char const * name, rVSync & value ): tConfItemBase( name ), tConfItem< rVSync >( value ) {}
+
+    virtual void ReadVal( std::istream & s )
+    {
+        tConfItem< rVSync >::ReadVal( s );
+        sr_VSyncChanged();
+    }
+};
+static rVSyncConf vSync("ARMAGETRON_VSYNC",currentScreensetting.vSync);
 static tConfItem<rVSync> vSyncLast("ARMAGETRON_VSYNC_LAST",lastSuccess.vSync);
 
 // the display and refresh rate of fullscreen, with 0.4's names. Display 0 is the window's display (0.4: the first display,
@@ -351,6 +365,51 @@ static tConfItem<bool> sr_chosenCheckErrors("CHOSEN_CHECK_ERRORS", sr_chosen.che
 static tConfItem<rVSync> sr_chosenVSync("ARMAGETRON_CHOSEN_VSYNC", sr_chosen.vSync);
 static tConfItem<int> sr_chosenDisplay("ARMAGETRON_CHOSEN_DISPLAY_INDEX", sr_chosen.displayIndex);
 static tConfItem<int> sr_chosenRefresh("ARMAGETRON_CHOSEN_REFRESH_RATE", sr_chosen.refreshRate);
+
+static void sr_VSyncChanged()
+{
+#if !defined(DEDICATED) && SDL_VERSION_ATLEAST(2,0,0)
+    if ( !sr_glContext )
+        return;
+    // the last screen that worked and the player's choice say the same, so the next start keeps it
+    lastSuccess.vSync = currentScreensetting.vSync;
+    sr_chosen.vSync = currentScreensetting.vSync;
+    sr_ApplySwapInterval();
+#endif
+}
+
+bool sr_VSyncMoveToOff( rVSync & current, rVSync & last, rVSync & chosen, bool & done )
+{
+    if ( done )
+        return false;
+    done = true;
+    bool changed = false;
+    rVSync * const values[] = { &current, &last, &chosen };
+    for ( rVSync * v : values )
+        if ( *v == ArmageTron_VSync_Default )
+        {
+            *v = ArmageTron_VSync_Off;
+            changed = true;
+        }
+    return changed;
+}
+
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+// the one move of a saved VSYNC 1 (the old default) to 2, done once: see sr_VSyncMoveToOff
+static bool sr_vSyncMovedToOff = false;
+static tConfItem< bool > sr_vSyncMovedToOffConf( "ARMAGETRON_VSYNC_MOVED_OFF", sr_vSyncMovedToOff );
+
+void sr_VSyncMoveToOffOnce()
+{
+    if ( !sr_VSyncMoveToOff( currentScreensetting.vSync, lastSuccess.vSync, sr_chosen.vSync, sr_vSyncMovedToOff ) )
+        return;
+    tConsole::DiagnosticLine( "WINDOW", "VSYNC moved from the driver's choice to off" );
+#if SDL_VERSION_ATLEAST(2,0,0)
+    if ( sr_glContext )
+        sr_ApplySwapInterval();
+#endif
+}
+#endif
 
 static bool sr_SameScreen( rScreenSettings const & a, rScreenSettings const & b )
 {
@@ -661,8 +720,16 @@ int rScreenSize::Compare( rScreenSize const & other ) const
 //!
 // *******************************************************************************************
 
+// VSYNC's stock value: off (2) in the desktop client, Standard and Classic, whatever the driver's own default is (a bug
+// report: the driver's vsync held a 180 Hz player at 180 fps); elsewhere the driver's choice. The browser ignores VSYNC
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+static rVSync const sr_vSyncStock = ArmageTron_VSync_Off;
+#else
+static rVSync const sr_vSyncStock = ArmageTron_VSync_Default;
+#endif
+
 rScreenSettings::rScreenSettings( rResolution r, bool fs, rColorDepth cd, bool sdl, bool ce )
-        :res(r), windowSize(r), fullscreen(fs), colorDepth(cd), zDepth( ArmageTron_ColorDepth_Desktop ), useSDL(sdl), checkErrors(true), vSync( ArmageTron_VSync_Default ), displayIndex( 0 ), refreshRate( 0 ), aspect (1)
+        :res(r), windowSize(r), fullscreen(fs), colorDepth(cd), zDepth( ArmageTron_ColorDepth_Desktop ), useSDL(sdl), checkErrors(true), vSync( sr_vSyncStock ), displayIndex( 0 ), refreshRate( 0 ), aspect (1)
 {
     // special case for desktop resolution: window size of 640x480
     if ( r == ArmageTron_Desktop )
@@ -1050,6 +1117,23 @@ void sr_ApplySwapInterval()
     case ArmageTron_VSync_Default:
         break;
     }
+}
+#endif
+
+#if !defined(__EMSCRIPTEN__) && defined(AA_SDL3)
+float sr_WindowRefreshRate()
+{
+    if ( !sr_window )
+        return 0;
+    SDL_DisplayID const display = SDL_GetDisplayForWindow( sr_window );
+    SDL_DisplayMode const * mode = display ? SDL_GetCurrentDisplayMode( display ) : NULL;
+    return mode ? mode->refresh_rate : 0;
+}
+
+bool sr_SwapIntervalNow( int & interval )
+{
+    interval = 0;
+    return sr_glContext && SDL_GL_GetSwapInterval( &interval );
 }
 #endif
 #endif
@@ -2150,7 +2234,8 @@ int sr_KeysymFromScancode( SDL_Scancode scancode )
     case SDL_SCANCODE_RGUI:         return 309;
     case SDL_SCANCODE_LGUI:         return 310;
     case SDL_SCANCODE_MODE:         return 313;
-    case SDL_SCANCODE_APPLICATION:  return 314;
+    // the context menu key: SDL 1.2 called it MENU, and default.cfg binds it so (TOGGLE_FULLSCREEN)
+    case SDL_SCANCODE_APPLICATION:  return 319;
     case SDL_SCANCODE_HELP:         return 315;
     case SDL_SCANCODE_PRINTSCREEN:  return 316;
     case SDL_SCANCODE_SYSREQ:       return 317;

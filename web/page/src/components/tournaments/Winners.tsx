@@ -7,7 +7,7 @@
 import type { Winners } from "../../platform/winners";
 import { scoreText } from "../../platform/tournaments";
 import { Icon } from "../Icons";
-import { TeamMark } from "./parts";
+import { Faces, TeamMark } from "./parts";
 import { t } from "../../i18n";
 
 interface WinnersProps {
@@ -20,7 +20,7 @@ interface WinnersProps {
 // the sentence with the team's name in gold (the name as the sentence carries it)
 function Title({ w }: { w: Winners }) {
   // the event's name stays on one line ("Ladle 183")
-  const text = t("tour.win.title", { team: w.champion.name, event: w.event.replace(/ /g, "\u00a0") });
+  const text = t(w.faces ? "s1.win.title" : "tour.win.title", { team: w.champion.name, name: w.champion.name, event: w.faces ? w.event : w.event.replace(/ /g, "\u00a0") });
   const at = text.indexOf(w.champion.name);
   if (at < 0) return <>{text}</>;
   return (
@@ -34,6 +34,7 @@ function Title({ w }: { w: Winners }) {
 
 export function WinnersPanel({ w, onWatch, onBracket, onClose }: WinnersProps) {
   return (
+    <Faces.Provider value={w.faces}>
     <section className="duel wn" id="winners" aria-label={t("tour.win.label")} style={{ ["--team" as string]: w.champion.colour }}>
       <button className="ym-fold wn-close" type="button" id="wn-close" aria-label={t("tour.win.close")} data-tip={t("tour.win.close")} onClick={onClose}>
         <Icon name="x" className="wn-close-icon" />
@@ -41,7 +42,7 @@ export function WinnersPanel({ w, onWatch, onBracket, onClose }: WinnersProps) {
       <div className="duel-top">
         <p className="duel-head wn-head">
           <Icon name="crown" className="tn-crown" />
-          {t("tour.win.head", { event: w.event })}
+          {w.faces ? t("s1.hero.champion", { name: w.event }) : t("tour.win.head", { event: w.event })}
         </p>
       </div>
       <h2 className="wn-title" id="wn-title">
@@ -92,5 +93,6 @@ export function WinnersPanel({ w, onWatch, onBracket, onClose }: WinnersProps) {
         </button>
       </div>
     </section>
+    </Faces.Provider>
   );
 }

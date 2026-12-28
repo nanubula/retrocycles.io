@@ -68,6 +68,13 @@ opens: a file put there by hand shows then. A file there under the name in anoth
 `COCKPIT_FILE` names a 0.4 HUD this game does not have (0.4's own files other than the standard one), the standard HUD
 shows, and the import report says which HUD it replaced.
 
+The import copies the player's moviepack too: the pictures, models and `settings.cfg` of `moviepack/` in the old user folder
+(then the program folder's, on Windows), with the folders inside it, to `moviepack/` in the user folder
+(`tSettingsImport::FindMoviepack`). A folder without `settings.cfg` is no moviepack: the game does not show it. A pack that
+is there already stays, and nothing is copied. The pack shows at once, without a restart, and `MOVIEPACK` (on or off) comes along
+only with a pack. A pack put there by hand shows after a restart. A pack with `floor_a.png` and `floor_b.png` but no `floor.png`
+gets the two-texture floor when `FLOOR_DETAIL` is 2 (one texture): that floor would be black. The setting itself does not change.
+
 `SHOW_MAP 1` draws the 0.4 map alone over the HUDs that have no map (the classic 0.2.9 HUD and the page's). `MINIMAP_X` and
 `MINIMAP_Y` are its center and `MINIMAP_SIZE` its half size, in the coordinates above (stock 0.78, -0.3 and 0.2: the right
 edge above the meters). The size stays 0.05 to 0.5 and the center keeps all of the map in the window; a change moves the
@@ -322,6 +329,12 @@ each change between fullscreen and a window. Nothing else stops the flip: anothe
 square of 64, topmost or owned, layered or not), or the window one row higher with its size kept, all still flip.
 Keeping the extra row all the time stops the changes, but every frame then goes through the compositor: about 15 ms
 from the present to the screen against 0.7 ms (360 Hz display), which is too much for play.
+
+A player who only watches keeps the row once it is there (`gPageHostKeepSize`, `OnlyWatching`): a spectator's Esc menu is
+the page's, so each Esc changed the size twice, and some monitors went black for a moment at each.
+The size goes back when the player joins a team, not at a death or a new round. Measured with a frozen round
+(RTX 3070, 2560x1440 at 143 Hz, PresentMon): Competitive 1043 fps without the row and 1026 with it, High 758 and 760;
+0.5 ms to the screen against 8 to 15.
 
 Fullscreen's display and refresh rate have 0.4's names (Settings, GRAPHICS, display; `src/render/rSDL3.cpp`).
 `ARMAGETRON_DISPLAY_INDEX` is a place in SDL's list of displays: 0 (the default) is the display the window is on, or at a

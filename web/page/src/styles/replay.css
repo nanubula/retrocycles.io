@@ -507,8 +507,9 @@ body.is-replay .status { display: none; }
 }
 .rp.is-resting .rp-dock { opacity: 0; transform: translateY(calc(10 * var(--u))); pointer-events: none; }
 
-/* three columns: the strip stays in the middle whatever the side groups do (the speed tag comes and goes) */
-.rp-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: calc(10 * var(--u)); min-width: 0; }
+/* three columns: the strip stays in the middle whatever the side groups do (the speed tag comes and goes). The side
+   groups keep their width: a long strip gives way (RoundBar.tsx), it never covers the clock */
+.rp-bar { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: calc(10 * var(--u)); min-width: 0; }
 .rp-transport { justify-self: start; }
 .rp-tools { justify-self: end; }
 .rp-plate { display: flex; align-items: center; gap: calc(2 * var(--u)); padding: calc(3 * var(--u)); background: rgba(6, 8, 11, 0.66); }
@@ -585,8 +586,43 @@ body.is-replay .status { display: none; }
 .rp-speed-tag { height: calc(22 * var(--u)); margin-right: calc(6 * var(--u)); padding: 0 calc(7 * var(--u)); border: 1px solid var(--cell-line); background: none; color: #f2f4f7; font-size: calc(13 * var(--u)); font-weight: 600; cursor: pointer; }
 .rp-speed-tag:hover { border-color: var(--ink-quiet); }
 
-/* the matches and their rounds, in the middle of the row */
-.rp .rp-strip { max-width: 100%; min-width: 0; margin: 0; gap: calc(14 * var(--u)); padding: calc(5 * var(--u)) calc(10 * var(--u)); overflow-x: auto; scrollbar-width: none; list-style: none; }
+/* the matches and their rounds, in the middle of the row; all of them, or (is-one) the match that plays and the button
+   to the panel with the others */
+.rp-rounds { min-width: 0; max-width: 100%; padding: 0; }
+.rp-rounds.is-one .rp-strip { padding-left: calc(6 * var(--u)); }
+.rp-rounds-open {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--u));
+  flex: none;
+  height: calc(34 * var(--u));
+  padding: 0 calc(10 * var(--u));
+  border: 0;
+  border-right: 1px solid rgba(142, 156, 176, 0.28);
+  background: none;
+  color: #f2f4f7;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+.rp-rounds-open:hover, .rp-rounds-open.is-on { background: rgba(242, 244, 247, 0.12); }
+.rp-rounds-open .rp-game-h { color: inherit; }
+.rp-rounds-of { color: var(--ink-quiet); font-size: calc(13 * var(--u)); font-variant-numeric: tabular-nums; }
+.rp-rounds-open .rp-glyph { width: calc(14 * var(--u)); height: calc(14 * var(--u)); transform: rotate(-90deg); transition: transform 140ms ease-out; }
+.rp-rounds-open.is-on .rp-glyph { transform: rotate(90deg); }
+/* the panel, over the middle of the bar: a match a row, its rounds wrap */
+.rp-menu.rp-allrounds { left: 0; right: 0; width: min(calc(640 * var(--u)), calc(100% - 2 * var(--rp-edge))); margin: 0 auto; padding: calc(4 * var(--u)) 0; }
+.rp-allgame { display: grid; grid-template-columns: calc(150 * var(--u)) minmax(0, 1fr); align-items: start; gap: calc(12 * var(--u)); padding: calc(10 * var(--u)) calc(16 * var(--u)); }
+.rp-allgame + .rp-allgame { border-top: 1px solid var(--hairline); }
+.rp-allgame.is-aside { opacity: 0.6; }
+.rp-allgame-h { display: flex; flex-direction: column; gap: calc(3 * var(--u)); margin: 0; padding-top: calc(6 * var(--u)); font: inherit; }
+.rp-allgame.is-now .rp-game-h { color: #f2f4f7; }
+.rp-allgame-score { display: flex; gap: calc(12 * var(--u)); color: var(--ink-quiet); font-size: calc(15 * var(--u)); font-variant-numeric: tabular-nums; }
+.rp-allgame-score > span { padding-bottom: calc(1 * var(--u)); border-bottom: calc(2 * var(--u)) solid var(--side); }
+.rp-allgame-score > .is-high { color: #f2f4f7; font-weight: 600; }
+.rp-allrounds .rp-cells { flex-wrap: wrap; gap: calc(4 * var(--u)); }
+.rp-allrounds .rp-cell { width: calc(34 * var(--u)); height: calc(30 * var(--u)); font-size: calc(14 * var(--u)); }
+.rp .rp-strip { display: flex; align-items: center; max-width: 100%; min-width: 0; margin: 0; gap: calc(14 * var(--u)); padding: calc(5 * var(--u)) calc(10 * var(--u)); overflow-x: auto; scrollbar-width: none; list-style: none; }
 .rp-strip::-webkit-scrollbar { display: none; }
 .rp-game { display: flex; align-items: center; gap: calc(8 * var(--u)); flex: none; }
 .rp-game.is-aside { opacity: 0.55; }
@@ -961,7 +997,14 @@ body.is-replay .status { display: none; }
   .rp-clock { margin: 0 4px; }
   .rp-clock-now { font-size: 15px; }
   .rp-clock-len { font-size: 12px; }
-  .rp .rp-strip { order: 3; flex: 1 1 100%; margin: 0; }
+  .rp-rounds { flex: 1 1 100%; }
+  .rp .rp-strip { flex: 1 1 auto; }
+  .rp-rounds-open { height: 44px; }
+  .rp-menu.rp-allrounds { left: 8px; right: 8px; width: auto; margin: 0; }
+  .rp-allgame { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 12px; }
+  .rp-allgame-h { flex-direction: row; align-items: baseline; gap: 14px; padding: 0; }
+  .rp-allrounds .rp-cells { gap: 6px; }
+  .rp-allrounds .rp-cell { width: 44px; height: 40px; }
   .rp-menu { left: 8px; right: 8px; width: auto; bottom: 100%; }
   .rp-mrow, .rp-mopt, .rp-mhead, .rp-mtog { min-height: 44px; }
   .rp-clip { left: 8px; right: 8px; width: auto; bottom: 100%; max-height: calc(100vh - var(--rp-dock) - 90px); }
@@ -993,5 +1036,5 @@ body.is-replay .status { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .rp-fd, .rp-ln, .rp-menu, .rp-clip { animation: none; }
   .rp-rosters { transition: none; }
-  .rp-dock, .rp-top, .rp-cliptag, .rp-chat-open, .rp-clean-say, .rp-track, .rp-track-done, .rp-track-hover { transition: none; }
+  .rp-rounds-open .rp-glyph, .rp-dock, .rp-top, .rp-cliptag, .rp-chat-open, .rp-clean-say, .rp-track, .rp-track-done, .rp-track-hover { transition: none; }
 }

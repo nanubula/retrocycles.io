@@ -629,6 +629,24 @@ export const TAB_ROWS: Record<TabId, Tab> = {
             browserOnly: true,
             keywords: ["vsync", "fps", "uncapped_fps"]
           },
+          // the desktop client's vsync (rScreen.cpp): 0 waits for the display, 1 leaves it to the driver, 2 off, the
+          // stock value of every desktop package. A change applies at once, no restart
+          {
+            kind: "segment",
+            id: "vsync",
+            label: "settings.row.vsync",
+            hint: "settings.row.vsync.hint",
+            name: "ARMAGETRON_VSYNC",
+            def: "2",
+            deskDef: "2",
+            options: [
+              { value: "0", label: "settings.opt.on" },
+              { value: "2", label: "settings.opt.off" },
+              { value: "1", label: "settings.opt.driver" }
+            ],
+            desktopOnly: true,
+            keywords: ["vsync", "vertical sync", "armagetron_vsync", "tearing", "fps", "refresh rate"]
+          },
           {
             kind: "choice",
             id: "max-fps",
@@ -721,7 +739,8 @@ export const TAB_ROWS: Record<TabId, Tab> = {
           skyColor("upper-sky-green", "UPPER_SKY_GREEN", 50),
           skyColor("upper-sky-blue", "UPPER_SKY_BLUE", 100),
           yes("sky-wobble", "SKY_WOBBLE", "1", { keywords: ["sky_wobble"] }),
-          yes("high-rim", "HIGH_RIM", "1", { keywords: ["rim wall"] }),
+          // (the stadium look has the low rim, or the walls would hide the stands: arenaTest.ts)
+          yes("high-rim", "HIGH_RIM", "1", { needs: { name: "STADIUM", value: "0", note: "settings.note.stadiumRim" }, keywords: ["rim wall"] }),
           yes("alpha", "ALPHA_BLEND", "1", { keywords: ["alpha_blend", "transparency"] })
         ]
       },

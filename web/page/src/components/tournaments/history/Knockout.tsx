@@ -3,13 +3,13 @@
 // right), placed beside the matches it came from and joined to them by elbow lines when the data
 // says which led where (platform/history.ts bracketColumns). The archive's knockouts run from 2
 // teams to 32 (16 first-round boxes); a double elimination's losers bracket is a stage of its own.
-// A box opens its match; one with a recording carries the play mark.
+// A box opens its match; one with a recording has a play button. A double elimination is DoubleBracket.tsx's.
 import type { Match, Stage } from "../../../platform/tournamentTypes";
 import { bracketColumns } from "../../../platform/history";
+import { roundOf } from "../../../platform/solo";
 import { closedWord } from "../../../platform/tournaments";
 import { isBye } from "../../../platform/tournamentRules";
-import { Icon } from "../../Icons";
-import { TeamMark } from "../parts";
+import { ReplayButton, TeamMark } from "../parts";
 import { num, t } from "../../../i18n";
 
 export function roundWord(label: string): string {
@@ -17,6 +17,16 @@ export function roundWord(label: string): string {
   if (l === "final" || l === "finals" || l === "grand final") return t("tour.stage.final");
   if (l === "semi finals" || l === "semifinals" || l === "semi final") return t("hist.round.semi");
   if (l === "quarter finals" || l === "quarterfinals" || l === "quarter final") return t("hist.round.quarter");
+  if (l === "winners final") return t("hist.round.winnersFinal");
+  if (l === "losers final") return t("hist.round.losersFinal");
+  if (l === "second final") return t("hist.round.secondFinal");
+  const low = /^losers round (\d+)$/.exec(l);
+  if (low) return t("hist.round.losers", { n: Number(low[1]) });
+  const of = roundOf(label);
+  if (of === 4) return t("s1.round.semi");
+  if (of === 8) return t("s1.round.quarter");
+  if (of === 16) return t("hist.round.octa");
+  if (of !== null && of > 16) return t("s1.round.of", { n: of });
   if (l === "octa finals" || l === "octafinals" || l === "eighth finals") return t("hist.round.octa");
   return label;
 }
@@ -54,27 +64,26 @@ export function KoBox({ m, replay, onOpen }: { m: Match; replay: boolean; onOpen
     <>
       {side("a")}
       {side("b")}
-      {(note || replay) && (
+      {note && (
         <span className="ko-foot">
-          {note && <span className="ko-note">{note}</span>}
-          {replay && (
-            <span className="ko-rep">
-              <Icon name="play" className="ko-rep-icon" />
-              {t("hist.replay")}
-            </span>
-          )}
+          <span className="ko-note">{note}</span>
         </span>
       )}
     </>
   );
   const label = (m.a?.name ?? nobody(m.placeholderA)) + " – " + (m.b?.name ?? nobody(m.placeholderB));
-  return onOpen ? (
-    <button type="button" className={"tn-box ko-box" + (m.state === "cancelled" ? " is-off" : "")} aria-label={label} onClick={() => onOpen(m)}>
-      {body}
-    </button>
-  ) : (
-    <div className={"tn-box ko-box" + (m.state === "cancelled" ? " is-off" : "")} aria-label={label}>
-      {body}
+  return (
+    <div className={"tn-box ko-box" + (m.state === "cancelled" ? " is-off" : "") + (replay ? " has-play" : "")}>
+      {onOpen ? (
+        <button type="button" className="ko-open" aria-label={label} onClick={() => onOpen(m)}>
+          {body}
+        </button>
+      ) : (
+        <div className="ko-open" role="group" aria-label={label}>
+          {body}
+        </div>
+      )}
+      {replay && <ReplayButton m={m} className="s1-box-play" />}
     </div>
   );
 }

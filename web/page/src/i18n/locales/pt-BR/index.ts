@@ -31,5 +31,6 @@ import { tournaments } from "./tournaments";
 import { history } from "./history";
 import { recent } from "./recent";
 import { fort4all } from "./fort4all";
+import { solo } from "./solo";
 
-export default { ...common, ...home, ...connect, ...settings, ...profile, ...social, ...game, ...tournaments, ...history, ...recent, ...fort4all } satisfies Catalogue;
+export default { ...common, ...home, ...connect, ...settings, ...profile, ...social, ...game, ...tournaments, ...history, ...recent, ...fort4all, ...solo } satisfies Catalogue;

@@ -9,6 +9,7 @@
 #include "tSettingsImport.h"
 #if defined(AA_SDL3) && !defined(DEDICATED)
 #include "gSettingsImport.h"
+#include "gStuff.h"
 #endif
 
 #include <algorithm>
@@ -771,6 +772,88 @@ TEST_SUITE("cCockpit")
         }
         else
             MESSAGE( "VAR_DIR is set: undo not checked" );
+    }
+
+    TEST_CASE("the import copies the player's moviepack, shows it at once, keeps one that is there, and undo takes it away")
+    {
+        UserDataFolder folder;
+        std::string const old = folder.root + "/old", to = folder.root + "/moviepack";
+        for ( std::string const & name : { old, old + "/moviepack", old + "/moviepack/other cycles" } )
+            REQUIRE( mkdir( name.c_str(), 0700 ) == 0 );
+        for ( char const * name : { "cycle.ase", "floor_a.png", "floor_b.png", "other cycles/dot.ase" } )
+            std::ofstream( ( old + "/moviepack/" + name ).c_str() ) << name;
+        // a setting this program links (gStuff.cpp), not the value it has
+        std::string const grab = Value( "MOUSE_GRAB" ), other = grab == "0" ? "1" : "0";
+        std::ofstream( ( old + "/moviepack/settings.cfg" ).c_str() ) << "MOUSE_GRAB " << other << "\n";
+        auto const text = []( std::string const & path )
+        {
+            std::ifstream in( path.c_str() );
+            std::ostringstream out;
+            out << in.rdbuf();
+            return out.str();
+        };
+
+        tSettingsImport::Install install;
+        install.root = old;
+        install.moviepack = tSettingsImport::FindMoviepack( { old + "/moviepack" } );
+        REQUIRE( install.moviepack.size() == 5 );
+        sg_FindMoviePack();
+        CHECK_FALSE( sg_moviepackInstalled );
+
+        std::vector< std::string > copied, kept;
+        gSettingsImportCopyMoviepack( install, copied, kept );
+        CHECK( copied.size() == 5 );
+        CHECK( kept.empty() );
+        CHECK( text( to + "/other cycles/dot.ase" ) == "other cycles/dot.ase" );
+        CHECK( sg_moviepackInstalled );
+        CHECK( sg_moviepackTwoTextureFloor );
+        CHECK( Value( "MOUSE_GRAB" ) == other );
+        Run( "MOUSE_GRAB " + grab );
+
+        // the same pack again: nothing to do, nothing to say; a pack the player changed since stays
+        copied.clear();
+        gSettingsImportCopyMoviepack( install, copied, kept );
+        CHECK( copied.empty() );
+        CHECK( kept.empty() );
+        std::ofstream( ( to + "/cycle.ase" ).c_str() ) << "changed";
+        gSettingsImportCopyMoviepack( install, copied, kept );
+        CHECK( copied.empty() );
+        CHECK( kept == std::vector< std::string >{ "moviepack" } );
+        CHECK( text( to + "/cycle.ase" ) == "changed" );
+
+        // another pack, here with the same settings.cfg: the one there stays whole
+        REQUIRE( mkdir( ( old + "/other" ).c_str(), 0700 ) == 0 );
+        std::ofstream( ( old + "/other/sky.png" ).c_str() ) << "sky";
+        std::ofstream( ( old + "/other/settings.cfg" ).c_str() ) << "MOUSE_GRAB " << other << "\n";
+        tSettingsImport::Install second;
+        second.moviepack = tSettingsImport::FindMoviepack( { old + "/other" } );
+        kept.clear();
+        gSettingsImportCopyMoviepack( second, copied, kept );
+        CHECK( copied.empty() );
+        CHECK( kept == std::vector< std::string >{ "moviepack" } );
+        CHECK( Value( "MOUSE_GRAB" ) == grab );
+        CHECK_FALSE( std::ifstream( ( to + "/sky.png" ).c_str() ).good() );
+
+        // a single floor texture: the floor setting is used as it is
+        std::ofstream( ( to + "/floor.png" ).c_str() ) << "floor";
+        sg_FindMoviePack();
+        CHECK_FALSE( sg_moviepackTwoTextureFloor );
+
+        std::string const list( static_cast< char const * >( tDirectories::Var().GetWritePath( "import_copied.txt" ) ) );
+        if ( list.compare( 0, folder.root.size(), folder.root ) == 0 )
+        {
+            gSettingsImportUndoAtNextStart();
+            gSettingsImportBeforeLoad();
+            sg_FindMoviePack();
+            CHECK_FALSE( sg_moviepackInstalled );
+            CHECK_FALSE( std::ifstream( ( to + "/other cycles/dot.ase" ).c_str() ).good() );
+            // the player's own file stays, and the old folder was only read
+            CHECK( std::ifstream( ( to + "/floor.png" ).c_str() ).good() );
+            CHECK( text( old + "/moviepack/cycle.ase" ) == "cycle.ase" );
+        }
+        else
+            MESSAGE( "VAR_DIR is set: undo not checked" );
+        sg_moviepackInstalled = sg_moviepackTwoTextureFloor = false;
     }
 #endif
 #endif

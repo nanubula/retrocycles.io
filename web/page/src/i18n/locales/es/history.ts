@@ -50,6 +50,15 @@ export const history = {
   "hist.bestOf": "Al mejor de {n}",
   "hist.bye": "Pase directo",
   "hist.replay": "Repetición",
+  "hist.stage.winners": "Cuadro de ganadores",
+  "hist.round.winnersFinal": "Final de ganadores",
+  "hist.round.losersFinal": "Final de perdedores",
+  "hist.round.secondFinal": "Segunda final",
+  "hist.round.losers": "Ronda de perdedores {n}",
+  "hist.play": "Ver la repetición de {a} contra {b}",
+  "hist.double.say": "Quien pierde una partida en el cuadro de ganadores pasa al cuadro de perdedores. Los ganadores de los dos cuadros juegan la final.",
+  "hist.double.point": "Señala un nombre para seguirlo por los dos cuadros.",
+  "hist.double.second": "{a} no había perdido antes de la primera final, así que una segunda final decidió el ganador.",
 
   // places
   "hist.place.champion": "Campeón",
@@ -163,6 +172,7 @@ export const history = {
   "hist.rv.chatEmpty": "Aún no hay chat.",
   "hist.rv.team": "Equipo",
   "hist.rv.rounds": "Rondas de la partida",
+  "hist.rv.allRounds": "Mostrar todas las rondas",
   "hist.rv.recShort": "G{n}",
   "hist.rv.roundSay": "{game}, ronda {n}",
   "hist.rv.roundSerial": "Ronda {n}",

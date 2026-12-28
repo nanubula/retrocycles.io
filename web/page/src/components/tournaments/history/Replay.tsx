@@ -48,7 +48,7 @@ import { nicksOfRound } from "../../../platform/nicknames";
 import { platformState } from "../../../platform/session";
 import { cycleColour, type ArenaTeam, type GraphicsSettings, type ReplayEngine } from "../../../platform/replay";
 import { packName, type ReplayPack } from "../../../platform/replayPack";
-import { asideRole, chatUpTo, clockText, gameName, nameKey, nextPlayable, reelOf, speedStep, startItem, SPEEDS, type ReelItem } from "../../../platform/history";
+import { chatUpTo, clockText, gameName, nameKey, nextPlayable, reelOf, speedStep, startItem, SPEEDS, type ReelItem } from "../../../platform/history";
 import { replayLink } from "../../../platform/tournaments";
 import { num, t, type PlainKey } from "../../../i18n";
 import type { TourView } from "../../../platform/tournaments";
@@ -76,6 +76,8 @@ import { touchPrimary } from "../../../compact";
 import { Ask } from "../../QuitAsk";
 import { clipCopied, linkCopied, replayWatched, watchKindOf } from "../../../platform/shareEvents";
 import { keyLabel } from "../../../keys";
+import { RoundPanel, RoundStrip } from "./replay/RoundBar";
+import { cutGroup, matchStarts, type ReelGroup } from "./replay/rounds";
 import { HeldGlances, glanceKeys, replayTakes } from "./replay/glance";
 import { OwnViewCue } from "./replay/OwnViewCue";
 
@@ -92,6 +94,7 @@ interface ReplayProps {
   engine: ReplayEngine | null; // null: the client is not ready (or has no player)
   graphics?: GraphicsSettings | null; // the game's graphics settings (Settings: Graphics)
   go(v: TourView): void;
+  onBack?(): void; // where BACK goes (the bracket it was opened from); else the match's page
   handle: { current: ReplayHandle | null };
   // Recent games: a session recorded on this device, not a match. Its title names it, BACK
   // calls back(), there is no share link and no series, and the score bar shows the record's two teams
@@ -206,7 +209,7 @@ function fullscreenNow(): boolean {
   return !!(document.fullscreenElement || (document as Document & { webkitFullscreenElement?: Element | null }).webkitFullscreenElement);
 }
 
-export function Replay({ e: event, matchId, rec, at, source, engine, graphics = null, go, handle, local, clip = null }: ReplayProps) {
+export function Replay({ e: event, matchId, rec, at, source, engine, graphics = null, go, onBack, handle, local, clip = null }: ReplayProps) {
   // the teams in the game's colours, not their own (archiveLook)
   const e = useMemo(() => archiveLook(event), [event]);
   const m = matchOf(e, matchId);
@@ -225,7 +228,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   const [drag, setDrag] = useState<number | null>(null); // the timeline's thumb while dragged (seconds)
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [clean, setClean] = useState(false); // H: every layer hidden
-  const [menu, setMenu] = useState<"view" | "keys" | null>(null);
+  const [menu, setMenu] = useState<"view" | "keys" | "rounds" | null>(null);
   const [awake, setAwake] = useState(true); // the dock is out
   const [full, setFull] = useState(fullscreenNow);
   const [shared, setShared] = useState<string | null>(null); // what the share button says, a moment
@@ -300,6 +303,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   const backTo = () => {
     cancelVideo();
     if (local) local.back();
+    else if (onBack) onBack();
     else go({ kind: "match", slug: e.slug, matchId });
   };
   // Esc with nothing else open asks first (as the game's quit question, QuitAsk.tsx); Esc again or
@@ -808,7 +812,21 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
     const up = chatUpTo(allLines, item.n, rs.gameTime);
     return up.filter((l) => l.kind === "chat").slice(-300);
   }, [allLines, item, rs]);
-  const games = useMemo(() => (local ? groupReel(reel).map((g) => ({ ...g, label: t("recent.watch.rounds") })) : groupReel(reel)), [reel, local]);
+  // a recorded visit to a server: its matches, once their points are read (rounds.ts matchStarts)
+  const isLocal = !!local;
+  const starts = isLocal ? matchStarts(reel.length, facts).join() : "";
+  const games = useMemo(() => {
+    const list = groupReel(reel);
+    if (!isLocal) return list;
+    const cuts = starts && list.length === 1 ? starts.split(",").map(Number) : [];
+    return list.flatMap((g) => cutGroup({ ...g, label: t("recent.watch.rounds") }, cuts, (n) => t("hist.rp.match", { n })));
+  }, [reel, isLocal, starts]);
+  const barRef = useRef<HTMLDivElement>(null);
+  const openRounds = useCallback((open: boolean) => setMenu((x) => (open ? "rounds" : x === "rounds" ? null : x)), []);
+  const playRound = (index: number) => {
+    openRounds(false);
+    void playItem(index);
+  };
   const series = m && !local ? seriesOf(m.bestOf, reel, facts, cur, rs) : null;
   const score = liveScore(rs, sideOf);
   const time = drag ?? rs?.time ?? 0;
@@ -1965,7 +1983,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
 
         {/* one row: the transport and the clock, the matches and their rounds, the tools; each group on its own
             plate, nothing across the picture (a video player's bar) */}
-        <div className="rp-bar">
+        <div className="rp-bar" ref={barRef}>
           <span className="rp-plate rp-transport">
             <button type="button" className="rp-icon-btn is-play" data-rp-play="1" onClick={act.toggle} disabled={!rs} aria-label={rs?.playing ? t("hist.rv.pause") : t("hist.rv.play")} aria-keyshortcuts="Space" data-tip={(rs?.playing ? t("hist.rv.pause") : t("hist.rv.play")) + "  Space"}>
               {rs?.playing ? (
@@ -2011,35 +2029,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
               </button>
             )}
             {!track && !oneRound && (
-            <ol className="rp-plate rp-strip" aria-label={t("hist.rv.rounds")}>
-              {games.map((g) => (
-                <li key={g.key} className={"rp-game" + (asideRole(g.role) ? " is-aside" : "") + (g === groupNow ? " is-now" : "")}>
-                  <span className="rp-game-h">{g.label}</span>
-                  <span className="rp-cells">
-                    {g.items.map((x, k) => {
-                      const f = facts.get(x.index);
-                      const won = f?.winner ?? null;
-                      const say = t("hist.rv.roundSay", { game: g.label, n: k + 1 }) + (won ? ". " + t("hist.rp.wonBy", { team: sides[won].name }) : "") + (x.item.partial ? ". " + t("hist.rv.partShort") : "");
-                      return (
-                        <button
-                          key={x.index}
-                          type="button"
-                          className={"rp-cell" + (x.index === cur ? " is-on" : "") + (x.item.partial ? " is-part" : "") + (won ? " is-won" : "")}
-                          style={won ? ({ "--side": sides[won].colour } as CSSProperties) : undefined}
-                          disabled={!x.item.fileUrl}
-                          aria-current={x.index === cur ? "true" : undefined}
-                          aria-label={say}
-                          data-tip={say}
-                          onClick={() => void playItem(x.index)}
-                        >
-                          {k + 1}
-                        </button>
-                      );
-                    })}
-                  </span>
-                </li>
-              ))}
-            </ol>
+              <RoundStrip bar={barRef} games={games} cur={cur} facts={facts} sides={sides} onPlay={playRound} open={menu === "rounds"} onOpen={openRounds} />
             )}
           </div>
 
@@ -2090,7 +2080,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
                 )}
               </span>
             )}
-            <button type="button" className={"rp-icon-btn" + (menu ? " is-on" : "")} onClick={() => (setMenu((x) => (x ? null : "view")), setVideoOpen(false), clipOpen && closeClip())} aria-expanded={!!menu} aria-label={t("hist.rp.settings")} data-tip={t("hist.rp.settings")}>
+            <button type="button" className={"rp-icon-btn" + (menu && menu !== "rounds" ? " is-on" : "")} onClick={() => (setMenu((x) => (x && x !== "rounds" ? null : "view")), setVideoOpen(false), clipOpen && closeClip())} aria-expanded={!!menu && menu !== "rounds"} aria-label={t("hist.rp.settings")} data-tip={t("hist.rp.settings")}>
               <Glyph name="gear" />
             </button>
             <button type="button" className={"rp-icon-btn" + (clean ? " is-on" : "")} onClick={() => setClean((x) => !x)} aria-pressed={clean} aria-label={clean ? t("hist.rp.show") : t("hist.rp.hide")} aria-keyshortcuts="H" data-tip={(clean ? t("hist.rp.show") : t("hist.rp.hide")) + "  H"}>
@@ -2154,7 +2144,8 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
             seconds={play.win.to - play.win.from}
           />
         )}
-        {menu && (
+        {menu === "rounds" && <RoundPanel games={games} cur={cur} facts={facts} sides={sides} onPlay={playRound} />}
+        {menu && menu !== "rounds" && (
           <Settings
             key={menu}
             start={menu === "keys" ? "keys" : "main"}
@@ -2186,13 +2177,6 @@ const sideRank = (s: Side | undefined) => (s === "a" ? 0 : s === "b" ? 1 : 2);
 
 function speedText(x: number): string {
   return num(Math.round(x * 100) / 100) + "×";
-}
-
-interface ReelGroup {
-  key: string;
-  role: ReelItem["role"];
-  label: string; // "Match 2", "Warm-up"
-  items: { index: number; item: ReelItem }[];
 }
 
 // the strip's groups: a game of the match is one group over all its recordings ("Match 2"), another

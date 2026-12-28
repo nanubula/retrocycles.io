@@ -145,6 +145,12 @@ bool uMenu::MenuActive()
 }
 static rNoAutoDisplayAtNewlineCallback su_noNewline( uMenu::MenuActive );
 
+static int su_menusLeft = 0;
+int uMenu::MenusLeft()
+{
+    return su_menusLeft;
+}
+
 // For a bug report: "MENU: enter "<title>" key=<key>" and "MENU: leave "<title>" key=<key>"
 // (tConsole::DiagnosticLine), with the key a menu took last before it entered or left ("none" for a menu the game opened
 // or closed by itself or from a game key)
@@ -469,6 +475,7 @@ void uMenu::OnEnter(){
 
     uCallbackMenuLeave::MenuLeave();
     su_inMenu = false;
+    ++su_menusLeft;
 }
 
 void uMenu::HandleEvent( SDL_Event event )

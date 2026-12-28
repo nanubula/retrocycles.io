@@ -8,7 +8,7 @@ import { closedUnplayed, finalMatchOf, isGamesMatch, isPlayoff, playoffOf, place
 import type { PlainKey } from "../../i18n";
 import { closedWord, localClock, scoreText } from "../../platform/tournaments";
 import { Icon } from "../Icons";
-import { LiveMark, TeamMark } from "./parts";
+import { LiveMark, ReplayButton, TeamMark } from "./parts";
 import { KoBox } from "./history/Knockout";
 import { createContext, useContext } from "react";
 import { etaLines } from "../../platform/matchDay";
@@ -359,14 +359,9 @@ export function MatchCard({ m, onOpen, replay, e }: { m: Match; onOpen?(m: Match
           <WatchButton m={m} />
         </div>
       )}
-      {replay && (
-        <span className="tn-card-rep">
-          <Icon name="play" className="ko-rep-icon" />
-          {t("hist.replay")}
-        </span>
-      )}
       {/* the whole card opens the match (a button over it: an article holds no button) */}
       {onOpen && <button type="button" className="tn-card-open" aria-label={t("hist.match.open", { a: m.a?.name ?? "?", b: m.b?.name ?? "?" })} onClick={() => onOpen(m)} />}
+      {replay && <ReplayButton m={m} word className="tn-card-rep" />}
     </article>
   );
 }

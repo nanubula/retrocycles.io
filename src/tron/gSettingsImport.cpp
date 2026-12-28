@@ -5,6 +5,7 @@
 
 #include "cockpit/cCockpit.h"
 #include "eSound.h"
+#include "gStuff.h"
 #include "tConfiguration.h"
 #include "tDirectories.h"
 #include "tSettingsImport.h"
@@ -91,7 +92,7 @@ void gSettingsImportBeforeLoad()
     for ( gImportKept const & kept : sg_kept )
         tSettingsImport::RestoreBefore( VarPath( kept.file ), VarPath( kept.backup ), VarPath( kept.absent ) );
 
-    // the player's .cfg files, the textures and the HUD files it copied in
+    // the player's .cfg files, the textures, the HUD files and the moviepack it copied in
     {
         std::ifstream list( VarPath( sg_copiedList ).c_str() );
         std::string path;
@@ -173,11 +174,67 @@ void gSettingsImportCopyCockpits( tSettingsImport::Install const & install, std:
     cCockpitImportedRefresh();
 }
 
+void gSettingsImportCopyMoviepack( tSettingsImport::Install const & install, std::vector< std::string > & copied, std::vector< std::string > & kept )
+{
+    std::string const userData( static_cast< char const * >( tDirectories::UserData() ) );
+    if ( userData.empty() || install.moviepack.empty() )
+        return;
+    std::string const folder = userData + "/moviepack";
+
+    // two packs are never mixed: one that is there stays whole. Said, unless it is this one
+    if ( tDirectories::Data().GetReadPath( "moviepack/settings.cfg" ).Len() > 1 )
+    {
+        for ( tSettingsImport::MoviepackFile const & file : install.moviepack )
+        {
+            tString const there = tDirectories::Data().GetReadPath( ( "moviepack/" + file.name ).c_str() );
+            if ( there.Len() <= 1 || !SameBytes( file.from, static_cast< char const * >( there ) ) )
+            {
+                kept.push_back( "moviepack" );
+                return;
+            }
+        }
+        return;
+    }
+
+    std::ofstream list( VarPath( sg_copiedList ).c_str(), std::ios::out | std::ios::app );
+    MakeFolder( userData );
+    MakeFolder( folder );
+    for ( tSettingsImport::MoviepackFile const & file : install.moviepack )
+    {
+        std::string const to = folder + "/" + file.name;
+        if ( Exists( to ) )
+        {
+            if ( !SameBytes( file.from, to ) )
+                kept.push_back( "moviepack/" + file.name );
+            continue;
+        }
+        MakeFolders( folder, file.name );
+        if ( Copy( file.from, to ) )
+        {
+            list << to << "\n";
+            copied.push_back( file.name );
+        }
+    }
+
+    // as at the start: found, and its settings loaded (tConfiguration.cpp)
+    sg_FindMoviePack();
+    std::ifstream settings;
+    if ( !copied.empty() && tDirectories::Data().Open( settings, "moviepack/settings.cfg" ) )
+    {
+        tCurrentAccessLevel level( tAccessLevel_Owner, true );
+        bool const printChange = tConfItemBase::printChange;
+        tConfItemBase::printChange = false;
+        tConfItemBase::LoadAll( settings );
+        tConfItemBase::printChange = printChange;
+    }
+}
+
 // copies the old install's own .cfg files into var/, where INCLUDE looks first (tConfiguration.cpp), and its changed
 // textures into the user data folder; never over a file that is there already, never one named as one of this game's own
-// .cfg files. What it copied goes to the undo list and the report, with the HUD files copied before.
+// .cfg files. What it copied goes to the undo list and the report, with the HUD files and the moviepack copied before.
 static void CopyFiles( tSettingsImport::Install const & install, tSettingsImport::Result const & result, std::ostream & report,
-                       int & copied, std::vector< std::string > const & cockpits, std::vector< std::string > kept )
+                       int & copied, std::vector< std::string > const & cockpits, std::vector< std::string > const & moviepack,
+                       std::vector< std::string > kept )
 {
     std::ofstream list( VarPath( sg_copiedList ).c_str(), std::ios::out | std::ios::app );
     std::vector< std::string > configs, textures, ours;
@@ -232,7 +289,7 @@ static void CopyFiles( tSettingsImport::Install const & install, tSettingsImport
         }
     }
 
-    copied = int( configs.size() + textures.size() + cockpits.size() );
+    copied = int( configs.size() + textures.size() + cockpits.size() + moviepack.size() );
     if ( !configs.empty() )
     {
         report << "\nCopied to var/, as they were (" << configs.size() << "):\n";
@@ -249,6 +306,12 @@ static void CopyFiles( tSettingsImport::Install const & install, tSettingsImport
     {
         report << "\n0.4 HUD files copied to cockpits/ (" << cockpits.size() << "):\n";
         for ( std::string const & name : cockpits )
+            report << "  " << name << "\n";
+    }
+    if ( !moviepack.empty() )
+    {
+        report << "\nMoviepack files copied to moviepack/ (" << moviepack.size() << "):\n";
+        for ( std::string const & name : moviepack )
             report << "  " << name << "\n";
     }
     if ( !kept.empty() )
@@ -337,8 +400,8 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
     tSettingsImport::Result const result = tSettingsImport::Read( install, tSettingsImport::ConfigKind );
 
     // the HUD files first: COCKPIT_FILE then takes the name of one
-    std::vector< std::string > cockpits, cockpitsKept;
-    gSettingsImportCopyCockpits( install, cockpits, cockpitsKept );
+    std::vector< std::string > cockpits, filesKept;
+    gSettingsImportCopyCockpits( install, cockpits, filesKept );
 
     // the way back: the files from before the first import, also if the player imports again
     for ( gImportKept const & kept : sg_kept )
@@ -409,6 +472,9 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
     }
     st_SaveConfig();
 
+    std::vector< std::string > moviepack;
+    gSettingsImportCopyMoviepack( install, moviepack, filesKept );
+
     int copied = 0;
     {
         std::ofstream out( VarPath( sg_report ).c_str(), std::ios::out | std::ios::trunc );
@@ -424,7 +490,7 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
             {
                 return std::string( static_cast< char const * >( cCockpitFileName( tString( name.c_str() ) ) ) );
             } );
-        CopyFiles( install, result, out, copied, cockpits, cockpitsKept );
+        CopyFiles( install, result, out, copied, cockpits, moviepack, filesKept );
     }
 
     gSettingsImportCounts counts;
@@ -437,6 +503,7 @@ static gSettingsImportCounts DoImport( tSettingsImport::Install const & install 
     counts.unknown = int( result.unknown.size() );
     counts.copied = copied;
     counts.cockpits = int( cockpits.size() );
+    counts.moviepack = int( moviepack.size() );
     return counts;
 }
 

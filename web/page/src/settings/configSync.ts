@@ -3,7 +3,7 @@
 // (the platform calls, the game's config API, the page's storage, timers), so the tests drive it
 // with mocks; useConfigSync.ts is the hook that wires the real ones. What travels is decided in
 // sync.ts (allowlist, blob, hash, merge); here only allowlisted lines reach importConfig.
-import { buildBlob, hashBlob, keepEngineBlob, keysRemovedBy, mergeBlobs, parseBlob, SYNCED_PAGE_KEYS, SYNC_STATE_KEY, withListsOf, withLocalLists } from "./sync.ts";
+import { afterImport, buildBlob, hashBlob, keepEngineBlob, keysRemovedBy, mergeBlobs, mergeThree, parseBlob, sharedAfter, SYNCED_PAGE_KEYS, SYNC_STATE_KEY, withListsOf, withLocalLists } from "./sync.ts";
 
 export const PUT_AFTER_MS = 5000;
 const KEEPALIVE_MAX_CHARS = 30000; // a keepalive body is capped at 64 KB (and the text may escape)
@@ -48,6 +48,8 @@ export interface ConfigSync {
 interface Synced {
   v: number; // the account's version last synced
   h: string; // hashBlob of this device's blob then
+  t?: string; // that blob, so a later merge knows which side changed a setting (kept for `last` only)
+  p?: string; // the blob of a save whose answer has not come (a page that closed): the account may have it
 }
 
 // the state: each user's last synced version and hash, and `last`, the user whose settings this
@@ -61,9 +63,13 @@ function readState(raw: string | null): State {
   const out: State = { users: {}, last: null };
   if (!raw) return out;
   try {
-    const data = JSON.parse(raw) as { users?: Record<string, { v?: unknown; h?: unknown }>; last?: unknown };
+    const data = JSON.parse(raw) as { users?: Record<string, { v?: unknown; h?: unknown; t?: unknown; p?: unknown }>; last?: unknown };
     for (const [id, s] of Object.entries(data?.users ?? {})) {
-      if (s && Number.isSafeInteger(s.v) && (s.v as number) >= 0 && typeof s.h === "string") out.users[id] = { v: s.v as number, h: s.h };
+      if (s && Number.isSafeInteger(s.v) && (s.v as number) >= 0 && typeof s.h === "string") {
+        out.users[id] = { v: s.v as number, h: s.h };
+        if (typeof s.t === "string") out.users[id].t = s.t;
+        if (typeof s.p === "string") out.users[id].p = s.p;
+      }
     }
     if (typeof data?.last === "string" && out.users[data.last]) out.last = data.last;
   } catch {
@@ -88,6 +94,11 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
     base = s;
     const all = readState(deps.loadState());
     delete all.users[deps.userId];
+    // another account's settings are not left in this browser's storage
+    for (const u of Object.values(all.users)) {
+      delete u.t;
+      delete u.p;
+    }
     all.users[deps.userId] = s;
     all.last = deps.userId;
     const ids = Object.keys(all.users).filter((id) => id !== deps.userId);
@@ -163,7 +174,8 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
       deps.log("settings sync: the imported settings are not saved yet");
       return;
     }
-    remember({ v: res.version, h: hashBlob(localBlob()) });
+    const now = localBlob();
+    remember({ v: res.version, h: hashBlob(now), t: now });
     ready = true;
     kept();
   }
@@ -189,8 +201,10 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
     }
     if (stopped || remote.status !== "ok") return; // signed out or another account meanwhile: nothing is applied or sent
     // this device's settings as they are now, not as they were when the PUT left (edits made meanwhile stay)
-    const merged = mergeBlobs(localBlob(), remote.text);
-    if (!apply(merged)) {
+    const was = state()?.t;
+    const before = localBlob();
+    const merged = was === undefined ? mergeBlobs(before, remote.text) : mergeThree(was, before, remote.text);
+    if (!apply(merged, was !== undefined)) {
       ready = false; // nothing is sent over the account's settings until a sign-in applies them
       return;
     }
@@ -198,12 +212,16 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
     const res = await upload(merged, remote.version, false);
     if (stopped) return;
     if (res?.status === "ok") {
-      remember({ v: res.version, h });
+      remember({ v: res.version, h, t: merged });
       return;
     }
     // kept as it is here (the merge is applied); the next change tries again from the account's version
     deps.log("settings sync: merged, but not saved yet");
-    remember({ v: remote.version, h: state()?.h ?? "" });
+    if (was === undefined) remember({ v: remote.version, h: state()?.h ?? "" });
+    else {
+      const t = sharedAfter(was, afterImport(before, localBlob(), merged), merged, remote.text);
+      remember({ v: remote.version, h: hashBlob(t), t });
+    }
   }
 
   async function save(leaving: boolean): Promise<void> {
@@ -215,10 +233,12 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
       if (keeping()) kept(); // an import made while this page ran that changed nothing: the account has it already
       return;
     }
+    // a page that closes now never hears the answer: the next one finds this blob on the account and knows it as its own
+    remember({ ...synced, p: blob });
     const res = await upload(blob, synced.v, leaving);
     if (stopped || !res || res.status === "forbidden") return;
     if (res.status === "ok") {
-      remember({ v: res.version, h });
+      remember({ v: res.version, h, t: blob });
       if (keeping()) kept(); // an import made while this page ran is on the account now
     } else if (!leaving) await resolve();
   }
@@ -263,7 +283,7 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
         const h = hashBlob(blob);
         const res = await upload(blob, 0, false);
         if (stopped) return;
-        if (res?.status === "ok") remember({ v: res.version, h });
+        if (res?.status === "ok") remember({ v: res.version, h, t: blob });
         else if (res?.status === "conflict") {
           remember({ v: 0, h: "" });
           await resolve();
@@ -271,25 +291,46 @@ export function createConfigSync(deps: SyncDeps): ConfigSync {
         return;
       }
       const stored = readState(deps.loadState());
-      const synced = stored.users[deps.userId] ?? null;
+      let synced = stored.users[deps.userId] ?? null;
+      const mine = stored.last === deps.userId;
+      if (mine && synced?.p !== undefined && hashBlob(synced.p) === hashBlob(remote.text)) {
+        // the account has what this device sent last (the page closed before the answer)
+        synced = { v: remote.version, h: hashBlob(synced.p), t: synced.p };
+      }
+      if (mine && synced?.t !== undefined && remote.version > synced.v) {
+        // saved elsewhere since: what was changed here since the last sync stays and is sent, the rest is the account's
+        const before = localBlob();
+        const merged = mergeThree(synced.t, before, remote.text);
+        if (!apply(merged, true)) return;
+        const local = afterImport(before, localBlob(), merged);
+        const t = sharedAfter(synced.t, local, merged, remote.text);
+        remember({ v: remote.version, h: hashBlob(t), t });
+        ready = true;
+        if (hashBlob(local) !== hashBlob(t)) api.changed();
+        return;
+      }
       if (!synced || stored.last !== deps.userId || remote.version > synced.v) {
         // the account's settings win: it is newer than what this device synced, or another account's
         // settings (or none of this one's) are on this device. A device that never synced with the account keeps its
         // profiles and controls besides the account's (merged by id, sync.ts mergeList), and sends them
-        const text = synced ? remote.text : withLocalLists(remote.text, localBlob());
+        const before = localBlob();
+        const text = synced ? remote.text : withLocalLists(remote.text, before);
         if (!apply(text, true)) return; // not recorded, not ready to send: the next sign-in tries again
-        const local = localBlob();
-        const h = hashBlob(withListsOf(local, remote.text));
-        remember({ v: remote.version, h });
+        const local = afterImport(before, localBlob(), mergeThree(before, before, text));
+        const t = withListsOf(local, remote.text);
+        const h = hashBlob(t);
+        remember({ v: remote.version, h, t });
         ready = true;
         if (hashBlob(local) !== h) api.changed();
         return;
       }
       // the account has not moved on since this device synced: edits made here since (signed out, offline)
       // stay and are sent
-      remember({ v: remote.version, h: synced.h });
+      const now = localBlob();
+      const t = synced.t ?? (hashBlob(now) === synced.h ? now : undefined);
+      remember({ v: remote.version, h: synced.h, ...(t === undefined ? {} : { t }) });
       ready = true;
-      if (hashBlob(localBlob()) !== synced.h) api.changed();
+      if (hashBlob(now) !== synced.h) api.changed();
     },
     changed() {
       if (stopped || !ready) return;

@@ -11,7 +11,7 @@
 // The top band carries the menu's lanes as tabs (TOURNAMENTS marked) between the wordmark and the
 // status bar, which App keeps over the page. Keys (App hands them here first): Esc closes a sheet,
 // then goes back to the hub, then home; the arrows move the focus through the page (a pad's too).
-import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import { type Mode } from "../../modes";
 import { rolesOf, type ClaimInfo, type FortRole, type Match, type Me, type MyTeam, type Team, type TournamentDetail, type TournamentList, type TournamentSummary } from "../../platform/tournamentTypes";
 import { browserBarred, localDate, localTime, onDesktop, scoreText, tourErrorOf, useMinute, zonedSpan, zonedTime, type TourSource } from "../../platform/tournaments";
@@ -26,7 +26,7 @@ import { Hero, artCss } from "./Hero";
 import { AnnounceBand } from "./Announce";
 import { DesktopOnly, DownloadDesktop } from "./DesktopOnly";
 import { announcementOf } from "../../platform/announce";
-import { EventName, LiveMark, Rules, StateChip, TeamMark, eventLate, modeWord } from "./parts";
+import { EventName, Faces, LiveMark, PlayReplay, Rules, StateChip, TeamMark, eventLate, facesOf, modeWord } from "./parts";
 import { AddPlayerSheet, AgentSheet, ChangeSheet, ClaimLink, RegisterSheet, errorWords, type Player, type SheetKind } from "./Sheets";
 import type { TourView } from "../../platform/tournaments";
 import { num, t, type PlainKey } from "../../i18n";
@@ -37,11 +37,16 @@ import { Replay, type ReplayHandle } from "./history/Replay";
 import { useTourClips } from "./history/tourClips";
 import { TeamPageView } from "./history/TeamPageView";
 import { HistoryOverview, HistoryTeams, replaySet } from "./history/EventHistory";
-import { Knockout } from "./history/Knockout";
+import { Knockout, roundWord } from "./history/Knockout";
 import { EMBED, pageRoot } from "../../links";
 import { pageSiteUrl } from "../../platform/session";
 import { ClaimSignups, PlacePanel, SignUpSheet, SignupList } from "./Signups";
 import { DraftTab } from "./Draft";
+import { SoloBracketTab, SoloOverview, SoloPanel, SoloPlayers, SoloSignUpSheet, SoloTop, soloOpen, soloStatus } from "./Solo";
+import { SoloBracket } from "./SoloBracket";
+import { DoubleBracket } from "./DoubleBracket";
+import { doubleOf } from "../../platform/doubleElim";
+import { bracketStage, bracketTree, isSolo, isSoloEvent, feederOf, nextPlace, roundOf, sideIn, treeOf } from "../../platform/solo";
 import { isPlayersEvent, myPickNow, nextPick, picksMade, picksUntilMine } from "../../platform/draft";
 
 export interface TournamentsHandle {
@@ -169,6 +174,14 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
     if (open && slug) readEvent(slug);
   }, [open, slug, readEvent]);
 
+  // signed in (or out) while the page is up: the event says who I am in it, so it is read again
+  const wasGuest = useRef(player.guest);
+  useEffect(() => {
+    if (wasGuest.current === player.guest) return;
+    wasGuest.current = player.guest;
+    if (open && slug) readEvent(slug);
+  }, [player.guest, open, slug, readEvent]);
+
   // an event page follows its changes while it is open (a score: that match; anything else: read again);
   // the hub and a match page too while their event is not over. A past event from the archive (its
   // history) never changes: no stream, which also keeps the browser's connections to the platform free
@@ -214,6 +227,18 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
     }, 0);
   }, []);
 
+  // a match's play button in a bracket or a schedule: its replay, and Back comes back to that place
+  const playedFrom = useRef<{ view: TourView; top: number } | null>(null);
+  const play = useCallback(
+    (m: Match) => {
+      if (view.kind !== "event") return;
+      const from = { view, top: scrollRef.current?.scrollTop ?? 0 };
+      go({ kind: "replay", slug: view.slug, matchId: m.id, rec: -1, round: 0 });
+      playedFrom.current = from;
+    },
+    [view, go]
+  );
+
   // the address follows the view shown
   useEffect(() => {
     if (open) onView?.(view);
@@ -222,7 +247,14 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
 
   const back = useCallback(() => {
     if (sheet) closeSheet();
-    else if (view.kind === "replay") go({ kind: "match", slug: view.slug, matchId: view.matchId });
+    else if (view.kind === "replay") {
+      const from = playedFrom.current;
+      if (from?.view.kind === "event" && from.view.slug === view.slug) {
+        go(from.view);
+        // where the match was pressed, not the page's top
+        window.setTimeout(() => scrollRef.current?.scrollTo({ top: from.top }), 0);
+      } else go({ kind: "match", slug: view.slug, matchId: view.matchId });
+    }
     else if (view.kind === "match") go({ kind: "event", slug: view.slug, tab: events[view.slug]?.stages.find((s) => s.matches.some((m) => m.id === view.matchId))?.id ?? "overview" });
     else if (view.kind === "team") go({ kind: "archive" });
     else if (view.kind !== "hub") go({ kind: "hub" });
@@ -282,6 +314,9 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
   const canWatch = (m: Match) => !!onWatch && watchable(m);
   const myMatch = (m: Match) => event?.me?.matchId === m.id && event.me.canJoin === true;
 
+  // a 1v1 event's sides are players: their pictures stand where a team's mark is
+  const faces = useMemo(() => facesOf(event), [event]);
+
   let body: ReactNode;
   if (view.kind === "claim") body = <ClaimView token={view.token} source={source} now={now} guest={player.guest} onSave={onSave} onSignIn={onSignIn ?? onSave} onEvent={(s) => go({ kind: "event", slug: s, tab: "overview" })} />;
   else if (listFailed && !list && view.kind === "hub") body = <Unavailable onRetry={readList} why={why} />;
@@ -300,6 +335,7 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
         now={now}
         act={act}
         myTeam={myTeam}
+        source={source}
         openSheet={openSheet}
         setTab={(tab) => setView({ kind: "event", slug: event.slug, tab })}
         go={go}
@@ -307,8 +343,10 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
     );
 
   return (
-    <div className={"tn" + (sheet ? " has-sheet" : "") + (view.kind === "replay" ? " is-replay" : "")} id="tournaments" data-view={view.kind} ref={rootRef}>
+    <div className={"tn" + (sheet ? " has-sheet" : "") + (view.kind === "replay" ? " is-replay" : "")} id="tournaments" data-view={view.kind} data-solo={isSolo(event) ? "" : undefined} ref={rootRef}>
       <WatchLive.Provider value={onWatch && event ? { watch, can: canWatch, mine: myMatch } : null}>
+      <PlayReplay.Provider value={view.kind === "event" ? play : null}>
+      <Faces.Provider value={faces}>
         {/* the page scrolls under its band; a sheet stands still over it */}
         <div className="tn-scroll" ref={scrollRef}>
           <TopBar onHome={onBack} onBack={back} />
@@ -327,8 +365,10 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
             )}
           </div>
         </div>
+      </Faces.Provider>
+      </PlayReplay.Provider>
       </WatchLive.Provider>
-      {view.kind === "replay" && event && <Replay key={view.matchId} e={event} matchId={view.matchId} rec={view.rec} at={view.at} source={source} engine={engine} graphics={graphics} go={go} handle={replayRef} clip={clipHost} />}
+      {view.kind === "replay" && event && <Replay key={view.matchId} e={event} matchId={view.matchId} rec={view.rec} at={view.at} source={source} engine={engine} graphics={graphics} go={go} onBack={back} handle={replayRef} clip={clipHost} />}
       {view.kind === "replay" && !event && (
         <div className="rv-wait is-page" role="status">
           {slug && failed[slug] ? t("tour.unavailable") : t("tour.loading")}
@@ -347,7 +387,8 @@ export const Tournaments = forwardRef<TournamentsHandle, TournamentsProps>(funct
           onSave={onSave}
         />
       )}
-      {sheet && event && sheet.kind === "signup" && <SignUpSheet e={event} player={player} source={source} onClose={closeSheet} onDone={() => readEvent(event.slug)} />}
+      {sheet && event && sheet.kind === "signup" && isSoloEvent(event) && <SoloSignUpSheet e={event} player={player} source={source} onClose={closeSheet} onDone={() => readEvent(event.slug)} />}
+      {sheet && event && sheet.kind === "signup" && !isSoloEvent(event) && <SignUpSheet e={event} player={player} source={source} onClose={closeSheet} onDone={() => readEvent(event.slug)} />}
       {sheet && event && sheet.kind === "agent" && <AgentSheet e={event} player={player} source={source} onClose={closeSheet} onDone={() => readEvent(event.slug)} />}
       {sheet && event && sheet.kind === "change" && event.me?.teamId && <ChangeSheet e={event} teamId={event.me.teamId} source={source} onClose={closeSheet} />}
       {sheet && event && sheet.kind === "add" && event.me?.teamId && <AddPlayerSheet e={event} teamId={event.me.teamId} source={source} onClose={closeSheet} onDone={() => readEvent(event.slug)} />}
@@ -538,10 +579,15 @@ function liveFeature(e: TournamentDetail): { match: Match; label: string; more: 
   const live = on.length ? on : all.filter((m) => m.state === "ready" && m.a && m.b);
   if (!live.length) return null;
   const mine = e.me?.teamId;
-  const m = live.find((x) => !!mine && (x.a?.id === mine || x.b?.id === mine)) ?? live.find((x) => e.stages.find((s) => s.id === x.stageId)?.kind === "bracket") ?? live[0];
+  // a 1v1 player's own match leads from the moment its room is ready
+  const own = mine && isSolo(e) ? all.find((x) => (x.state === "ready" || x.state === "live") && x.a && x.b && sideIn(x, mine)) : undefined;
+  // a 1v1 bracket, my next opponent not known yet: the match that decides it
+  const next = mine && isSolo(e) ? all.find((x) => x.state === "scheduled" && sideIn(x, mine)) : undefined;
+  const decides = next && !(next.a && next.b) ? feederOf(e, next, next.a ? "b" : "a") : null;
+  const m = own ?? live.find((x) => !!mine && (x.a?.id === mine || x.b?.id === mine)) ?? live.find((x) => x.id === decides?.id) ?? live.find((x) => e.stages.find((s) => s.id === x.stageId)?.kind === "bracket") ?? live[0];
   const stage = e.stages.find((s) => s.id === m.stageId);
-  const label = m.label === stage?.name || isPlayoff(m) ? stageWord(m.label) : m.label.startsWith("Round ") ? t("tour.rr.round", { n: m.round }) : m.label;
-  return { match: m, label, more: live.length - 1 };
+  const label = matchWord(m, stage);
+  return { match: m, label, more: live.filter((x) => x !== m).length };
 }
 
 // a live event's acts: WATCH LIVE on the hero's match where the page can (then the screen's solid act), and the matches
@@ -563,6 +609,7 @@ function LiveActs({ m, more, onMatches }: { m: Match; more: number; onMatches():
 }
 
 function heroActs({ e, acts, openSheet, onTab, canEdit }: HeroActsProps): { acts: ReactNode; status: ReactNode; due: boolean; live: ReturnType<typeof liveFeature> } {
+  if (isSoloEvent(e)) return soloHeroActs({ e, acts, openSheet, onTab, canEdit });
   // a players event until its draft is done: sign up, check in, the draft; then the Ladle's acts
   if (isPlayersEvent(e) && (e.draft?.state !== "done" || !e.stages.length) && e.state !== "live" && e.state !== "finished" && e.state !== "cancelled") return playersHeroActs({ e, acts, openSheet, onTab, canEdit });
   const me: Me | null = e.me;
@@ -669,6 +716,69 @@ function heroActs({ e, acts, openSheet, onTab, canEdit }: HeroActsProps): { acts
       </>
     ),
     status,
+    due,
+    live
+  };
+}
+
+// A 1v1 event's hero acts: SIGN UP (as sub n, when the places are taken), CHECK IN, WATCH LIVE, RESULTS, and
+// the bracket beside each. My own match is "Your match", over the hero: GO TO MATCH is there
+function soloHeroActs({ e, acts, openSheet, onTab }: HeroActsProps): ReturnType<typeof heroActs> {
+  const mine = e.me?.signupId ? e.signups?.find((s) => s.id === e.me!.signupId) ?? null : null;
+  const live = liveFeature(e);
+  const drawn = !!bracketStage(e);
+  const due = e.state === "check_in" && !!mine && !mine.checkedIn;
+  let main: ReactNode = null;
+  if (e.state === "finished")
+    main = (
+      <button type="button" className="tn-btn is-solid" onClick={() => onTab("bracket")}>
+        <Icon name="trophy" className="tn-btn-icon" />
+        {t("tour.act.results")}
+      </button>
+    );
+  else if (live) main = <LiveActs m={live.match} more={live.more} onMatches={() => onTab("bracket")} />;
+  else if (due)
+    main = (
+      <button type="button" className="tn-btn is-solid" disabled={acts.busy === "checkin"} onClick={acts.signupCheckIn}>
+        <Icon name="check" className="tn-btn-icon" />
+        {acts.busy === "checkin" ? t("tour.act.wait") : t("tour.act.checkIn")}
+      </button>
+    );
+  else if (!mine && !drawn && soloOpen(e)) {
+    const sub = nextPlace(e).sub;
+    main = (
+      <button type="button" className="tn-btn is-solid" onClick={() => openSheet({ kind: "signup" })}>
+        <Icon name="user" className="tn-btn-icon" />
+        {sub ? t("s1.act.signUpSub", { n: sub }) : t("f4a.act.signUp")}
+      </button>
+    );
+  }
+  const barred = browserBarred(e) && e.state !== "finished" && e.state !== "cancelled";
+  const status = soloStatus(e);
+  return {
+    acts: (
+      <>
+        {main}
+        {barred && <DownloadDesktop />}
+        {e.state !== "finished" && e.state !== "cancelled" && !live && (
+          <>
+            {main && <span className="tn-acts-sep" aria-hidden="true" />}
+            <button type="button" className="tn-text-btn" onClick={() => onTab(drawn ? "bracket" : "players")}>
+              {drawn ? t("s1.act.bracket") : t("f4a.act.viewPlayers")}
+              <Icon name="arrow-right" className="tn-text-icon" />
+            </button>
+          </>
+        )}
+        <ActError act="checkin" acts={acts} />
+      </>
+    ),
+    status: barred ? (
+      <>
+        {status} {t("tour.desktop.say")}
+      </>
+    ) : (
+      status
+    ),
     due,
     live
   };
@@ -898,7 +1008,9 @@ interface HubProps {
 function Hub({ e, list, now, act, openSheet, go, source, open }: HubProps) {
   const toEvent = (slug: string, tab: Tab = "overview") => go({ kind: "event", slug, tab });
   const hero = heroActs({ e, acts: act, openSheet: (s) => (go({ kind: "event", slug: e.slug, tab: "overview" }), window.setTimeout(() => openSheet(s), 0)), onTab: revealing((tab) => toEvent(e.slug, tab)), canEdit: true });
-  const upcoming = (list?.upcoming ?? []).filter((x) => x.slug !== e.slug);
+  // the next event of the other kind (a Ladle beside a 1v1 event, and the other way round) has a card of its own
+  const other = [...(list?.live ?? []), ...(list?.upcoming ?? [])].find((x) => x.slug !== e.slug && isSoloEvent(x) !== isSolo(e) && (isSoloEvent(x) || isSoloEvent(e))) ?? null;
+  const upcoming = (list?.upcoming ?? []).filter((x) => x.slug !== e.slug && x.slug !== other?.slug);
   const past = (list?.past ?? []).find((x) => x.slug !== e.slug) ?? null;
   const teams = e.teams.filter((x) => !x.waiting).length;
   // a match on now: the LIVE NOW card carries the tag, the hero the word
@@ -910,9 +1022,12 @@ function Hub({ e, list, now, act, openSheet, go, source, open }: HubProps) {
       <Invites e={e} acts={act} />
       <AddedNotice e={e} acts={act} />
       <ClaimSignups e={e} busy={act.busy === "claim-signup"} onClaim={act.claimSignup} error={<ActError act="claim-signup" acts={act} />} />
+      {other && <EventCard e={other} onOpen={() => toEvent(other.slug)} />}
       <div className="tn-below">
-        {/* a players event before its schedule: the sign-ups as whole teams in place of the bracket */}
-        {isPlayersEvent(e) && !e.stages.length ? (
+        {isSoloEvent(e) ? (
+          <SoloHub e={e} onTab={(tab) => toEvent(e.slug, tab)} />
+        ) : /* a players event before its schedule: the sign-ups as whole teams in place of the bracket */
+        isPlayersEvent(e) && !e.stages.length ? (
           <section className="tn-sec tn-sec-bracket" aria-labelledby="tn-bracket-h">
             <h3 className="tn-h" id="tn-bracket-h">
               {t("f4a.cell.players")}
@@ -972,10 +1087,62 @@ function Hub({ e, list, now, act, openSheet, go, source, open }: HubProps) {
           </p>
         </aside>
       </div>
-      {past && <PastBand p={past} onOpen={() => toEvent(past.slug, past.slug + "-final")} />}
+      {past && (
+        <Faces.Provider value={facesOf(past)}>
+          <PastBand p={past} onOpen={() => toEvent(past.slug, isSolo(past) ? "bracket" : past.slug + "-final")} />
+        </Faces.Provider>
+      )}
       {/* the next lines of the record of past events, and the way to all of it */}
       <RecentRecord source={source} open={open} skip={[e.slug, past?.slug ?? null]} go={go} />
     </>
+  );
+}
+
+// A 1v1 event on the hub: its last rounds once the bracket is drawn, else how many signed up and the way to the list
+function SoloHub({ e, onTab }: { e: TournamentDetail; onTab(tab: Tab): void }) {
+  const tree = bracketStage(e) ? bracketTree(e) : null;
+  return (
+    <section className="tn-sec tn-sec-bracket" aria-labelledby="tn-bracket-h">
+      <h3 className="tn-h" id="tn-bracket-h">
+        {tree ? t("s1.br.title") : t("f4a.cell.players")}
+      </h3>
+      <p className="tn-spaced">
+        <span>{e.formatLine}</span>
+        <span>{t("s1.hub.signedUp", { n: e.signupCount ?? e.signups?.length ?? 0, max: e.maxTeams })}</span>
+      </p>
+      {tree ? <SoloBracket tree={tree} mine={e.me?.teamId ?? null} champion={e.champion?.id ?? null} only="finals" /> : <SoloTop e={e} />}
+      <button type="button" className="tn-text-btn" onClick={() => onTab(tree ? "bracket" : "players")}>
+        {tree ? t("s1.act.bracket") : t("f4a.act.viewPlayers")}
+        <Icon name="arrow-right" className="tn-text-icon" />
+      </button>
+    </section>
+  );
+}
+
+// the hub's card for the other event under the hero: its art, name, day, how full it is, and its one act
+function EventCard({ e, onOpen }: { e: TournamentSummary; onOpen(): void }) {
+  const solo = isSoloEvent(e);
+  return (
+    <section className="s1-card" aria-labelledby="s1-card-h">
+      <span className="s1-card-art" style={{ backgroundImage: artCss(e, true) }} aria-hidden="true" />
+      <div className="s1-card-main">
+        <h3 className="s1-card-name" id="s1-card-h">
+          <EventName e={e} />
+        </h3>
+        <p className="tn-spaced s1-card-facts">
+          <span>
+            {localDate(e.startsAt, false)} {localTime(e.startsAt)}
+          </span>
+          <span>{e.formatLine}</span>
+          <span>{solo ? t("s1.hub.signedUp", { n: e.signupCount ?? 0, max: e.maxTeams }) : t("tour.hub.teams", { n: e.teamCount })}</span>
+        </p>
+      </div>
+      <StateChip state={e.state} startsAt={e.startsAt} quiet />
+      <button type="button" className={"tn-btn is-line is-small"} onClick={onOpen}>
+        {t("s1.hub.view")}
+        <Icon name="arrow-right" className="tn-btn-icon" />
+      </button>
+    </section>
   );
 }
 
@@ -1008,7 +1175,7 @@ function LiveCard({ e, past, go }: { e: TournamentDetail; past: TournamentSummar
             </span>
             <span className="tn-live-card-sub">
               <span>{e.name}</span>
-              <span>{m.label === stage?.name || isPlayoff(m) ? stageWord(m.label) : m.label.startsWith("Round ") ? t("tour.rr.round", { n: m.round }) : m.label}</span>
+              <span>{matchWord(m, stage)}</span>
               {live.length > 1 && <span>{t("tour.hub.moreLive", { n: live.length - 1 })}</span>}
             </span>
           </span>
@@ -1088,17 +1255,18 @@ interface EventProps {
   now: number;
   act: Acts;
   myTeam: MyTeam | null;
+  source: TourSource;
   openSheet(s: SheetKind): void;
   setTab(tab: Tab): void;
   go(v: TourView): void;
 }
 
-function EventView({ e, tab, now, act, myTeam, openSheet, setTab, go }: EventProps) {
+function EventView({ e, tab, now, act, myTeam, source, openSheet, setTab, go }: EventProps) {
   // a captain's EDIT TEAM waits until their team is read (else the sheet opens empty, as a sign-up)
   const canEdit = myTeam ? myTeam.canEdit : !managesTeam(e.me) && (e.state === "registration" || e.state === "registration_closed" || e.state === "check_in");
   // the tab shown already: the request is read at once
   const [again, setAgain] = useState(0);
-  const hero = heroActs({ e, acts: act, openSheet, onTab: revealing((x) => (x === current ? setAgain((n) => n + 1) : setTab(x))), canEdit });
+  const hero = heroActs({ e, acts: act, openSheet, onTab: revealing((x) => (x === current || (x === "bracket" && stage && stage.id === bracketStage(e)?.id) ? setAgain((n) => n + 1) : setTab(x))), canEdit });
   const past = !!e.history; // an archive event: its own overview and teams, no rules
   // a live or paused draft takes over the page: a one-line header in place of the hero, and the
   // DRAFT cell opens once when the draft starts while the page is open (or on arrival); the other cells stay a press away
@@ -1110,24 +1278,34 @@ function EventView({ e, tab, now, act, myTeam, openSheet, setTab, go }: EventPro
     if (tab === "overview") setTab("draft");
   }, [takeover, e.slug, tab, setTab]);
   // a players event: PLAYERS and DRAFT after the overview; TEAMS once the draft made teams
+  const solo = isSolo(e);
   const players = isPlayersEvent(e) && !past;
+  const double = useMemo(() => doubleOf(e), [e]);
   const cells: { id: Tab; label: string; done?: boolean; live?: boolean }[] = [
     { id: "overview", label: t("tour.cell.overview") },
-    ...(players
+    // a 1v1 event: PLAYERS and BRACKET (a forecast until the draw); no teams, no draft
+    ...(solo
+      ? [{ id: players ? "players" : "teams", label: t("f4a.cell.players") }, ...(players && !bracketStage(e) ? [{ id: "bracket", label: t("s1.br.title") }] : [])]
+      : players
       ? [
           { id: "players", label: t("f4a.cell.players") },
           { id: "draft", label: t("f4a.cell.draft"), done: e.draft?.state === "done", live: e.draft?.state === "live" },
           ...(e.teams.length ? [{ id: "teams", label: t("tour.cell.teams") }] : [])
         ]
       : [{ id: "teams", label: t("tour.cell.teams") }]),
-    // a double elimination's losers bracket after the main bracket, else as sent
-    ...[...e.stages]
-      .sort((x, y) => Number(/loser/i.test(x.name)) - Number(/loser/i.test(y.name)))
+    // a double elimination is one drawing under one tab, whatever stages it came in
+    ...(double ? [{ id: "bracket", label: t("hist.stage.bracket"), live: e.stages.some((s) => double.stages.includes(s.id) && s.state === "live") }] : []),
+    ...e.stages
+      .filter((s) => !double?.stages.includes(s.id))
       .map((s) => ({ id: s.id, label: stageWord(s.name), done: s.state === "done" && !past, live: s.state === "live" })),
     ...(past && !e.rules ? [] : [{ id: "rules", label: t("tour.cell.rules") }])
   ];
-  const current = cells.some((c) => c.id === tab) ? tab : "overview";
+  // "bracket" is a 1v1 event's bracket under any stage id
+  const wanted = double ? (double.stages.includes(tab) ? "bracket" : tab) : tab === "bracket" && solo ? bracketStage(e)?.id ?? tab : tab;
+  const current = cells.some((c) => c.id === wanted) ? wanted : "overview";
   const stage = e.stages.find((s) => s.id === current);
+  // a 1v1 event's single elimination, as one tree (a losers bracket, or a final played twice, is not one: Knockout)
+  const soloTree = solo && stage?.kind === "bracket" && !/loser/i.test(stage.name) ? treeOf(stage, e.bracket?.drawn ? e.bracket.size : null) : null;
   // a finished event's matches open their page (its replays); on match day too (the running score, WATCH LIVE)
   const finished = e.state === "finished";
   const openMatch = finished || e.state === "live" || e.state === "ready" ? (m: Match) => go({ kind: "match", slug: e.slug, matchId: m.id }) : undefined;
@@ -1205,9 +1383,36 @@ function EventView({ e, tab, now, act, myTeam, openSheet, setTab, go }: EventPro
         ))}
       </div>
       <div className="tn-tabpanel" role="tabpanel" id="tn-tabpanel" aria-labelledby={"tn-tab-" + current}>
-        {current === "overview" && (past ? <HistoryOverview e={e} go={go} setTab={setTab} /> : <Overview e={e} act={act} myTeam={myTeam} canEdit={canEdit} now={now} openSheet={openSheet} setTab={setTab} />)}
+        {current === "overview" && solo && !past && (
+          <SoloOverview
+            e={e}
+            onPlayers={() => setTab("players")}
+            panel={
+              <SoloPanel
+                e={e}
+                busy={act.busy}
+                error={
+                  <>
+                    <ActError act="withdraw" acts={act} />
+                  </>
+                }
+                onWithdraw={act.withdraw}
+                source={source}
+              />
+            }
+          />
+        )}
+        {current === "overview" && (!solo || past) && (past ? <HistoryOverview e={e} go={go} setTab={setTab} /> : <Overview e={e} act={act} myTeam={myTeam} canEdit={canEdit} now={now} openSheet={openSheet} setTab={setTab} />)}
         {current === "teams" && (past ? <HistoryTeams e={e} go={go} /> : <Teams e={e} act={act} />)}
-        {current === "players" && <SignupList e={e} claim={{ busy: act.busy === "claim-signup", error: <ActError act="claim-signup" acts={act} />, onClaim: act.claimSignup }} />}
+        {current === "players" && solo && <SoloPlayers e={e} />}
+        {current === "bracket" && !double && <SoloBracketTab e={e} />}
+        {current === "bracket" && double && (
+          <section className="tn-sec">
+            <h3 className="tn-h">{t("hist.stage.bracket")}</h3>
+            <DoubleBracket d={double} mine={e.me?.teamId ?? null} champion={e.champion?.id ?? null} replays={replays} onMatch={openMatch} />
+          </section>
+        )}
+        {current === "players" && !solo && <SignupList e={e} claim={{ busy: act.busy === "claim-signup", error: <ActError act="claim-signup" acts={act} />, onClaim: act.claimSignup }} />}
         {current === "draft" && <DraftTab e={e} busy={act.busy === "pick"} error={<ActError act="pick" acts={act} />} onPick={act.pick} onTeams={() => setTab("teams")} />}
         {stage && stage.kind === "round_robin" && (
           <div className="tn-rr">
@@ -1223,7 +1428,8 @@ function EventView({ e, tab, now, act, myTeam, openSheet, setTab, go }: EventPro
             </section>
           </div>
         )}
-        {stage && stage.kind === "bracket" && (
+        {stage && soloTree && <SoloBracketTab e={e} tree={soloTree} replays={replays} onMatch={openMatch} />}
+        {stage && stage.kind === "bracket" && !soloTree && (
           <section className="tn-sec">
             <h3 className="tn-h">{stageWord(stage.name)}</h3>
             {isPlayoffStage(stage) ? (
@@ -1239,7 +1445,7 @@ function EventView({ e, tab, now, act, myTeam, openSheet, setTab, go }: EventPro
           <section className="tn-sec tn-sec-rules">
             <h3 className="tn-h">{t("tour.cell.rules")}</h3>
             {e.rules ? <Rules text={e.rules} /> : <p className="tn-say">{t("tour.rules.none")}</p>}
-            <p className="tn-note">{t("tour.rules.clients")}</p>
+            <p className="tn-note">{solo && e.clients !== "desktop" ? t("s1.rules.clients") : t("tour.rules.clients")}</p>
           </section>
         )}
       </div>
@@ -1253,8 +1459,10 @@ function EventView({ e, tab, now, act, myTeam, openSheet, setTab, go }: EventPro
 function LiveMatches({ e, skip, go }: { e: TournamentDetail; skip: string | null; go(v: TourView): void }) {
   const w = useContext(WatchLive);
   if (e.state !== "live" || !w) return null;
-  const list = e.stages.flatMap((s) => s.matches).filter((m) => m.id !== skip && w.can(m));
-  if (!list.length) return null;
+  const all = e.stages.flatMap((s) => s.matches).filter((m) => m.id !== skip && w.can(m));
+  if (!all.length) return null;
+  // a 1v1 round has up to 32 matches at once: the ones in play come first, and the bracket under the tabs has them all
+  const list = isSolo(e) ? [...all].sort((a, b) => Number(b.state === "live") - Number(a.state === "live")).slice(0, 4) : all;
   return (
     <section className="tn-livelist" aria-labelledby="tn-livelist-h">
       <h3 className="tn-livelist-h" id="tn-livelist-h">
@@ -1264,7 +1472,7 @@ function LiveMatches({ e, skip, go }: { e: TournamentDetail; skip: string | null
         {list.map((m) => {
           const g = m.games.find((x) => x.state === "live" || x.state === "interrupted") ?? m.games[m.games.length - 1];
           const stage = e.stages.find((s) => s.id === m.stageId);
-          const label = m.label === stage?.name || isPlayoff(m) ? stageWord(m.label) : m.label.startsWith("Round ") ? t("tour.rr.round", { n: m.round }) : m.label;
+          const label = matchWord(m, stage);
           return (
             <li key={m.id} className="tn-livelist-row">
               <button type="button" className="tn-livelist-match" onClick={() => go({ kind: "match", slug: e.slug, matchId: m.id })}>
@@ -1286,6 +1494,13 @@ function LiveMatches({ e, skip, go }: { e: TournamentDetail; skip: string | null
   );
 }
 
+// a match's label in the page's words: its stage's name, a bracket's round ("Round of 16"), else "Round n"
+function matchWord(m: Match, stage: { name: string } | undefined): string {
+  if (m.label === stage?.name || isPlayoff(m)) return stageWord(m.label);
+  if (roundOf(m.label) !== null) return roundWord(m.label);
+  return m.label.startsWith("Round ") ? t("tour.rr.round", { n: m.round }) : m.label;
+}
+
 // a stage's name in the page's words where it is one of ours (the archive's too: MatchView.tsx)
 function stageWord(name: string): string {
   return stageName(name);
@@ -1302,7 +1517,7 @@ function PastActs({ e, replays, go }: { e: TournamentDetail; replays: ReadonlySe
         {t("hist.ev.watchFinal")}
       </button>
       <button type="button" className="tn-text-btn" onClick={() => go({ kind: "match", slug: e.slug, matchId: fin.id })}>
-        {t("hist.ev.finalPage")}
+        {t(isSolo(e) ? "s1.hist.finalPage" : "hist.ev.finalPage")}
         <Icon name="arrow-right" className="tn-text-icon" />
       </button>
     </>

@@ -50,6 +50,15 @@ export const history = {
   "hist.bestOf": "Best of {n}",
   "hist.bye": "Bye",
   "hist.replay": "Replay",
+  "hist.stage.winners": "Winners bracket",
+  "hist.round.winnersFinal": "Winners final",
+  "hist.round.losersFinal": "Losers final",
+  "hist.round.secondFinal": "Second final",
+  "hist.round.losers": "Losers round {n}",
+  "hist.play": "Watch the replay of {a} against {b}",
+  "hist.double.say": "The loser of a match in the winners bracket moves to the losers bracket. The winners of the two brackets play the final.",
+  "hist.double.point": "Point at a name to follow it through both brackets.",
+  "hist.double.second": "{a} had no loss before the first final, so a second final decided the winner.",
 
   // places
   "hist.place.champion": "Champion",
@@ -163,6 +172,7 @@ export const history = {
   "hist.rv.chatEmpty": "No chat yet.",
   "hist.rv.team": "Team",
   "hist.rv.rounds": "Rounds of the match",
+  "hist.rv.allRounds": "Show all rounds",
   "hist.rv.recShort": "R{n}",
   "hist.rv.roundSay": "{game}, round {n}",
   "hist.rv.roundSerial": "Round {n}",

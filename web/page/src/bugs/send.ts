@@ -2,7 +2,7 @@
 // one screenshot of the game's canvas, and the POST through the platform client. The desktop client adds the game's own
 // recent lines, GPU and release through the bridge (hostBugInfo); without an answer the report goes without them.
 import type { Aa } from "../aa/types";
-import { hostBugInfo, isDesktop } from "../aa/host/interface";
+import { hostBugInfo, isDesktop, type HostBugInfo } from "../aa/host/interface";
 import { hudStyle } from "../settings/hudStyle";
 import { runningBuild } from "../platform/pageBuild";
 import { PlatformError, sendBugReport } from "../platform/client";
@@ -10,12 +10,13 @@ import { platformState } from "../platform/session";
 import { lagSent, lagSnapshots, readLagRing, recorder, screens, currentDisplay, record } from "./watch";
 import { lagContext, ringEvents, sentUpTo } from "./lagLens";
 import type { BugEvent } from "./recorder";
-import { reportSettingNames } from "./settings";
+import { hostScreenSettings, reportSettingNames } from "./settings";
 import { SCREENSHOT_MAX, buildReport, dataUrlBytes, fitBody, mergeEvents, type BugReportBody } from "./report";
 
-// the settings a report sends (settings.ts) as the game has them now, and the page's HUD style
-export function readSettings(aa: Aa | null): Record<string, string> {
-  const out: Record<string, string> = { "page.hudStyle": hudStyle() };
+// the settings a report sends (settings.ts) as the game has them now, the page's HUD style and the desktop
+// game's screen (its refresh rate and swap interval)
+export function readSettings(aa: Aa | null, host: HostBugInfo | null = null): Record<string, string> {
+  const out: Record<string, string> = { "page.hudStyle": hudStyle(), ...hostScreenSettings(host?.screen) };
   if (!aa) return out;
   for (const name of reportSettingNames(Object.keys(out).length)) {
     try {
@@ -128,7 +129,7 @@ export async function makeReport(aa: Aa | null, canvas: HTMLCanvasElement | null
         game: lagContext(ring, saved)
       },
       display: { width: d.width, height: d.height, dpr: d.dpr, canvasWidth: d.canvasWidth, canvasHeight: d.canvasHeight, fullscreen: d.fullscreen },
-      settings: readSettings(aa),
+      settings: readSettings(aa, host),
       events,
       screenshot,
       lag: ringEvents(ring, saved)

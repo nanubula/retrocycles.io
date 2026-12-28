@@ -336,6 +336,8 @@ void ReadLines( std::istream & in, bool utf8, Lookup const & lookup, Result & re
         }
         if ( IsMachineState( name ) )
         {
+            if ( name == "MOVIEPACK" )
+                result.moviepack = value;
             Note( result.machine, name );
             continue;
         }
@@ -432,6 +434,12 @@ Result Read( Install const & install, Lookup const & lookup )
         std::ifstream in( file.c_str(), std::ios::in | std::ios::binary );
         // the autoexec.cfg files of user_3_1_utf8.cfg's versions are UTF-8 too
         ReadLines( in, install.utf8, lookup, result );
+    }
+    // on or off belongs to the pack: without one the setting says nothing about this game
+    if ( !install.moviepack.empty() && !result.moviepack.empty() && lookup( "MOVIEPACK" ) == Kind_Saved )
+    {
+        result.saved.push_back( "MOVIEPACK " + result.moviepack );
+        result.machine.erase( std::remove( result.machine.begin(), result.machine.end(), std::string( "MOVIEPACK" ) ), result.machine.end() );
     }
     if ( install.utf8 )
     {
@@ -734,6 +742,80 @@ std::vector< CockpitFile > FindUserCockpits( std::string const & folder )
 }
 
 static std::string FileText( std::string const & path );
+
+// a picture or a model of a moviepack, by its name
+static bool IsMoviepackName( std::string const & entry )
+{
+    std::string const lower = Lower( entry );
+    for ( char const * ending : { ".png", ".jpg", ".jpeg", ".ase", ".mod" } )
+        if ( EndsWith( lower, ending ) )
+            return true;
+    return false;
+}
+
+// the files in folder, then those in its folders (the limits then leave out a player's spare files, not the pack's own)
+static void AddMoviepack( std::string const & folder, std::string const & prefix, int depth, long & bytes, std::vector< MoviepackFile > & found )
+{
+    DIR * dir = opendir( folder.c_str() );
+    if ( !dir )
+        return;
+    std::vector< std::string > names, folders;
+    while ( dirent * entry = readdir( dir ) )
+        names.push_back( entry->d_name );
+    closedir( dir );
+    std::sort( names.begin(), names.end() );
+
+    for ( std::string const & entry : names )
+    {
+        // the undo list has one path a line
+        if ( entry.empty() || entry[0] == '.' || HasControlBytes( entry ) )
+            continue;
+        std::string const path = folder + "/" + entry, name = prefix + entry;
+        if ( IsFolder( path ) )
+        {
+            if ( depth < 3 && !IsLink( path ) )
+                folders.push_back( entry );
+            continue;
+        }
+        if ( !IsMoviepackName( entry ) || int( found.size() ) >= moviepackFilesMax )
+            continue;
+        long const size = FileSize( path );
+        if ( size <= 0 || size > moviepackBytesMax || size > moviepackBytesAllMax - bytes )
+            continue;
+        std::string const lower = Lower( name );
+        if ( std::any_of( found.begin(), found.end(), [&]( MoviepackFile const & file ) { return Lower( file.name ) == lower; } ) )
+            continue;
+        bytes += size;
+        MoviepackFile file;
+        file.from = path;
+        file.name = name;
+        found.push_back( file );
+    }
+    for ( std::string const & entry : folders )
+        AddMoviepack( folder + "/" + entry, prefix + entry + "/", depth + 1, bytes, found );
+}
+
+std::vector< MoviepackFile > FindMoviepack( std::vector< std::string > const & folders )
+{
+    std::vector< MoviepackFile > found;
+    MoviepackFile settings;
+    settings.name = "settings.cfg";
+    for ( std::string const & folder : folders )
+    {
+        // an empty one counts: the game only looks if it is there
+        long const size = FileSize( folder + "/settings.cfg" );
+        if ( settings.from.empty() && size >= 0 && size <= configBytesMax )
+            settings.from = folder + "/settings.cfg";
+    }
+    if ( settings.from.empty() )
+        return found;
+
+    long bytes = 0;
+    for ( std::string const & folder : folders )
+        AddMoviepack( folder, std::string(), 0, bytes, found );
+    found.push_back( settings );
+    return found;
+}
 
 bool IsCockpitPath( std::string const & text )
 {
@@ -1145,6 +1227,8 @@ bool Inspect( std::string const & root, Install & install )
     // before the program folder's): the player's own files there, which a bind or the console INCLUDEs by name
     std::vector< std::string > userFolders = { root + "/var", root + "/config" };
     std::vector< std::string > programFolders;
+    // the user folder's moviepack goes before the program folder's (the old tPathData)
+    std::vector< std::string > moviepackFolders = { root + "/moviepack" };
 
 #ifdef WIN32
     // 0.2.8 and 0.2.9 read their textures from the program folder, and players put their own there, their .cfg files in its
@@ -1157,6 +1241,7 @@ bool Inspect( std::string const & root, Install & install )
             if ( FileTime( folder + name ) > 0 )
                 install.textures.push_back( folder + name );
         programFolders = { program + "/var", program + "/config" };
+        moviepackFolders.push_back( program + "/moviepack" );
     }
 #endif
 
@@ -1171,6 +1256,8 @@ bool Inspect( std::string const & root, Install & install )
 
     // 0.4's own HUD files: in resource/ and the downloaded ones in resource/automatic/
     install.cockpits = FindCockpits( root + "/resource" );
+
+    install.moviepack = FindMoviepack( moviepackFolders );
 
     // the name as the import keeps it (ReadLines), without its colours
     install.player = StripColors( CutName( FirstValue( install, "PLAYER_1" ) ) );

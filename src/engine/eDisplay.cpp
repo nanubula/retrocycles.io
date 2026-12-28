@@ -386,6 +386,10 @@ void eGrid::display_simple( int viewer,bool floor,
         su_FetchAndStoreSDLInput();
         int floorDetail = sr_floorDetail;
 
+        // a moviepack without the single texture: the floor would be black
+        if ( floorDetail == rFLOOR_TEXTURE && se_FloorTwoTexturesOnly() )
+            floorDetail = rFLOOR_TWOTEXTURE;
+
         // no multitexturing without alpha blending
         if ( !sr_alphaBlend && floorDetail > rFLOOR_TEXTURE )
             floorDetail = rFLOOR_TEXTURE;

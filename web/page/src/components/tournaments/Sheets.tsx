@@ -29,6 +29,10 @@ import { EMPTY_ROW, captainAfterRemove, captainRowOf, fillFromPrevious, pickInto
 export interface Player {
   name: string; // the name the player plays under
   guest: boolean; // a guest: after REGISTER, the save prompt
+  // the ways to sign in, for an event of accounts only: the platform's providers, and the start of one
+  // (called in the press itself, so its popup opens; null: the sign-in form). The page comes back here after it
+  providers?: { id: string; name: string }[];
+  onSignInWith?(provider: string | null): void;
   organizer?: boolean; // an account that organizes events (GET /v1/me canOrganise): the foot's ORGANIZERS
 }
 
@@ -146,6 +150,7 @@ const ERR: Record<string, PlainKey> = {
   paused: "f4a.err.paused",
   draft_roster: "f4a.err.draftRoster",
   claim_pending: "f4a.err.claimPending",
+  account_required: "s1.err.account",
   claim_request_open: "f4a.err.claimRequestOpen",
   no_claim_request: "f4a.err.noClaimRequest",
   failed: "tour.err.failed"

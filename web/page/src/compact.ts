@@ -50,7 +50,7 @@ export function touchPrimary(): boolean {
 // The embed (X's frame) is always small. A Discord Activity is compact on a phone (Discord's
 // own platform=mobile) or when its window is small (picture in picture, the call grid, a
 // narrow pane); on desktop it usually fills Discord's stage and gets the full view
-function compactNow(): boolean {
+export function compactNow(): boolean {
   const small = window.matchMedia?.(QUERY).matches ?? false;
   if (DISCORD) return DISCORD_PLATFORM !== "desktop" || small;
   return EMBED || small;

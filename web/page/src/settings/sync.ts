@@ -330,3 +330,82 @@ export function mergeBlobs(local: string, remote: string): string {
   for (const [k, v] of r.page) l.page.set(k, isListKey(k) ? mergeList(k, l.page.get(k) ?? null, v) : v);
   return render(l);
 }
+
+// ---- three ways ------------------------------------------------------------------------------
+
+// a list key's two values with the one both came from: what only one side changed, added or removed is taken from it; an
+// item both changed is this device's
+function mergeList3(key: string, base: string | null, local: string | null, remote: string | null): string | null {
+  if (local === base) return remote;
+  if (remote === base || remote === local) return local;
+  const b = new Map(listOf(base).map((x) => [x.id, JSON.stringify(x)]));
+  const l = new Map(listOf(local).map((x) => [x.id, x]));
+  const theirs = new Set(listOf(remote).map((x) => x.id));
+  const ours = listOf(remote)
+    .filter((x) => l.has(x.id) || b.get(x.id) !== JSON.stringify(x))
+    .map((x) => {
+      const mine = l.get(x.id);
+      return mine && JSON.stringify(mine) !== b.get(x.id) ? { ...mine, ...(x.n === undefined ? {} : { n: x.n }) } : x;
+    });
+  const added = [...l.values()].filter((x) => !theirs.has(x.id) && b.get(x.id) !== JSON.stringify(x));
+  return mergeList(key, JSON.stringify(added), JSON.stringify(ours));
+}
+
+// this device's settings and the account's, with the ones both had when they were last the same (base): a setting changed
+// here since then stays, every other one is the account's
+export function mergeThree(base: string, local: string, remote: string): string {
+  const b = read(base);
+  const l = read(local);
+  const r = read(remote);
+  const out: Settings = { engine: new Map(), page: new Map() };
+  const keyMap = [...r.engine.keys()].some((k) => k.startsWith("KEYBOARD "));
+  for (const k of new Set([...l.engine.keys(), ...r.engine.keys()])) {
+    const mine = l.engine.get(k);
+    const theirs = r.engine.get(k);
+    const key = k.startsWith("KEYBOARD ");
+    // (a setting gone here, not a key: this build does not know it, the account's stays)
+    let line = mine === b.engine.get(k) || (mine === undefined && !key) ? theirs : mine;
+    // the account has no line for it: a key is unbound there (keysRemovedBy), another setting is unknown to the device
+    // that sent it
+    if (line === undefined && theirs === undefined) {
+      const unbound = key && keyMap && !NOT_REMOVED_KEYS.has(Number(k.slice(9)));
+      if (!unbound) line = mine;
+    }
+    if (line !== undefined) out.engine.set(k, line);
+  }
+  for (const k of new Set([...l.page.keys(), ...r.page.keys()])) {
+    const mine = l.page.get(k) ?? null;
+    const theirs = r.page.has(k) ? r.page.get(k) ?? null : mine;
+    const was = b.page.get(k) ?? null;
+    out.page.set(k, isListKey(k) ? mergeList3(k, was, mine, theirs) : mine === was ? theirs : mine);
+  }
+  return render(out);
+}
+
+// this device's settings after expected was imported: as the game has them now, and expected's where they still read as
+// before (the desktop page's copy of the game's settings follows a moment later)
+export function afterImport(before: string, now: string, expected: string): string {
+  const b = read(before);
+  const n = read(now);
+  const e = read(expected);
+  for (const [k, v] of e.engine) {
+    if (n.engine.get(k) === b.engine.get(k) && !NOT_REMOVED_KEYS.has(Number(k.slice(9)))) n.engine.set(k, v);
+  }
+  for (const k of [...n.engine.keys()]) {
+    if (k.startsWith("KEYBOARD ") && !e.engine.has(k) && n.engine.get(k) === b.engine.get(k)) n.engine.delete(k);
+  }
+  return render(n);
+}
+
+// what this device and the account have in common after merged was applied here (local, afterImport): the
+// account's value where merged kept another one, so that one still counts as changed here
+export function sharedAfter(base: string, local: string, merged: string, remote: string): string {
+  const b = read(base);
+  const l = read(local);
+  const m = read(merged);
+  const r = read(remote);
+  for (const [k, v] of r.engine) if (m.engine.get(k) !== v) l.engine.set(k, v);
+  for (const k of [...l.engine.keys()]) if (!r.engine.has(k) && l.engine.get(k) !== b.engine.get(k)) l.engine.delete(k);
+  for (const [k, v] of r.page) if ((m.page.get(k) ?? null) !== v) l.page.set(k, v);
+  return render(l);
+}

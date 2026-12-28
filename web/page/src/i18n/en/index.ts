@@ -11,6 +11,7 @@ import { tournaments } from "./tournaments";
 import { history } from "./history";
 import { recent } from "./recent";
 import { fort4all } from "./fort4all";
+import { solo } from "./solo";
 
-export const EN = { ...common, ...home, ...connect, ...settings, ...profile, ...social, ...game, ...tournaments, ...history, ...recent, ...fort4all };
-export { common, home, connect, settings, profile, social, game, tournaments, history, recent, fort4all };
+export const EN = { ...common, ...home, ...connect, ...settings, ...profile, ...social, ...game, ...tournaments, ...history, ...recent, ...fort4all, ...solo };
+export { common, home, connect, settings, profile, social, game, tournaments, history, recent, fort4all, solo };

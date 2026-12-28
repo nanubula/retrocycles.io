@@ -132,6 +132,12 @@ public:
         s >> keysym;
         if (keysym>=0){
             tASSERT(keysym < SDLK_NEWLAST);
+#if !defined(DEDICATED) && SDL_VERSION_ATLEAST(2,0,0)
+            // the context menu key was 314 (SDL 1.2's Compose, which no key here is) in our clients until 0.9.24: a bind
+            // a player made with it goes on. WriteVal writes from the highest number down, so it wins over default.cfg's 319
+            if (keysym == SDLK_COMPOSE)
+                keysym = 319;
+#endif
             s >> in;
             if (uBindPlayer::IsKeyWord(in))
             {

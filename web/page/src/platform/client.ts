@@ -41,7 +41,7 @@ import type {
   RegionsResponse,
   SessionInfo
 } from "./types";
-import type { ClaimInfo, FreeAgentBody, HistoryPage, Invite, MatchJoin, MatchWatch, Me, MyEvents, MyTeam, PlayerInput, PlayerSearch, PreviousTeam, ReplayIndex, RoomPick, SignupBody, Team, TeamBody, TeamPage, TournamentDetail, TournamentList } from "./tournamentTypes";
+import type { ClaimInfo, FreeAgentBody, HistoryPage, Invite, MatchJoin, MatchWatch, Me, MyEvents, MyTeam, PlayerInput, PlayerSearch, PreviousTeam, ReplayIndex, RoomPick, SignupBody, DiscordMessagesState, Team, TeamBody, TeamPage, TournamentDetail, TournamentList } from "./tournamentTypes";
 import type { PasswordCheck } from "./linking";
 import type { ReplayShare, ServerSession, ServerSessionDetail } from "./recentModel";
 import type { ServerEntry } from "../aa/types";
@@ -1138,6 +1138,15 @@ export function getTronstatsClips(apiUrl: string): Promise<unknown> {
 // name_taken, closed
 export function signUp(apiUrl: string, slug: string, body: SignupBody): Promise<Me> {
   return call<Me>(apiUrl, "POST", tourPath(slug) + "/signups", { body, csrf: true });
+}
+
+// whether the Discord bot writes to me when a check-in opens; on sends a first message at once
+export function discordMessages(apiUrl: string): Promise<DiscordMessagesState> {
+  return call<DiscordMessagesState>(apiUrl, "GET", "/v1/me/discord-messages");
+}
+
+export function setDiscordMessages(apiUrl: string, on: boolean): Promise<DiscordMessagesState> {
+  return call<DiscordMessagesState>(apiUrl, "PUT", "/v1/me/discord-messages", { body: { wanted: on }, csrf: true });
 }
 
 // WITHDRAW, until the draft starts

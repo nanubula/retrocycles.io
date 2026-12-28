@@ -43,6 +43,8 @@ public:
     virtual void glFloorTexture_b()=0;
     virtual REAL GridSize()=0;
     virtual bool BlackSky()=0;
+    // the look has the two floor textures, but not the single one
+    virtual bool TwoTexturesOnly(){ return false; }
 };
 
 void se_glFloorColor(REAL alpha = 1, REAL intens = 1);
@@ -52,6 +54,7 @@ void se_glFloorTexture_b();
 
 REAL se_GridSize();
 bool se_BlackSky();
+bool se_FloorTwoTexturesOnly();
 void se_FloorColor(REAL& r, REAL& g, REAL &b);
 
 void se_MakeColorValid(REAL& r, REAL & g, REAL& b, REAL f);

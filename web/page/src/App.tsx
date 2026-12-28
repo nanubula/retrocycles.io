@@ -129,7 +129,7 @@ import { refreshServerGames, roomsRecord } from "./platform/playerReplays";
 import { ClipNote, CLIP_NOTE_MS } from "./components/ClipNote";
 import { clipNoteText } from "./platform/clipNote";
 import { clipsOffered } from "./clipViewer";
-import { fold, inMatchRoom, isFolded, nextMatchHere, panelOf, pickPanel, readyKey, type Folds, type Where } from "./platform/matchDay";
+import { fold, inMatchRoom, isFolded, matchOver, nextMatchHere, panelOf, pickPanel, readyKey, type Folds, type Where } from "./platform/matchDay";
 import { useMatchDay } from "./platform/useMatchDay";
 import { MatchReady, YourMatch, YourMatchChip, matchSub } from "./components/tournaments/YourMatch";
 import { ReadyCheck } from "./components/tournaments/ReadyCheck";
@@ -759,10 +759,11 @@ export function App() {
   const bareHome =
     !mode && !stageOpen && !inGame && !loading && !finding && !pendingJoin && !tourLink && !profile && !settingsUp &&
     !((sharedReplay || sharedClip || sharedMatch) && !sharedOpened.current) && (real === "scene" || real === "idle" || real === "disconnected");
-  // the year review is ready: said once on the grid behind the menu, then a cell in the status bar. Not to a new visitor
+  // the year review is ready: said once on the grid behind the menu, then a cell in the status bar. A new visitor gets the cell alone
   const [yearWho, setYearWho] = useState<{ handle: string | null; api: string | null } | null>(null);
   const year = useYearReady({
     who: EMBED || DISCORD ? null : yearWho, // (in another site's frame: nothing of it, the cell neither)
+    everyone: !EMBED && !DISCORD && platform.mode === "platform",
     bare: bareHome && phase === "ready" && !newsUp && !friendsUp && !cookieBanner && !EMBED && !DISCORD,
     grid: !!aa && !lowGraphics(aa)
   });
@@ -1169,7 +1170,11 @@ export function App() {
     [inGame, loading, mode, profile, serversPage]
   );
 
+  // a sign-in a tournament's sign-up asked for: once it is done the sheet closes, and the sign-up is there again
+  const signInReturns = useRef(false);
+
   const closeProfile = useCallback(() => {
+    signInReturns.current = false;
     // the name typed in the plate is kept (it commits on blur): Esc and a close keep it, as Enter does
     blurInside("profile");
     setProfileOpen(false);
@@ -4232,7 +4237,7 @@ export function App() {
     if (!tourRoom || !aa) return;
     return aa.on("console", (e: AaConsoleEvent) => setReadyLive((s) => readyStep(s, e.text, myNameRef.current)));
   }, [tourRoom, aa]);
-  const readyState = tourRoom ? readyLive : READY_OFF;
+  const readyState = tourRoom && !matchOver(matchDay.events, tourGame) ? readyLive : READY_OFF;
   const readyUp = inGame && readyState.phase !== "off" && !menuOpen && !profile && !authUp;
   const pressReady = useCallback(() => {
     if (aa?.chat("/ready")) setReadyLive(readyPressed);
@@ -5452,6 +5457,18 @@ export function App() {
         tourPlayer={{
           name: player.name,
           guest: platform.mode !== "platform" || !platform.user || platform.user.isGuest,
+          providers: platform.mode === "platform" ? platform.config.providers ?? [] : [],
+          onSignInWith: (provider) => {
+            signInReturns.current = true;
+            if (!provider || !onDesktop()) openProfile("signin");
+            // in the press itself: a popup opens only there
+            if (provider && !onDesktop()) profileRef.current?.signInWith(provider);
+            else if (provider) {
+              // the desktop client signs in in the player's browser; home shows its wait
+              openProfile();
+              window.setTimeout(() => profileRef.current?.signInWith(provider), 80);
+            }
+          },
           organizer: platform.mode === "platform" && !!platform.user && !platform.user.isGuest && platform.user.canOrganise === true
         }}
         onTourGo={(m) => {
@@ -5556,6 +5573,7 @@ export function App() {
         intent={accountLink}
         onIntentTaken={() => setAccountLink(null)}
         startView={profileStart}
+        onSignedIn={() => signInReturns.current && closeProfile()}
         onWantOpen={() => openProfile()}
         onClose={closeProfile}
         colour={plateColour}

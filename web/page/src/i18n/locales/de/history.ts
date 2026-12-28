@@ -50,6 +50,15 @@ export const history = {
   "hist.bestOf": "Best of {n}",
   "hist.bye": "Freilos",
   "hist.replay": "Replay",
+  "hist.stage.winners": "Gewinnerbaum",
+  "hist.round.winnersFinal": "Gewinnerfinale",
+  "hist.round.losersFinal": "Verliererfinale",
+  "hist.round.secondFinal": "Zweites Finale",
+  "hist.round.losers": "Verliererrunde {n}",
+  "hist.play": "Replay von {a} gegen {b} ansehen",
+  "hist.double.say": "Wer ein Match im Gewinnerbaum verliert, kommt in den Verliererbaum. Die Sieger der beiden Bäume spielen das Finale.",
+  "hist.double.point": "Zeige auf einen Namen, um ihm durch beide Bäume zu folgen.",
+  "hist.double.second": "{a} hatte vor dem ersten Finale nicht verloren, deshalb entschied ein zweites Finale.",
 
   // places
   "hist.place.champion": "Champion",
@@ -163,6 +172,7 @@ export const history = {
   "hist.rv.chatEmpty": "Noch kein Chat.",
   "hist.rv.team": "Team",
   "hist.rv.rounds": "Runden des Matches",
+  "hist.rv.allRounds": "Alle Runden anzeigen",
   "hist.rv.recShort": "A{n}",
   "hist.rv.roundSay": "{game}, Runde {n}",
   "hist.rv.roundSerial": "Runde {n}",

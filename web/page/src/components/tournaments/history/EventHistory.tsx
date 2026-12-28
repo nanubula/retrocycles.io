@@ -4,6 +4,7 @@
 // board; the team's page). The stage cells draw a knockout as a bracket (Knockout.tsx).
 import type { Match, TournamentDetail } from "../../../platform/tournamentTypes";
 import { finalMatchOf } from "../../../platform/tournamentRules";
+import { isSolo } from "../../../platform/solo";
 import { Icon } from "../../Icons";
 import { TeamMark } from "../parts";
 import { num, t } from "../../../i18n";
@@ -34,6 +35,7 @@ export function EventDay({ e, year = true }: { e: TournamentDetail; year?: boole
 
 export function HistoryOverview({ e, go, setTab }: { e: TournamentDetail; go(v: TourView): void; setTab(tab: string): void }) {
   const h = e.history!;
+  const solo = isSolo(e);
   const fin = finalMatchOf(e);
   const replays = replaySet(e);
   const counts = new Map(h.replays.map((r) => [r.matchId, r]));
@@ -70,7 +72,7 @@ export function HistoryOverview({ e, go, setTab }: { e: TournamentDetail; go(v: 
               <dd>{formatWord(e.formatLine)}</dd>
             </div>
             <div>
-              <dt>{t("hist.ev.teams")}</dt>
+              <dt>{t(solo ? "f4a.cell.players" : "hist.ev.teams")}</dt>
               <dd>{num(e.teams.filter((x) => !x.waiting).length)}</dd>
             </div>
             <div>
@@ -120,8 +122,8 @@ export function HistoryOverview({ e, go, setTab }: { e: TournamentDetail; go(v: 
         <h3 className="tn-h2" id="ev-source-h">
           {t("hist.ev.archive")}
         </h3>
-        <p className="tn-say">{t("hist.ev.sourceSay")}</p>
-        <p className="tn-say">{fromRecordings && fromRecordings >= h.teams.length ? t("hist.ev.rostersAll") : fromRecordings ? t("hist.ev.rostersSay", { n: fromRecordings }) : t("hist.ev.rostersBoard")}</p>
+        <p className="tn-say">{t(solo ? "s1.hist.source" : "hist.ev.sourceSay")}</p>
+        {!solo && <p className="tn-say">{fromRecordings && fromRecordings >= h.teams.length ? t("hist.ev.rostersAll") : fromRecordings ? t("hist.ev.rostersSay", { n: fromRecordings }) : t("hist.ev.rostersBoard")}</p>}
         {h.dateDoubtful && (
           <p className="tn-note ev-doubt">
             <Icon name="info" className="tn-flag-icon" />
@@ -132,7 +134,7 @@ export function HistoryOverview({ e, go, setTab }: { e: TournamentDetail; go(v: 
           </p>
         )}
         {h.note && <p className="tn-hint">{h.note}</p>}
-        {h.source && <p className="tn-hint ev-src">{t("hist.ev.sourcePage", { page: h.source })}</p>}
+        {h.source && !solo && <p className="tn-hint ev-src">{t("hist.ev.sourcePage", { page: h.source })}</p>}
       </aside>
     </div>
   );
@@ -142,6 +144,27 @@ export function HistoryTeams({ e, go }: { e: TournamentDetail; go(v: TourView): 
   const h = e.history!;
   const placeOf = new Map(h.teams.map((x) => [x.teamId, x.place]));
   const teams = [...e.teams].sort((a, b) => (placeOf.get(a.id) ?? 99) - (placeOf.get(b.id) ?? 99));
+  if (isSolo(e))
+    return (
+      <section className="tn-sec">
+        <h3 className="tn-h">
+          {t("f4a.cell.players")}
+          <span className="tn-h-count">{num(teams.length)}</span>
+        </h3>
+        <ol className="tn-team-list">
+          {teams.map((x) => {
+            const place = placeOf.get(x.id) ?? null;
+            return (
+              <li key={x.id}>
+                <TeamMark team={x} size="s" />
+                <span className="tn-team-name">{x.name}</span>
+                {place !== null && <span className={"tn-flag" + (place === 1 ? " s1-first" : "")}>{place === 1 ? t("hist.place.champion") : place === 2 ? t("hist.place.final") : t("hist.place.n", { n: place })}</span>}
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+    );
   return (
     <div className="tn-team-cards ev-teams">
       {teams.map((x) => {

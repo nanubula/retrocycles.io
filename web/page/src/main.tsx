@@ -23,6 +23,7 @@ import "./styles/replays.css";
 import "./styles/tournaments.css";
 import "./styles/history.css";
 import "./styles/fort4all.css";
+import "./styles/solo.css";
 import "./styles/replay.css";
 import "./styles/training.css";
 import "./styles/embed.css";

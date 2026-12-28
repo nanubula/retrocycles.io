@@ -36,3 +36,29 @@ test("the chat and the scores say what page and modern are", () => {
   assert.equal(at("interface-chat").hint, "settings.row.interface-chat.hint");
   assert.equal(at("interface-scores").hint, "settings.row.interface-play.hint");
 });
+
+test("vsync is the desktop client's row beside the frame cap: on, off, driver's choice, off by default", () => {
+  const vsync = at("vsync");
+  assert.equal(vsync.kind, "segment");
+  if (vsync.kind !== "segment") return;
+  assert.equal(vsync.name, "ARMAGETRON_VSYNC");
+  assert.equal(vsync.desktopOnly, true);
+  assert.equal(vsync.def, "2");
+  assert.equal(vsync.deskDef, "2");
+  assert.deepEqual(
+    vsync.options.map((o) => ["value" in o ? o.value : "", "label" in o ? t(o.label) : ""]),
+    [
+      ["0", "on"],
+      ["2", "off"],
+      ["1", "driver's choice"]
+    ]
+  );
+  for (const word of ["vsync", "vertical sync"]) assert.ok(vsync.keywords?.includes(word), word);
+  // in the frame rate's group, before the cap; the cap hides only for "on"
+  const group = ALL_ROWS.find((p) => p.row.id === "vsync")!.group;
+  const ids = group.rows.map((r) => r.id);
+  assert.ok(ids.indexOf("vsync") >= 0 && ids.indexOf("vsync") < ids.indexOf("max-fps"));
+  const when = at("max-fps").deskShowWhen!;
+  const capShown = (v: string) => (v === when.value) !== !!when.not;
+  assert.deepEqual(vsync.options.map((o) => capShown(o.value)), [false, true, true]);
+});

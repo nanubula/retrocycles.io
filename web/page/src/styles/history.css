@@ -266,19 +266,24 @@
   border-top: 1px solid var(--cell-line);
 }
 
-/* a match box as a button */
-button.tn-box {
+/* a match box (.tn-box) with its button: the sides open the match, the play button its replay */
+.ko-box { display: flex; }
+.ko-open {
   display: block;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 0;
+  background: none;
   margin: 0;
   padding: 0;
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
-button.tn-box:hover { border-color: var(--ink-quiet); }
-button.tn-box:focus-visible { outline: 2px solid var(--trail); outline-offset: 2px; }
+button.ko-open { cursor: pointer; }
+.ko-box:has(button.ko-open:hover) { border-color: var(--ink-quiet); }
+button.ko-open:focus-visible { outline: 2px solid var(--trail); outline-offset: 2px; }
 .ko-box .tn-box-row { display: flex; }
 .ko-box.is-off { opacity: 0.55; }
 .ko-foot {
@@ -293,7 +298,6 @@ button.tn-box:focus-visible { outline: 2px solid var(--trail); outline-offset: 2
   letter-spacing: 0.14em;
   text-transform: uppercase;
 }
-.ko-rep { display: inline-flex; align-items: center; gap: calc(6 * var(--u)); margin-left: auto; color: var(--ink-rest); }
 .ko-rep-icon { width: calc(11 * var(--u)); height: calc(11 * var(--u)); }
 
 /* a schedule card that opens its match */
@@ -302,18 +306,27 @@ button.tn-box:focus-visible { outline: 2px solid var(--trail); outline-offset: 2
 .tn-card-open:focus-visible { outline: 2px solid var(--trail); outline-offset: 2px; }
 .tn-card:has(.tn-card-open:hover) { border-color: var(--ink-quiet); }
 .tn-card-rep {
+  position: relative; /* over the card's own button */
   grid-column: 2 / 5;
+  justify-self: center;
+  min-height: calc(32 * var(--u));
+  margin: 0 0 calc(8 * var(--u));
+  border: 0;
+  background: none;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: calc(6 * var(--u));
-  padding: 0 0 calc(10 * var(--u));
+  padding: 0 calc(12 * var(--u));
   color: var(--ink-rest);
-  font-size: calc(12 * var(--u));
+  font-size: calc(13 * var(--u));
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
 }
+.tn .tn-card-rep:hover { color: var(--trail); }
+.tn-card-rep:focus-visible { outline: 2px solid var(--trail); outline-offset: -2px; }
 
 /* ---- a past event's parts -------------------------------------------------------------------- */
 

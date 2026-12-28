@@ -6,6 +6,7 @@
 // until then the final's start time, else the event's (no game carries a time of its own).
 import type { Match, TeamRef, TournamentDetail, TournamentList, TournamentSummary } from "./tournamentTypes";
 import { finalStageOf, isPlayoff } from "./tournamentRules.ts";
+import { isSolo, playerFaces } from "./solo.ts";
 
 export const WINNERS_WINDOW = 72 * 3600; // seconds after the final
 // a list entry has no final: an event without finishedAt is a candidate this long after its start
@@ -16,7 +17,8 @@ export interface Winners {
   slug: string;
   event: string; // "Ladle 183"
   champion: TeamRef;
-  roster: { name: string; sub: boolean }[];
+  roster: { name: string; sub: boolean }[]; // none for a player who plays alone
+  faces: ReadonlyMap<string, string> | null; // a 1v1 event: the players' pictures (solo.ts playerFaces); null: teams
   opponent: TeamRef | null; // the final's other side
   series: [number, number] | null; // the champion's first: [2, 1]
   games: [number, number][]; // each game, the champion's score first
@@ -67,7 +69,8 @@ export function winnersOf(e: TournamentDetail, now: number): Winners | null {
     slug: e.slug,
     event: e.name,
     champion: c,
-    roster: team ? [...team.roster].sort((x, y) => Number(x.role === "sub") - Number(y.role === "sub")).map((r) => ({ name: r.name, sub: r.role === "sub" })) : [],
+    faces: isSolo(e) ? playerFaces(e.signups, e.teams) : null,
+    roster: team && !isSolo(e) ? [...team.roster].sort((x, y) => Number(x.role === "sub") - Number(y.role === "sub")).map((r) => ({ name: r.name, sub: r.role === "sub" })) : [],
     opponent: fin ? (first === "a" ? fin.b : fin.a) : null,
     series: fin ? mine(fin.seriesA, fin.seriesB) : null,
     games: fin ? fin.games.filter((g) => g.state === "done").map((g) => mine(g.scoreA, g.scoreB)) : [],

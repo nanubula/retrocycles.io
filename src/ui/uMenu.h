@@ -125,6 +125,8 @@ public:
 
     //! returns whether there is currently an active menu
     static bool MenuActive();
+    //! how many menus were left since the start
+    static int MenusLeft();
 protected:
     //! handles a key press
     virtual void HandleEvent( SDL_Event event );

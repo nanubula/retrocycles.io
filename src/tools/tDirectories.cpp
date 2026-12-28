@@ -747,6 +747,19 @@ bool tPath::Open    ( std::ofstream& f,
     return ( f && f.good() );
 }
 
+bool tPath::MoveInPlace( tString const & from, tString const & to )
+{
+#ifdef WIN32
+    return MoveFileExA( from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH ) != 0;
+#else
+    // a link stays a link: only its target would be replaced
+    struct stat info;
+    if ( lstat( to, &info ) == 0 && !S_ISREG( info.st_mode ) )
+        return false;
+    return rename( from, to ) == 0;
+#endif
+}
+
 tString tPath::GetReadPath   ( const char* filename   ) const
 {
     if ( !tPath::IsValidPath( filename ) )

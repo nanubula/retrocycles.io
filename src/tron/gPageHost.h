@@ -46,6 +46,8 @@ std::string const & gPageHostError();
 void gPageHostPost( std::string const & text );
 //! shown over the game, or taken away from the window entirely (no cost while hidden)
 void gPageHostSetVisible( bool visible );
+//! the player only watches: a fullscreen window that grew for the page keeps its size when the page hides (Windows)
+void gPageHostKeepSize( bool keep );
 //! keys and mouse to the page (true) or to the game
 void gPageHostSetInput( bool page );
 //! the mouse to the page while the keys stay with the game (a choice over a running game, the team bar); the input

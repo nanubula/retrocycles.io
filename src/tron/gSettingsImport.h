@@ -38,6 +38,7 @@ struct gSettingsImportCounts
     std::string version;
     int settings = 0, keys = 0, secrets = 0, machine = 0, unknown = 0, copied = 0;
     int cockpits = 0; //!< the 0.4 HUD files among the copied ones
+    int moviepack = 0; //!< the moviepack's files among the copied ones
 };
 
 //! imports the install found at `root`
@@ -53,5 +54,10 @@ namespace tSettingsImport { struct Install; }
 //! copies the install's own 0.4 HUD files into the cockpit folder (cCockpitImportedFolder), by their names, never over a
 //! file that is there; each copy goes on the undo list. copied gets the names copied, kept those of the files there already.
 void gSettingsImportCopyCockpits( tSettingsImport::Install const & install, std::vector< std::string > & copied, std::vector< std::string > & kept );
+
+//! copies the install's moviepack into moviepack/ in the user data folder, never over a file that is there; each copy goes on
+//! the undo list. A pack that is there already stays as it is, and nothing is copied. copied gets the names copied, kept what
+//! stayed and is not the same. The game shows the pack at once.
+void gSettingsImportCopyMoviepack( tSettingsImport::Install const & install, std::vector< std::string > & copied, std::vector< std::string > & kept );
 
 #endif

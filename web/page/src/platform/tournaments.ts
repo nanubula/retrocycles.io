@@ -10,7 +10,7 @@ import { platformState } from "./session";
 import type { PlatformState } from "./types";
 import { chatLines } from "./history";
 import { readPack, type ReplayPack } from "./replayPack";
-import type { ChatLine, ClaimInfo, FreeAgentBody, HistoryPage, Match, MatchJoin, MyEvents, MyTeam, PlayerHit, PlayerInput, PreviousTeam, ReplayIndex, RoomPick, SignupBody, Team, TeamBody, TeamPage, TournamentDetail, TournamentList, TournamentSummary } from "./tournamentTypes";
+import type { ChatLine, ClaimInfo, FreeAgentBody, HistoryPage, Match, MatchJoin, MyEvents, MyTeam, PlayerHit, PlayerInput, PreviousTeam, ReplayIndex, RoomPick, SignupBody, DiscordMessagesState, Team, TeamBody, TeamPage, TournamentDetail, TournamentList, TournamentSummary } from "./tournamentTypes";
 import { currentLang, t } from "../i18n";
 import { isBye } from "./tournamentRules";
 import { EMBED, pageRoot } from "../links";
@@ -69,6 +69,8 @@ export interface TourSource {
   // a players event: SIGN UP, WITHDRAW, CHECK IN (or taken back), THAT'S ME on a sign-up the organizer
   // added, and a captain's pick
   signUp(slug: string, body: SignupBody): Promise<void>;
+  discordMessages(): Promise<DiscordMessagesState>; // the Discord bot's messages about the check-in
+  setDiscordMessages(on: boolean): Promise<DiscordMessagesState>;
   withdraw(slug: string): Promise<void>;
   signupCheckIn(slug: string, on: boolean): Promise<void>;
   claimSignup(slug: string, id: string): Promise<void>;
@@ -137,6 +139,8 @@ export const LIVE_SOURCE: TourSource = {
   invite: (slug, teamId, id) => api.inviteFreeAgent(apiUrl(), slug, teamId, id).then(done),
   answer: (slug, id, accept) => api.answerInvite(apiUrl(), slug, id, accept).then(done),
   signUp: (slug, body) => signup(api.signUp(apiUrl(), slug, body)).then(done),
+  discordMessages: () => api.discordMessages(apiUrl()),
+  setDiscordMessages: (on) => api.setDiscordMessages(apiUrl(), on),
   withdraw: (slug) => api.withdrawSignup(apiUrl(), slug).then(done),
   signupCheckIn: (slug, on) => api.checkInSignup(apiUrl(), slug, on).then(done),
   claimSignup: (slug, id) => api.claimSignup(apiUrl(), slug, id).then(done),

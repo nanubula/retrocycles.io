@@ -1105,10 +1105,15 @@ public:
         REAL objectZ = 1.5;
         if ( camera_ )
             objectZ = camera_->CenterCamZ() * 2;
-        REAL heightLimit = .5 * ( .5 * zLimit_ * time + objectZ * ( 1 - time ) );
+        REAL const sightLimit = .5 * zLimit_ * time + objectZ * ( 1 - time );
+        REAL const heightLimit = .5 * sightLimit;
+
+        // the low limit is for walls that get lowered. A camera that is moved instead must not mind the walls it looks
+        // over: at the low limit every cycle trail counts, and the player's own trail throws the smart camera about
+        REAL const obstacleLimit = lowerWall_ ? heightLimit * .5f : sightLimit;
 
         // exit early if the wall does not obstruct view
-        if ( moved_ || !w || !owned->EdgeIsDangerous( w, time, alpha ) || w->Height() <= heightLimit * .5 )
+        if ( moved_ || !w || !owned->EdgeIsDangerous( w, time, alpha ) || w->Height() <= obstacleLimit )
             return;
 
         // project camera position a bit to the other side of the wall:

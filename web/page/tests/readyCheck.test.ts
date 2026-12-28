@@ -14,6 +14,18 @@ test("the room's start line opens the check; everybody ready, a forced start or 
   assert.equal(readyStep(on, "No ready check is running.").phase, "off");
 });
 
+test("a warm-up is a ready check too, with the rooms' newer words; its end closes it", () => {
+  const warm = run(["Warm-up: play, nothing counts. Type /ready or /admin ready when you are ready for the match."]);
+  assert.equal(warm.phase, "check");
+  assert.equal(run(["Ready check: type /ready or /admin ready when you are ready to play."]).phase, "check");
+  assert.equal(readyStep(warm, "Everybody is ready. The match starts.").phase, "off");
+  assert.equal(readyStep(warm, "The organizer started the match.").phase, "off");
+  assert.equal(readyStep(warm, "Warm-up: play, nothing counts. No match is set for this room yet.").phase, "off");
+  const s = readyStep(warm, "Type /ready or /admin ready  Ready 0/2  Waiting for ben, ann", "ann");
+  assert.deepEqual(s, { phase: "check", mine: false, ready: 0, total: 2, waiting: ["ben", "ann"], more: 0 });
+  assert.equal(run(["Kestrel: Warm-up: play, nothing counts. Type /ready when you are ready for the match."]).phase, "off");
+});
+
 test("a pause holds with its reason; a ready check after it opens the check", () => {
   const p = run(["The organiser paused the match: a player lost the connection."]);
   assert.deepEqual(p, { phase: "paused", reason: "a player lost the connection" });

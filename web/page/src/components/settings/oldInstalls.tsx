@@ -22,8 +22,10 @@ export function OldInstallList({ onImported }: { onImported(): void }) {
 
   if (!found) return null;
   const busy = step.kind === "busy";
-  // the HUD files the import copied, said apart from the .cfg files and textures
+  // the HUD files and the moviepack the import copied, said apart from the .cfg files and textures
   const hudFiles = step.kind === "done" ? Math.min(step.done.cockpits ?? 0, step.done.copied) : 0;
+  const packFiles = step.kind === "done" ? Math.min(step.done.moviepack ?? 0, step.done.copied - hudFiles) : 0;
+  const otherFiles = step.kind === "done" ? step.done.copied - hudFiles - packFiles : 0;
   const canUndo = (found.undo || step.kind === "done") && step.kind !== "undone";
 
   const run = (root: string) => {
@@ -70,8 +72,9 @@ export function OldInstallList({ onImported }: { onImported(): void }) {
       {step.kind === "done" && (
         <div className="st-old-done" role="status">
           <p className="st-old-said">{t("settings.old.done", { settings: num(step.done.settings), keys: num(step.done.keys), version: step.done.version })}</p>
-          {step.done.copied - hudFiles > 0 && <p className="pf-say">{t("settings.old.copied", { n: step.done.copied - hudFiles })}</p>}
+          {otherFiles > 0 && <p className="pf-say">{t("settings.old.copied", { n: otherFiles })}</p>}
           {hudFiles > 0 && <p className="pf-say">{t("settings.old.copied-hud", { n: hudFiles })}</p>}
+          {packFiles > 0 && <p className="pf-say">{t("settings.old.copied-moviepack")}</p>}
           <p className="pf-say">{t("settings.old.skipped", { secrets: num(step.done.secrets), machine: num(step.done.machine), unknown: num(step.done.unknown) })}</p>
         </div>
       )}

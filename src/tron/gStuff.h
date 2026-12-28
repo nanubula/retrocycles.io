@@ -61,6 +61,10 @@ extern bool sr_ZTrick;     // Quake-Style z-buffer trick: do
 
 extern bool sg_moviepackInstalled; // do we have the mp on disk?
 extern bool sg_moviepackUse;       // do we use it?
+extern bool sg_moviepackTwoTextureFloor; // it has floor_a.png and floor_b.png, but no floor.png
+
+// looks for the moviepack on disk: at the start, and after the settings import copied one in
+void sg_FindMoviePack();
 
 bool sg_MoviePack();
 

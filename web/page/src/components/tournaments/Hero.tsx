@@ -13,11 +13,17 @@ import { Icon } from "../Icons";
 import { EventName, LiveMark, StateChip, TeamMark, modeWord } from "./parts";
 import { t } from "../../i18n";
 import { finalMatchOf } from "../../platform/tournamentRules";
+import { isSolo } from "../../platform/solo";
 import { EventDay } from "./history/EventHistory";
 
 // the art while an event has none of its own: the attract scene's opening frame (public/poster),
 // the game's own render
 export const FALLBACK_ART = "/poster/scene.webp";
+
+// the platform sends a 1v1 event's kicker in English; its format has a word in every language
+function kickerOf(e: TournamentSummary): string {
+  return isSolo(e) && e.format?.kind === "single_elimination" ? t("s1.fact.single") : e.kicker;
+}
 
 // the event's art (a root-relative upload is the platform API's), else the fallback
 export function artOf(e: Pick<TournamentSummary, "keyArtUrl" | "thumbUrl">, thumb = false): string {
@@ -111,7 +117,7 @@ function Upcoming({ e, now, quietLive, due, draft = null }: { e: TournamentSumma
       <>
         <p className="tn-kicker">
           <span className="tn-rule" aria-hidden="true" />
-          <span className="tn-kicker-text">{e.kicker}</span>
+          <span className="tn-kicker-text">{kickerOf(e)}</span>
           {draft.live ? <LiveMark tag text={t("f4a.chip.draftLive")} /> : <span className="tn-chip">{t("f4a.chip.draftPaused")}</span>}
         </p>
         <h1 className="tn-title" id="tn-hero-title">
@@ -140,7 +146,7 @@ function Upcoming({ e, now, quietLive, due, draft = null }: { e: TournamentSumma
       <>
         <p className="tn-kicker">
           <span className="tn-rule" aria-hidden="true" />
-          <span className="tn-kicker-text">{e.kicker}</span>
+          <span className="tn-kicker-text">{kickerOf(e)}</span>
           <StateChip state={e.state} startsAt={e.startsAt} />
         </p>
         <h1 className="tn-title" id="tn-hero-title">
@@ -161,7 +167,7 @@ function Upcoming({ e, now, quietLive, due, draft = null }: { e: TournamentSumma
     <>
       <p className="tn-kicker">
         <span className="tn-rule" aria-hidden="true" />
-        <span className="tn-kicker-text">{e.kicker}</span>
+        <span className="tn-kicker-text">{kickerOf(e)}</span>
         <StateChip state={e.state} quiet={quietLive} startsAt={e.startsAt} />
       </p>
       <h1 className="tn-title" id="tn-hero-title">
@@ -207,7 +213,7 @@ function Champion({ e }: { e: TournamentSummary | TournamentDetail }) {
       <p className="tn-kicker">
         <span className="tn-rule is-gold" aria-hidden="true" />
         <Icon name="crown" className="tn-crown" />
-        <span className="tn-kicker-text">{t("tour.hero.champions", { name: e.name })}</span>
+        <span className="tn-kicker-text">{t(isSolo(e) ? "s1.hero.champion" : "tour.hero.champions", { name: e.name })}</span>
       </p>
       <div className="tn-champ">
         <TeamMark team={c} size="xl" />
@@ -243,7 +249,7 @@ function Champion({ e }: { e: TournamentSummary | TournamentDetail }) {
           ))}
         </ol>
       )}
-      {team && (
+      {team && !isSolo(e) && (
         <ul className="tn-champ-roster" aria-label={t("tour.teams.roster")}>
           {team.roster.map((r) => (
             <li key={r.id}>{r.name}</li>

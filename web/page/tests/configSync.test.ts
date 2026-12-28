@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createConfigSync, PUT_AFTER_MS } from "../src/settings/configSync.ts";
 import type { Read, SyncDeps, Write } from "../src/settings/configSync.ts";
-import { buildBlob, SYNC_STATE_KEY } from "../src/settings/sync.ts";
+import { buildBlob, mergeThree, parseBlob, SYNC_STATE_KEY } from "../src/settings/sync.ts";
 
 const DEVICE_EXPORT = [
   "PLAYER_1 Kid",
@@ -522,4 +522,100 @@ test("an account blob with no keys at all unbinds nothing", async () => {
   const r = rig({ gets: [{ status: "ok", text: noKeys, version: 4 }] });
   await createConfigSync(r.deps).start();
   assert.doesNotMatch(r.calls.imported[0], /NONE/);
+});
+
+// ---- a setting changed here stays (players' reports) -------------------------------------------------------
+
+const Z = (height: string, back: string) => DEVICE_EXPORT + `\nZONE_HEIGHT ${height}\nCAMERA_GLANCE_BACK ${back}`;
+// what importConfig was given last, as name -> value
+const taken = (r: ReturnType<typeof rig>) => Object.fromEntries((r.calls.imported.at(-1) ?? "").trim().split("\n").map((l) => [l.split(" ")[0], l.split(" ").slice(1).join(" ")]));
+// a device that has synced `text` as version 1
+async function syncedWith(text: string) {
+  const r = rig();
+  r.setExport(text);
+  const s = createConfigSync(r.deps);
+  await s.start();
+  return { r, s };
+}
+
+test("a save whose answer was lost, then a change in the game: the change stays and is sent", async () => {
+  const { r, s } = await syncedWith(Z("5", "6"));
+  r.setExport(Z("0.3", "6"));
+  r.holdNextPut();
+  void s.flush(true); // the page closes for the game: the account takes it, nobody hears so
+  s.stop();
+  const sent = r.calls.put.at(-1)!.text;
+  // in the game: the glance changed, and the zones back as they were first
+  const back = rig({ gets: [{ status: "ok", text: sent, version: 2 }], state: r.state() });
+  back.setExport(Z("5", "20"));
+  await createConfigSync(back.deps).start();
+  assert.equal(back.calls.imported.length, 0);
+  back.fire();
+  await tick();
+  assert.equal(back.calls.put.length, 1);
+  assert.equal(back.calls.put[0].version, 2);
+  assert.match(back.calls.put[0].text, /ZONE_HEIGHT 5\n/);
+  assert.match(back.calls.put[0].text, /CAMERA_GLANCE_BACK 20\n/);
+});
+
+test("saved elsewhere since: what changed here stays and is sent, the rest is the account's, also a key unbound there", async () => {
+  const { r } = await syncedWith(Z("5", "6") + "\nKEYBOARD 98 PLAYER_BIND CHAT 1");
+  const theirs = buildBlob(Z("5", "7").replace("COLOR_R_1 15", "COLOR_R_1 4"), {});
+  const pc = rig({ gets: [{ status: "ok", text: theirs, version: 2 }], state: r.state() });
+  pc.setExport(Z("0.3", "6") + "\nKEYBOARD 98 PLAYER_BIND CHAT 1");
+  await createConfigSync(pc.deps).start();
+  assert.equal(taken(pc).ZONE_HEIGHT, "0.3");
+  assert.equal(taken(pc).CAMERA_GLANCE_BACK, "7");
+  assert.equal(taken(pc).COLOR_R_1, "4");
+  assert.match(pc.calls.imported.at(-1)!, /KEYBOARD 98 PLAYER_BIND NONE 1/);
+  assert.equal(pc.timers.size, 1);
+});
+
+test("a conflict: the setting changed here wins over the account's old one", async () => {
+  const theirs = buildBlob(Z("5", "7"), {});
+  const { r, s } = await syncedWith(Z("5", "6"));
+  r.deps.get = async () => ({ status: "ok", text: theirs, version: 2 });
+  let n = 0;
+  const put = r.deps.put;
+  r.deps.put = async (t, v, k) => (n++ === 0 ? (await put(t, v, k), { status: "conflict", version: 2 }) : put(t, v, k));
+  r.setExport(Z("0.3", "6"));
+  s.changed();
+  r.fire();
+  await tick();
+  assert.equal(taken(r).ZONE_HEIGHT, "0.3");
+  assert.match(r.calls.put.at(-1)!.text, /ZONE_HEIGHT 0\.3\n/);
+  assert.match(r.calls.put.at(-1)!.text, /CAMERA_GLANCE_BACK 7\n/);
+});
+
+test("the desktop page still reads the old values right after an import: they do not count as changed here", async () => {
+  const HUD = { "rc.hudStyle": "classic" }; // the rig's own
+  const { r } = await syncedWith(Z("5", "6"));
+  const pc = rig({ gets: [{ status: "ok", text: buildBlob(Z("5", "7"), HUD), version: 2 }], state: r.state() });
+  pc.setExport(Z("5", "6")); // the rig never changes it on an import: the copy lags
+  await createConfigSync(pc.deps).start();
+  const later = rig({ gets: [{ status: "ok", text: buildBlob(Z("5", "9"), HUD), version: 3 }], state: pc.state() });
+  later.setExport(Z("5", "7")); // the copy has caught up
+  await createConfigSync(later.deps).start();
+  assert.equal(taken(later).CAMERA_GLANCE_BACK, "9");
+  assert.equal(later.timers.size, 0);
+});
+
+test("profiles: one changed here, one deleted there, one added on each side", async () => {
+  const list = (...items: Array<[string, string]>) => JSON.stringify(items.map(([id, name]) => ({ id, name })));
+  const page = (v: string) => ({ "rc.profiles": v });
+  const base = buildBlob("", page(list(["a", "A"], ["b", "B"])));
+  const local = buildBlob("", page(list(["a", "A2"], ["b", "B"], ["c", "C"])));
+  const remote = buildBlob("", page(list(["a", "A"], ["d", "D"])));
+  const merged = parseBlob(mergeThree(base, local, remote)).page["rc.profiles"]!;
+  assert.deepEqual((JSON.parse(merged) as Array<{ name: string }>).map((x) => x.name).sort(), ["A2", "C", "D"]);
+});
+
+test("only the account signed in last keeps its settings' text in the browser", async () => {
+  const { r } = await syncedWith(Z("5", "6"));
+  const other = rig({ state: r.state() });
+  other.deps.userId = "u2";
+  await createConfigSync(other.deps).start();
+  const users = JSON.parse(other.state()!).users;
+  assert.equal(users.u1.t, undefined);
+  assert.equal(typeof users.u2.t, "string");
 });

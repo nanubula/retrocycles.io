@@ -50,6 +50,15 @@ export const history = {
   "hist.bestOf": "Bo{n}",
   "hist.bye": "Wolny los",
   "hist.replay": "Powtórka",
+  "hist.stage.winners": "Drabinka wygranych",
+  "hist.round.winnersFinal": "Finał wygranych",
+  "hist.round.losersFinal": "Finał przegranych",
+  "hist.round.secondFinal": "Drugi finał",
+  "hist.round.losers": "Runda przegranych {n}",
+  "hist.play": "Obejrzyj powtórkę: {a} przeciw {b}",
+  "hist.double.say": "Przegrany meczu w drabince wygranych przechodzi do drabinki przegranych. Zwycięzcy obu drabinek grają w finale.",
+  "hist.double.point": "Wskaż nazwę, aby śledzić ją w obu drabinkach.",
+  "hist.double.second": "Przed pierwszym finałem strona {a} nie miała porażki, dlatego zwycięzcę wyłonił drugi finał.",
 
   // places
   "hist.place.champion": "Mistrz",
@@ -163,6 +172,7 @@ export const history = {
   "hist.rv.chatEmpty": "Nie ma jeszcze czatu.",
   "hist.rv.team": "Drużyna",
   "hist.rv.rounds": "Rundy meczu",
+  "hist.rv.allRounds": "Pokaż wszystkie rundy",
   "hist.rv.recShort": "N{n}",
   "hist.rv.roundSay": "{game}, runda {n}",
   "hist.rv.roundSerial": "Runda {n}",

@@ -988,6 +988,21 @@ static bool LocalTeamless( bool evenWatching = false )
     return state == gBrowser_Syncing;
 }
 
+// in a game with nobody at this computer on a team, now or next round. A player whose cycle is gone still has a team: the
+// window must not change at each death and each new round
+static bool OnlyWatching()
+{
+    if ( !InGame() )
+        return false;
+    for ( int i = 0; i < se_PlayerNetIDs.Len(); ++i )
+    {
+        ePlayerNetID const * p = se_PlayerNetIDs( i );
+        if ( p && p->Owner() == sn_myNetID && p->IsHuman() && ( p->CurrentTeam() || p->NextTeam() ) )
+            return false;
+    }
+    return true;
+}
+
 // the server's "Waiting for real players..." in the center of the screen: it counts the players on teams, so a player
 // who is on none yet reads that the server is empty. While the page has the login or the teams up, or the player is on
 // no team (also while a full screen message makes everyone watch), the line does not show (the console line, "only spectators online", stays)
@@ -1148,6 +1163,7 @@ static void ApplyInterface()
         gPageHostSetFullscreen( sg.fullscreenTold );
     }
 
+    gPageHostKeepSize( OnlyWatching() );
     if ( visible != sg.visible )
     {
         sg.visible = visible;
@@ -1598,6 +1614,11 @@ static std::string BugInfoJson()
     int const release = gDesktopUpdateRelease();
     nlohmann::json info = { { "lines", lines }, { "gpu", std::string( static_cast< char const * >( gl_renderer ) ) } };
     info["release"] = release > 0 ? nlohmann::json( "desktop." + std::to_string( release ) ) : nlohmann::json();
+    // what caps the frames: the rate of the display the window is on, and the swap interval in use (VSYNC 1 leaves it to
+    // the driver, whose own vsync SDL may not report)
+    int interval = 0;
+    bool const intervalKnown = sr_SwapIntervalNow( interval );
+    info["screen"] = { { "refreshHz", sr_WindowRefreshRate() }, { "swapInterval", intervalKnown ? nlohmann::json( interval ) : nlohmann::json() } };
     return info.dump( -1, ' ', false, nlohmann::json::error_handler_t::replace );
 }
 
@@ -1778,7 +1799,7 @@ static void Receive( std::string const & text )
         if ( scene )
             gBrowserScene( scene );
         PushChanges( "" );
-        Post( "_importDone", nlohmann::json( { { "ok", c.ok }, { "version", c.version }, { "settings", c.settings }, { "keys", c.keys }, { "secrets", c.secrets }, { "machine", c.machine }, { "unknown", c.unknown }, { "copied", c.copied }, { "cockpits", c.cockpits } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) );
+        Post( "_importDone", nlohmann::json( { { "ok", c.ok }, { "version", c.version }, { "settings", c.settings }, { "keys", c.keys }, { "secrets", c.secrets }, { "machine", c.machine }, { "unknown", c.unknown }, { "copied", c.copied }, { "cockpits", c.cockpits }, { "moviepack", c.moviepack } } ).dump( -1, ' ', false, nlohmann::json::error_handler_t::replace ) );
     }
     else if ( name == "host_import_undo" )
     {

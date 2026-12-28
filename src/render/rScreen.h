@@ -149,6 +149,22 @@ extern rScreenSettings lastSuccess;
 //! SDL2/SDL3 clients: sets the context's swap interval from VSYNC (0 in the COMPETITIVE look tier)
 void sr_ApplySwapInterval();
 
+//! the desktop client's one move to VSYNC off: each of the current, last and chosen VSYNC that is 1 (the driver's choice,
+//! the stock value before) becomes 2 (off); 0 (wait, the player's own choice) and the others stay. Only while done is
+//! false, and it sets done. True if a value changed
+bool sr_VSyncMoveToOff( rVSync & current, rVSync & last, rVSync & chosen, bool & done );
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+//! that move on the saved settings, once (ARMAGETRON_VSYNC_MOVED_OFF), after st_LoadConfig; with a window, the new swap
+//! interval at once
+void sr_VSyncMoveToOffOnce();
+#endif
+#if !defined(DEDICATED) && !defined(__EMSCRIPTEN__) && defined(AA_SDL3)
+//! for a bug report: the refresh rate of the display the window is on now, Hz (0: no window, or SDL does not say)
+float sr_WindowRefreshRate();
+//! for a bug report: the context's swap interval now (0 off, 1 vsync, -1 adaptive); false if SDL cannot say
+bool sr_SwapIntervalNow( int & interval );
+#endif
+
 struct SDL_Surface;
 extern SDL_Surface *sr_screen;
 

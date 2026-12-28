@@ -72,6 +72,11 @@ bool se_BlackSky()
         return false;
 }
 
+bool se_FloorTwoTexturesOnly()
+{
+    return eFloor::Floor && eFloor::Floor->TwoTexturesOnly();
+}
+
 void se_FloorColor(REAL& r, REAL& g, REAL &b)
 {
     if (eFloor::Floor && sr_floorDetail > 1)

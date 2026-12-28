@@ -50,6 +50,15 @@ export const history = {
   "hist.bestOf": "Au meilleur de {n}",
   "hist.bye": "Exempt",
   "hist.replay": "Replay",
+  "hist.stage.winners": "Tableau des gagnants",
+  "hist.round.winnersFinal": "Finale des gagnants",
+  "hist.round.losersFinal": "Finale des perdants",
+  "hist.round.secondFinal": "Deuxième finale",
+  "hist.round.losers": "Tour des perdants {n}",
+  "hist.play": "Voir le replay de {a} contre {b}",
+  "hist.double.say": "Le perdant d'un match du tableau des gagnants passe dans le tableau des perdants. Les vainqueurs des deux tableaux jouent la finale.",
+  "hist.double.point": "Pointe un nom pour le suivre dans les deux tableaux.",
+  "hist.double.second": "{a} n'avait pas perdu avant la première finale, donc une deuxième finale a désigné le vainqueur.",
 
   // places
   "hist.place.champion": "Champion",
@@ -163,6 +172,7 @@ export const history = {
   "hist.rv.chatEmpty": "Pas encore de chat.",
   "hist.rv.team": "Équipe",
   "hist.rv.rounds": "Manches du match",
+  "hist.rv.allRounds": "Afficher toutes les manches",
   "hist.rv.recShort": "E{n}",
   "hist.rv.roundSay": "{game}, manche {n}",
   "hist.rv.roundSerial": "Manche {n}",

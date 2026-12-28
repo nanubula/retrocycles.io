@@ -7,7 +7,7 @@ import { bearerHeaders } from "../../platform/client";
 import { pageSiteUrl } from "../../platform/session";
 import type { ReplayEngine } from "../../platform/replay";
 import { pageRoot } from "../../links";
-import { deviceStore, noteTold, ownYear, wasTold, yearAddress, yearAgain } from "./whose";
+import { deviceStore, nextPhase, noteTold, ownYear, wasTold, yearAddress, yearAgain } from "./whose";
 import { busyHome, freeArea } from "./area";
 import type { YearScene } from "./scene";
 
@@ -41,6 +41,7 @@ const again = () => yearAgain(pageRoot(), location.search, import.meta.env.DEV);
 
 export function useYearReady(o: {
   who: { handle: string | null; api: string | null } | null; // a player who has played before; null: a new visitor, or not known yet
+  everyone: boolean; // the page knows who is here and may show the cell: a new visitor gets it too, without the announcement
   bare: boolean; // the home screen with nothing over it
   grid: boolean; // this device may play a scene on the home screen
 }): YearReady {
@@ -54,21 +55,21 @@ export function useYearReady(o: {
   const grid = useRef(o.grid);
   grid.current = o.grid;
 
-  const handle = o.who?.handle ?? null, api = o.who?.api ?? null, known = !!o.who;
+  const handle = o.who?.handle ?? null, api = o.who?.api ?? null, known = !!o.who, everyone = o.everyone;
   useEffect(() => {
     const look = again();
     // (logged out: nothing of the player who was here)
     setSlug(null);
-    if (!known && !look) { setPhase("off"); return; }
+    if (!known && !look && !everyone) { setPhase("off"); return; }
     let live = true;
     void ownYear({ base: yearBase(), api, headers: bearerHeaders(), handle, store: deviceStore() }).then((own) => {
       if (!live) return;
       if (!own && !look) { setPhase("off"); return; }
       setSlug(own?.slug ?? null);
-      setPhase((p) => (p !== "off" ? p : look || !wasTold(deviceStore()) ? "wait" : "cell"));
+      setPhase((p) => nextPhase(p, { known, told: wasTold(deviceStore()), look }));
     });
     return () => { live = false; };
-  }, [known, handle, api]);
+  }, [known, everyone, handle, api]);
 
   // it starts on a bare home screen that somebody sees: a page opened in a tab behind waits for its turn
   useEffect(() => {

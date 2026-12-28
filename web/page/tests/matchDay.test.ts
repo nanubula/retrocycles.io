@@ -2,7 +2,7 @@
 // the page follows its events (the list, one stream each, the reads), with mocked parts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyMatch, createFollow, etaLines, nextMatchHere, presenceOf, fold, isFolded, minutesTo, needsPoll, panelOf, pickPanel, placeOf, readyKey, type FollowDeps, type Where } from "../src/platform/matchDay.ts";
+import { applyMatch, createFollow, etaLines, matchOver, nextMatchHere, presenceOf, fold, isFolded, minutesTo, needsPoll, panelOf, pickPanel, placeOf, readyKey, type FollowDeps, type Where } from "../src/platform/matchDay.ts";
 import type { Match, MatchRoom, Me, MyEvents, Stage, TeamRef, TournamentDetail } from "../src/platform/tournamentTypes.ts";
 
 const team = (id: string, name: string): TeamRef => ({ id, name, tag: id.toUpperCase().slice(0, 3), colour: "#3d7bff" });
@@ -125,6 +125,21 @@ test("in another game the ready match is an offer (elsewhere); in its own room, 
   assert.equal(panelOf(e, { ...OTHER_GAME, serverId: "nj-t1" }), null);
   assert.equal(panelOf(e, { ...OTHER_GAME, serverId: "lhr-t1" }), null, "the backup room is the match too");
   assert.equal(panelOf(e, { ...OTHER_GAME, serverId: null, viaMatch: "m2" }), null, "a bare address room, joined for the match");
+});
+
+test("joined for the match, and the organizer moved it to another room: the offer to go there", () => {
+  const m = { ...match("m2", TDM, HMM, "ready", rooms), activeRoom: "main" as const };
+  const e = event([m], { matchId: "m2" });
+  assert.equal(panelOf(e, { ...OTHER_GAME, serverId: "nj-t9", viaMatch: "m2" })?.kind, "elsewhere");
+  assert.equal(panelOf(e, { ...OTHER_GAME, serverId: "nj-t1", viaMatch: "m2" }), null, "still in its room");
+  assert.equal(panelOf(event([{ ...m, activeRoom: null }], { matchId: "m2" }), { ...OTHER_GAME, serverId: "nj-t9", viaMatch: "m2" }), null, "a room outside the pair");
+});
+
+test("a match is over once it is decided, for a player who stays in its room", () => {
+  const e = event([match("m2", TDM, HMM, "done", rooms), match("m3", TDM, HMM, "ready", rooms)], { matchId: "m3" });
+  assert.equal(matchOver([e], "m2"), true);
+  assert.equal(matchOver([e], "m3"), false);
+  assert.equal(matchOver([e], null), false);
 });
 
 test("left the match's room: disconnected (REJOIN), never ready again for an auto-move", () => {
@@ -526,4 +541,46 @@ test("a reload in the middle of a match: the tab's sessionStorage keeps REJOIN",
   const e = event([match("m8", TDM, HMM, "live", rooms)], { matchId: "m8", rosterEntryId: "w1", presence: { room: "main" as const, inRoom: ["w1"], total: 4 } });
   panelOf(e, { ...OTHER_GAME, serverId: "nj-t1" });
   assert.equal(panelOf(e, HOME), null);
+});
+
+// ---- one player a side ---------------------------------------------------------------
+
+const TERN = team("tern", "Tern");
+const PIKE = team("pike", "Pike");
+
+function solo(rounds: Match[][], me: Partial<Me> = {}): TournamentDetail {
+  const matches = rounds.flatMap((list, r) => list.map((m, i) => ({ ...m, stageId: "br", round: r + 1, slot: i, label: r === 0 ? "Semifinal" : "Final", bestOf: 3 })));
+  const e = event([], me);
+  return { ...e, mode: "sumo_1v1", entry: "players", teamSize: { min: 1, target: 1, max: 1 }, format: { kind: "single_elimination", bestOf: 3, scoreLimit: 600, places: 64, seeds: 0 }, stages: [{ id: "br", kind: "bracket", name: "Bracket", state: "live", tieBreakNeeded: false, standings: null, matches }] };
+}
+
+test("1v1: a won match and an open one: my next opponent is the winner of that match", () => {
+  const e = solo([[match("a1", HMM, TERN, "done", { winner: "a", seriesA: 2 }), match("a2", PIKE, RED, "live", rooms)], [match("b1", HMM, null, "scheduled")]]);
+  const p = panelOf(e, HOME);
+  assert.equal(p?.kind, "between");
+  assert.equal(p?.match?.id, "b1");
+  assert.deepEqual(p?.solo?.winnerOf, { a: "Pike", b: "Driftglass" });
+  assert.equal(p?.waitingOn?.id, "a2");
+  assert.equal(p?.solo?.lost, null);
+});
+
+test("1v1: a lost match ends my event at once, while the bracket goes on", () => {
+  const e = solo([[match("a1", HMM, TERN, "done", { winner: "b", seriesB: 2 }), match("a2", PIKE, RED, "live", rooms)], [match("b1", TERN, null, "scheduled")]]);
+  const p = panelOf(e, HOME);
+  assert.equal(p?.kind, "done");
+  assert.deepEqual(p?.solo?.lost, { by: "Tern", label: "Semifinal", final: false });
+  assert.equal(p?.kind === "done" && p.won, false);
+});
+
+test("1v1: the final won, and the final lost", () => {
+  const e = (w: "a" | "b") => ({ ...solo([[match("a1", HMM, TERN, "done", { winner: "a" }), match("a2", PIKE, RED, "done", { winner: "a" })], [match("b1", HMM, PIKE, "done", { winner: w })]]), state: "finished" as const });
+  const won = panelOf(e("a"), HOME);
+  assert.equal(won?.kind === "done" && won.won, true);
+  const lost = panelOf(e("b"), HOME);
+  assert.equal(lost?.kind === "done" && lost.won, false);
+  assert.equal(lost?.solo?.lost?.final, true);
+});
+
+test("a team event has no 1v1 part", () => {
+  assert.equal(panelOf(event([match("m2", TDM, HMM, "scheduled")], { matchId: "m2" }), HOME)?.solo, null);
 });

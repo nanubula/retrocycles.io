@@ -313,6 +313,8 @@ export const settings = {
   "settings.row.render-scale.hint": "Ein Anteil der Auflösung deines Bildschirms. Ein niedrigerer Wert ist schneller, aber Text und Lightcycles sind weniger scharf. Die Qualität ändert diesen Wert nicht.",
   "settings.row.frame-rate": "Bildrate",
   "settings.row.max-fps": "Bildraten-Limit",
+  "settings.row.vsync": "VSync",
+  "settings.row.vsync.hint": "Aus gibt die meisten Bilder pro Sekunde. An wartet vor jedem Bild auf den Bildschirm: kein Tearing, aber die Bildrate endet bei der Bildwiederholrate des Bildschirms. Treiber entscheidet überlässt es dem Grafiktreiber, und viele Treiber schalten es ein.",
   "settings.row.show-fps": "Bildraten-Anzeige",
   "settings.row.show-fps.hint": "Die Bilder pro Sekunde des Spiels, in einer Ecke des Bildschirms.",
   "settings.row.msaa": "Kantenglättung",
@@ -449,6 +451,8 @@ export const settings = {
 
   // ---- option words
   "settings.opt.off": "aus",
+  "settings.opt.on": "an",
+  "settings.opt.driver": "Treiber entscheidet",
   "settings.opt.auto": "auto",
   "settings.opt.automatic": "automatisch",
   "settings.opt.display-gone": "Bildschirm {n}, nicht angeschlossen",
@@ -491,6 +495,7 @@ export const settings = {
   "settings.note.hudOff": "HUD ist aus",
   "settings.note.bloomOff": "Bloom ist aus",
   "settings.note.alphaOff": "Transparenz ist aus",
+  "settings.note.stadiumRim": "im Stadion immer aus",
   "settings.note.glanceOurs": "nur für den Blick dieses Spiels",
   "settings.changed": "geändert",
   "settings.reset": "zurücksetzen",
@@ -523,6 +528,7 @@ export const settings = {
   "settings.old.done": "{settings} Einstellungen und {keys} Tastenbelegungen aus {version} importiert.",
   "settings.old.copied": { one: "{n} eigene Datei kopiert (.cfg-Dateien und Texturen).", other: "{n} eigene Dateien kopiert (.cfg-Dateien und Texturen)." },
   "settings.old.copied-hud": { one: "{n} eigene HUD-Datei kopiert.", other: "{n} eigene HUD-Dateien kopiert." },
+  "settings.old.copied-moviepack": "Dein Moviepack wurde kopiert.",
   "settings.old.skipped": "Nicht importiert: {secrets}, die ein Passwort enthalten können, {machine} Bildschirm- und Geräteeinstellungen, {unknown}, die dieses Spiel nicht hat. Die ganze Liste steht in var/import_report.txt.",
   "settings.old.gone": "Diese Installation ist nicht mehr da.",
   "settings.old.undo": "Import rückgängig machen",

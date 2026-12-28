@@ -2470,7 +2470,7 @@ settings_import_later_help      Starts with the default settings. System Setting
 settings_import_none            No old install was found.
 settings_import_done_title      Imported Settings From \1
 settings_import_done            Imported \1 settings and \2 key binds.\n\nNot imported: \3 settings that may hold a password, \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names is in var/import_report.txt.
-settings_import_done_files      Imported \1 settings and \2 key binds, and copied \6 of your own files (.cfg files, textures and HUD files).\n\nNot imported: \3 settings that may hold a password, \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names and files is in var/import_report.txt.
+settings_import_done_files      Imported \1 settings and \2 key binds, and copied \6 of your own files (.cfg files, textures, HUD files and your moviepack).\n\nNot imported: \3 settings that may hold a password, \4 screen and machine settings, \5 settings this game does not have.\n\nThe full list of names and files is in var/import_report.txt.
 settings_import_undo_text       Undo Import
 settings_import_undo_help       Puts back your settings from before the import, at the next start.
 settings_import_undo_title      Undo Import

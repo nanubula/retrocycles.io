@@ -1,7 +1,7 @@
 // The year review's announcement on the home screen (src/components/yearReady): who gets it, once a device, never before the site has the review
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { keptPage, noteTold, ownYear, playedOnDevice, readWho, wasTold, yearAddress, yearAgain, yearName, YEAR_KEY, type YearAsk } from "../src/components/yearReady/whose";
+import { keptPage, nextPhase, noteTold, ownYear, playedOnDevice, readWho, wasTold, yearAddress, yearAgain, yearName, YEAR_KEY, type YearAsk } from "../src/components/yearReady/whose";
 import { between, SIGNS, SIGNS_WIDE } from "../src/components/yearReady/sign";
 import { writing } from "../src/year/gridcharts";
 
@@ -34,6 +34,15 @@ test("?announce=1 plays it again on the test slot and the dev server alone", () 
   assert.equal(yearAgain("/2/", "?announce=1", false), true);
   assert.equal(yearAgain("/2/", "", false), false);
   assert.equal(yearAgain("/", "?announce=1", true), true);
+});
+
+test("a new visitor has the cell alone; who has played gets the announcement once, also after signing in", () => {
+  const no = { known: false, told: false, look: false }, yes = { known: true, told: false, look: false }, told = { known: true, told: true, look: false };
+  assert.equal(nextPhase("off", no), "cell"); assert.equal(nextPhase("off", yes), "wait"); assert.equal(nextPhase("off", told), "cell");
+  // (signed in with the cell there; signed out while it waited for its turn)
+  assert.equal(nextPhase("cell", yes), "wait"); assert.equal(nextPhase("cell", told), "cell"); assert.equal(nextPhase("wait", no), "cell");
+  for (const p of ["wait", "show", "fold"] as const) assert.equal(nextPhase(p, yes), p);
+  assert.equal(nextPhase("off", { ...no, look: true }), "wait"); assert.equal(nextPhase("show", { ...no, look: true }), "show");
 });
 
 test("once on a device; a device that keeps nothing never sees it again and again", () => {

@@ -2890,6 +2890,11 @@ bool gCycle::Timestep(REAL currentTime){
 
         // but using the predicted position which halts at walls may work
         currentWall->Update(predictTime, PredictPosition() );
+
+        // the wall's times stay right while the speed changes; updates simulate other cycles
+        // again from some 100 ms back, against walls of that time
+        if ( sn_GetNetState() == nCLIENT )
+            currentWall->AddTime( pos, lastTime, verletSpeed_ );
     }
 
     // checkpoint wall when rubber starts to get used
@@ -6587,6 +6592,10 @@ void gCycle::SyncEnemy ( const eCoord& )
     dirDrive = lastSyncMessage_.dir;
     rubber = lastSyncMessage_.rubber;
     brakingReservoir = lastSyncMessage_.brakingReservoir;
+
+    // another player's brake counts from the time of the sync: the simulation up to now, below, needs it
+    if ( Owner() != sn_myNetID )
+        braking = lastSyncMessage_.braking;
 
     // update time to values from sync
     lastTime = lastSyncMessage_.time;

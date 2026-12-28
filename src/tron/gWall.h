@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #ifndef ArmageTron_gWALL_H
 #define ArmageTron_gWALL_H
 
+#include "gWallTimes.h"
 #include "eAdvWall.h"
 #include "nNetObject.h"
 #include "rDisplayList.h"
@@ -185,6 +186,7 @@ public:
     static void s_CopyIntoGrid();
     void RealWallReceived( gNetPlayerWall* realwall );
     void Checkpoint(); //!< marks the current distance and time for more accurate interpolation
+    void AddTime( const eCoord & pos, REAL time, REAL speed ); //!< clients: the cycle is at pos at this time (see gWallTimes)
 
     gNetPlayerWall(nMessage &m);
 
@@ -278,6 +280,7 @@ public:
     void ClearDisplayList( int inhibitThis = 2, int inhibitCycle = 0 );
 private:
     tArray<gPlayerWallCoord> coords_;
+    gWallTimes times_; //!< clients: when the newest part was built
 
     int displayListInhibition_;
 };

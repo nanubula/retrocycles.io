@@ -210,6 +210,9 @@ export interface HostBugInfo {
   lines: Array<{ t: number; m: string }>;
   gpu: string | null;
   release: string | null;
+  // the refresh rate of the display the window is on (Hz, 0 unknown) and the swap interval in use (null: SDL cannot
+  // say); not from an older game
+  screen?: { refreshHz: number; swapInterval: number | null };
 }
 
 const BUG_INFO_MS = 3000;

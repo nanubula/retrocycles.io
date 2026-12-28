@@ -1870,6 +1870,12 @@ void gNetPlayerWall::Checkpoint()
     CHECKWALL;
 }
 
+void gNetPlayerWall::AddTime( const eCoord & pos, REAL time, REAL speed )
+{
+    // the same distance real_Update() gives the wall's end
+    times_.Add( dbegin + eCoord::F( dir, pos - beg )/dir.NormSquared(), time, speed );
+}
+
 void gNetPlayerWall::CopyIntoGrid(eGrid * grid, bool force){
     tJUST_CONTROLLED_PTR< gNetPlayerWall > keep( this );
 
@@ -2461,14 +2467,19 @@ REAL gNetPlayerWall::Time(REAL a) const
     CHECKWALL;
 
     const gPlayerWallCoord* coord = &coords_(IndexAlpha(a));
-    REAL div = ( coord[1].Pos - coord[0].Pos );
+    REAL const pos = Pos(a);
+    REAL beginPos = coord[0].Pos, beginTime = coord[0].Time;
+    REAL endPos = coord[1].Pos, endTime = coord[1].Time;
+    times_.Narrow( pos, beginPos, beginTime, endPos, endTime );
+
+    REAL div = endPos - beginPos;
     REAL alpha = 0.0f;
     if ( div > 0 )
     {
-        alpha = ( Pos(a) - coord[0].Pos ) / div;
+        alpha = ( pos - beginPos ) / div;
     }
 
-    REAL ret = coord[0].Time + alpha*(coord[1].Time-coord[0].Time);
+    REAL ret = beginTime + alpha*(endTime-beginTime);
 
     tASSERT( good( ret ) );
 

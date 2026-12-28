@@ -6,6 +6,15 @@
 import { ownPage, slugIn } from "../../year/own";
 import { deviceStore, readMe } from "../../year/me";
 
+// what the home screen does with the answer. known: somebody who has played before gets the announcement, once a device; anybody else the
+// cell alone, the way to everyone's film ("when not logged in I don't see anything about 2026 for the community").
+// now: where it is already (a visitor who signs in had the cell). look: ?announce=1
+export function nextPhase<P extends string>(now: P | "off" | "cell" | "wait", o: { known: boolean; told: boolean; look: boolean }): P | "off" | "cell" | "wait" {
+  if (!o.known && !o.look) return "cell";
+  if (now === "off") return o.look || !o.told ? "wait" : "cell";
+  return now === "cell" && o.known && !o.told ? "wait" : now;
+}
+
 // how it names the player: a name the game gave ("Player 1", the desktop client's first) is nobody's
 export const yearName = (name: string, handle: string | null): string => (handle && /^(player ?\d*)?$/i.test(name.trim()) ? handle : name);
 

@@ -394,6 +394,10 @@ void gPageHostPost( std::string const & text )
                   completionHandler:nil];
 }
 
+void gPageHostKeepSize( bool )
+{
+}
+
 void gPageHostSetVisible( bool visible )
 {
     sg_visible = visible;

@@ -28,6 +28,13 @@ struct ConfigFile
     std::string name;                   //!< for example Sanity.cfg, or cams/far.cfg
 };
 
+//! a file of an old install's moviepack: where it is and its path in moviepack/
+struct MoviepackFile
+{
+    std::string from;                   //!< the file
+    std::string name;                   //!< for example cycle.ase, or other cycles/cycle_dot.ase
+};
+
 //! one old user folder
 struct Install
 {
@@ -39,6 +46,7 @@ struct Install
     std::vector< std::string > includeFolders; //!< the folders the old version's INCLUDE reads, in its order, then the user folder itself
     std::vector< std::string > textures; //!< the program folder's textures a player changes (cycle, walls, floor), Windows 0.2.8 and the Steam client only
     std::vector< CockpitFile > cockpits; //!< the player's own 0.4 HUD files in resource/ (FindCockpits), copied, never run
+    std::vector< MoviepackFile > moviepack; //!< the player's moviepack (FindMoviepack), settings.cfg last; empty: the old game showed none
     std::string version;                //!< "0.2.8", "0.4" or the file's SAVED_IN_VERSION
     std::string player;                 //!< first player's name, without colour codes
     long long modified = 0;             //!< the settings file's time (seconds since 1970)
@@ -66,6 +74,7 @@ struct Result
     std::vector< std::string > commands; //!< commands in an autoexec.cfg
     std::vector< std::string > badKeys; //!< key names without a key here
     int otherLines = 0;                 //!< lines that do not look like a setting (not even named in the report)
+    std::string moviepack;              //!< the old MOVIEPACK value: machine state, imported only with a moviepack (Read)
     bool selfVolumeDefault = false;     //!< 0.4's default SOUND_SELF_FACTOR 0.25 was there: this game's own stays
     bool fewSoundSources = false;       //!< a SOUND_SOURCES below soundSourcesLeast was there: this game's own stays
 };
@@ -121,6 +130,16 @@ std::vector< CockpitFile > FindCockpits( std::string const & resourceFolder );
 //! same, IsUserCockpitName names only, none over cockpitBytesMax, at most cockpitFilesMax, a name in another case once.
 //! Sorted by name. Links to folders are not followed.
 std::vector< CockpitFile > FindUserCockpits( std::string const & folder );
+
+//! the most moviepack files the import copies, the largest file it takes, and the most bytes of all of them
+int const moviepackFilesMax = 256;
+long const moviepackBytesMax = 32 * 1024 * 1024;
+long const moviepackBytesAllMax = 256 * 1024 * 1024;
+
+//! the moviepack in the folders (each a moviepack/ folder; the first one's file wins, as the old game looks for them): pictures
+//! and models by their path in it, folders inside too (a player's other cycles), and its settings.cfg, which comes last: with
+//! it the game takes the pack as installed. None without a settings.cfg. Links to folders in it are not followed.
+std::vector< MoviepackFile > FindMoviepack( std::vector< std::string > const & folders );
 
 //! the most .cfg files the import copies, and the largest file it takes
 int const configFilesMax = 64;

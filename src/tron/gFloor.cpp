@@ -174,6 +174,10 @@ public:
         return sg_MoviePack();
     }
 
+    virtual bool TwoTexturesOnly(){
+        return sg_MoviePack() && sg_moviepackTwoTextureFloor;
+    }
+
 };
 
 static gFloor GFLOOR;

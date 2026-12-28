@@ -353,6 +353,8 @@ export const settings = {
   "settings.row.render-scale.hint": "A percentage of your screen resolution. A lower value is faster, but text and cycles are less sharp. The quality setting does not change it.",
   "settings.row.frame-rate": "frame rate",
   "settings.row.max-fps": "frame cap",
+  "settings.row.vsync": "vsync",
+  "settings.row.vsync.hint": "Off gives the most frames per second. On waits for the display before each frame: no tearing, but the frame rate stops at the display's refresh rate. Driver's choice lets the graphics driver decide, and many drivers turn it on.",
   "settings.row.show-fps": "frame rate counter",
   "settings.row.show-fps.hint": "The game's frames per second, in a corner of the screen.",
   "settings.row.msaa": "antialiasing",
@@ -495,6 +497,9 @@ export const settings = {
 
   // ---- option words (segments and choices)
   "settings.opt.off": "off",
+  // vsync: wait for the display (0), the graphics driver decides (1)
+  "settings.opt.on": "on",
+  "settings.opt.driver": "driver's choice",
   "settings.opt.auto": "auto",
   "settings.opt.automatic": "automatic",
   "settings.opt.display-gone": "display {n}, not connected",
@@ -542,6 +547,7 @@ export const settings = {
   "settings.note.hudOff": "hud is off",
   "settings.note.bloomOff": "bloom is off",
   "settings.note.alphaOff": "alpha blending is off",
+  "settings.note.stadiumRim": "always off in the stadium arena",
   "settings.note.glanceOurs": "for this game's glance only",
   // CHANGED (off its stock value), and RESET on hover
   "settings.changed": "changed",
@@ -576,6 +582,7 @@ export const settings = {
   "settings.old.done": "Imported {settings} settings and {keys} key binds from {version}.",
   "settings.old.copied": { one: "Copied {n} of your own files (.cfg files and textures).", other: "Copied {n} of your own files (.cfg files and textures)." },
   "settings.old.copied-hud": { one: "Copied {n} of your own HUD files.", other: "Copied {n} of your own HUD files." },
+  "settings.old.copied-moviepack": "Copied your moviepack.",
   "settings.old.skipped": "Not imported: {secrets} that may hold a password, {machine} screen and machine settings, {unknown} this game does not have. The full list is in var/import_report.txt.",
   "settings.old.gone": "That install is not there any more.",
   "settings.old.undo": "undo the import",

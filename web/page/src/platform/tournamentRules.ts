@@ -53,7 +53,10 @@ export function isPlayoffStage(s: Stage): boolean {
 // the stage with the final: the last bracket stage that is not the playoff's own (as the platform's
 // FinalOf; an archive's double elimination has its losers bracket first)
 export function finalStageOf(e: Pick<TournamentDetail, "stages">): Stage | null {
-  const brackets = e.stages.filter((s) => s.kind === "bracket" && !isPlayoffStage(s));
+  const all = e.stages.filter((s) => s.kind === "bracket" && !isPlayoffStage(s));
+  // the losers bracket never holds the final, in whichever order the stages come
+  const main = all.filter((s) => !/loser/i.test(s.name));
+  const brackets = main.length ? main : all;
   return brackets[brackets.length - 1] ?? null;
 }
 

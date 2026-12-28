@@ -977,6 +977,10 @@ void gPageHostPost( std::string const & text )
     sg_Send( gPageWire_Post, text.data(), static_cast< uint32_t >( text.size() ) );
 }
 
+void gPageHostKeepSize( bool )
+{
+}
+
 void gPageHostSetVisible( bool visible )
 {
     if ( visible == sg_visible )

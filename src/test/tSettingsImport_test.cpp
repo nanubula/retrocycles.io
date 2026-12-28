@@ -1082,6 +1082,54 @@ TEST_SUITE("tSettingsImport")
     }
 #endif
 
+#ifndef WIN32
+    TEST_CASE("the player's moviepack: pictures, models and settings.cfg, and MOVIEPACK only with it")
+    {
+        char dir[] = "/tmp/rc-import-testXXXXXX";
+        REQUIRE( mkdtemp( dir ) != nullptr );
+        std::string const root( dir ), pack = root + "/moviepack";
+        for ( std::string const & folder : { root + "/var", pack, pack + "/other cycles", root + "/second" } )
+            REQUIRE( mkdir( folder.c_str(), 0700 ) == 0 );
+        std::ofstream( ( root + "/var/user.cfg" ).c_str() ) << "PLAYER_1 Tester\nMOVIEPACK 0\n";
+        for ( char const * name : { "/cycle.ase", "/bike.png", "/title.JPG", "/other cycles/dot.ase", "/readme.txt", "/run.exe", "/more.cfg", "/.hidden.png" } )
+            std::ofstream( ( pack + name ).c_str() ) << name;
+        std::ofstream( ( pack + "/empty.png" ).c_str() );
+        REQUIRE( symlink( ( root + "/second" ).c_str(), ( pack + "/link" ).c_str() ) == 0 );
+        std::ofstream( ( root + "/second/cycle.ase" ).c_str() ) << "second";
+        std::ofstream( ( root + "/second/sky.png" ).c_str() ) << "second";
+
+        // no settings.cfg: the old game showed no pack, so there is none, and its MOVIEPACK stays out
+        Install install;
+        REQUIRE( Inspect( root, install ) );
+        CHECK( install.moviepack.empty() );
+        Result const without = Read( install, AllSaved_ );
+        CHECK( Count( without.saved, "MOVIEPACK" ) == 0 );
+        CHECK( Has( without.machine, "MOVIEPACK" ) );
+
+        // an empty one is enough, and it comes last
+        std::ofstream( ( pack + "/settings.cfg" ).c_str() );
+        REQUIRE( Inspect( root, install ) );
+        std::vector< std::string > names;
+        for ( MoviepackFile const & file : install.moviepack )
+            names.push_back( file.name );
+        CHECK( names == std::vector< std::string >{ "bike.png", "cycle.ase", "title.JPG", "other cycles/dot.ase", "settings.cfg" } );
+        CHECK( install.moviepack[3].from == pack + "/other cycles/dot.ase" );
+        Result const with = Read( install, AllSaved_ );
+        CHECK( Has( with.saved, "MOVIEPACK 0" ) );
+        CHECK_FALSE( Has( with.machine, "MOVIEPACK" ) );
+
+        // two folders: the first one's file wins, the second one's others come along
+        std::vector< MoviepackFile > const both = FindMoviepack( { pack, root + "/second" } );
+        CHECK( both.size() == 6 );
+        for ( MoviepackFile const & file : both )
+            if ( file.name == "cycle.ase" )
+                CHECK( file.from == pack + "/cycle.ase" );
+
+        std::string const command = "rm -rf '" + root + "'";
+        CHECK( std::system( command.c_str() ) == 0 );
+    }
+#endif
+
     TEST_CASE("Steam: the library folders and the app's folder name")
     {
         // libraryfolders.vdf now: numbered blocks with "path"; before 2021: the number and the path on one line

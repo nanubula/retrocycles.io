@@ -1,7 +1,7 @@
 // The settings a bug report sends (src/bugs/settings.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DIAGNOSTIC_SETTINGS, reportSettingNames } from "../src/bugs/settings.ts";
+import { DIAGNOSTIC_SETTINGS, hostScreenSettings, reportSettingNames } from "../src/bugs/settings.ts";
 import { SETTINGS_MAX } from "../src/bugs/report.ts";
 
 test("the graphics and HUD rows and the diagnostic settings, each once", () => {
@@ -24,4 +24,18 @@ test("within the platform's limit with the page's own setting", () => {
   assert.ok(reportSettingNames(1).length <= SETTINGS_MAX - 1);
   assert.ok(reportSettingNames(SETTINGS_MAX).length === 0);
   for (const name of reportSettingNames()) assert.ok(name.length <= 64, name);
+});
+
+test("what tells a frame cap: vsync and its kept copies, the frame cap, the refresh rate and exclusive fullscreen", () => {
+  const names = reportSettingNames();
+  for (const name of ["ARMAGETRON_VSYNC", "ARMAGETRON_VSYNC_LAST", "ARMAGETRON_CHOSEN_VSYNC", "MAX_FPS", "ARMAGETRON_REFRESH_RATE", "NATIVE_FULLSCREEN_EXCLUSIVE"])
+    assert.ok(names.includes(name), name);
+});
+
+test("the desktop game's refresh rate and swap interval go as the page's own settings", () => {
+  assert.deepEqual(hostScreenSettings({ refreshHz: 179.999, swapInterval: 0 }), { "desktop.refreshHz": "180", "desktop.swapInterval": "0" });
+  assert.deepEqual(hostScreenSettings({ refreshHz: 59.94, swapInterval: null }), { "desktop.refreshHz": "59.94", "desktop.swapInterval": "unknown" });
+  // an older game says nothing
+  assert.deepEqual(hostScreenSettings(undefined), {});
+  assert.deepEqual(hostScreenSettings(null), {});
 });

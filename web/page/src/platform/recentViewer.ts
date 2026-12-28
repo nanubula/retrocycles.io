@@ -83,6 +83,8 @@ export function viewerSource(parts: Pick<TourSource, "replays" | "file" | "chat"
     invite: no,
     answer: no,
     signUp: no,
+    discordMessages: no,
+    setDiscordMessages: no,
     withdraw: no,
     signupCheckIn: no,
     claimSignup: no,

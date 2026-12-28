@@ -18,6 +18,7 @@ GNU General Public License for more details.
 // and go, and when ARMAGETRON_REFRESH_RATE needs a display mode. The SDL calls around them (rSDL3.cpp) need real displays.
 
 #include "doctest.h"
+#include "MockConsole.h"
 #include "rScreen.h"
 #include "tConfiguration.h"
 
@@ -183,5 +184,90 @@ TEST_SUITE("rScreen display")
         }
         CHECK( currentScreensetting.displayIndex == 0 );
         CHECK( currentScreensetting.refreshRate == 0 );
+    }
+}
+
+// The desktop client's move to VSYNC off (rScreen.cpp sr_VSyncMoveToOff, run once after st_LoadConfig): the old stock 1
+// (the driver's choice, which held a 180 Hz player at 180 fps) becomes 2; a player's own 0 (wait) stays.
+TEST_SUITE("rScreen vsync")
+{
+    TEST_CASE("a saved driver's choice becomes off, in the current, last and chosen settings")
+    {
+        rVSync current = ArmageTron_VSync_Default, last = ArmageTron_VSync_Default, chosen = ArmageTron_VSync_Default;
+        bool done = false;
+        CHECK( sr_VSyncMoveToOff( current, last, chosen, done ) );
+        CHECK( done );
+        CHECK( current == ArmageTron_VSync_Off );
+        CHECK( last == ArmageTron_VSync_Off );
+        CHECK( chosen == ArmageTron_VSync_Off );
+    }
+
+    TEST_CASE("wait, off and motion blur stay")
+    {
+        rVSync current = ArmageTron_VSync_On, last = ArmageTron_VSync_On, chosen = ArmageTron_VSync_On;
+        bool done = false;
+        CHECK_FALSE( sr_VSyncMoveToOff( current, last, chosen, done ) );
+        CHECK( done );
+        CHECK( current == ArmageTron_VSync_On );
+        CHECK( last == ArmageTron_VSync_On );
+        CHECK( chosen == ArmageTron_VSync_On );
+
+        current = ArmageTron_VSync_MotionBlur;
+        last = chosen = ArmageTron_VSync_Off;
+        done = false;
+        CHECK_FALSE( sr_VSyncMoveToOff( current, last, chosen, done ) );
+        CHECK( current == ArmageTron_VSync_MotionBlur );
+        CHECK( last == ArmageTron_VSync_Off );
+    }
+
+    TEST_CASE("a player's own wait stays next to a driver's choice elsewhere")
+    {
+        // on a fallback after a failed start: the current setting is the last that worked, the choice is kept apart
+        rVSync current = ArmageTron_VSync_Default, last = ArmageTron_VSync_Default, chosen = ArmageTron_VSync_On;
+        bool done = false;
+        CHECK( sr_VSyncMoveToOff( current, last, chosen, done ) );
+        CHECK( current == ArmageTron_VSync_Off );
+        CHECK( last == ArmageTron_VSync_Off );
+        CHECK( chosen == ArmageTron_VSync_On );
+    }
+
+    TEST_CASE("only once: a driver's choice picked after the move stays")
+    {
+        rVSync current = ArmageTron_VSync_Default, last = ArmageTron_VSync_Default, chosen = ArmageTron_VSync_Default;
+        bool done = false;
+        sr_VSyncMoveToOff( current, last, chosen, done );
+        current = last = chosen = ArmageTron_VSync_Default;
+        CHECK_FALSE( sr_VSyncMoveToOff( current, last, chosen, done ) );
+        CHECK( current == ArmageTron_VSync_Default );
+        CHECK( last == ArmageTron_VSync_Default );
+        CHECK( chosen == ArmageTron_VSync_Default );
+    }
+
+    TEST_CASE("new screen settings: vsync off in the desktop client, the driver's choice elsewhere")
+    {
+#if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
+        rVSync const stock = ArmageTron_VSync_Off;
+#else
+        rVSync const stock = ArmageTron_VSync_Default;
+#endif
+        CHECK( rScreenSettings( ArmageTron_640_480 ).vSync == stock );
+        CHECK( rScreenSettings( ArmageTron_Desktop, true ).vSync == stock );
+    }
+
+    TEST_CASE("VSYNC read while no window is open changes only the current setting")
+    {
+        // the config loads before the window: the last and chosen copies are their own lines in user.cfg
+        rVSync const savedCurrent = currentScreensetting.vSync, savedLast = lastSuccess.vSync;
+        lastSuccess.vSync = ArmageTron_VSync_Default;
+        {
+            MockConsole console;
+            tCurrentAccessLevel level( tAccessLevel_Owner, true );
+            std::stringstream line( "ARMAGETRON_VSYNC 0\n" );
+            tConfItemBase::LoadLine( line );
+        }
+        CHECK( currentScreensetting.vSync == ArmageTron_VSync_On );
+        CHECK( lastSuccess.vSync == ArmageTron_VSync_Default );
+        currentScreensetting.vSync = savedCurrent;
+        lastSuccess.vSync = savedLast;
     }
 }

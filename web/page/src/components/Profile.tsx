@@ -62,6 +62,8 @@ export interface ProfileIntent {
 export interface ProfileHandle {
   // Esc: true when it stepped back inside the stage, false when the stage should close
   back(): boolean;
+  // a provider's sign-in started from another screen (a tournament's sign-up): called in the press, so its popup opens
+  signInWith(provider: string): void;
 }
 
 interface ProfileProps {
@@ -78,6 +80,7 @@ interface ProfileProps {
   onIntentTaken(): void;
   // the view to open on instead of home ("save your progress" in the match summary: signup)
   startView?: ProfileView | null;
+  onSignedIn?(): void; // a sign-in is done, its handle chosen: the screen that asked for it goes on
   onWantOpen(): void; // a popup result arrived while the stage was closed
   onClose(): void; // the head's close cell, clicked
   colour: PlateColour | null; // the cycle colour the swatch sets (null: no client yet)
@@ -89,7 +92,7 @@ interface ProfileProps {
 type FocusTarget = "name" | "name-select" | "body";
 
 export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(props, ref) {
-  const { shown, open, platform, inGame, name, rawName, onName, intent, onIntentTaken, startView, onWantOpen, onClose, colour } = props;
+  const { shown, open, platform, inGame, name, rawName, onName, intent, onIntentTaken, startView, onSignedIn, onWantOpen, onClose, colour } = props;
   const apiUrl = platform.mode === "platform" ? platform.apiUrl : null;
   const user = platform.mode === "platform" ? platform.user : null;
   const accounts = platform.mode === "platform" && platform.config.features.accounts;
@@ -289,10 +292,11 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       setPrefill(null);
       const a = await loadAccount();
       if (!a?.needsHandle) onName(signedInName(playing, next.handle));
-      if (a?.needsHandle) go("handle", null);
-      else go("home", say);
+      if (a?.needsHandle) return go("handle", null);
+      go("home", say);
+      onSignedIn?.();
     },
-    [become, go, loadAccount, onName, playing]
+    [become, go, loadAccount, onName, onSignedIn, playing]
   );
 
   // guest -> account (usage events): only from a guest session, only the method and kind
@@ -351,6 +355,7 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       onName(signedInName(playing, next.handle));
       await loadAccount();
       go("home", t("profile.notice.yourId", { gid: next.gid }));
+      onSignedIn?.();
     });
 
   const changePassword = (current: string | null, next: string) =>
@@ -674,8 +679,9 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       become(next);
       const a = await loadAccount();
       if (!r.needsHandle && !a?.needsHandle) onName(signedInName(playing, next.handle));
-      if (r.needsHandle || a?.needsHandle) go("handle");
-      else go("home", t("profile.notice.signedInWith", { provider: name, gid: next.gid }));
+      if (r.needsHandle || a?.needsHandle) return go("handle");
+      go("home", t("profile.notice.signedInWith", { provider: name, gid: next.gid }));
+      onSignedIn?.();
     });
   };
 
@@ -757,6 +763,10 @@ export const Profile = forwardRef<ProfileHandle, ProfileProps>(function Profile(
       if (view === "home") return false;
       go(backOf(view));
       return true;
+    },
+    signInWith(id) {
+      const p = providers.find((x) => x.id === id);
+      if (p) providerSignIn(p);
     }
   }));
 

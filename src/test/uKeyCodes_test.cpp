@@ -23,6 +23,7 @@ GNU General Public License for more details.
 #include "uInput.h"
 #include "tConfiguration.h"
 #include "MockConsole.h"
+#include "rSDL.h"
 
 #include <sstream>
 #include <string>
@@ -87,3 +88,30 @@ TEST_CASE( "a saved bind to an action the game no longer has is dropped, with no
     tConfItemBase::printErrors = printErrors;
     CHECK( !keymap[ sym ] );
 }
+
+#if !defined( DEDICATED ) && SDL_VERSION_ATLEAST( 2, 0, 0 )
+TEST_CASE( "the context menu key has the number default.cfg and the page bind" )
+{
+    CHECK( su_KeySymFromCode( "ContextMenu" ) == 319 );
+    CHECK( sr_KeysymFromScancode( SDL_SCANCODE_APPLICATION ) == 319 );
+    CHECK( sr_KeysymFromScancode( SDL_SCANCODE_MENU ) == 319 );
+}
+
+TEST_CASE( "a context menu key bound in an older client keeps its action" )
+{
+    MockConsole con;
+    tCurrentAccessLevel level( tAccessLevel_Owner, true );
+    auto const load = []( char const * text )
+    {
+        std::istringstream in( text );
+        tConfItemBase::LoadLine( in );
+    };
+    // as a user.cfg has them: the highest number first
+    load( "KEYBOARD 319 PLAYER_BIND TOGGLE_FULLSCREEN 0\n" );
+    load( "KEYBOARD 314 PLAYER_BIND SCORE 0\n" );
+    CHECK( !keymap[314] );
+    REQUIRE( keymap[319] );
+    CHECK( keymap[319]->act == uAction::Find( "SCORE" ) );
+    keymap[319] = NULL;
+}
+#endif

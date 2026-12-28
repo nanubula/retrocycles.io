@@ -68,6 +68,7 @@ export interface RoundFacts {
   start: number;
   winner: Side | null;
   score: Record<Side, number | null>; // the sides' scores at the round's end
+  points?: { start: number; end: number }; // all teams' points together, at the round's start and end (rounds.ts)
   events: ReplayEvent[];
   zones: ZoneFact[];
   bounds: RoundInfo["bounds"];
@@ -152,6 +153,7 @@ export function factsOfInfo(info: RoundInfo, sides: Map<number, Side>): RoundFac
     const side = sides.get(team.id);
     if (side) score[side] = (score[side] ?? 0) + team.scoreEnd;
   }
+  const sum = (of: (x: RoundInfo["teams"][number]) => number) => info.teams.reduce((n, x) => n + Math.abs(of(x) || 0), 0);
   const colours: Record<Side, string | null> = { a: null, b: null };
   for (const team of info.teams) {
     const side = sides.get(team.id);
@@ -164,6 +166,7 @@ export function factsOfInfo(info: RoundInfo, sides: Map<number, Side>): RoundFac
     start: info.start,
     winner: info.winner !== null ? sides.get(info.winner) ?? null : null,
     score,
+    points: { start: sum((x) => x.scoreStart), end: sum((x) => x.scoreEnd) },
     events,
     zones,
     bounds: info.bounds,

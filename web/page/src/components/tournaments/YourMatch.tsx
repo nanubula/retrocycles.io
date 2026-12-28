@@ -16,13 +16,15 @@
 // right); floating elsewhere it can fold to a chip (YourMatchChip: the state word, GO TO MATCH when
 // ready), which App keeps per match and state for the tab's session.
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import type { MatchPanel, TeamPresence } from "../../platform/matchDay";
+import type { MatchPanel, ReadyParts, SoloPart, TeamPresence } from "../../platform/matchDay";
 import { currentLang, t } from "../../i18n";
 import { desktopDownloadUrl, localTime, utcTime, zonedTime } from "../../platform/tournaments";
 import { etaLines, type EtaLine } from "../../platform/matchDay";
 import { onDesktop } from "../../platform/tournaments";
 import type { PlayerInput, TournamentDetail } from "../../platform/tournamentTypes";
-import { TeamMark } from "./parts";
+import { roundOf } from "../../platform/solo";
+import { Faces, TeamMark } from "./parts";
+import { roundWord } from "./history/Knockout";
 import { AnnounceLine } from "./Announce";
 import { AddPlayerForm, type AddResult } from "./AddPlayer";
 import type { PlayerSearchFn } from "./PlayerFind";
@@ -73,7 +75,7 @@ export function matchLabel(label: string): string {
   if (round) return t("tour.rr.round", { n: Number(round[1]) });
   if (label === "Final") return t("tour.stage.final");
   if (label === "Playoff" || label === "Tie-break") return t("tour.stage.playoff");
-  return label;
+  return roundOf(label) !== null ? roundWord(label) : label;
 }
 
 // the connecting screen's line for a match: "Ladle 184  Round 2  vs Tidemark"
@@ -116,8 +118,29 @@ export function PresenceLine({ p, stop = 0, center = false }: { p: TeamPresence;
   );
 }
 
+// a 1v1 event's sentence: the opponent, or the match that decides who it is; then how it ended
+function soloSay(p: MatchPanel, solo: SoloPart): string {
+  switch (p.kind) {
+    case "ready":
+    case "elsewhere":
+      return p.active ? t("s1.ym.playIn", { name: p.opponentName, room: p.active.name }) : t("tour.ym.readyNoRoom");
+    case "disconnected":
+      return t("tour.ym.left");
+    case "scheduled":
+    case "between":
+      if (!p.match) return t("s1.ym.waitUnknown");
+      if (p.opponent) return p.at && typeof p.match.expectedAt !== "number" ? t("s1.ym.playAt", { name: p.opponentName, time: zonedTime(p.at) }) : t("s1.ym.play", { name: p.opponentName });
+      return solo.winnerOf ? t("s1.ym.wait", solo.winnerOf) : t("s1.ym.waitUnknown");
+    case "done":
+      if (p.won) return t("s1.ym.won", { event: p.event });
+      if (!solo.lost) return t("s1.ym.done");
+      return solo.lost.final ? t("s1.ym.lostFinal", { event: p.event, name: solo.lost.by }) : t("s1.ym.lost", { name: solo.lost.by, round: matchLabel(solo.lost.label) });
+  }
+}
+
 // the panel's sentence
 export function panelSay(p: MatchPanel): string {
+  if (p.solo) return soloSay(p, p.solo);
   // with the platform's estimate the schedule's time is not said (it is often past on match day): the estimate is
   const est = typeof p.match?.expectedAt === "number";
   switch (p.kind) {
@@ -142,7 +165,25 @@ export function panelSay(p: MatchPanel): string {
   }
 }
 
+// the words that differ where the sides are players
+const claimSay = (p: MatchPanel) => (p.solo ? t("s1.ym.account") : t("tour.ym.claimFirst"));
+function voteSay(p: ReadyParts): string {
+  const v = { team: p.opponentName, name: p.opponentName };
+  if (p.solo) return p.myVote ? t("s1.ym.youWantBackup", v) : p.theirVote ? t("s1.ym.theyWantBackup", v) : t("s1.ym.backupSay");
+  return p.myVote ? t("tour.ym.youWantBackup", v) : p.theirVote ? t("tour.ym.theyWantBackup", v) : t("tour.ym.backupSay");
+}
+// the 5 minute rule of a 1v1 event, while I wait for my opponent
+const lateSay = (p: MatchPanel) => (p.solo && p.kind === "ready" && p.match?.state === "ready" && p.canJoin ? t("s1.ym.late", { name: p.opponentName }) : null);
+
 export function YourMatch(props: YourMatchProps) {
+  return (
+    <Faces.Provider value={props.panel.solo?.faces ?? null}>
+      <MatchCorner {...props} />
+    </Faces.Provider>
+  );
+}
+
+function MatchCorner(props: YourMatchProps) {
   const { panel: p, home = false, busy = false, error, desktop, copied, helping, inline = false, onFold } = props;
   const stop = home ? 0 : -1;
   const ready = p.kind === "ready" || p.kind === "elsewhere" || p.kind === "disconnected" ? p : null;
@@ -190,9 +231,10 @@ export function YourMatch(props: YourMatchProps) {
       </p>
       {ready?.interrupted && <p className="duel-format ym-interrupted">{t("tour.match.interrupted", { a: ready.interrupted.mine, b: ready.interrupted.theirs })}</p>}
       {ready && ready.activeIs === "backup" && <p className="duel-format">{t("tour.ym.onBackup")}</p>}
-      {ready?.presence && <PresenceLine p={ready.presence} stop={stop} />}
+      {ready?.presence && !p.solo && <PresenceLine p={ready.presence} stop={stop} />}
+      {lateSay(p) && <p className="duel-foot">{lateSay(p)}</p>}
       {barred && p.kind !== "done" && <p className="duel-foot ym-desktop">{t("tour.desktop.panel")}</p>}
-      {ready && !ready.canJoin && <p className="duel-foot">{t("tour.ym.claimFirst")}</p>}
+      {ready && !ready.canJoin && <p className="duel-foot">{claimSay(p)}</p>}
       {eta && <p className="duel-foot ym-eta">{eta}</p>}
       </div>
       {/* the acts: under the words, or at the right in the page's flow */}
@@ -231,16 +273,12 @@ export function YourMatch(props: YourMatchProps) {
         {ready && ready.captain && p.kind !== "elsewhere" && ready.activeIs === "main" && ready.other && (
           <div className="ym-vote">
             <p className="duel-foot">
-              {ready.myVote
-                ? t("tour.ym.youWantBackup", { team: p.opponentName })
-                : ready.theirVote
-                  ? t("tour.ym.theyWantBackup", { team: p.opponentName })
-                  : t("tour.ym.backupSay")}
+              {voteSay(ready)}
             </p>
             {act("ym-vote", ready.myVote ? t("tour.ym.takeBack") : t("tour.ym.useBackup"), () => props.onVote(!ready.myVote), ready.theirVote && !ready.myVote ? " is-lined-strong" : "")}
           </div>
         )}
-        {p.kind === "between" && <div className="duel-acts">{act("ym-standings", t("tour.ym.standings"), props.onStandings)}</div>}
+        {(p.kind === "between" || (p.solo && (p.kind === "scheduled" || (p.kind === "done" && !p.finalOn)))) && <div className="duel-acts">{p.solo ? act("ym-bracket", t("s1.act.bracket"), props.onWatchFinal) : act("ym-standings", t("tour.ym.standings"), props.onStandings)}</div>}
         {(p.kind === "scheduled" || p.kind === "between") && p.match && props.alert === "ask" && props.onAlert && (
           <div className="duel-acts ym-acts-quiet">
             <button className="ym-quiet" type="button" id="ym-alert" tabIndex={stop} onMouseDown={home ? undefined : keepFocus} onClick={props.onAlert}>
@@ -263,7 +301,7 @@ export function YourMatch(props: YourMatchProps) {
             {error}
           </p>
         )}
-        {p.canHelp && p.kind !== "elsewhere" && (
+        {p.canHelp && p.kind !== "elsewhere" && !(p.solo && p.kind === "done" && !p.helpId) && (
           <div className="ym-help">
             {p.helpId ? (
               <>
@@ -311,6 +349,14 @@ function holdKeys(e: ReactKeyboardEvent<HTMLElement>) {
 }
 
 export function MatchReady(props: YourMatchProps & { onNotNow(): void }) {
+  return (
+    <Faces.Provider value={props.panel.solo?.faces ?? null}>
+      <MatchTake {...props} />
+    </Faces.Provider>
+  );
+}
+
+function MatchTake(props: YourMatchProps & { onNotNow(): void }) {
   const { panel: p, busy = false, error, desktop, copied } = props;
   const ready = p.kind === "ready" || p.kind === "disconnected" ? p : null;
   const go = useRef<HTMLButtonElement>(null);
@@ -372,9 +418,10 @@ export function MatchReady(props: YourMatchProps & { onNotNow(): void }) {
         </p>
         {ready.interrupted && <p className="ym-take-note is-waiting">{t("tour.match.interrupted", { a: ready.interrupted.mine, b: ready.interrupted.theirs })}</p>}
         {ready.activeIs === "backup" && <p className="ym-take-note">{t("tour.ym.onBackup")}</p>}
-        {!ready.canJoin && <p className="ym-take-note">{t("tour.ym.claimFirst")}</p>}
+        {!ready.canJoin && <p className="ym-take-note">{claimSay(p)}</p>}
         {barred && <p className="ym-take-note">{t("tour.desktop.panel")}</p>}
-        {ready.presence && <PresenceLine p={ready.presence} center />}
+        {ready.presence && !p.solo && <PresenceLine p={ready.presence} center />}
+        {lateSay(p) && <p className="ym-take-note">{lateSay(p)}</p>}
         <div className="ym-take-acts">
           {ready.canJoin && barred && (
             <a className="duel-act is-solid ym-take-go" id="ym-download" href={desktopDownloadUrl()} target="_blank" rel="noopener">
@@ -415,7 +462,7 @@ export function MatchReady(props: YourMatchProps & { onNotNow(): void }) {
                 {vote && (
                   <div className="ym-vote">
                     <p className="duel-foot">
-                      {ready.myVote ? t("tour.ym.youWantBackup", { team: p.opponentName }) : ready.theirVote ? t("tour.ym.theyWantBackup", { team: p.opponentName }) : t("tour.ym.backupSay")}
+                      {voteSay(ready)}
                     </p>
                     <button className={"duel-act" + (ready.theirVote && !ready.myVote ? " is-lined-strong" : "")} type="button" id="ym-vote" disabled={busy} onClick={() => props.onVote(!ready.myVote)}>
                       {ready.myVote ? t("tour.ym.takeBack") : t("tour.ym.useBackup")}
@@ -478,6 +525,7 @@ export function YourMatchChip({ panel: p, home = false, busy = false, onUnfold, 
   const stop = home ? 0 : -1;
   const go = p.kind === "ready" && p.canJoin && !!p.active && !(p.desktopOnly && !onDesktop());
   return (
+    <Faces.Provider value={p.solo?.faces ?? null}>
     <section className="ym-chip" id="your-match-chip" aria-label={t("tour.ym.label")} data-kind={p.kind}>
       <button className="ym-chip-open" type="button" id="ym-unfold" tabIndex={stop} aria-expanded={false} data-tip={t("tour.ym.unfold")} onMouseDown={home ? undefined : keepFocus} onClick={onUnfold}>
         <span className="ym-chip-word">{chipWord(p)}</span>
@@ -490,6 +538,7 @@ export function YourMatchChip({ panel: p, home = false, busy = false, onUnfold, 
         </button>
       )}
     </section>
+    </Faces.Provider>
   );
 }
 
@@ -570,7 +619,7 @@ function HelpSheet({ panel: p, home, inline, onSend, onClose }: { panel: MatchPa
         {p.match && p.opponentName && (
           <label className="ym-check">
             <input type="checkbox" checked={about} onChange={(e) => setAbout(e.target.checked)} />
-            <span>{t("tour.ym.help.about", { team: p.opponentName })}</span>
+            <span>{(p.solo ? t("s1.ym.about", { name: p.opponentName }) : t("tour.ym.help.about", { team: p.opponentName }))}</span>
           </label>
         )}
         {error && (

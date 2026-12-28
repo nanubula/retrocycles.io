@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gStuff.h"
 #include "eCoord.h"
 #include "tConfiguration.h"
+#include "tDirectories.h"
 #include "tResourceManager.h"
 #include "uInput.h"
 #include "tInitExit.h"
@@ -37,6 +38,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rScreen.h"
 #ifndef DEDICATED
 #include "rRender.h"
+#include <fstream>
 
 #endif
 
@@ -55,6 +57,19 @@ static tConfItem<bool> ump("MOVIEPACK",sg_moviepackUse);
 
 // setting item for double bind (available since version 7)
 static nSettingItemWatched<REAL> su_doubleBindTimeoutConf( "DOUBLEBIND_TIME", su_doubleBindTimeout, nConfItemVersionWatcher::Group_Cheating, 7  );
+
+bool sg_moviepackTwoTextureFloor=false;
+
+void sg_FindMoviePack()
+{
+    auto const has = []( char const * name )
+    {
+        std::ifstream in;
+        return tDirectories::Data().Open( in, name );
+    };
+    sg_moviepackInstalled = has( "moviepack/settings.cfg" );
+    sg_moviepackTwoTextureFloor = sg_moviepackInstalled && !has( "moviepack/floor.png" ) && has( "moviepack/floor_a.png" ) && has( "moviepack/floor_b.png" );
+}
 
 bool sg_MoviePack(){
     return sg_moviepackInstalled && sg_moviepackUse;

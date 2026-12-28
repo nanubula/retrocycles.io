@@ -25,8 +25,9 @@ export interface ImportDone {
   secrets: number; // settings that may hold a password: not imported
   machine: number; // screen and machine settings: not imported
   unknown: number; // settings this game does not have
-  copied: number; // the player's own files copied: .cfg files, textures and HUD files
+  copied: number; // the player's own files copied: .cfg files, textures, HUD files and the moviepack's
   cockpits?: number; // the HUD files among them
+  moviepack?: number; // the moviepack's files among them
 }
 
 interface HostBridge {

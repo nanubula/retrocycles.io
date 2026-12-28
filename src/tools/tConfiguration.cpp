@@ -1162,6 +1162,28 @@ void st_SaveConfig()
         return;
     }
 
+#if defined( AA_SDL3 ) && !defined( DEDICATED )
+    // the desktop client: written beside user.cfg first, so a game that ends in the middle of it leaves the old settings
+    {
+        static char const * const written = "user.cfg.new";
+        bool good = false;
+        {
+            std::ofstream n;
+            if ( tDirectories::Var().Open( n, written, std::ios::out, true ) )
+            {
+                tConfItemBase::SaveAll( n );
+                n.close();
+                good = !n.fail();
+            }
+        }
+        tString const from = tDirectories::Var().GetWritePath( written );
+        if ( good && tPath::MoveInPlace( from, tDirectories::Var().GetWritePath( "user.cfg" ) ) )
+            return;
+        remove( from );
+        // else (a link, a file another program holds) straight into the file, below
+    }
+#endif
+
     std::ofstream s;
     if ( tDirectories::Var().Open( s, "user.cfg", std::ios::out, true ) )
     {

@@ -1165,6 +1165,8 @@ int main(int argc,char **argv){
         st_LoadConfig();
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
         gDesktopTextOutStart();
+        // before the window opens; tConfigMigration compares engine versions, not desktop releases
+        sr_VSyncMoveToOffOnce();
 #endif
 
         // migrate user configuration from previous versions
@@ -1257,14 +1259,7 @@ int main(int argc,char **argv){
                 }
             }
 
-            {
-                std::ifstream t;
-
-                if ( tDirectories::Data().Open( t, "moviepack/settings.cfg" ) )
-                {
-                    sg_moviepackInstalled=true;
-                }
-            }
+            sg_FindMoviePack();
 
 #ifndef DEDICATED
             sr_glOut=1;

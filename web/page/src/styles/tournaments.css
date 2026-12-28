@@ -189,7 +189,8 @@ body.is-tours:has(.tn-home:hover) .mark { color: #fff; }
 .tn-mark.is-m.is-one { font-size: calc(21 * var(--u)); }
 .tn-mark.is-l.is-one { font-size: calc(32 * var(--u)); }
 .tn-mark.is-xl.is-one { font-size: calc(52 * var(--u)); }
-.tn-mark.is-empty { border: 1px dashed var(--cell-line); background: none; }
+.tn-mark.is-empty,
+.tn-mark.is-empty.is-face { border: 1px dashed var(--cell-line); background: none; }
 
 .tn-chip {
   display: inline-flex;

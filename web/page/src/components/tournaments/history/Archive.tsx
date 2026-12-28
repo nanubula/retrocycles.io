@@ -6,12 +6,13 @@
 // A search finds a team or a number; WITH REPLAYS keeps the events that have recordings.
 // The hub shows the newest lines of the same record under its PAST band (RecentRecord).
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { HistoryEventRow, TeamRef } from "../../../platform/tournamentTypes";
+import type { HistoryEventRow, TeamRef, TournamentSummary } from "../../../platform/tournamentTypes";
 import type { TourSource } from "../../../platform/tournaments";
 import { scoreText } from "../../../platform/tournaments";
 import { searchRows, titleCounts, yearGroups, yearOf } from "../../../platform/history";
 import { Icon } from "../../Icons";
-import { TeamMark } from "../parts";
+import { Faces, TeamMark } from "../parts";
+import { isSolo } from "../../../platform/solo";
 import { num, t } from "../../../i18n";
 import type { TourView } from "../../../platform/tournaments";
 import { dayText } from "./dates";
@@ -66,15 +67,20 @@ export function useHistory(source: TourSource, open: boolean, pages = Infinity):
   return { rows, total, done, failed, retry: () => setRound((x) => x + 1) };
 }
 
+// a player's picture is not in the record: letters
+const NO_FACES: ReadonlyMap<string, string> = new Map();
+
 // one event as a line of the record (a button: the event's page)
 export function RecordRow({ r, onOpen, compact }: { r: HistoryEventRow; onOpen(): void; compact?: boolean }) {
   const e = r.event;
   const replays = r.replayMatches ?? 0;
   const score = /^(\d+)-(\d+)$/.exec(e.finalScore ?? "");
+  const solo = isSolo(e);
   return (
+    <Faces.Provider value={solo ? NO_FACES : null}>
     <li>
       <button type="button" className={"hs-row" + (compact ? " is-compact" : "")} onClick={onOpen} aria-label={rowLabel(r)}>
-        <span className="hs-no">{e.number != null ? num(e.number) : e.name}</span>
+        <span className={"hs-no" + (solo ? " is-solo" : "")}>{solo && e.number != null ? "1v1 #" + e.number : e.number != null ? num(e.number) : e.name}</span>
         <span className={"hs-date" + (r.dateDoubtful ? " is-doubt" : "")} data-tip={r.dateDoubtful ? t("hist.date.doubt") : undefined}>
           {dayText(e.startsAt, r.historical, false)}
           {r.dateDoubtful && <span className="vh">{" " + t("hist.date.doubt")}</span>}
@@ -101,7 +107,7 @@ export function RecordRow({ r, onOpen, compact }: { r: HistoryEventRow; onOpen()
         {!compact && (
           <span className="hs-format">
             <span>{formatWord(e.formatLine)}</span>
-            <span className="hs-teams">{t("hist.row.teams", { n: e.teamCount })}</span>
+            <span className="hs-teams">{t(solo ? "s1.players" : "hist.row.teams", { n: e.teamCount })}</span>
           </span>
         )}
         <span className={"hs-rep" + (replays ? "" : " is-none")}>
@@ -114,6 +120,7 @@ export function RecordRow({ r, onOpen, compact }: { r: HistoryEventRow; onOpen()
         </span>
       </button>
     </li>
+    </Faces.Provider>
   );
 }
 
@@ -141,6 +148,8 @@ export function formatWord(line: string): string {
       return t("hist.format.rrFinal");
     case "swiss + final":
       return t("hist.format.swissFinal");
+    case "single elimination":
+      return t("s1.fact.single");
     case "double elimination":
       return t("hist.format.double");
     case "":
@@ -150,6 +159,12 @@ export function formatWord(line: string): string {
   }
 }
 
+// a tournament's name without its number: the filter's word
+function seriesName(e: TournamentSummary): string {
+  if (isSolo(e)) return t("s1.mode");
+  return e.name.replace(/[\s#]*\d+$/, "") || e.series;
+}
+
 // ---- the record (/tournaments/history) -----------------------------------------------------------
 
 export function Archive({ source, open, go }: { source: TourSource; open: boolean; go(v: TourView): void }) {
@@ -157,10 +172,20 @@ export function Archive({ source, open, go }: { source: TourSource; open: boolea
   const [query, setQuery] = useState("");
   const [replaysOnly, setReplaysOnly] = useState(false);
   const yearsRef = useRef<HTMLElement>(null);
-  const shown = useMemo(() => searchRows(h.rows, query, replaysOnly), [h.rows, query, replaysOnly]);
-  const filtering = !!query.trim() || replaysOnly;
+  // the tournaments the record holds (Ladle, Fort4all, 1v1 Sumo), and the one chosen (null: all)
+  const kinds = useMemo(() => [...new Map(h.rows.map((r) => [r.event.series, seriesName(r.event)])).entries()], [h.rows]);
+  const [series, setSeries] = useState<string | null>(null);
+  const ofSeries = useMemo(() => (series ? h.rows.filter((r) => r.event.series === series) : h.rows), [h.rows, series]);
+  const shown = useMemo(() => searchRows(ofSeries, query, replaysOnly), [ofSeries, query, replaysOnly]);
+  const filtering = !!query.trim() || replaysOnly || !!series;
   const groups = useMemo(() => yearGroups(shown, !filtering), [shown, filtering]);
-  const honours = useMemo(() => (h.done ? titleCounts(h.rows, 5) : []), [h.rows, h.done]);
+  // the titles count inside one tournament: with all of them shown, the team events'
+  const honours = useMemo(() => {
+    if (!h.done) return [];
+    const list = titleCounts(series ? ofSeries : h.rows.filter((r) => !isSolo(r.event)), 5);
+    return series && series !== "ladle" && list[0]?.titles === 1 ? [] : list;
+  }, [h.rows, h.done, ofSeries, series]);
+  const soloSeries = !!series && ofSeries.some((r) => isSolo(r.event));
   const years = useMemo(() => yearGroups(h.rows, false).map((g) => g.year), [h.rows]);
   const first = h.rows.length ? yearOf(h.rows[h.rows.length - 1].event.startsAt) : null;
   const last = h.rows.length ? yearOf(h.rows[0].event.startsAt) : null;
@@ -200,6 +225,7 @@ export function Archive({ source, open, go }: { source: TourSource; open: boolea
       </header>
 
       {honours.length > 1 && (
+        <Faces.Provider value={soloSeries ? NO_FACES : null}>
         <section className="hs-honours" aria-labelledby="hs-honours-h">
           <h3 className="hs-honours-h" id="hs-honours-h">
             <Icon name="crown" className="tn-crown" />
@@ -215,21 +241,31 @@ export function Archive({ source, open, go }: { source: TourSource; open: boolea
                     <TeamMark team={recordMark(x.team)} size="s" />
                     <span className="hs-name">{x.name}</span>
                   </span>
-                  <span className="hs-hon-sub">{t("hist.honoursSpan", { n: x.titles, first: x.first, last: x.last })}</span>
+                  <span className="hs-hon-sub">{series && series !== "ladle" ? (x.first === x.last ? "#" + x.last : "#" + x.first + " – #" + x.last) : t("hist.honoursSpan", { n: x.titles, first: x.first, last: x.last })}</span>
                 </button>
               </li>
             ))}
           </ol>
         </section>
+        </Faces.Provider>
       )}
 
       <div className="hs-tools">
+        {kinds.length > 1 && (
+          <div className="tn-seg s1-series" role="group" aria-label={t("s1.hist.series")}>
+            {[[null, t("s1.hist.all")] as const, ...kinds].map(([id, name]) => (
+              <button key={id ?? "all"} type="button" aria-pressed={series === id} className={"tn-seg-opt" + (series === id ? " is-on" : "")} onClick={() => setSeries(id)}>
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
         <label className="hs-find">
           <span className="vh">{t("hist.find")}</span>
           <svg className="hs-find-icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5L21 21" />
           </svg>
-          <input type="search" value={query} placeholder={t("hist.findHint")} onChange={(e) => setQuery(e.target.value)} enterKeyHint="search" />
+          <input type="search" value={query} placeholder={t(h.rows.some((r) => isSolo(r.event)) ? "s1.hist.find" : "hist.findHint")} onChange={(e) => setQuery(e.target.value)} enterKeyHint="search" />
         </label>
         <button type="button" className={"hs-toggle" + (replaysOnly ? " is-on" : "")} aria-pressed={replaysOnly} onClick={() => setReplaysOnly((x) => !x)}>
           <span className="hs-toggle-box" aria-hidden="true">

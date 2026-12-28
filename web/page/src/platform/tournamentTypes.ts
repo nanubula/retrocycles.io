@@ -45,6 +45,26 @@ export interface TournamentSummary {
   // teams); absent from an older platform = "teams"
   entry?: "teams" | "players";
   signupCount?: number; // a players event: the sign-ups (withdrawn ones not counted)
+  // (1v1: a players event with teams of one); all absent from an older platform
+  format?: EventFormat;
+  accountsOnly?: boolean; // a guest cannot sign up (409 account_required)
+  ranking?: { ladder: "fort" | "tst"; season: number | null }; // the tronstats.gg ladder that decides the seeds
+  bracket?: Bracket | null; // single elimination; before the draw a forecast from the sign-ups
+}
+
+export interface EventFormat {
+  kind: "round_robin" | "single_elimination";
+  games: number; // best of
+  limit: number;
+  finalGames: number;
+  finalLimit: number;
+}
+
+export interface Bracket {
+  drawn: boolean; // false: the size, seeds and byes as they would be now
+  size: number; // 4 to 64
+  seeds: number;
+  byes: number;
 }
 
 export interface RosterEntry {
@@ -65,6 +85,7 @@ export interface Team extends TeamRef {
   notFull: boolean; // fewer than teamSize.target
   captainName: string;
   roster: RosterEntry[];
+  signupId?: string | null; // a 1v1 player's sign-up (this team is that one player); null for every other team
 }
 
 // a Fortress role; a free agent with no roles plays any
@@ -166,6 +187,11 @@ export interface Match {
   // room, or the one that decides a side), and the platform's estimate of its start (scheduled/ready only)
   waitingOn?: string | null;
   expectedAt?: number | null;
+  // a bracket's match: its 0-based place in its round (the winner goes to place floor(slot / 2) of the next
+  // round; a round 1 place with no match is a bye), and the sides' seeds
+  slot?: number;
+  seedA?: number | null;
+  seedB?: number | null;
 }
 
 export interface Stage {
@@ -222,6 +248,7 @@ export interface Me {
   draftTeamId?: string | null; // the team I captain or was picked by
   draftCaptain?: boolean; // I am a captain in the draft
   claimable?: SignupClaim[]; // sign-ups the organizer added with my name, free to claim (only while I have none)
+  signupName?: string; // before I sign up, my nickname on tronstats.gg: the name of my sign-up (absent: the one I play under)
   claimRequest?: ClaimRequest | null; // my open request for a pasted name that is not mine (the organizer decides)
   freeAgentRoles?: FortRole[] | null; // my saved free-agent roles (empty = any); null: not a free agent; absent from an older platform
 }
@@ -446,7 +473,8 @@ export type TourError =
   | "bad_captain"
   | "self_link"
   | "last_manager"
-  | "not_claimed";
+  | "not_claimed"
+  | "account_required"; // a guest signs up for an event of accounts only
 
 // ---- past events, team pages, replays (the platform's TournamentHistory.cs) ---------------
 
@@ -678,6 +706,10 @@ export interface Signup {
   rating: Rating | null;
   claimed: boolean; // a player holds it (false: the organizer added it)
   claimPending?: boolean; // a player asked for it (THAT'S ME on a name that is not theirs); the organizer decides
+  // (1v1); absent from an older platform
+  seed?: number | null; // after the draw the seed, else the seed the player would have now
+  subNumber?: number | null; // 1: the first sub (status "reserve")
+  avatarUrl?: string | null; // the player's picture, served by us; null: none, or turned off
 }
 
 // who plays: whole teams of teamSize in sign-up order; before check-in closes every sign-up counts,
@@ -717,6 +749,14 @@ export interface SignupBody {
   name: string;
   gid?: string;
   contact?: string;
+}
+
+// GET and PUT /v1/me/discord-messages
+export interface DiscordMessagesState {
+  available: boolean; // the bot works and my account has a Discord login
+  wanted: boolean;
+  chosen: boolean; // I said yes or no before; false: the page asks
+  refused: boolean; // Discord did not let the last message through
 }
 
 // my THAT'S ME on a pasted name that is not mine: it waits for the organizer

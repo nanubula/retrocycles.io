@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import type { Match, ReplayIndex, Team, TournamentDetail } from "../../../platform/tournamentTypes";
 import { closedWord, scoreText, tourErrorOf, type TourSource } from "../../../platform/tournaments";
 import { closedUnplayed, isBye, isGamesMatch } from "../../../platform/tournamentRules";
+import { isSolo } from "../../../platform/solo";
 import { Icon } from "../../Icons";
 import { LiveMark, TeamMark } from "../parts";
 import { WatchButton } from "../Bracket";
@@ -76,6 +77,7 @@ interface MatchViewProps {
 
 export function MatchView({ e, matchId, source, go }: MatchViewProps) {
   const m = matchOf(e, matchId);
+  const solo = isSolo(e); // the sides are players: their names, no rosters
   const stage = m ? e.stages.find((s) => s.id === m.stageId) ?? null : null;
   const finished = e.state === "finished";
   const { index, failed } = useReplays(source, e.slug, matchId, !!m && finished);
@@ -176,8 +178,8 @@ export function MatchView({ e, matchId, source, go }: MatchViewProps) {
             <thead>
               <tr>
                 <th scope="col">{t("tour.match.game")}</th>
-                <th scope="col" className="tn-num-col">{m.a?.tag ?? "A"}</th>
-                <th scope="col" className="tn-num-col">{m.b?.tag ?? "B"}</th>
+                <th scope="col" className="tn-num-col">{(solo ? m.a?.name : m.a?.tag) ?? "A"}</th>
+                <th scope="col" className="tn-num-col">{(solo ? m.b?.name : m.b?.tag) ?? "B"}</th>
               </tr>
             </thead>
             <tbody>
@@ -246,7 +248,7 @@ export function MatchView({ e, matchId, source, go }: MatchViewProps) {
                       </p>
                       {recScore && (
                         <p className="mv-rec-score">
-                          {t("hist.rec.score", { a: m.a?.tag ?? "A", sa: num(r.winsA ?? 0), b: m.b?.tag ?? "B", sb: num(r.winsB ?? 0) })}
+                          {t("hist.rec.score", { a: (solo ? m.a?.name : m.a?.tag) ?? "A", sa: num(r.winsA ?? 0), b: (solo ? m.b?.name : m.b?.tag) ?? "B", sb: num(r.winsB ?? 0) })}
                         </p>
                       )}
                       <p className="mv-rec-meta">
@@ -274,13 +276,13 @@ export function MatchView({ e, matchId, source, go }: MatchViewProps) {
         )}
       </section>
 
-      <section className="tn-sec mv-sec mv-rosters" aria-label={t("tour.teams.roster")}>
+      {!solo && <section className="tn-sec mv-sec mv-rosters" aria-label={t("tour.teams.roster")}>
         {(["a", "b"] as const).map((s) => {
           const ref = s === "a" ? m.a : m.b;
           const team = ref ? e.teams.find((x) => x.id === ref.id) ?? null : null;
           return team ? <RosterList key={s} e={e} team={team} open={(slug) => go({ kind: "team", slug })} /> : null;
         })}
-      </section>
+      </section>}
     </div>
   );
 }

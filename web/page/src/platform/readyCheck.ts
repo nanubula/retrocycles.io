@@ -12,8 +12,9 @@ export type ReadyState =
 
 export const READY_OFF: ReadyState = { phase: "off" };
 
-const START = /^Ready check: type \/ready when you are ready to play\.?$/i;
-const DONE = /^(Everybody is ready\.?|The organi[sz]er started play\.?|No ready check is running\.?)$/i;
+// READY_CHECK_WARMUP: the check runs while the players play. "or /admin ready" is for 0.4 clients
+const START = /^(?:Ready check: type|Warm-up: play, nothing counts\. Type) \/ready(?: or \/admin ready)? when you are ready (?:to play|for the match)\.?$/i;
+const DONE = /^(Everybody is ready\.?(?: The match starts\.?)?|The organi[sz]er started (?:play|the match)\.?|No ready check is running\.?|Warm-up: play, nothing counts\. No match is set for this room yet\.?)$/i;
 const PAUSED = /^The organi[sz]er paused the match(?::\s*(.*?))?\.?$/i;
 const PAUSED_CENTRE = /^Match paused\b/i;
 const COUNT = /(?:^|\s)Ready (\d+)\s*\/\s*(\d+)(?:\s|$)/i;

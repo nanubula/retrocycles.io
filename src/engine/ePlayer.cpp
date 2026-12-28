@@ -8367,8 +8367,15 @@ bool ePlayerNetID::TeamChangeAllowed( bool informPlayer ) const {
 // put a new player into a default team
 void ePlayerNetID::FindDefaultTeam( )
 {
+    // AUTO_TEAM is a server's setting. A local game with the page has no team menu: with AUTO_TEAM 0 (an old autoexec.cfg)
+    // the player could only watch the bot
+    bool assignTeam = se_assignTeamAutomatically;
+#ifdef AA_PAGE_HOST
+    assignTeam = assignTeam || sn_GetNetState() == nSTANDALONE;
+#endif
+
     // only the server should do this, the client does not have the full information on how to do do it right.
-    if ( sn_GetNetState() == nCLIENT || !se_assignTeamAutomatically || spectating_ || !TeamChangeAllowed() )
+    if ( sn_GetNetState() == nCLIENT || !assignTeam || spectating_ || !TeamChangeAllowed() )
         return;
 
     // watching a replay, nobody here joins a team

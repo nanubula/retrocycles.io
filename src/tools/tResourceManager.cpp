@@ -150,6 +150,13 @@ static tString const & st_SecureRepository( tString const & repository )
 #define tRESOURCE_REPO_CLIENT "http://resource.armagetronad.net/resource/"
 #endif
 
+// an empty file is never a resource: it is what a broken download left (an empty answer, a game that ended meanwhile)
+static bool st_EmptyFile( char const * path )
+{
+    std::ifstream in( path, std::ios::binary );
+    return in.good() && in.peek() == std::ifstream::traits_type::eof();
+}
+
 // client determined resource repository
 tString tResourceManager::resRepoClient(tRESOURCE_REPO_CLIENT);
 static tSettingItem<tString> conf_res_repo("RESOURCE_REPOSITORY_CLIENT", tResourceManager::resRepoClient);
@@ -270,6 +277,9 @@ EM_JS(void, tResourceFetchStart, (char const * urlPtr, char const * pathPtr), {
             throw new Error("HTTP " + response.status);
         return response.arrayBuffer();
     }).then(function (buffer) {
+        // an empty answer is no resource: it must not stay in the cache as one
+        if (!buffer.byteLength)
+            throw new Error("the answer is empty");
         FS.writeFile(path, new Uint8Array(buffer));
         state.bytes = buffer.byteLength;
         state.status = 1;
@@ -329,7 +339,8 @@ tBrowserFetch st_fetch;
 
 bool BrowserResourceLocal( char const * file )
 {
-    return tDirectories::Resource().GetReadPath( file ).Len() > 1;
+    tString const path = tDirectories::Resource().GetReadPath( file );
+    return path.Len() > 1 && !st_EmptyFile( path );
 }
 
 //! the URL to request: the original one, or through the resource proxy the
@@ -654,15 +665,43 @@ static tResourceManager::FetchOptions st_ResourceFetchOptions()
 
 static int myHTTPFetch(const char* URI, const char* filename, const char* savepath)
 {
+    // the answer goes beside the resource first and takes its name only when it is whole: a game that ends during the
+    // download leaves no broken resource in the cache, which would be read from then on
+    std::string const part = std::string(savepath) + ".part";
+
     con << tOutput("$resource_downloading", URI);
     // con << "Downloading " << URI << "...\n";
 
     try
     {
-        std::ofstream o{savepath};
+        std::ofstream o{part};
         tString error;
         tResourceManager::Result ret = tResourceManager::FetchURI(URI, o, st_ResourceFetchOptions(), &error);
+        bool const empty = o.tellp() <= std::streampos(0);
         o.close();
+        if (ret == tResourceManager::Result::RESULT_Ok)
+        {
+            if (!o)
+            {
+                error = "the file could not be written";
+                ret = tResourceManager::Result::ERROR_FileAccess;
+            }
+            else if (empty)
+            {
+                error = "the answer is empty";
+                ret = tResourceManager::Result::ERROR_Unknown;
+            }
+            else
+            {
+                // rename does not replace a file on Windows
+                remove(savepath);
+                if (rename(part.c_str(), savepath) != 0)
+                {
+                    error = "the file could not be written";
+                    ret = tResourceManager::Result::ERROR_FileAccess;
+                }
+            }
+        }
         if (ret == tResourceManager::Result::RESULT_Ok)
         {
             con << "OK\n";
@@ -675,12 +714,12 @@ static int myHTTPFetch(const char* URI, const char* filename, const char* savepa
         if ( ret == tResourceManager::Result::ERROR_Refused )
             con << tOutput("$resource_private_refused");
 #endif
-        remove(savepath);
+        remove(part.c_str());
         return ret;
     }
     catch (...)
     {
-        remove(savepath);
+        remove(part.c_str());
 
         return tResourceManager::Result::ERROR_FileAccess;
     }
@@ -787,7 +826,7 @@ tString tResourceManager::locateResource(const char *uri, const char *file) {
     // Do we have this file locally ?
     filepath = tDirectories::Resource().GetReadPath(file);
 
-    if (filepath != "")
+    if (filepath != "" && !st_EmptyFile(filepath))
     {
         if ( NULL != to_free )
             free( to_free );

@@ -1,6 +1,7 @@
 #include "config.h"
 #include "doctest.h"
 #include "tConfiguration.h"
+#include "tDirectories.h"
 #include "tResourceManager.h"
 
 #include "MockConsole.h"
@@ -12,6 +13,8 @@
 #if defined(LIBCURL_PROTOCOL_HTTP) && !defined(DEDICATED) && !defined(WIN32)
 #include <arpa/inet.h>
 #include <atomic>
+#include <fstream>
+#include <iterator>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <thread>
@@ -193,9 +196,10 @@ struct st_LoopbackServer
     int listener = -1;
     int port = 0;
     std::atomic< int > taken{ 0 };
+    std::string answer;
     std::thread thread;
 
-    st_LoopbackServer()
+    explicit st_LoopbackServer( std::string const & a = "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nhi" ): answer( a )
     {
         listener = socket( AF_INET, SOCK_STREAM, 0 );
         sockaddr_in address = {};
@@ -217,8 +221,7 @@ struct st_LoopbackServer
                 char buffer[1024];
                 ssize_t const got = recv( client, buffer, sizeof( buffer ), 0 );
                 (void)got;
-                char const answer[] = "HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nhi";
-                ssize_t const sent = send( client, answer, sizeof( answer ) - 1, 0 );
+                ssize_t const sent = send( client, answer.data(), answer.size(), 0 );
                 (void)sent;
                 close( client );
             }
@@ -268,5 +271,91 @@ TEST_CASE( "a fetch for public addresses only takes no connection to this comput
         std::ostringstream body;
         CHECK( tResourceManager::FetchURI( byAddress.c_str(), body, small ) == tResourceManager::ERROR_TooLarge );
     }
+}
+
+// a resource folder of its own, and the loopback server as the only repository
+struct st_ResourceSandbox
+{
+    tString userData = tDirectories::UserData();
+    tString repoServer = tResourceManager::resRepoServer;
+    tString repoClient = tResourceManager::resRepoClient;
+    char folder[32] = "/tmp/aa_resource_XXXXXX";
+
+    explicit st_ResourceSandbox( int port )
+    {
+        REQUIRE( mkdtemp( folder ) != nullptr );
+        tDirectories::SetUserData( tString( folder ) );
+        tResourceManager::resRepoServer = tString( ( "http://127.0.0.1:" + std::to_string( port ) + "/" ).c_str() );
+        tResourceManager::resRepoClient = tString( "" );
+        PrivateNetworks( "1" );
+    }
+    ~st_ResourceSandbox()
+    {
+        PrivateNetworks( "0" );
+        tResourceManager::resRepoServer = repoServer;
+        tResourceManager::resRepoClient = repoClient;
+        tDirectories::SetUserData( userData );
+    }
+    static void PrivateNetworks( char const * value )
+    {
+        tCurrentAccessLevel level( tAccessLevel_Owner, true );
+        std::istringstream line( std::string( "RESOURCE_PRIVATE_NETWORKS " ) + value + "\n" );
+        tConfItemBase::LoadLine( line );
+    }
+};
+
+static std::string st_FileText( tString const & path )
+{
+    std::ifstream in( static_cast< char const * >( path ), std::ios::binary );
+    return std::string( std::istreambuf_iterator< char >( in ), std::istreambuf_iterator< char >() );
+}
+static bool st_FileThere( std::string const & path )
+{
+    return std::ifstream( path ).good();
+}
+
+TEST_CASE( "a broken download leaves nothing in the resource cache" )
+{
+    MockConsole con;
+    char const * const map = "Tester/cache/broken-1.aamap.xml";
+    std::string answer;
+    SUBCASE( "an empty answer" ) { answer = "HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n"; }
+    SUBCASE( "an answer cut off" ) { answer = "HTTP/1.0 200 OK\r\nContent-Length: 200\r\n\r\n<Resource"; }
+    st_LoopbackServer server( answer );
+    st_ResourceSandbox sandbox( server.port );
+    std::string const path = static_cast< char const * >( tDirectories::Resource().GetWritePath( map ) );
+    REQUIRE( path.find( sandbox.folder ) == 0 );
+
+    CHECK( tResourceManager::openResource( nullptr, map ) == nullptr );
+    CHECK( server.taken == 1 );
+    CHECK_FALSE( st_FileThere( path ) );
+    CHECK_FALSE( st_FileThere( path + ".part" ) );
+    // the next time it is asked for again
+    CHECK( tResourceManager::openResource( nullptr, map ) == nullptr );
+    CHECK( server.taken == 2 );
+}
+
+TEST_CASE( "an empty resource in the cache is downloaded again, a whole one is not" )
+{
+    MockConsole con;
+    char const * const map = "Tester/cache/empty-1.aamap.xml";
+    st_LoopbackServer server;
+    st_ResourceSandbox sandbox( server.port );
+    tString const path = tDirectories::Resource().GetWritePath( map );
+    REQUIRE( std::string( static_cast< char const * >( path ) ).find( sandbox.folder ) == 0 );
+    { std::ofstream empty( static_cast< char const * >( path ) ); }
+    REQUIRE( st_FileThere( static_cast< char const * >( path ) ) );
+
+    FILE * file = tResourceManager::openResource( nullptr, map );
+    REQUIRE( file );
+    fclose( file );
+    CHECK( server.taken == 1 );
+    CHECK( st_FileText( path ) == "hi" );
+    CHECK_FALSE( st_FileThere( std::string( static_cast< char const * >( path ) ) + ".part" ) );
+
+    file = tResourceManager::openResource( nullptr, map );
+    REQUIRE( file );
+    fclose( file );
+    CHECK( server.taken == 1 );
 }
 #endif
