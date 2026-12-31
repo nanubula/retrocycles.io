@@ -3052,6 +3052,7 @@ intercept_unknown_commands_help Wenn dies 1 ist, so werden alle unbekannten Chat
 
 chat_command_unknown          Unbekanntes Chat-Kommando "\1".\n
 chat_reply_nobody             Niemand hat dir bis jetzt eine private Nachricht geschickt.\n
+chat_msg_many                 Nicht gesendet: Der Name passt zu mehreren Spielern. Schreib den ganzen Namen: \1\n
 chat_command_accesslevel      Dein Zugriffslevel reicht leider nicht aus, um "\1" auszuführen. Du bist \2, erforderlich wäre \3.\n
 
 authority_blacklist_help      Komma-unterteilte Liste von Meldeämtern, die vom Server nicht anerkannt werden.

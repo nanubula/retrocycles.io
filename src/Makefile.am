@@ -95,7 +95,7 @@ libengine_a_SOURCES=engine/eAdvWall.cpp engine/eAdvWall.h engine/eAuthentication
 	engine/eKrawall.cpp engine/eKrawall.h engine/eNetGameObject.cpp engine/eNetGameObject.h\
 	engine/ePath.cpp engine/ePath.h engine/ePlayer.cpp engine/ePlayer.h engine/eSensor.cpp\
 	engine/eSensor.h engine/eSound.cpp engine/eSound.h engine/eTeam.cpp engine/eTeam.h engine/eTess2.h\
-	engine/eTimer.cpp engine/eTimer.h engine/eVoter.cpp engine/eVoter.h engine/eWall.cpp engine/eWall.h\
+	engine/eShownNames.cpp engine/eShownNames.h engine/eTimer.cpp engine/eTimer.h engine/eVoter.cpp engine/eVoter.h engine/eWall.cpp engine/eWall.h\
 	engine/eRectangle.cpp engine/eRectangle.h\
 	engine/eLagCompensation.cpp engine/eLagCompensation.h\
 	engine/eChat.cpp engine/eChat.h
@@ -147,7 +147,7 @@ libtron_a_SOURCES=${tron_gles} tron/gAIBase.cpp tron/gAIBase.h tron/gAICharacter
 	tron/gMenus.cpp tron/gMenus.h tron/gParser.cpp tron/gParser.h tron/gParticles.cpp tron/gParticles.h\
 	tron/gSensor.cpp tron/gSensor.h tron/gServerBrowser.cpp tron/gServerBrowser.h tron/gSparks.cpp tron/gSparks.h\
 	tron/gSpawn.cpp tron/gSpawn.h tron/gStuff.cpp tron/gStuff.h tron/gTeam.cpp tron/gTeam.h tron/gWall.cpp tron/gTrailEndFade.h\
-	tron/gWall.h tron/gWallTimes.h tron/gWinZone.cpp tron/gWinZone.h tron/gShapeZone.cpp tron/gShapeZone.h tron/gRouteGuide.cpp tron/gRouteGuide.h\
+	tron/gWall.h tron/gWallTimes.h tron/gWallEnd.h tron/gWinZone.cpp tron/gWinZone.h tron/gShapeZone.cpp tron/gShapeZone.h tron/gRouteGuide.cpp tron/gRouteGuide.h\
 	tron/gFriends.h tron/gFriends.cpp\
 	tron/gServerFavorites.h tron/gServerFavorites.cpp\
   tron/cockpit/cCockpit.cpp tron/cockpit/cCockpit.h tron/cockpit/cCockpitFiles.cpp tron/cockpit/cCockpitFiles.h\
@@ -246,9 +246,9 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/eRectangle_test.cpp test/eAxis_test.cpp \
 	test/tMath_test.cpp test/tSysTime_test.cpp test/tCommandLine_test.cpp \
 	test/tEventQueue_test.cpp test/tDirectories_test.cpp test/md5_test.cpp test/memtest_adhoc_test.cpp \
-	test/eTimer_test.cpp test/eTimer_sync_test.cpp test/gWallTimes_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp test/eCamera_view_test.cpp test/eCamera_sound_test.cpp test/eSound_pause_test.cpp test/gGame_endSound_test.cpp test/uKeyCodes_test.cpp test/uMenuItemString_test.cpp \
+	test/eTimer_test.cpp test/eTimer_sync_test.cpp test/gWallTimes_test.cpp test/gWallEnd_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp test/eCamera_glance_test.cpp test/eCamera_view_test.cpp test/eCamera_sound_test.cpp test/eSound_pause_test.cpp test/gGame_endSound_test.cpp test/uKeyCodes_test.cpp test/uMenuItemString_test.cpp \
 	test/ePath_test.cpp test/gRouteGuide_test.cpp test/gTrailEndFade_test.cpp test/gHudFeedSort_test.cpp test/gHudChatSort_test.cpp test/gHudChatLine_test.cpp test/gHudSuggest_test.cpp test/gHudScoresSort_test.cpp test/gHudMenuSort_test.cpp test/gInterfacePart_test.cpp \
-	test/ePlayer_test.cpp test/ePlayerNetID_test.cpp test/eTeam_test.cpp test/gLineup_test.cpp \
+	test/eShownNames_test.cpp test/ePlayer_test.cpp test/ePlayerNetID_test.cpp test/eTeam_test.cpp test/gLineup_test.cpp \
 	test/nSocket_test.cpp test/nNetwork_test.cpp test/nMessage_test.cpp test/ProtoEncoder.h test/nProtoWire_test.cpp test/gShapeZone_test.cpp \
 	test/nTransport_test.cpp test/nTransportRtc_test.cpp \
 	test/nNetObject_test.cpp test/nServerInfo_test.cpp test/nMasterFetch_test.cpp test/tCrypt_test.cpp \

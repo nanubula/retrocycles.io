@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // I don't know if these includes are needed, I'm brute-forcing it :) - Dave
 #include "gMenus.h"
 #include "ePlayer.h"
+#include "eShownNames.h"
 #include "rScreen.h"
 #include "nConfig.h"
 #include "rConsole.h"
@@ -45,6 +46,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gCycle.h"
 #include <time.h>
 
+#include "gReplay.h"
 #include "gHud.h"
 #include "gHudModern.h"
 #include "gHudFeed.h"
@@ -359,15 +361,19 @@ static void tank_display_hud(ePlayerNetID* me)
     }
 }
 
+bool gHudClockRuns()
+{
+    if ( !se_mainGameTimer || !se_mainGameTimer->IsSynced() )
+        return false;
+    return gReplay::On() || ( se_mainGameTimer->speed > .9 && se_mainGameTimer->speed < 1.1 );
+}
+
 static void display_hud_subby( ePlayer* player ){
     if ( !player )
         return;
     ePlayerNetID *me = player->netPlayer;
 
-    if (se_mainGameTimer &&
-            se_mainGameTimer->speed > .9 &&
-            se_mainGameTimer->speed < 1.1 &&
-            se_mainGameTimer->IsSynced() )
+    if ( gHudClockRuns() )
     {
         Color(1,1,1);
         rTextField c(-.9,-.85);
@@ -439,13 +445,13 @@ static void display_hud_subby( ePlayer* player ){
                         //   c << p-> name << " " << int((h ->Speed())) << " ";
                         if (h->Speed()>max){
                             max =  (float) h->Speed();  // changed to float for more accuracy in reporting top speed
-                            name = p->GetName();
+                            name = se_ShownName( p );
                             // imax = i;
 
                         }
                         if( h->Speed()>ultimax){
                             ultimax = (float) h->Speed();
-                            ultiname = p->GetName();
+                            ultiname = se_ShownName( p );
                         }
                     }
                 }
@@ -480,7 +486,9 @@ static void display_hud_subby( ePlayer* player ){
 
                         //  bool displayfastest = true;// put into global, set via menusytem... subby to do.make sr_DISPLAYFASTESTout
 
-                        if(subby_ShowSpeedFastest)
+                        // a replay: the gauges only. Its viewer has the scores and who is alive, and no player here is "Me"
+                        bool const game = !gReplay::On();
+                        if(subby_ShowSpeedFastest && game)
                         {
                             static gTextCache cacheArray[MAX_PLAYERS];
                             gTextCache & cache = cacheArray[player->ID()];
@@ -507,7 +515,7 @@ static void display_hud_subby( ePlayer* player ){
                             }
                         }
 
-                        if(subby_ShowScore){
+                        if(subby_ShowScore && game){
                             static gTextCache cacheArray[MAX_PLAYERS];
                             gTextCache & cache = cacheArray[player->ID()];
                             if ( !cache.Call( topscore, myscore ) )
@@ -531,7 +539,7 @@ static void display_hud_subby( ePlayer* player ){
                             }
                         }
 
-                        if(subby_ShowAlivePeople){
+                        if(subby_ShowAlivePeople && game){
                             static gTextCache cacheArray[MAX_PLAYERS];
                             gTextCache & cache = cacheArray[player->ID()];
                             if ( !cache.Call( alivepeople, alivemates ) )
@@ -550,7 +558,7 @@ static void display_hud_subby( ePlayer* player ){
                             }
                         }
 
-                        if(subby_ShowPing){
+                        if(subby_ShowPing && game){
                             static gTextCache cacheArray[MAX_PLAYERS];
                             gTextCache & cache = cacheArray[player->ID()];
                             if ( !cache.Call( 0, myping ) )

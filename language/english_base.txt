@@ -289,6 +289,7 @@ map_uri_help                      DEPRECIATED - use RESOURCE_REPOSITORY_SERVER a
 arena_axes_help                   In how many directions a cycle can turn 4 is the default, 6 is hexatron 
 resource_repository_client_help   URI the client uses to search for map files if they aren't stored locally. Better leave it alone 
 resource_repository_server_help   URI clients and the server use to search for map files if they aren't stored locally 
+resource_repository_copies_help   Where the desktop client looks for a map that the official repository does not give: this address, then the host and path of the first one. 0: nowhere else.
 resource_private_networks_help    If set to 1, the client also gets resources that a server names on a private network or on this computer (for a LAN server).
 resource_fetch_failed       ERROR: Cannot download \1: \2.\n
 resource_private_refused    The address is on a private network or on this computer. Set RESOURCE_PRIVATE_NETWORKS to 1 to get resources from a LAN server.\n
@@ -3269,6 +3270,7 @@ intercept_unknown_commands_help If 1, accept and log all unknown chat commands.
 
 chat_command_unknown        Unknown chat command "\1".\n
 chat_reply_nobody           Nobody sent you a private message yet.\n
+chat_msg_many               Not sent: this name fits more than one player. Type the whole name: \1\n
 chat_command_accesslevel    Sorry, your access level is not high enough to use the "\1" command. You're \2, required would be \3.\n
 
 authority_blacklist_help    Comma separated list of authorities your server should refuse to query.

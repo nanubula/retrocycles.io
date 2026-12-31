@@ -345,11 +345,7 @@ std::string StateJson()
     }
     // the selected candidate pair, JSON.stringify'd by the transport glue from the browser's stats
     json += ",\"ice\":" + ( gBrowserIceRoute().empty() ? std::string( "null" ) : gBrowserIceRoute() );
-#ifdef __EMSCRIPTEN__
     json += ",\"resource\":" + ( state == gBrowser_Fetching ? JsonString( tResourceManager::BrowserPrefetchFile() ) : std::string( "null" ) );
-#else
-    json += ",\"resource\":null"; // the desktop client fetches a map inside the frame
-#endif
     json += ",\"netstate\":" + std::to_string( static_cast< int >( sn_GetNetState() ) );
     bool const client = sn_GetNetState() == nCLIENT;
     json += ",\"ping\":" + ( client ? std::to_string( static_cast< int >( sn_Connections[0].ping.GetPing() * 1000 ) ) : std::string( "null" ) );

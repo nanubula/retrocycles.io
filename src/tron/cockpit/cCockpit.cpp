@@ -47,6 +47,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "eTeam.h"
 #include "eTimer.h"
 #include "ePlayer.h"
+#include "eShownNames.h"
 #include "gCycle.h"
 #include "gHud.h"
 #include "rGL.h"
@@ -579,11 +580,11 @@ void UpdateFastest() {
         if (gCycle *h = dynamic_cast<gCycle *>(p->Object())) {
             if (h->Speed() > sc_fastestSpeedRound && h->Alive()) {
                 sc_fastestSpeedRound = h->Speed();
-                sc_fastestNameRound = p->GetName();
+                sc_fastestNameRound = se_ShownName( p );
             }
             if (h->Speed() > sc_fastestSpeed && h->Alive()) {
                 sc_fastestSpeed = h->Speed();
-                sc_fastestName = p->GetName();
+                sc_fastestName = se_ShownName( p );
             }
         }
         int const score = p->TotalScore();
@@ -999,10 +1000,8 @@ void Display() {
 
     sr_ResetRenderState(true);
 
-    if (!(se_mainGameTimer &&
-            se_mainGameTimer->speed > .9 &&
-            se_mainGameTimer->speed < 1.1 &&
-            se_mainGameTimer->IsSynced() )) return;
+    if (!gHudClockRuns())
+        return;
 
     rViewportConfiguration* viewportConfiguration = rViewportConfiguration::CurrentViewportConfiguration();
 

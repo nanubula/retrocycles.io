@@ -602,3 +602,49 @@ TEST_SUITE("gHudChatSort")
         CHECK( note.Note( "scores", 0, false, 5 ) == "skipped reason=scores typing=0" );
     }
 }
+
+TEST_CASE( "gChatShown: other names for the speaker, the one spoken to and an event's players; the words stay" )
+{
+    auto const nick = []( std::string const & name, std::string & out )
+    {
+        // two who use each other's nicknames
+        out = name == "wolf" ? "falconer13" : name == "falconer" ? "wolf" : "";
+        return !out.empty();
+    };
+    gChatLine line;
+    gChatSortChat( "0xff0000wolf0xffff7f: hi falconer", "wolf", false, 0, line );
+    gChatLine shown = gChatShown( line, nick );
+    CHECK( shown.name == "wolf" ); // what /r and the sorters read stays
+    REQUIRE( shown.nameRuns.size() == 1 );
+    CHECK( shown.nameRuns[0].text == "falconer13" );
+    CHECK( shown.nameRuns[0].colour == 0xff0000 );
+    REQUIRE( !shown.message.empty() );
+    CHECK( shown.message[0].text == line.message[0].text );
+
+    gChatSortChat( "0xff0000wolf0xffff7f --> 0x00ff00falconer0xffff7f: psst", "wolf", true, 0, line );
+    REQUIRE( line.kind == gChat_Whisper );
+    shown = gChatShown( line, nick );
+    REQUIRE( shown.toRuns.size() == 1 );
+    CHECK( shown.toRuns[0].text == "wolf" );
+    CHECK( shown.to == "wolf" );
+
+    line = gChatLine();
+    gChatSortChat( "* 0xff0000wolf0xffff7f waves at falconer *", "wolf", false, 0, line );
+    REQUIRE( line.me );
+    shown = gChatShown( line, nick );
+    std::string text;
+    for ( size_t i = 0; i < shown.message.size(); ++i )
+        text += shown.message[i].text;
+    CHECK( text == "* falconer13 waves at falconer *" );
+
+    gFeedEvent event;
+    REQUIRE( gFeedSort( "0xff0000wolf0xRESETT core dumped 0x00ff00falconer0xffffff for 3 points.", 0, event ) );
+    shown = gChatShown( gChatOfEvent( event ), nick );
+    std::vector< std::string > names;
+    for ( size_t i = 0; i < shown.event.parts.size(); ++i )
+        if ( shown.event.parts[i].name )
+            names.push_back( shown.event.parts[i].runs[0].text );
+    REQUIRE( names.size() == 2 );
+    CHECK( names[0] == "falconer13" );
+    CHECK( names[1] == "wolf" );
+}

@@ -104,10 +104,11 @@ const BRAKE_WORDS = [
   ["low", "game.hud.empty"]
 ] as const;
 
-export const CycleHud = memo(function CycleHud({ aa, brakes = true, players = [], touch = false }: { aa: Aa; brakes?: boolean; players?: AaPlayer[]; touch?: boolean }) {
+export const CycleHud = memo(function CycleHud({ aa, brakes = true, players = [], touch = false, glow = true }: { aa: Pick<Aa, "getCycle">; brakes?: boolean; players?: AaPlayer[]; touch?: boolean; glow?: boolean }) {
   // the server's rubber while the watched cycle is alive, null while it is not: all the rail's elements depend on
   const [max, setMax] = useState<number | null>(null);
-  const glowOn = useRubberGlow();
+  // (`glow` false: a replay, nobody to warn)
+  const glowOn = useRubberGlow() && glow;
   const aliveOn = useAliveCount();
   const root = useRef<HTMLDivElement | null>(null);
   const cellsBox = useRef<HTMLDivElement | null>(null);

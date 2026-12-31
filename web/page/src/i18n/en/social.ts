@@ -241,6 +241,7 @@ export const social = {
   "social.chat.whisperHow": "whisper with /w name and your message",
   "social.chat.noWhisper": "no one has whispered to you yet",
   "social.chat.noOne": "no one called {name} in this room",
+  "social.chat.manyFit": '"{name}" fits more than one player: {names}. Type the whole name',
   // {cmd}: /mute or /unmute
   "social.chat.needName": "{cmd} and a name",
   "social.chat.muteSelf": "you cannot mute yourself",

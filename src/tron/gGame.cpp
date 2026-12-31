@@ -3029,6 +3029,12 @@ nDescriptor &gGame::CreatorDescriptor() const{
 }
 
 
+#ifdef AA_PAGE_HOST
+// the asynchronous map fetch of GS_CREATE_GRID (tResourceManager::BrowserPrefetch*)
+static bool sg_browserFetchPending = false;
+static tString sg_browserFetchTried; // the map it was started for
+#endif
+
 void gGame::Init(){
     grid = tNEW(eGrid());
     state=GS_CREATED;
@@ -3043,6 +3049,11 @@ void gGame::Init(){
 
     rounds = 0;
     StartNewMatchNow();
+#ifdef AA_PAGE_HOST
+    // the last game's fetch is not this one's: a local game does not wait for a map host
+    sg_browserFetchPending = false;
+    sg_browserFetchTried = "";
+#endif
 }
 
 
@@ -3373,9 +3384,6 @@ static eLadderLogWriter sg_waitForExternalScriptWriter("WAIT_FOR_EXTERNAL_SCRIPT
 #ifdef AA_PAGE_HOST
 // the two post-connect syncs of GS_CREATE_OBJECTS, run from the frame callback
 static int sg_browserSyncsPending = 0;
-// the asynchronous map fetch of GS_CREATE_GRID (tResourceManager::BrowserPrefetch*)
-static bool sg_browserFetchPending = false;
-static bool sg_browserFetchTried = false;
 #endif
 
 void gGame::ReplayRebuild( REAL startTime )
@@ -3428,7 +3436,6 @@ void gGame::StateUpdate(){
                 return;
             }
         }
-#ifdef __EMSCRIPTEN__
         // the map is being fetched: GS_CREATE_GRID resumes when it is in the cache
         if ( sg_browserFetchPending )
         {
@@ -3436,7 +3443,6 @@ void gGame::StateUpdate(){
                 return;
             sg_browserFetchPending = false;
         }
-#endif
 #endif
 	#ifdef CONNECTION_STRESS
         if ( sg_ConnectionStress )
@@ -3556,17 +3562,17 @@ void gGame::StateUpdate(){
         case GS_CREATE_GRID:
             // sr_con.autoDisplayAtNewline=true;
 
-#ifdef __EMSCRIPTEN__
-            // a map that is not in the cache is fetched first (once; a failed
+#ifdef AA_PAGE_HOST
+            // a map that is not in the cache is fetched first, while the frames go on (once for each map; a failed
             // fetch falls through to the native failure path). A replay whose record holds the map file needs none
-            if ( !sg_browserFetchTried && gReplay::MapFile( static_cast< char const * >( mapfile ) ).empty() &&
+            if ( sn_pollSyncs && sg_browserFetchTried != mapfile && gReplay::MapFile( static_cast< char const * >( mapfile ) ).empty() &&
                  tResourceManager::BrowserPrefetchBegin( mapuri, mapfile ) )
             {
-                sg_browserFetchTried = true;
+                sg_browserFetchTried = mapfile;
                 sg_browserFetchPending = true;
                 return;
             }
-            sg_browserFetchTried = false;
+            sg_browserFetchTried = "";
 #endif
             sg_ParseMap( aParser );
 
@@ -5352,7 +5358,7 @@ void sg_BrowserConnectBegin( nServerInfoBase * server )
     just_connected=true;
     sg_browserSyncsPending = 0;
     sg_browserFetchPending = false;
-    sg_browserFetchTried = false;
+    sg_browserFetchTried = "";
     rViewport::Update(MAX_PLAYERS);
     st.textOut=sr_textOut;
 

@@ -18,7 +18,7 @@ GNU General Public License for more details.
 #define ArmageTron_HUD_SUGGEST_H
 
 // The settings the console line suggests while its first word is typed, and the players' names the chat line suggests
-// while the name after /msg or /w is typed (the desktop client's INTERFACE_CHAT 2, drawn by gHudChat.cpp): which names
+// while a name after /msg, /invite and the like is typed (the desktop client's INTERFACE_CHAT 2, drawn by gHudChat.cpp): which names
 // fit what is typed, in which order, which one is selected, and the line after Tab completes it. No game code and no GL,
 // so it is tested alone (src/test/gHudSuggest_test.cpp).
 
@@ -43,7 +43,8 @@ struct gSuggestWord
 //! the first word of `line` (blanks before it are skipped, as the console skips them) and the cursor's place to it
 gSuggestWord gSuggestWordOf( std::string const & line, int cursor );
 
-//! the chat line's player name: the word after /msg or /w (case ignored) and a blank, and the cursor's place to it.
+//! the chat line's player name: the word after /msg, /invite and the other commands that take one
+//! (engine/eShownNames.h eShownNamesSlots), and the cursor's place to it.
 //! Right after the blank the word is empty, there. Any other line: no word, None
 gSuggestWord gSuggestNameWordOf( std::string const & line, int cursor );
 

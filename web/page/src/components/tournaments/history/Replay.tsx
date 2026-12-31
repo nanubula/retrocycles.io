@@ -73,6 +73,8 @@ import { comboLabel, isCombo } from "../../../platform/clipKey";
 import { clipVideo, setOwnCamera, useClipPrefs } from "../../../platform/clipPrefs";
 import { isDesktop } from "../../../aa/host/interface";
 import { touchPrimary } from "../../../compact";
+import { useHudStyle } from "../../../settings/hudStyle";
+import { CycleHud } from "../../CycleHud";
 import { Ask } from "../../QuitAsk";
 import { clipCopied, linkCopied, replayWatched, watchKindOf } from "../../../platform/shareEvents";
 import { keyLabel } from "../../../keys";
@@ -768,9 +770,9 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
 
   // the name labels over the cycles, the broadcast explosion, no sparks
   useEffect(() => {
-    if (engine && rs && !rs.loading) engine.look({ namePx: !prefs.layers.tags ? -1 : prefs.gameNames ? 0 : prefs.namePx });
+    if (engine && rs && !rs.loading) engine.look({ namePx: !prefs.layers.tags ? -1 : prefs.gameNames ? 0 : prefs.namePx, followed: !prefs.hideFollowed });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, prefs.layers.tags, prefs.namePx, prefs.gameNames, !!rs, rs?.loading, rs?.serial]);
+  }, [engine, prefs.layers.tags, prefs.namePx, prefs.gameNames, prefs.hideFollowed, !!rs, rs?.loading, rs?.serial]);
 
   // the HUD layer changed on the Settings sheet (REPLAYS) while the viewer is open: taken here too
   useEffect(
@@ -783,11 +785,23 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
   );
 
   // the game's HUD and console over the replay: off (the page's layers say it), the HUD back when asked
-  // for; set once the replay runs and again on each new round
+  // for; set once the replay runs and again on each new round. MODERN in the browser is the page's own (CycleHud, below)
+  const pageHud = useHudStyle() === "modern" && !!engine?.meters;
+  // the meters stand over the dock, whose rows differ (a phone has three, a match with one round has fewer): its height
+  // without the shade above the timeline, for replay.css
+  const dockRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (engine && rs && !rs.loading) engine.hud(prefs.layers.hud);
+    const dock = dockRef.current;
+    if (!dock || typeof ResizeObserver === "undefined") return;
+    const say = () => rootRef.current?.style.setProperty("--rp-dock-rows", dock.offsetHeight - (parseFloat(getComputedStyle(dock).paddingTop) || 0) + "px");
+    const seen = new ResizeObserver(say);
+    seen.observe(dock);
+    return () => seen.disconnect();
+  }, []);
+  useEffect(() => {
+    if (engine && rs && !rs.loading) engine.hud(prefs.layers.hud && !pageHud);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, prefs.layers.hud, !!rs, rs?.loading, rs?.serial]);
+  }, [engine, prefs.layers.hud, pageHud, !!rs, rs?.loading, rs?.serial]);
 
   const chatState = item ? chats[item.rec] : undefined;
   const allLines = item && chatState && chatState !== "failed" ? chatState : null;
@@ -1904,6 +1918,9 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
       {show("bug") && many && <TeamsBug teams={leadingTeams(many)} label={label} nameOf={playerLook} />}
       {show("bug") && !many && (!local || !!localSides?.a) && <ScoreBug sides={sides} score={score} series={series} label={label} />}
 
+      {/* the cycle on camera: its rubber, brakes and speed; none from a camera that is on no cycle */}
+      {show("hud") && pageHud && engine?.meters && rs && !rs.loading && !splitOn && (onCam !== null || (rs.ownView ?? -1) >= 0) && <CycleHud aa={engine.meters} glow={false} />}
+
       {show("feed") && <Feed events={shownEvents} now={time} sides={sides} look={look} />}
 
       {show("lists") && rs && many && (
@@ -1945,6 +1962,7 @@ export function Replay({ e: event, matchId, rec, at, source, engine, graphics = 
 
       <div
         className="rp-dock"
+        ref={dockRef}
         onPointerEnter={() => void (overDock.current = true)}
         onPointerLeave={() => {
           overDock.current = false;

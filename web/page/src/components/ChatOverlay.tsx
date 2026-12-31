@@ -31,7 +31,7 @@ import { isEvent, isMe, stripCodes, toRuns, type ChatEntry, type Run } from "../
 import { cjkLang, linkCjkFaces } from "../chat/text";
 import { logText, useLog, type LogLine } from "../chat/log";
 import { useHeard, type ChatStore } from "../chat/store";
-import { shownRuns, shownText, useShownNames } from "../platform/nicknames";
+import { nameSlots, nameToType, shownMeRuns, shownRuns, shownServerRuns, shownText, useShownNames } from "../platform/nicknames";
 import { chatRestHidden, isPlayerChat } from "../chat/onlyWhenTyping";
 import { t, type PlainKey } from "../i18n";
 
@@ -220,7 +220,8 @@ function Line({ e }: { e: ChatEntry }) {
     );
   }
   if (e.kind === "note") return <>{e.text}</>;
-  if (e.kind === "server" || e.me) return <Runs runs={e.runs ?? [{ text: e.text, color: null }]} />;
+  if (e.kind === "server") return <Runs runs={shownServerRuns(e.runs ?? [{ text: e.text, color: null }], names)} />;
+  if (e.me) return <Runs runs={shownMeRuns(e.runs ?? [{ text: e.text, color: null }], e.from?.name ?? "", names)} />;
   const tag = label(e);
   const message = <Runs runs={e.runs ?? [{ text: e.text, color: null }]} />;
   if (e.kind === "whisper") {
@@ -311,6 +312,7 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
   const sent = useRef<{ chat: string[]; console: string[] }>({ chat: [], console: [] });
   const browse = useRef(-1);
   const parked = useRef<{ chat: string; console: string }>({ chat: "", console: "" });
+  const shownNames = useShownNames();
   // Tab completion: the word being completed, the names that fit it, the one shown
   const completing = useRef<{ stem: string; before: string; names: string[]; i: number; setting: boolean } | null>(null);
 
@@ -509,8 +511,11 @@ export const ChatOverlay = forwardRef<ChatOverlayHandle, ChatOverlayProps>(funct
       const names = setting
         ? settings?.names(stem.toUpperCase()) ?? []
         : players
-            .filter((p) => !isMe(p) && p.name.toLowerCase().startsWith(stem.toLowerCase()))
-            .map((p) => p.name)
+            .filter((p) => !isMe(p))
+            // after /msg, /invite and the other commands that name a player the name on the screen (useChat.ts finds its
+            // player); in a sentence the name the room uses
+            .map((p) => (nameSlots(before).some(([begin]) => begin === lead.length) ? nameToType(p, players, shownNames) : p.name))
+            .filter((name) => name.toLowerCase().startsWith(stem.toLowerCase()))
             .sort((a, b) => a.localeCompare(b));
       if (!names.length) return;
       c = { stem, before: lead, names, i: 0, setting };

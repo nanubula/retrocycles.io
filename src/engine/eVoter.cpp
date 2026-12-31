@@ -41,6 +41,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rConsole.h"
 
 #include "ePlayer.h"
+#include "eShownNames.h"
 #include "eGrid.h"
 
 #ifndef DEDICATED
@@ -1909,7 +1910,7 @@ public:
             : uMenuItemAction( m, tOutput(""),tOutput("$kick_player_help" ) )
     {
         this->name_.Clear();
-        this->name_.SetTemplateParameter(1, p->GetName() );
+        this->name_.SetTemplateParameter(1, se_ShownNameAndReal( p ) );
         this->name_ << "$kick_player_text";
         player_ = p;
     }
@@ -2282,10 +2283,10 @@ void eVoteItem::UpdateMenuItem( void )
     if ( menuItem_ )
     {
         menuItem_->title.Clear();
-        menuItem_->title = GetDescription();
+        menuItem_->title = se_ShownVote( GetDescription() );
 
         menuItem_->helpText.Clear();
-        menuItem_->helpText << tString( tOutput( "$vote_details_help", GetDetails() ) );
+        menuItem_->helpText << tString( tOutput( "$vote_details_help", se_ShownVote( GetDetails() ) ) );
     }
 }
 

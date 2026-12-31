@@ -121,3 +121,34 @@ test("Use my own camera: the player's Camera settings go to the game as REPLAY_C
   assert.equal(g.live.get("REPLAY_CAMERA_VIEW"), "");
   assert.equal(g.held.size, 0);
 });
+
+test("the HUD switch shows the HUD also for a player whose games show none, and their own value comes back", () => {
+  const g = fakeGame({ ...PLAYER, SHOW_HUD: "0" });
+  const engine = aaReplayEngine(g.aa, { began() {} })!;
+  engine.load(new ArrayBuffer(4));
+  engine.hud(true);
+  assert.equal(g.live.get("SHOW_HUD"), "1");
+  assert.equal(g.saved().SHOW_HUD, "0");
+  engine.close();
+  assert.equal(g.live.get("SHOW_HUD"), "0");
+});
+
+test("the followed player's name: hidden when asked, there by default, back at close", () => {
+  const g = fakeGame({ ...PLAYER, REPLAY_NAME_FOLLOWED: "1" });
+  const engine = aaReplayEngine(g.aa, { began() {} })!;
+  engine.load(new ArrayBuffer(4));
+  engine.look({ namePx: 22, followed: false });
+  assert.equal(g.live.get("REPLAY_NAME_FOLLOWED"), "0");
+  engine.look({ namePx: 22 });
+  assert.equal(g.live.get("REPLAY_NAME_FOLLOWED"), "1");
+  engine.look({ namePx: 22, followed: false });
+  engine.close();
+  assert.equal(g.live.get("REPLAY_NAME_FOLLOWED"), "1");
+});
+
+test("the page draws the meters only where the client gives them (a bundle with getCycle)", () => {
+  const g = fakeGame(PLAYER);
+  assert.equal(aaReplayEngine(g.aa, { began() {} })!.meters, undefined);
+  (g.aa as unknown as Record<string, unknown>).getCycle = () => null;
+  assert.equal(aaReplayEngine(g.aa, { began() {} })!.meters, g.aa);
+});

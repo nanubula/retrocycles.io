@@ -49,3 +49,11 @@ test("a change tells the listeners; the same value again tells nobody", () => {
   setReplayHud(false);
   assert.equal(told, 1);
 });
+
+test("hiding the followed player's name: off for a new visitor and for settings kept before it, stored when chosen", () => {
+  assert.equal(loadPrefs().hideFollowed, false);
+  savePrefs({ ...loadPrefs(), hideFollowed: true });
+  assert.equal(loadPrefs().hideFollowed, true);
+  saved.set("rc.replayView", JSON.stringify({ names: "merged" }));
+  assert.equal(loadPrefs().hideFollowed, false);
+});

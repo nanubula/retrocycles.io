@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "eTeam.h"
 #include "tMemManager.h"
 #include "ePlayer.h"
+#include "eShownNames.h"
 //#include "tInitExit.h"
 #include "tConfiguration.h"
 #include "eNetGameObject.h"
@@ -1143,7 +1144,16 @@ public:
             : uMenuItemToggle( m, tOutput(""),tOutput("$ignore_player_help" ),  p->AccessSilenced() )
     {
         this->title.Clear();
-        this->title.SetTemplateParameter(1, p->GetColoredName() );
+        std::string nick;
+        if ( se_ShownNick( p, nick ) )
+        {
+            // the nickname, and the name the room uses
+            tColoredString both( se_ShownColoredName( p ) );
+            both << tColoredString::ColorString( 1, 1, 1 ) << " (" << p->GetColoredName() << tColoredString::ColorString( 1, 1, 1 ) << ")";
+            this->title.SetTemplateParameter(1, both );
+        }
+        else
+            this->title.SetTemplateParameter(1, p->GetColoredName() );
         this->title << "$ignore_player_text";
         player_ = p;
     }
@@ -4299,6 +4309,30 @@ static bool IsLegalPlayerName( tString const & name )
     return false;
 }
 
+#ifndef DEDICATED
+//! sends a line the player typed: a player's name after /msg, /invite and the like is the one on their screen (eShownNames.h), the
+//! server gets the room's. Lines the game or the page made (/r, the page's own /msg) have the room's name and go to Chat
+static void se_ChatTyped( ePlayerNetID * p, tString const & typed )
+{
+    std::vector< eShownNamesPlayer > players;
+    std::string const line( static_cast< char const * >( typed ) );
+    std::string out;
+    if ( se_ShownPlayers( players ) )
+        switch ( eShownNamesCommand( line, players, &se_ShownKey, out ) )
+        {
+        case eShownNames_One:
+            p->Chat( tString( out.c_str() ) );
+            return;
+        case eShownNames_Many:
+            con << tOutput( "$chat_msg_many", out.c_str() );
+            return;
+        case eShownNames_None:
+            break;
+        }
+    p->Chat( typed );
+}
+#endif
+
 void ePlayerNetID::Chat(const tString &typed)
 {
 #ifndef DEDICATED
@@ -4595,7 +4629,7 @@ public:
 
             for(int i=se_PlayerNetIDs.Len()-1;i>=0;i--)
                 if (se_PlayerNetIDs(i)->pID==me->ID())
-                    se_PlayerNetIDs(i)->Chat(*content);
+                    se_ChatTyped( se_PlayerNetIDs(i), *content );
 
             MyMenu()->Exit();
             return true;
@@ -4868,7 +4902,7 @@ bool ePlayer::Act(uAction *act,REAL x){
                                 if ( sendImmediately )
                                 {
                                     // fire out chat string immediately
-                                    se_PlayerNetIDs(j)->Chat(say);
+                                    se_ChatTyped( se_PlayerNetIDs(j), say );
                                 }
                                 else
                                 {
@@ -7336,7 +7370,7 @@ void ePlayerNetID::DisplayScores()
             if ( eTeam::teams[i]->NumPlayers() > 1 ||
                     ( eTeam::teams[i]->NumPlayers() == 1 && eTeam::teams[i]->Player(0)->Score() != eTeam::teams[i]->Score() ) )
             {
-                c << eTeam::Ranking();
+                c << eTeam::Ranking( 6, true, true );
                 c << "\n";
                 maxPlayers -= ( eTeam::teams.Len() > 6 ? 6 : eTeam::teams.Len() ) + 2;
                 break;
@@ -7344,13 +7378,13 @@ void ePlayerNetID::DisplayScores()
         }
 
         // print player ranking
-        c << Ranking( maxPlayers );
+        c << Ranking( maxPlayers, true, true );
     }
 #endif
 }
 
 
-tString ePlayerNetID::Ranking( int MAX, bool cut ){
+tString ePlayerNetID::Ranking( int MAX, bool cut, bool shown ){
     SortByScore();
 
     tColoredString ret;
@@ -7392,7 +7426,10 @@ tString ePlayerNetID::Ranking( int MAX, bool cut ){
             // line << tColoredString::ColorString( p->r/15.0, p->g/15.0, p->b/15.0 ) << name << tColoredString::ColorString(1,1,1);
 
             // however, using the streaming operator is a lot cleaner. The example is left, as it really can be usefull in some situations.
-            line << *p;
+            if ( shown )
+                line << se_ShownColoredName( p, 16 );
+            else
+                line << *p;
             line.SetPos(17, false );
             if ( p->Object() && p->Object()->Alive() )
             {
@@ -7415,7 +7452,7 @@ tString ePlayerNetID::Ranking( int MAX, bool cut ){
                 {
                     //tString teamtemp = p->currentTeam->Name();
                     //teamtemp.RemoveHex();
-                    line << tColoredString::RemoveColors(p->currentTeam->Name());
+                    line << tColoredString::RemoveColors( shown ? se_ShownTeamName( p->currentTeam ) : p->currentTeam->Name() );
                     line.SetPos(53, cut );
                 }
             }

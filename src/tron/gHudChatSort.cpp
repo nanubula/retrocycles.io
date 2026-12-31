@@ -525,6 +525,75 @@ int gChatSize( gChatKind kind )
     }
 }
 
+namespace
+{
+typedef std::function< bool( std::string const & name, std::string & nick ) > NickOf;
+
+std::string TextOf( std::vector< gFeedRun > const & runs )
+{
+    std::string text;
+    for ( size_t i = 0; i < runs.size(); ++i )
+        text += runs[i].text;
+    return text;
+}
+
+//! a name's runs as it shows: the nickname in the name's first colour, else as they are
+std::vector< gFeedRun > ShownRuns( std::vector< gFeedRun > const & runs, NickOf const & nick )
+{
+    std::string other;
+    if ( runs.empty() || !nick( TextOf( runs ), other ) )
+        return runs;
+    gFeedRun run = { other, -1 };
+    for ( size_t i = 0; i < runs.size() && run.colour < 0; ++i )
+        run.colour = runs[i].colour;
+    return std::vector< gFeedRun >( 1, run );
+}
+}
+
+gChatLine gChatShown( gChatLine const & line, NickOf const & nick )
+{
+    gChatLine shown = line;
+    shown.nameRuns = ShownRuns( line.nameRuns, nick );
+    shown.toRuns = ShownRuns( line.toRuns, nick );
+    std::string other;
+    if ( line.kind == gChat_Whisper && nick( line.to, other ) )
+        shown.to = other;
+    for ( size_t i = 0; i < shown.event.parts.size(); ++i )
+        if ( shown.event.parts[i].name )
+            shown.event.parts[i].runs = ShownRuns( line.event.parts[i].runs, nick );
+    // "* name text *": the name is in the words, after the star and its blank
+    if ( line.me && nick( line.name, other ) )
+    {
+        size_t const from = 2, to = 2 + line.name.size();
+        shown.message.clear();
+        size_t at = 0;
+        bool placed = false;
+        for ( size_t i = 0; i < line.message.size(); ++i )
+        {
+            gFeedRun const & run = line.message[i];
+            size_t const end = at + run.text.size();
+            if ( at < from )
+            {
+                gFeedRun const before = { run.text.substr( 0, from - at ), run.colour };
+                shown.message.push_back( before );
+            }
+            if ( !placed && end > from )
+            {
+                gFeedRun const name = { other, run.colour };
+                shown.message.push_back( name );
+                placed = true;
+            }
+            if ( end > to )
+            {
+                gFeedRun const after = { run.text.substr( at < to ? to - at : 0 ), run.colour };
+                shown.message.push_back( after );
+            }
+            at = end;
+        }
+    }
+    return shown;
+}
+
 std::vector< gChatSpan > gChatSpans( gChatLine const & line )
 {
     std::vector< gChatSpan > spans;

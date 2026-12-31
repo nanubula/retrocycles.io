@@ -237,7 +237,7 @@ All functions throw if called before the `ready` event.
 | `brake(on)` | whether the cycle took it | holds (`true`) or lets go of (`false`) the first local player's brake, as its brake key's press and release do (`ePlayer::Act`, `gCycle::s_brake`). The play page's touch brake (keyboard layout) |
 | `getCycle()` | `{own, alive, speed, rubber, rubberMax, rubberMalus, brake, braking, respawnIn}` or `null` | the cycle the first local player's camera follows (its own, or the one it watches while dead or spectating), as the HUD's gauges read it: `speed` m/s, `rubber` used of `rubberMax` (`CYCLE_RUBBER`; the share is `rubber / rubberMax`), `rubberMalus` the extra rubber use from grinding (0 without), `brake` the braking reservoir (1 full, 0 empty), `braking` the brakes on, `own` whether it is the player's own; `respawnIn` the seconds until the player's dead cycle respawns on a server that tells its browser clients its `RESPAWN_TIME` (below 0 while the new cycle is on its way; `null` when none is due), which the play page counts down (`web/page/src/components/RespawnCountdown.tsx`); `null` without a cycle. Cheap: the play page polls it on animation frames for its compact HUD (`web/page/src/components/CycleHud.tsx`) |
 | `getLagRing()` | `{now, saved}` | the lag lens (`src/tron/gLagLens.h`): `now` the player's own cycle over the last 30 s of a network game, `saved` the snapshots the client kept (at most two, oldest first; see the `lagSnapshot` event). A snapshot: `{v: 1, why, at, gameTime, client, player, rubberMax, roundStem, rounds, rows}`: `why` `"now"`, `"death"` or `"key"`, `at` the device's clock in ms (as `Date.now()`), `client` the client's number on the server, `player` the own player's network id, `roundStem` the server's name for the round (`null`: no server sends one yet), `rounds` `[deviceMs, gameTime]` at the last four round starts. `rows`, oldest first, at most 2048: `[kind, ageMs, gameTime, ...]`, `ageMs` before `at`; kind 0 a frame sample (about 20 a second): `rubber, spent, speed, frameMs, pingMs, clockOffset`; kind 1 a sync of the own cycle: `syncTime, rubberBefore, rubberSync, rubberAfter, correction, spent`; kind 2 a destination sent (a turn or a brake change): `stamp, brake, spent`; kind 3 the death sync: `syncTime, rubberBefore, rubberSync, spent`. `rubber` is the rubber used (`rubberMax` all); `spent` all the rubber the client's own simulation of the cycle added (only grows, the decay is not taken off, 0 again for a new cycle), so the client's spending compares with the server's over the same game time; `correction` the position jump in m; `null` not known. The desktop client answers `null`: the page sends `host_lag_ring` and the game answers `_lagRing` with the same JSON (`interface.ts` `hostLagRing`). Nothing leaves the device by itself: the bug report sends it (`web/page/src/bugs/lagLens.ts`). |
-| `chat(text)` | `true` if sent | sends a chat line as the local player; `false` (+`error`) when not in a game. Server side commands work as in the desktop chat line: `/team text`, `/msg name text`, `/vote kick name`, `/players`, `/teams`, `/admin ...` (see the server's chat handler). Empty text is ignored. |
+| `chat(text)` | `true` if sent | sends a chat line as the local player; `false` (+`error`) when not in a game. Server side commands work as in the desktop chat line: `/team text`, `/msg name text` (the name the room uses, not one of SHOWN_NAMES: only a line typed in the game's own chat line takes those), `/vote kick name`, `/players`, `/teams`, `/admin ...` (see the server's chat handler). Empty text is ignored. |
 | `teamChat(text)` | `true` if sent | `chat("/team " + text)` |
 | `setChatUtf8(on)` | – | whether `chat()` sends UTF-8 as typed (`true`: Korean, Chinese, Japanese get through) or folds it to Latin-1 (`false`, the default: characters above U+00FF become `?`). Only for a room whose server carries UTF-8 chat: one built from this fork reads a browser client's chat as UTF-8 and folds it per recipient for desktop clients (`CHAT_UTF8`); a stock 0.2.9 server turns half of UTF-8's bytes into `_`. The play page sets it for official rooms (`platformLogin` + `serverId`) at every connect. |
 | `setPageScores(on)` | – | whether the page draws the score table (`true`): the canvas one (the `SCORE` key's, and the one a round's end shows) is no longer drawn, and every show or hide is a `scores` event instead, whatever key `SCORE` is bound to. `false` (the default): the client draws its own. The play page sets it once the client is ready. |
@@ -331,10 +331,13 @@ own network class, so a client knows it); `alive` whether the player's cycle rid
 are not synced to clients (the 0.2.9 protocol has no field for them); the login
 announcement on the console names them.
 
-**Other names over the cycles.** `setConfig("SHOWN_NAMES", "<id>=<name>;...")` (never saved) gives the name
-tag over another player's cycle in a network game another name, by the player's network `id`: the page's
-"tronstats nicknames" setting (`web/page/src/platform/nicknames.ts`). Only what this client draws changes;
-nothing is sent to the server. Players not in the list keep their names; `""` shows everyone's own.
+**Other names for the players.** `setConfig("SHOWN_NAMES", "<id>=<name>;...")` (never saved) shows another player
+in a network game by another name, by the player's network `id`: the page's "tronstats nicknames" setting
+(`web/page/src/platform/nicknames.ts`). It goes for all the game draws (`src/engine/eShownNames.h`): the name tags over the
+cycles, the console with its chat, the centre messages, the score tables, the kill feed, the HUD and the player list of the
+in-game menu; the kick and silence menus show "nickname (name)". Only what this client draws changes: nothing is sent to the
+server, and the events and state below keep the players' names. Players not in the list keep their names; `""` shows
+everyone's own.
 
 ## Events
 
@@ -430,6 +433,13 @@ colour with a dark outline, its capitals that many pixels high in a 1080-line pi
 on (no fade after a few seconds), never cover each other (a label is pushed up and glides to its
 new place), and are drawn over the finished picture. `0` (the default): the game's labels; below
 `0`: no labels.
+
+**The followed player's name.** `setConfig("REPLAY_NAME_FOLLOWED", "0")` (never saved) leaves the name off the cycle the
+camera rides (the game's cameras on a cycle, `replayView` `chase`), with the replay's labels and with the game's; the
+others keep theirs. From an orbit, a free or a split camera every name shows. `1` (the default): every name.
+
+**The HUD in a replay.** `SHOW_HUD` 1 draws the player's own HUD (classic, a 0.4 HUD, or MODERN on the desktop client)
+for the cycle the camera watches, at every playback speed (the classic HUD: its gauges only). In the browser MODERN is the page's (`getCycle()`).
 
 **Labels kept off the page.** `setConfig("REPLAY_NAME_AVOID", "x0,y0,x1,y1;...")` (never saved) names parts of the
 picture where the replay's own labels (`REPLAY_NAME_PX` above 0) may not show: rectangles in shares of the picture

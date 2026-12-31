@@ -27,13 +27,16 @@ struct SyncSim
     std::vector< Sent > unacked; // its messages, and when their acks reach its socket (real time)
     nPingBreakFilter & breaks = sn_PingBreakFilter(); // sn_Receive and nWaitForAck::Ackt use it
     bool filterBreaks = true;
-    struct Packet { double arrives; REAL remote; };
+    struct Packet { double arrives; REAL remote; REAL speed; };
     std::vector< Packet > inFlight;
     std::function< void( SyncSim & ) > event; // runs once a frame, before the frame
     double worstError = 0, worstFrom = 10;    // the largest |client - server| after worstFrom (the round start takes a few s)
     bool print = false;
 
-    double ServerTime( double t ) const { return t - serverStart; }
+    double serverHeld = -1;      // the server's clock stands here (it waits for players between two rounds); -1: it runs
+    double heldCreep = 1E-7;     // how far the held clock moves from sync to sync
+
+    double ServerTime( double t ) const { return serverHeld >= 0 ? serverHeld : t - serverStart; }
 
     // advances real time by dt; frames off: the client is stalled (its packets wait in the socket)
     void Step( double dt, bool frames = true, double clockStep = -1 )
@@ -42,8 +45,11 @@ struct SyncSim
         // the server
         while ( nextSync <= now )
         {
+            // a held clock is not quite still: the server adds each frame's time to its start time, and the rounding shows
+            if ( serverHeld >= 0 )
+                serverHeld += heldCreep;
             REAL const remote = ServerTime( nextSync );
-            inFlight.push_back( { nextSync + delay, remote } );
+            inFlight.push_back( { nextSync + delay, remote, REAL( serverHeld >= 0 ? 0 : 1 ) } );
             nextSync += remote < 3 ? 3 / ( 6 - remote ) : 1;
         }
         if ( !frames )
@@ -73,7 +79,7 @@ struct SyncSim
         for ( size_t i = 0; i < inFlight.size(); )
             if ( inFlight[i].arrives <= now )
             {
-                se_mainGameTimer->TestReceiveSync( inFlight[i].remote, 1 );
+                se_mainGameTimer->TestReceiveSync( inFlight[i].remote, inFlight[i].speed );
                 inFlight.erase( inFlight.begin() + i );
             }
             else
@@ -82,6 +88,15 @@ struct SyncSim
         double const error = se_GameTime() - ServerTime( now );
         if ( now > worstFrom && fabs( error ) > worstError )
             worstError = fabs( error );
+    }
+
+    // the client sets its clock for a new round. A connected client keeps the speed the server sent (eTimer::Reset sets
+    // it to 1 only when it is no client, as in this test)
+    static void ClientReset( REAL t )
+    {
+        REAL const speed = se_mainGameTimer->speed;
+        se_mainGameTimer->Reset( t );
+        se_mainGameTimer->speed = speed;
     }
 
     void Run( double until )
@@ -173,8 +188,54 @@ static double sg_SyncHiddenWorst( double tick, double seconds )
     return sim.worstError;
 }
 
+// rounds as a stock server plays them: it sets its clock to 0 and holds it there while it waits for players who chat,
+// then sets it to -4 and lets it run. The client does the same with its own clock, clientLate seconds after the first
+// sync of each step came in. Between two rounds the client draws `between` seconds per frame. The largest
+// |client - server| clock error in a round, from 1 s after its start
+static double sg_SyncRoundsWorst( double wait, double clientLate, double between, int rounds = 4 )
+{
+    SyncSimSetup setup;
+    SyncSim sim;
+    sim.frame = .0005;
+    sim.worstFrom = 3;
+    sim.print = getenv( "TIMER_SYNC_PRINT" );
+    sim.Run( 60 );
+    for ( int i = 0; i < rounds; ++i )
+    {
+        double const worst = sim.worstError;
+        sim.serverHeld = 0;
+        sim.nextSync = sim.now;
+        sim.frame = between;
+        sim.Run( sim.now + sim.delay + clientLate );
+        SyncSim::ClientReset( 0 );
+        sim.Run( sim.now + wait );
+        sim.serverHeld = -1;
+        sim.serverStart = sim.now + 4;
+        sim.nextSync = sim.now;
+        sim.Run( sim.now + sim.delay + clientLate );
+        SyncSim::ClientReset( -4 );
+        sim.frame = .0005;
+        sim.worstError = worst;
+        sim.worstFrom = sim.now + 5;
+        sim.Run( sim.now + 44 );
+    }
+    return sim.worstError;
+}
+
 TEST_SUITE( "eTimer sync" )
 {
+    // "lagometers exploded and not going back to normal", "crazy speed": the first sync of the new round came in before
+    // the client had set its own clock for it. The step between the two clocks (a whole round) went into the clock rate,
+    // and the game ran at 2 to 3 times its speed, then backwards, for most of the round
+    TEST_CASE( "a new round while the server waits for players who chat" )
+    {
+        CHECK( sg_SyncRoundsWorst( 5, .05, .011 ) < .05 );
+        CHECK( sg_SyncRoundsWorst( 5, .05, .0005 ) < .05 );
+        CHECK( sg_SyncRoundsWorst( .3, .05, .011 ) < .05 );
+        CHECK( sg_SyncRoundsWorst( 5, 0, .011 ) < .05 );
+        CHECK( sg_SyncRoundsWorst( 5, .7, .011 ) < .05 );
+    }
+
     // the error a steady game has: the client leads by the one way delay (30 ms)
     TEST_CASE( "a steady game" )
     {

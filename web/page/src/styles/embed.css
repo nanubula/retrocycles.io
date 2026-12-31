@@ -119,6 +119,8 @@ body.is-compact .keygroup-words { font-size: 13px; }
 
 /* the Esc menu: the actions alone (GameMenu.tsx leaves the players out here), centred in the frame */
 body.is-embed .gm { inset: auto; left: 50%; top: 50%; display: block; width: min(320px, 86vw); transform: translate(-50%, -50%); }
+/* closed, it stays hidden: the display above outranks first-minute.css's .gm[hidden] */
+body.is-embed .gm[hidden] { display: none; }
 body.is-embed .gm::before { display: none; }
 body.is-embed .gm-row { flex-direction: column; align-items: stretch; max-height: 92vh; }
 body.is-embed .gm-row > .sheet-x { order: -1; align-self: flex-end; }

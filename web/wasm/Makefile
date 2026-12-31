@@ -38,7 +38,7 @@ NETWORK_SOURCES := \
 ENGINE_SOURCES := \
 	eAdvWall.cpp eAuthentication.cpp eAxis.cpp eCamera.cpp eDebugLine.cpp \
 	eDisplay.cpp eFloor.cpp eGameObject.cpp eGrid.cpp eKrawall.cpp \
-	eNetGameObject.cpp ePath.cpp ePlayer.cpp eSensor.cpp eSound.cpp eTeam.cpp \
+	eNetGameObject.cpp ePath.cpp ePlayer.cpp eSensor.cpp eShownNames.cpp eSound.cpp eTeam.cpp \
 	eTimer.cpp eVoter.cpp eWall.cpp eRectangle.cpp eLagCompensation.cpp eChat.cpp \
 	ePlatform.cpp
 

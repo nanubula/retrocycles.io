@@ -850,6 +850,7 @@ export function Settings({
           <MenuHead title={t("hist.rp.set.names")} onBack={home} />
           <MenuSwitch label={t("hist.rp.set.recorded")} on={prefs.names === "recording"} onFlip={(on) => set({ names: on ? "recording" : "merged" })} />
           <MenuSwitch label={t("hist.rp.layer.tags")} on={prefs.layers.tags} onFlip={(on) => set({ layers: { ...prefs.layers, tags: on } })} />
+          {prefs.layers.tags && <MenuSwitch label={t("hist.rp.set.hideFollowed")} on={prefs.hideFollowed} onFlip={(on) => set({ hideFollowed: on })} />}
           {prefs.layers.tags && <MenuSwitch label={t("hist.rp.set.gameNames")} on={prefs.gameNames} onFlip={(on) => set({ gameNames: on })} />}
           {prefs.layers.tags && !prefs.gameNames && (
             <>

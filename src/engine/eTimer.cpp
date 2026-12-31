@@ -377,7 +377,12 @@ void eTimer::ProcessSync()
         qualityTester_.Add(-qual,EPS);
     }
 
-    bool checkDrift = !resync && !se_clientHidden;
+    // the rate is the difference of two syncs. The first one after Reset() has no partner: the sync before it was
+    // measured on the old start time, and the step between the two (a whole round) is no rate. A server that waits for
+    // players who chat holds its clock at 0 between two rounds and still sends syncs. They were divided by next to no
+    // time, the step went into the rate, and the clock ran at 2 to 3 times its speed for most of the round
+    bool checkDrift = !resync && !se_clientHidden && rateBase_;
+    rateBase_ = true;
 
     // determine the best estimate of the start time offset that reproduces the sent remote
     // time and its expected quality.
@@ -407,6 +412,10 @@ void eTimer::ProcessSync()
             startTimeOffset_.Reset();
             checkDrift = false;
         }
+
+        // a clock that stands still has no rate
+        if ( remoteSpeed <= 0 )
+            checkDrift = false;
 
         speed = remoteSpeed;
 
@@ -692,6 +701,7 @@ void eTimer::Reset(REAL t){
 
     sync_ = false;
     resync_ = false;
+    rateBase_ = false;
     double lastJump = 0;
     tSysTimeJumps( clockJumps_, lastJump );
 

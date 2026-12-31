@@ -134,6 +134,8 @@ tConsole & rConsole::DoPrint(const tString &s){
                         quiet.resize(currentIn+1, 0);
                     quiet[currentIn] = flags;
                 }
+                if (s_shownLine)
+                    lines[currentIn] = (*s_shownLine)(lines[currentIn]);
                 if (currentIn<=currentTop+1 && !(lineQuiet && AtRest()))
                     lastTimeout=tSysTimeFloat()+4;
                 currentIn++;
@@ -176,6 +178,7 @@ tConsole & rConsole::DoPrint(const tString &s){
 }
 
 bool (*rConsole::s_quietLine)(tString const & line) = NULL;
+tString (*rConsole::s_shownLine)(tString const & line) = NULL;
 bool (*rConsole::s_chatHidden)() = NULL;
 bool (*rConsole::s_linesHidden)() = NULL;
 bool rConsole::s_printingChat = false;

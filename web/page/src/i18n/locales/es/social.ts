@@ -204,6 +204,7 @@ export const social = {
   "social.chat.whisperHow": "susurra con /w nombre y tu mensaje",
   "social.chat.noWhisper": "nadie te ha susurrado aún",
   "social.chat.noOne": "nadie se llama {name} en esta sala",
+  "social.chat.manyFit": "«{name}» coincide con varios jugadores: {names}. Escribe el nombre completo",
   "social.chat.needName": "{cmd} y un nombre",
   "social.chat.muteSelf": "no puedes silenciarte a ti mismo",
   "social.chat.friendHow": "añade un amigo con /f y su nombre",

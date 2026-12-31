@@ -24,6 +24,7 @@ export interface Prefs {
   scale: number;
   namePx: number;
   gameNames: boolean; // the game's own name labels, not the viewer's
+  hideFollowed: boolean; // no name over the cycle the camera rides
 }
 
 const KEY = "rc.replayView";
@@ -31,7 +32,7 @@ const LAYERS: Record<Layer, boolean> = { bug: true, feed: true, lists: true, cha
 const CAMS: Cam[] = ["auto", "follow", "orbit", "free", "wide", "split"];
 
 function defaults(): Prefs {
-  return { layers: { ...LAYERS }, names: "merged", cam: "auto", camSet: false, scale: 1, namePx: 22, gameNames: false };
+  return { layers: { ...LAYERS }, names: "merged", cam: "auto", camSet: false, scale: 1, namePx: 22, gameNames: false, hideFollowed: false };
 }
 
 export function loadPrefs(): Prefs {
@@ -53,6 +54,7 @@ export function loadPrefs(): Prefs {
     if (typeof o.scale === "number" && (SCALES as readonly number[]).includes(o.scale)) out.scale = o.scale;
     if (typeof o.namePx === "number" && (NAME_SIZES as readonly number[]).includes(o.namePx)) out.namePx = o.namePx;
     if (typeof o.gameNames === "boolean") out.gameNames = o.gameNames;
+    if (typeof o.hideFollowed === "boolean") out.hideFollowed = o.hideFollowed;
   } catch {
     // bad storage: the defaults
   }

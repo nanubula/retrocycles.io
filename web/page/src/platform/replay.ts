@@ -34,9 +34,9 @@ export interface ReplayEngine {
   // {} shows the record's names
   names(map: Record<string, string>): void;
   // the replay's look in the game: the name labels over the cycles (their size in pixels of a 1080-line
-  // picture; 0 the game's own labels; below 0 none), the broadcast explosion, no sparks and every cycle in the sound
+  // picture; 0 the game's own labels; below 0 none; `followed` false: none on the cycle the camera rides), the broadcast explosion, no sparks and every cycle in the sound
   // mix (SOUND_SOURCES); put back at close()
-  look(o: { namePx: number }): void;
+  look(o: { namePx: number; followed?: boolean }): void;
   // each team's cycles in shades of its colour (REPLAY_SHADES): for records whose teammates share one colour;
   // replayState's players then carry their shade. Put back at close()
   shades(on: boolean): void;
@@ -58,6 +58,9 @@ export interface ReplayEngine {
   bindings?(): AaBinding[];
   // the game's own HUD over the replay (SHOW_HUD), put back when the replay closes
   hud(on: boolean): void;
+  // where the page draws the MODERN HUD itself (the browser, compact.ts pageMetersAvailable): the watched cycle's meters
+  // for CycleHud. Absent: the game draws every HUD style
+  meters?: Pick<Aa, "getCycle">;
   // a clip's video being drawn: the High quality at full resolution, frames on the animation frame (no Auto
   // that steps down while the device is busy); false puts the player's settings back
   render?(on: boolean): void;
@@ -186,9 +189,10 @@ export function aaReplayEngine(aa: Aa, hooks: { began(): void; idle?(): void }):
     names(map) {
       if (aa.getConfig("REPLAY_NAMES")) aa.setConfig("REPLAY_NAMES", playerNames(map));
     },
-    look({ namePx }) {
+    look({ namePx, followed = true }) {
       // above 0: the viewer's labels at that size; 0: the game's own; below: none
       setLook("REPLAY_NAME_PX", String(namePx > 0 ? namePx : namePx === 0 ? 0 : -1));
+      setLook("REPLAY_NAME_FOLLOWED", followed ? "1" : "0");
       setLook("EXPLOSION_STYLE", "1");
       setLook("SPARKS", "0");
       // the mixer drops the quietest sounds while more than SOUND_SOURCES play (eSound.cpp fill_audio: a loudness
@@ -264,8 +268,10 @@ export function aaReplayEngine(aa: Aa, hooks: { began(): void; idle?(): void }):
         hudWas = item.value;
         hold("SHOW_HUD");
       }
-      aa.setConfig("SHOW_HUD", on ? hudWas : "0");
+      // on also for a player whose games show no HUD: this is the replay's own switch
+      aa.setConfig("SHOW_HUD", on ? "1" : "0");
     },
+    meters: typeof aa.getCycle === "function" && !isDesktop() ? aa : undefined,
     onError(fn) {
       return aa.on("error", ((e: { text?: string }) => {
         if (e && typeof e.text === "string" && e.text.startsWith("replayLoad")) fn(e.text);

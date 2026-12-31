@@ -131,6 +131,10 @@ public:
     //! rest, where something else shows it (the game feed, tron/gHudFeed.cpp; the chat lines, tron/gHudChat.cpp). NULL:
     //! every line shows
     static bool (*s_quietLine)(tString const & line);
+
+    //! a line as the console shows it, asked once it is whole and the others above have read it as it came, and for each
+    //! centre message (the viewer's own names for the players, engine/eShownNames.h). NULL: as it came
+    static tString (*s_shownLine)(tString const & line);
 };
 
 

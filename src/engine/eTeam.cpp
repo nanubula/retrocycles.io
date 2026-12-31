@@ -26,6 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
 #include "eTeam.h"
+#include "eShownNames.h"
 #include "tSysTime.h"
 #include "rFont.h"
 #include "nConfig.h"
@@ -621,7 +622,7 @@ void eTeam::SortByScore(){
     }
 }
 
-tString eTeam::Ranking( int MAX, bool cut ){
+tString eTeam::Ranking( int MAX, bool cut, bool shown ){
     SortByScore();
 
     tColoredString ret;
@@ -643,7 +644,7 @@ tString eTeam::Ranking( int MAX, bool cut ){
             tColoredString line;
             eTeam *t = teams(i);
             line << ColorString(t);
-            tString name = t->Name();
+            tString name = shown ? se_ShownTeamName( t ) : t->Name();
             //name.RemoveHex();
             name.SetPos( 24, cut );
 

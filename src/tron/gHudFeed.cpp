@@ -37,6 +37,7 @@ GNU General Public License for more details.
 #include "tSysTime.h"
 #include "tUtf8.h"
 #include "ePlayer.h"
+#include "eShownNames.h"
 #include "eTeam.h"
 #include "eTimer.h"
 #include "nNetwork.h"
@@ -258,10 +259,11 @@ struct Shown
     size_t count;
     int width, height;
     bool fps;
+    int names; // se_ShownNamesRevision
 
     bool operator==( Shown const & o ) const
     {
-        if ( count != o.count || width != o.width || height != o.height || fps != o.fps )
+        if ( count != o.count || width != o.width || height != o.height || fps != o.fps || names != o.names )
             return false;
         for ( size_t i = 0; i < count; ++i )
             if ( ids[i] != o.ids[i] || fades[i] != o.fades[i] )
@@ -340,10 +342,15 @@ void Draw( Shown const & shown, gFeedEvent const * const * events )
             {
                 ePlayerNetID const * p = Sides::ByName( part.text );
                 eTeam const * team = p ? NULL : Sides::TeamByName( part.text );
+                // the name as it shows (eShownNames.h); the colours by the name the room uses
+                std::string nick;
+                bool const other = se_ShownNick( part.text, nick );
                 if ( p )
-                    item.Add( part.text, gFeedReadable( Sides::Colour( p ) ), false );
+                    item.Add( other ? nick : part.text, gFeedReadable( Sides::Colour( p ) ), false );
                 else if ( team )
-                    item.Add( part.text, gFeedReadable( Sides::TeamColour( team ) ), false );
+                    item.Add( std::string( static_cast< char const * >( tColoredString::RemoveColors( se_ShownTeamName( team ) ) ) ), gFeedReadable( Sides::TeamColour( team ) ), false );
+                else if ( other )
+                    item.Add( nick, part.runs.empty() || part.runs[0].colour < 0 ? INK : gFeedReadable( part.runs[0].colour ), false );
                 else
                     for ( size_t r = 0; r < part.runs.size(); ++r )
                         item.Add( part.runs[r].text, part.runs[r].colour < 0 ? INK : gFeedReadable( part.runs[r].colour ), false );
@@ -467,6 +474,7 @@ void gHudFeedDraw( int width, int height )
     shown.height = height;
     // the MODERN HUD's frame rate in the corner; the classic HUD's stands above the feed
     shown.fps = sr_FPSOut && gHudModernActive();
+    shown.names = se_ShownNamesRevision();
     for ( size_t i = sg_feed.size(); i > 0 && shown.count < FEED_MAX; --i )
     {
         gFeedEvent const & e = sg_feed[i - 1];

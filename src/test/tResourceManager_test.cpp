@@ -13,6 +13,7 @@
 #if defined(LIBCURL_PROTOCOL_HTTP) && !defined(DEDICATED) && !defined(WIN32)
 #include <arpa/inet.h>
 #include <atomic>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <netinet/in.h>
@@ -358,4 +359,142 @@ TEST_CASE( "an empty resource in the cache is downloaded again, a whole one is n
     fclose( file );
     CHECK( server.taken == 1 );
 }
+
+static std::string st_LoopbackRepository( int port )
+{
+    return "http://127.0.0.1:" + std::to_string( port ) + "/";
+}
+
+TEST_CASE( "a host that does not answer is asked once, then the next address gives the resource" )
+{
+    MockConsole con;
+    char const * const map = "Tester/cache/next-1.aamap.xml";
+    int closed = 0;
+    { st_LoopbackServer gone; closed = gone.port; }
+    st_LoopbackServer server;
+    st_ResourceSandbox sandbox( closed );
+    tResourceManager::resRepoClient = tString( st_LoopbackRepository( server.port ).c_str() );
+
+    // two addresses on the closed port, then the one that answers
+    FILE * file = tResourceManager::openResource( ( st_LoopbackRepository( closed ) + "other.aamap.xml" ).c_str(), map );
+    REQUIRE( file );
+    fclose( file );
+    CHECK( server.taken == 1 );
+    CHECK( st_FileText( tDirectories::Resource().GetReadPath( map ) ) == "hi" );
+}
+
+#ifdef AA_PAGE_HOST
+struct st_CopiesSetting
+{
+    explicit st_CopiesSetting( char const * value ) { Set( value ); }
+    ~st_CopiesSetting() { Set( "https://retrocycles.io/resource/" ); }
+    static void Set( char const * value )
+    {
+        tCurrentAccessLevel level( tAccessLevel_Owner, true );
+        std::istringstream line( std::string( "RESOURCE_REPOSITORY_COPIES " ) + value + "\n" );
+        tConfItemBase::LoadLine( line );
+    }
+};
+
+TEST_CASE( "the official repository's maps have a second address, others do not" )
+{
+    MockConsole con;
+    typedef std::vector< std::string > Urls;
+    char const * const map = "A/b/c-1.aamap.xml";
+    tString const repoServer = tResourceManager::resRepoServer;
+    tString const repoClient = tResourceManager::resRepoClient;
+    std::string const official = "https://resource.armagetronad.net/resource/A/b/c-1.aamap.xml";
+    std::string const copy = "https://retrocycles.io/resource/resource.armagetronad.net/resource/A/b/c-1.aamap.xml";
+
+    CHECK( tResourceManager::ResourceUrls( "", map ) == Urls{ official, copy } );
+    // the address in brackets names the same file with http: one copy
+    CHECK( tResourceManager::ResourceUrls( " http://Resource.ArmagetronAd.net/resource/A/b/c-1.aamap.xml ;;", map ) ==
+           Urls{ "http://Resource.ArmagetronAd.net/resource/A/b/c-1.aamap.xml", official, copy } );
+    // a configuration is not in the copies
+    CHECK( tResourceManager::ResourceUrls( "", "A/b/c.cfg" ) == Urls{ "https://resource.armagetronad.net/resource/A/b/c.cfg" } );
+    CHECK( tResourceManager::ResourceUrls( "", "A/b/c.dtd" ).size() == 2 );
+
+    tResourceManager::resRepoServer = "https://maps.example.org/";
+    CHECK( tResourceManager::ResourceUrls( "", map ) == Urls{ "https://maps.example.org/A/b/c-1.aamap.xml", official, copy } );
+    tResourceManager::resRepoClient = "";
+    CHECK( tResourceManager::ResourceUrls( "", map ) == Urls{ "https://maps.example.org/A/b/c-1.aamap.xml" } );
+    CHECK( tResourceManager::ResourceUrls( "https://resource.armagetronad.net.example.org/x.xml", map ).size() == 2 );
+
+    tResourceManager::resRepoServer = repoServer;
+    tResourceManager::resRepoClient = repoClient;
+    {
+        st_CopiesSetting other( "http://127.0.0.1:9/copies" );
+        CHECK( tResourceManager::ResourceUrls( "", map ) ==
+               Urls{ official, "http://127.0.0.1:9/copies/resource.armagetronad.net/resource/A/b/c-1.aamap.xml" } );
+    }
+    {
+        st_CopiesSetting off( "0" );
+        CHECK( tResourceManager::ResourceUrls( "", map ) == Urls{ official } );
+    }
+}
+
+static bool st_PollToEnd()
+{
+    for ( int i = 0; i < 1000; ++i )
+    {
+        if ( tResourceManager::BrowserPrefetchPoll() )
+            return true;
+        std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+    }
+    return false;
+}
+
+TEST_CASE( "a map is downloaded in the background, with its DTD" )
+{
+    MockConsole con;
+    char const * const map = "Tester/cache/background-1.aamap.xml";
+    std::string const body = "<?xml version=\"1.0\"?>\n<!DOCTYPE Resource SYSTEM \"Tester/cache/background-1.dtd\">\n";
+    st_LoopbackServer server( "HTTP/1.0 200 OK\r\nContent-Length: " + std::to_string( body.size() ) + "\r\n\r\n" + body );
+    st_ResourceSandbox sandbox( server.port );
+
+    std::string const spec = std::string( map ) + "(" + st_LoopbackRepository( server.port ) + "named.xml)";
+    REQUIRE( tResourceManager::BrowserPrefetchBegin( "", spec.c_str() ) );
+    CHECK( tResourceManager::BrowserPrefetchFile() == map );
+    // asked again while it runs: the same download
+    CHECK( tResourceManager::BrowserPrefetchBegin( "", map ) );
+    REQUIRE( st_PollToEnd() );
+    CHECK( server.taken == 2 );
+    CHECK( tResourceManager::BrowserPrefetchFile() == "" );
+    CHECK( st_FileText( tDirectories::Resource().GetReadPath( map ) ) == body );
+    CHECK( st_FileThere( static_cast< char const * >( tDirectories::Resource().GetReadPath( "Tester/cache/background-1.dtd" ) ) ) );
+
+    // it is here now: nothing to wait for
+    CHECK_FALSE( tResourceManager::BrowserPrefetchBegin( "", spec.c_str() ) );
+    FILE * file = tResourceManager::openResource( "", spec.c_str() );
+    REQUIRE( file );
+    fclose( file );
+    CHECK( server.taken == 2 );
+}
+
+TEST_CASE( "a failed background download is not waited for a second time" )
+{
+    MockConsole con;
+    char const * const map = "Tester/cache/background-2.aamap.xml";
+    st_LoopbackServer server( "HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n" );
+    st_ResourceSandbox sandbox( server.port );
+
+    REQUIRE( tResourceManager::BrowserPrefetchBegin( "", map ) );
+    REQUIRE( st_PollToEnd() );
+    CHECK( server.taken == 1 );
+    // the map loader: fails at once
+    CHECK( tResourceManager::openResource( "", map ) == nullptr );
+    CHECK( server.taken == 1 );
+    // later it is asked for again
+    CHECK( tResourceManager::openResource( "", map ) == nullptr );
+    CHECK( server.taken == 2 );
+}
+
+TEST_CASE( "names outside the resource folder are not downloaded in the background" )
+{
+    MockConsole con;
+    CHECK_FALSE( tResourceManager::BrowserPrefetchBegin( "", "" ) );
+    CHECK_FALSE( tResourceManager::BrowserPrefetchBegin( "", "../user/autoexec.cfg" ) );
+    CHECK_FALSE( tResourceManager::BrowserPrefetchBegin( "", "/etc/x.xml" ) );
+}
+#endif
 #endif

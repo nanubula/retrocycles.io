@@ -6,9 +6,12 @@
 // player the room verified (App's `social`: the player's account or guest, found by network
 // id, muted in every room); anyone else is muted by name for this room's session, as before
 // (the 0.2.9 protocol carries no global ids to clients). Every other line, commands
-// included, goes to the room as typed.
+// included, goes to the room as typed. A name after one of these commands is the one on the screen
+// (a tronstats nickname when the player chose them, platform/nicknames.ts) or the room's own; the room
+// gets its own.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Aa, AaConsoleEvent, AaPlayer } from "../aa/types";
+import { commandForRoom, nameToType, playersTyped, useShownNames } from "../platform/nicknames";
 import { commandName } from "../platform/reports";
 import { t } from "../i18n";
 import { decodeGameText, hasWide } from "./text";
@@ -52,16 +55,6 @@ function lower(s: string): string {
   return s.trim().toLowerCase();
 }
 
-// one player in the room by a typed name: exact (case aside), else the only one it begins
-function findPlayer(players: AaPlayer[], typed: string): AaPlayer | null {
-  const t = lower(typed).replace(/_/g, " ");
-  if (!t) return null;
-  const exact = players.find((p) => lower(p.name) === t);
-  if (exact) return exact;
-  const starts = players.filter((p) => lower(p.name).startsWith(t));
-  return starts.length === 1 ? starts[0] : null;
-}
-
 // a line from a server that is not ours, through the page's own filter:
 // the message and its colours read as the raw line they came from, masked where the filter
 // says, and cut into runs again. Our rooms filter on the platform: their lines are left alone
@@ -94,6 +87,9 @@ export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf
   playersRef.current = players;
   const socialRef = useRef(social);
   socialRef.current = social;
+  const names = useShownNames();
+  const namesRef = useRef(names);
+  namesRef.current = names;
   const filteredRef = useRef(filtered);
   filteredRef.current = filtered;
   // a chat line comes as `chat` and then as `console` with the same text: the copies to drop
@@ -190,6 +186,13 @@ export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf
         }
         return ok;
       };
+      // the players a typed name means: exact (case aside), else those it begins
+      const typedPlayers = (name: string, inside = false) => playersTyped(playersRef.current, name, namesRef.current, inside);
+      const sayMany = (name: string, fits: AaPlayer[]): true => {
+        const list = fits.map((p) => commandName(nameToType(p, playersRef.current, namesRef.current))).join(", ");
+        say(t("social.chat.manyFit", { name, names: list }));
+        return true;
+      };
       const [word, ...rest] = text.split(/\s+/);
       const cmd = word.toLowerCase();
       const arg = rest.join(" ");
@@ -203,9 +206,18 @@ export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf
         // a player in this room: the room's whisper (desktop players get it); a friend elsewhere: a
         // direct message through the platform; anyone else: the room's /msg as typed
         const platform = socialRef.current;
-        if (findPlayer(playersRef.current, who) || !platform) return out("/msg " + who + " " + msg.join(" "));
+        // with nicknames shown the name is one the room may not know, or another player's there: the
+        // room gets its own, and a name that fits several is not sent
+        const toRoom = (inside: boolean): boolean => {
+          const fits = namesRef.current.size ? typedPlayers(who, inside).filter((p) => !isMe(p)) : [];
+          if (fits.length > 1) return sayMany(who, fits);
+          return out("/msg " + (fits.length ? commandName(fits[0].name) : who) + " " + msg.join(" "));
+        };
+        const here = typedPlayers(who).filter((p) => !namesRef.current.size || !isMe(p)).length;
+        if (here === 1 || (here > 1 && namesRef.current.size)) return toRoom(false);
+        if (!platform) return toRoom(true);
         void platform.message(who, msg.join(" ")).then((line) => {
-          if (line === null) out("/msg " + who + " " + msg.join(" "));
+          if (line === null) toRoom(true);
           else if (line) say(line);
         });
         return true;
@@ -224,7 +236,9 @@ export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf
         return out("/msg " + commandName(last.name) + " " + arg);
       }
       if (cmd === "/mute" || cmd === "/unmute") {
-        const p = findPlayer(playersRef.current, arg);
+        const fits = typedPlayers(arg);
+        if (fits.length > 1) return sayMany(arg, fits);
+        const p = fits[0];
         if (!p) {
           say(arg ? t("social.chat.noOne", { name: arg }) : t("social.chat.needName", { cmd }));
           return true;
@@ -241,7 +255,8 @@ export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf
           say(t("social.chat.friendHow"));
           return true;
         }
-        const p = findPlayer(playersRef.current, arg);
+        const fits = typedPlayers(arg);
+        const p = fits.length === 1 ? fits[0] : null;
         if (p && isMe(p)) {
           say(t("social.chat.thatIsYou"));
           return true;
@@ -249,7 +264,9 @@ export function useChat(aa: Aa | null, active: boolean, players: AaPlayer[], utf
         void socialRef.current.friend(arg, p).then(say);
         return true;
       }
-      return out(text);
+      // the room's other commands: a name in one is the one on the screen, too
+      const room = commandForRoom(text, playersRef.current.filter((p) => !isMe(p)), namesRef.current);
+      return "fits" in room ? sayMany(room.typed, room.fits) : out(room.line);
     },
     [aa, mute, say, utf8]
   );

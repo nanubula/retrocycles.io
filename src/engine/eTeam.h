@@ -104,7 +104,7 @@ public:												// public methods
 
     static void SwapTeamsNo(int a,int b);             	// swaps the teams a and b
 
-    static tString Ranking( int MAX = 6, bool cut = true );				// return ranking information
+    static tString Ranking( int MAX = 6, bool cut = true, bool shown = false );	// return ranking information; shown: with the names this viewer sees (eShownNames.h)
 
     bool			NameTeamAfterColor ( bool wish );	// inquire or set the ability to use a color as a team name
 

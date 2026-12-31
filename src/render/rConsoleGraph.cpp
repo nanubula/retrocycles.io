@@ -276,7 +276,7 @@ void CenterDisplay(const tString &s,REAL timeout,REAL r,REAL g,REAL b){
 void rConsole::DoCenterDisplay(const tString &s,REAL timeout,REAL r,REAL g,REAL b){
     rCenterDisplayCallback::CenterDisplay();
 
-    sr_centerString=s;
+    sr_centerString=s_shownLine ? (*s_shownLine)(s) : s;
     center_fadetime=timeout+tSysTimeFloat();
     center_r=r;
     center_g=g;

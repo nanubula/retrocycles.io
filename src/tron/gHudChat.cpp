@@ -44,6 +44,7 @@ GNU General Public License for more details.
 #include "tConsole.h"
 #include "tConfiguration.h"
 #include "ePlayer.h"
+#include "eShownNames.h"
 #include "nNetwork.h"
 #if defined( AA_PAGE_HOST ) && !defined( __EMSCRIPTEN__ )
 #include "gBrowser.h"
@@ -109,10 +110,11 @@ struct Shown
     size_t count;
     int width, height;
     bool paged;
+    int names; // se_ShownNamesRevision
 
     bool operator==( Shown const & o ) const
     {
-        if ( count != o.count || width != o.width || height != o.height || paged != o.paged )
+        if ( count != o.count || width != o.width || height != o.height || paged != o.paged || names != o.names )
             return false;
         for ( size_t i = 0; i < count; ++i )
             if ( ids[i] != o.ids[i] || fades[i] != o.fades[i] )
@@ -180,7 +182,8 @@ REAL Draw( Shown const & shown, gChatLine const * const * lines, REAL foot )
     REAL y = LinesTop( H, u );
     for ( size_t l = 0; l < shown.count; ++l )
     {
-        gChatLine const & line = *lines[l];
+        // the names as they show (eShownNames.h)
+        gChatLine const line = gChatShown( *lines[l], []( std::string const & name, std::string & nick ) { return se_ShownNick( name, nick ); } );
         // chat-in: ease-out from 0 to 1
         REAL const t = shown.fades[l] / REAL( FADE_STEPS );
         REAL const alpha = 1 - ( 1 - t ) * ( 1 - t );
@@ -275,10 +278,22 @@ std::vector< std::string > MatchSettings( std::string const & word )
 
 gSuggest sg_suggest( &MatchSettings );
 
-//! the chat line's names after /msg and /w: the other players of the game, each as the server's /msg reads it
+//! the chat line's names after /msg, /invite and the like: the other players of the game, each as it shows (eShownNamesCommand sends the
+//! room's name), in the one word a command takes
 std::vector< std::string > MatchPlayers( std::string const & word )
 {
     std::vector< std::string > names;
+    std::vector< eShownNamesPlayer > players;
+    if ( se_ShownPlayers( players ) )
+    {
+        for ( size_t i = 0; i < players.size(); ++i )
+        {
+            std::string const name = se_ChatCommandName( eShownNamesTyped( players, i, &se_ShownKey ) );
+            if ( !name.empty() && std::find( names.begin(), names.end(), name ) == names.end() )
+                names.push_back( name );
+        }
+        return gSuggestMatch( names, word );
+    }
     for ( int i = se_PlayerNetIDs.Len() - 1; i >= 0; --i )
     {
         ePlayerNetID const * p = se_PlayerNetIDs( i );
@@ -828,6 +843,13 @@ void gHudChatConsole( std::string const & line, gFeedEvent const * event )
     // a sty+ct room's copy of the player's own /msg: a whisper, as the chat copy is
     else if ( !gChatSortEcho( line, gHudChatLocalNames(), now, sorted ) && !gChatSortConsole( line, now, sorted, false ) )
         return;
+    // any other line the room printed has no names of its own (gChatShown): its words with the names as they show
+    if ( !event && sorted.kind == gChat_Server )
+    {
+        gChatLine other;
+        if ( gChatSortConsole( std::string( static_cast< char const * >( se_ShownLine( tString( line.c_str() ) ) ) ), now, other, false ) && other.kind == gChat_Server )
+            sorted = other;
+    }
     gChatAppend( sg_lines, sorted, KEEP );
 }
 
@@ -921,6 +943,7 @@ void gHudChatDraw( int width, int height )
     shown.width = width;
     shown.height = height;
     shown.paged = paged;
+    shown.names = se_ShownNamesRevision();
     for ( size_t i = 0; i < rest.size(); ++i )
     {
         gChatLine const & line = sg_lines[ rest[i] ];

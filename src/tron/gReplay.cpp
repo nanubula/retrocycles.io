@@ -324,6 +324,9 @@ gReplayTeamsConf s_playerNamesConf( "REPLAY_NAMES", s_playerNames );
 // the name labels' height in pixels of a 1080-line picture (gReplay::LabelsOn); 0: the game's labels; below 0: none
 REAL s_namePx = 0;
 tSettingItem< REAL > s_namePxConf( "REPLAY_NAME_PX", s_namePx );
+// the name over the cycle the camera rides (gReplay::NameHidden); 0: the others' names only
+bool s_nameFollowed = true;
+tSettingItem< bool > s_nameFollowedConf( "REPLAY_NAME_FOLLOWED", s_nameFollowed );
 // where the name labels may not show (the play page's menu over the picture): rectangles "x0,y0,x1,y1" split by ";",
 // shares of the picture from its top left; a label that would touch one fades out. Never saved
 tString s_nameAvoid;
@@ -2630,6 +2633,16 @@ bool gReplay::LabelsOn()
     return s_namePx != 0 && On();
 }
 
+bool gReplay::NameHidden( eGameObject const * cycle )
+{
+    if ( s_nameFollowed || !On() || !cycle )
+        return false;
+    eCamera const * cam = ViewerCamera();
+    if ( !cam || cam->Center() != cycle )
+        return false;
+    return s_view == View_Chase || ( s_view == View_Game && cam->ModeNumber() != CAMERA_FREE );
+}
+
 namespace
 {
 /* The name labels (REPLAY_NAME_PX): flat on the picture, in pixels, over each live cycle. They keep still: each
@@ -2777,7 +2790,7 @@ void RenderLabels( eCamera const * cam )
     for ( auto const & it : s_cycles )
     {
         gCycle * cycle = static_cast< gCycle * >( it.second );
-        if ( !cycle || !cycle->Alive() || !cycle->Player() )
+        if ( !cycle || !cycle->Alive() || !cycle->Player() || gReplay::NameHidden( cycle ) )
             continue;
         int const k = it.first;
         eCoord const p = cycle->Position();

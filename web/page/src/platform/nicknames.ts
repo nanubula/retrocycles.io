@@ -1,13 +1,15 @@
 // The tronstats nicknames in the game (Settings > HUD & CHAT): a player may choose to see the nickname
-// that tronstats ties to another player's login (name@forums) instead of the name that player typed: over the cycles (the
-// game's SHOWN_NAMES, web/wasm/API.md), in the score table, the game feed and the chat. Off by default (`rc.tronstatsNames`:
-// "1" while it is on). Only what this page shows changes: the chat line, /msg, the player card and the mutes keep the names
-// the room uses, and nothing is sent to the room. Players without a login or a nickname keep their own names, and so does
-// the player.
+// that tronstats ties to another player's login (name@forums) instead of the name that player typed: in all the game draws
+// (SHOWN_NAMES, web/wasm/API.md: on the desktop client the score table, the feed and the chat too, classic or not), and in
+// the page's own score table, game feed and chat. Off by default (`rc.tronstatsNames`:
+// "1" while it is on). The room gets its own names: a nickname typed after /msg, /invite, /mute and the other
+// commands that name a player (nameSlots) finds its player (playersTyped), and the real name is sent. The player card keeps the names the room uses. Players without a login or a
+// nickname keep their own names, and so does the player.
 // The nicknames come from the platform (GET /v1/servers/nicknames): the server's own info lists its players' names and the
 // global ids of the logged-in ones (the server browser's query; a login made before this player joined is there too, a hidden
 // one is not), and the platform looks the ids up in tronstats' directory. Matched by name. A board server's info is the
-// platform's poll of it (every 20 s); a Direct Connect server is asked when the page asks (kept 15 s). Asked when the game
+// platform's poll of it (every 20 s); a Direct Connect server, and one of the desktop client's own list (udp://host:port), is
+// asked when the page asks (kept 15 s). Asked when the game
 // starts, a little after new names come, and once a minute while a player has none (a login can come later); kept for the
 // server, so the lines of a player who left keep their nickname. A server the platform cannot ask keeps the players' names.
 // The same answer gives the players' logins to the game for the device's recordings (RECORD_AUTHS, web/wasm/API.md), while
@@ -20,6 +22,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Aa, AaPlayer, ServerEntry } from "../aa/types";
 import type { Run } from "../chat/sort";
 import * as api from "./client";
+import { commandName } from "./reports";
 import { platformState } from "./session";
 
 const KEY = "rc.tronstatsNames";
@@ -108,6 +111,125 @@ export function shownRuns(runs: Run[], names: ReadonlyMap<string, string>): Run[
   return nick ? [{ text: nick, color: runs.find((r) => r.color)?.color ?? null }] : runs;
 }
 
+type Named = { name: string };
+
+// a name as a command compares it: case aside, blanks as underscores
+const asWord = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, "_");
+
+// the players a typed name means (src/engine/eShownNames.cpp eShownNamesFind has the same rule for the game's own chat line):
+// the name on the screen first, whole; then the room's name, whole (both when it is also a part of another player's name on
+// the screen); then a part of a name on the screen; then a part of a room's name. Of two who show the same name, the one really called so. `inside`: a part from anywhere in the name, else from
+// its start
+export function playersTyped<P extends Named>(players: P[], typed: string, names: ReadonlyMap<string, string>, inside = false): P[] {
+  const word = asWord(typed);
+  if (!word) return [];
+  const real = (p: P) => asWord(p.name);
+  const seen = (p: P) => asWord(shownText(p.name, names));
+  const part = (s: string) => (inside ? s.includes(word) : s.startsWith(word));
+  const whole = players.filter((p) => seen(p) === word);
+  if (whole.length > 1) {
+    const called = whole.find((p) => real(p) === word);
+    return called ? [called] : whole;
+  }
+  if (whole.length) return whole;
+  const called = players.find((p) => real(p) === word);
+  const seenPart = players.filter((p) => part(seen(p)));
+  // "falconer" is this one's name in the room, and the screen has another player's "Falconer13": who is meant? (Not asked
+  // when only the room's name tells this one apart)
+  if (called) return nameToType(called, players, names) === called.name ? [called] : [called, ...seenPart.filter((p) => p !== called)];
+  return seenPart.length ? seenPart : players.filter((p) => part(real(p)));
+}
+
+// the name to type for a player: the one on the screen, the room's when another player shows the same
+export function nameToType<P extends Named>(p: P, players: P[], names: ReadonlyMap<string, string>): string {
+  const mine = shownText(p.name, names);
+  return players.some((o) => o !== p && asWord(shownText(o.name, names)) === asWord(mine)) ? p.name : mine;
+}
+
+const ONE_NAME = /^\/(?:msg|w|invite|uninvite|op|deop|rtfm|teach|report|f|friend|pass|kick|mute|unmute)[ \t]+/i;
+const TWO_NAMES = /^\/(?:sub|substitute)[ \t]+/i;
+const VOTE = /^\/(?:vote|callvote)[ \t]+(?:kick|suspend|silence|voice)[ \t]+/i;
+const ADMIN =
+  /^\/admin[ \t]+(?:kick|boot|ban|kick_to|move_to|move_here|kill|slap|suspend|unsuspend|silence|voice|unsilence|op|deop|rename|(?:dis)?allow_rename_player|(?:dis)?allow_team_change_player|points|give_points|take_points|shuffle_player|player_message|center_player_message|player_center_message|player_fullscreen_message|fullscreen_player_message)[ \t]+/i;
+
+// where a line has a player's name, as [begin, end): the commands of src/engine/eShownNames.cpp eShownNamesSlots, and the
+// page's own /mute and /unmute. Empty right after the blank where one starts
+export function nameSlots(line: string): [number, number][] {
+  const start = (ONE_NAME.exec(line) ?? TWO_NAMES.exec(line) ?? VOTE.exec(line) ?? ADMIN.exec(line))?.[0].length;
+  if (start === undefined) return [];
+  // a vote's name goes to the end of the line
+  if (VOTE.test(line)) return [[start, Math.max(start, line.trimEnd().length)]];
+  const wordEnd = (from: number) => from + /^[^ \t]*/.exec(line.slice(from))![0].length;
+  const end = wordEnd(start);
+  if (!TWO_NAMES.test(line) || end >= line.length) return [[start, end]];
+  const second = end + /^[ \t]*/.exec(line.slice(end))![0].length;
+  return [[start, end], [second, wordEnd(second)]];
+}
+
+// a typed command for the room, which knows its own names only: each name in it as the room has it (`others`: the players it
+// can mean), or the word that fits more than one of them. A number after /admin is a player's id there
+export function commandForRoom<P extends Named>(line: string, others: P[], names: ReadonlyMap<string, string>): { line: string } | { typed: string; fits: P[] } {
+  if (!names.size) return { line };
+  let out = line;
+  for (const [begin, end] of nameSlots(line).reverse()) {
+    const typed = line.slice(begin, end);
+    if (ADMIN.test(line) && /^\d+$/.test(typed)) continue;
+    const fits = playersTyped(others, typed, names, true);
+    if (fits.length > 1) return { typed, fits };
+    if (fits.length) out = out.slice(0, begin) + commandName(fits[0].name) + out.slice(end);
+  }
+  return { line: out };
+}
+
+// a server's line as it shows, the rules of the game's own (src/engine/eShownNames.cpp): a name stands between colour codes, or
+// plain in the few lines that write it so (a login, a wish to join a team, a wait for a chatting player, a vote)
+export function shownServerRuns(runs: Run[], names: ReadonlyMap<string, string>): Run[] {
+  if (!names.size) return runs;
+  return runs.map((r, i) => {
+    if (r.color && names.has(r.text)) return { ...r, text: shownText(r.text, names) };
+    let text = shownVote(r.text, names);
+    if (i === 0) text = text.replace(/^(.+?)(?= has been logged | (?:still )?wants to play for )/, (who) => shownText(who, names));
+    text = text.replace(/(?<=^Waiting .* for )(.+)(?= to finish chatting)/, (who) => shownText(who, names));
+    return text === r.text ? r : { ...r, text };
+  });
+}
+
+// a /me line ("* name text *") as it shows: the name after the star, in its first colour; the words stay
+export function shownMeRuns(runs: Run[], name: string, names: ReadonlyMap<string, string>): Run[] {
+  const nick = names.get(name);
+  if (!nick) return runs;
+  const from = 2;
+  const to = from + name.length;
+  const out: Run[] = [];
+  let at = 0;
+  let placed = false;
+  for (const r of runs) {
+    const end = at + r.text.length;
+    if (at < from) out.push({ ...r, text: r.text.slice(0, from - at) });
+    if (!placed && end > from) {
+      out.push({ ...r, text: nick });
+      placed = true;
+    }
+    if (end > to) out.push({ ...r, text: r.text.slice(Math.max(0, to - at)) });
+    at = end;
+  }
+  return out;
+}
+
+// a server's line about a vote as it shows (src/engine/eShownNames.cpp has the same rule): both names of the player it is about,
+// `Poll "Kick nickname (name)" submitted by nickname.`; any other line as it is
+export function shownVote(text: string, names: ReadonlyMap<string, string>): string {
+  if (!names.size) return text;
+  const vote = /"(?:Kick|Suspend|Silenced?|Voice) (.+?)(?: \(Already resolved\))?"/.exec(text);
+  if (!vote) return text;
+  const at = text.indexOf(" ", vote.index) + 1;
+  const name = vote[1];
+  const nick = shownText(name, names);
+  const before = text.slice(0, at).replace(/^(.+)(?= voted (?:for|against) Poll ")/, (who) => shownText(who, names));
+  const after = text.slice(at + name.length).replace(/(?<=" submitted by )(.+)(?=\.\s*$)/, (who) => shownText(who, names));
+  return before + (nick === name ? name : nick + " (" + name + ")") + after;
+}
+
 // SHOWN_NAMES's value: "netId=name" entries split by ";" (the separators left out of the names)
 export function shownNamesConfig(byNetId: ReadonlyMap<number, string>): string {
   const clean = (s: string) => s.replace(/[;=]/g, " ").trim();
@@ -154,7 +276,8 @@ function others(players: AaPlayer[]): AaPlayer[] {
   return players.filter((p) => !p.local && !p.bot);
 }
 
-// where the platform finds a server's info: a Direct Connect address (host and game port), else its signalling URL
+// where the platform finds a server's info: a Direct Connect address or a udp:// one (the desktop client's own server list:
+// host and game port), else its signalling URL. The platform knows no udp:// URL as a signalling one: it answers no players
 export type NicknameWhere = { signal: string } | { host: string; port: number };
 
 export function nicknameWhere(server: ServerEntry): NicknameWhere | null {
@@ -164,6 +287,8 @@ export function nicknameWhere(server: ServerEntry): NicknameWhere | null {
     const port = Number(key!.slice(at + 1));
     if (Number.isInteger(port) && port > 0) return { host: server.direct.host, port };
   }
+  const udp = /^udp:\/\/([^/?#:]+):(\d+)$/i.exec(server.url);
+  if (udp) return { host: udp[1], port: Number(udp[2]) };
   return server.url ? { signal: server.url } : null;
 }
 

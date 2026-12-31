@@ -37,5 +37,8 @@ extern REAL subby_FastestLocX, subby_FastestLocY, subby_FastestSize;
 extern REAL subby_AlivePeopleLocX, subby_AlivePeopleLocY, subby_AlivePeopleSize;
 extern REAL subby_PingLocX, subby_PingLocY, subby_PingSize;
 extern bool showTime;
+//! The classic and the 0.4 HUD draw: the game's clock runs at its normal speed, or a replay plays (it sets the clock itself on
+//! each frame, at any speed, and leaves the timer's own speed at 0).
+bool gHudClockRuns();
 extern bool show24hour;
 #endif

@@ -46,6 +46,7 @@ class gGame;
 
 #ifndef DEDICATED
 
+class eGameObject;
 namespace gReplay
 {
 // *** the page / host API
@@ -112,6 +113,9 @@ bool SwapNow();
 //! picture): over each live cycle its name in its team's colour with a dark outline, steady, never over another
 //! label, drawn over the finished picture. 0: the game's own labels; below 0: no labels at all.
 bool LabelsOn();
+//! REPLAY_NAME_FOLLOWED 0 and the camera rides this cycle (the game's cameras on a cycle, the chase): its name stays off,
+//! with the replay's labels and with the game's. From any other camera every name shows.
+bool NameHidden( eGameObject const * cycle );
 
 //! A round file's summary as JSON (web/wasm/API.md "replayInfo"), read without playing it; "null" if unreadable.
 std::string InfoJson( uint8_t const * data, size_t size );

@@ -302,6 +302,13 @@ TEST_CASE( "gSuggestNameWordOf: the word after /msg or /w is the player's name" 
     CHECK( gSuggestNameWordOf( "/msgal", 6 ).place == gSuggestWord::None );
     CHECK( gSuggestNameWordOf( "hello al", 8 ).place == gSuggestWord::None );
     CHECK( gSuggestNameWordOf( "/r al", 5 ).place == gSuggestWord::None );
+    // the other commands that take a name (eShownNamesSlots); of two names the one at the cursor
+    CHECK( gSuggestNameWordOf( "/invite al", 10 ).word == "al" );
+    CHECK( gSuggestNameWordOf( "/vote kick al", 13 ).word == "al" );
+    CHECK( gSuggestNameWordOf( "/vote ki", 8 ).place == gSuggestWord::None );
+    CHECK( gSuggestNameWordOf( "/sub al bo", 7 ).word == "al" );
+    CHECK( gSuggestNameWordOf( "/sub al bo", 10 ).word == "bo" );
+    CHECK( gSuggestNameWordOf( "/sub al ", 8 ).begin == 8 );
     CHECK( gSuggestNameWordOf( "", 0 ).place == gSuggestWord::None );
 }
 

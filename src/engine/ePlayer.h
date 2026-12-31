@@ -520,7 +520,7 @@ public:
     void AnalyzeTiming( REAL timing );   //<! analzye a timing event for timebot detection
 
     static void SortByScore(); // brings the players into the right order
-    static tString Ranking( int MAX=12, bool cut = true );     // returns a ranking list
+    static tString Ranking( int MAX=12, bool cut = true, bool shown = false );     // returns a ranking list; shown: with the names this viewer sees (eShownNames.h)
     static void RankingLadderLog();     // writes a small ranking list to ladderlog
     static void  ResetScore();  // resets the ranking list
 

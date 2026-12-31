@@ -159,6 +159,10 @@ int const gChatTrail = 0x2fd3ff;
 //! the line's font size in the page's unit u: chat 20, events 19, presences and the server's lines 17
 int gChatSize( gChatKind kind );
 
+//! the line with other names for its players (engine/eShownNames.h): the speaker, the one spoken to and the names in an
+//! event, each in its first colour (nicknames.ts shownRuns). `nick` gives a plain name's, false for none. The words stay
+gChatLine gChatShown( gChatLine const & line, std::function< bool( std::string const & name, std::string & nick ) > const & nick );
+
 //! the line as the page sets it at rest (ChatOverlay.tsx Line): the label, the name, the words, the points
 std::vector< gChatSpan > gChatSpans( gChatLine const & line );
 

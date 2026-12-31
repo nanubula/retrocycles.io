@@ -18,6 +18,8 @@ GNU General Public License for more details.
 
 #include "gHudSuggest.h"
 
+#include "eShownNames.h"
+
 #include <algorithm>
 
 namespace
@@ -61,19 +63,18 @@ gSuggestWord gSuggestWordOf( std::string const & line, int cursor )
 
 gSuggestWord gSuggestNameWordOf( std::string const & line, int cursor )
 {
-    gSuggestWord const command = gSuggestWordOf( line, cursor );
     gSuggestWord word;
     word.begin = word.end = 0;
     word.place = gSuggestWord::None;
-    std::string const upper = Upper( command.word );
-    if ( ( upper != "/MSG" && upper != "/W" ) || command.end >= line.size() )
+    std::vector< eShownNamesSlot > const slots = eShownNamesSlots( line );
+    if ( slots.empty() )
         return word;
-    word.begin = command.end;
-    while ( word.begin < line.size() && Blank( line[ word.begin ] ) )
-        ++word.begin;
-    word.end = word.begin;
-    while ( word.end < line.size() && !Blank( line[ word.end ] ) )
-        ++word.end;
+    // of two names (/sub) the one the cursor is at or behind
+    eShownNamesSlot slot = slots[0];
+    for ( size_t i = 1; i < slots.size() && cursor >= 0 && size_t( cursor ) >= slots[i].begin; ++i )
+        slot = slots[i];
+    word.begin = slot.begin;
+    word.end = slot.end;
     word.word = line.substr( word.begin, word.end - word.begin );
     if ( cursor < 0 || size_t( cursor ) < word.begin )
         return word;

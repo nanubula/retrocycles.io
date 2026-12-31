@@ -30,6 +30,7 @@ GNU General Public License for more details.
 #include "gReplay.h"
 #include "gBrowser.h"
 #include "ePlayer.h"
+#include "eShownNames.h"
 #include "eTeam.h"
 #include "eTimer.h"
 #include "eNetGameObject.h"
@@ -86,7 +87,7 @@ void Read( gScoreTable & table )
         ePlayerNetID * p = se_PlayerNetIDs(i);
         gScoreEntry entry;
         entry.id = p->ID();
-        entry.name = std::string( static_cast< char const * >( p->GetName() ) );
+        entry.name = std::string( static_cast< char const * >( se_ShownName( p ) ) );
         entry.r = p->r;
         entry.g = p->g;
         entry.b = p->b;
@@ -97,7 +98,7 @@ void Read( gScoreTable & table )
         if ( team )
         {
             entry.teamId = team->ID();
-            entry.teamName = gScoreStripColours( std::string( static_cast< char const * >( team->Name() ) ) );
+            entry.teamName = gScoreStripColours( std::string( static_cast< char const * >( se_ShownTeamName( team ) ) ) );
             entry.teamR = team->R();
             entry.teamG = team->G();
             entry.teamB = team->B();

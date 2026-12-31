@@ -8,17 +8,19 @@
 #include <fstream>
 #include <sys/types.h>
 
+#include <string>
+#include <vector>
+
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include <iostream>
-#include <string>
-#include <vector>
 #elif !defined(LIBCURL_PROTOCOL_HTTP)
 #include <libxml/nanohttp.h>
 #endif
 
 #include "tConfiguration.h"
 #include "tDirectories.h"
+#include "tRecorder.h"
 #include "tResourceManager.h"
 #include "tString.h"
 
@@ -26,6 +28,16 @@
 
 #ifdef LIBCURL_PROTOCOL_HTTP
 #include <curl/curl.h>
+#if defined(AA_PAGE_HOST) && !defined(__EMSCRIPTEN__)
+// the desktop client: a map downloads on a thread of its own while the frames go on, and a second address holds copies
+#define tRESOURCE_BACKGROUND
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <memory>
+#include <system_error>
+#include <thread>
+#endif
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -56,7 +68,9 @@ private:
 public:
     tCurlLocal()
     {
-        static tCurlGlobal curlGlobal;
+        // never cleaned up: a download on a background thread can still run while the program ends
+        static tCurlGlobal & curlGlobal = *new tCurlGlobal;
+        (void) curlGlobal;
         _handle = curl_easy_init();
     };
 
@@ -161,6 +175,13 @@ static bool st_EmptyFile( char const * path )
 tString tResourceManager::resRepoClient(tRESOURCE_REPO_CLIENT);
 static tSettingItem<tString> conf_res_repo("RESOURCE_REPOSITORY_CLIENT", tResourceManager::resRepoClient);
 
+#ifdef tRESOURCE_BACKGROUND
+// where the desktop client looks for a map or its DTD when the official repository does not give it: this address, then
+// <host>/<path> of the first one. 0: nowhere else (a configuration line cannot set an empty text)
+static tString st_resourceCopies( "https://retrocycles.io/resource/" );
+static tSettingItem<tString> st_resourceCopiesConf( "RESOURCE_REPOSITORY_COPIES", st_resourceCopies );
+#endif
+
 #ifndef DEDICATED
 // game servers name the URLs the client fetches: by default only public internet addresses, checked at every
 // connection (after each redirect and after the name lookup). A player on a LAN server can allow private ones
@@ -255,6 +276,52 @@ bool tResourceManager::AddressAllowed( AddressKind kind, FetchOptions const & op
     }
 }
 
+#ifdef AA_PAGE_HOST
+namespace
+{
+bool BrowserResourceLocal( char const * file )
+{
+    tString const path = tDirectories::Resource().GetReadPath( file );
+    return path.Len() > 1 && !st_EmptyFile( path );
+}
+
+//! the DOCTYPE SYSTEM reference of an XML file, empty when none
+std::string BrowserDoctypeSystem( char const * path )
+{
+    std::ifstream in( path, std::ios::binary );
+    char buffer[4096];
+    in.read( buffer, sizeof( buffer ) );
+    std::string const head( buffer, static_cast< size_t >( in.gcount() ) );
+    size_t const doctype = head.find( "<!DOCTYPE" );
+    if ( doctype == std::string::npos )
+        return std::string();
+    size_t const system = head.find( "SYSTEM", doctype );
+    if ( system == std::string::npos )
+        return std::string();
+    size_t const open = head.find_first_of( "\"'", system );
+    if ( open == std::string::npos )
+        return std::string();
+    size_t const close = head.find( head[open], open + 1 );
+    if ( close == std::string::npos )
+        return std::string();
+    return head.substr( open + 1, close - open - 1 );
+}
+
+//! "path(url)" (MAP_FILE with the download URL in brackets): the path is the resource, the URL is tried first
+void SplitResource( std::string const & whole, std::string & path, std::string & inlineUrl )
+{
+    size_t const open = whole.find( '(' );
+    path = whole.substr( 0, open );
+    inlineUrl.clear();
+    if ( open == std::string::npos )
+        return;
+    size_t const close = whole.find( ')', open + 1 );
+    if ( close != std::string::npos )
+        inlineUrl = whole.substr( open + 1, close - open - 1 );
+}
+}
+#endif
+
 #ifdef __EMSCRIPTEN__
 /* The asynchronous fetch. One request at a time: fetch(url) in the page,
    the body written into the resource cache (tPathResource::GetWritePath,
@@ -337,12 +404,6 @@ struct tBrowserFetch
 };
 tBrowserFetch st_fetch;
 
-bool BrowserResourceLocal( char const * file )
-{
-    tString const path = tDirectories::Resource().GetReadPath( file );
-    return path.Len() > 1 && !st_EmptyFile( path );
-}
-
 //! the URL to request: the original one, or through the resource proxy the
 //! page configured: <base><host>/<path>, the scheme dropped (the proxy
 //! picks https for a plain host, http for host:port; web/deploy/Caddyfile).
@@ -377,28 +438,6 @@ void BrowserFetchNext()
                         + ( proxied ? " via proxy " + request : std::string() ) );
     tResourceFetchStart( request.c_str(), f.savePath );
 }
-
-//! the DOCTYPE SYSTEM reference of an XML file, empty when none
-std::string BrowserDoctypeSystem( char const * path )
-{
-    std::ifstream in( path, std::ios::binary );
-    char buffer[4096];
-    in.read( buffer, sizeof( buffer ) );
-    std::string const head( buffer, static_cast< size_t >( in.gcount() ) );
-    size_t const doctype = head.find( "<!DOCTYPE" );
-    if ( doctype == std::string::npos )
-        return std::string();
-    size_t const system = head.find( "SYSTEM", doctype );
-    if ( system == std::string::npos )
-        return std::string();
-    size_t const open = head.find_first_of( "\"'", system );
-    if ( open == std::string::npos )
-        return std::string();
-    size_t const close = head.find( head[open], open + 1 );
-    if ( close == std::string::npos )
-        return std::string();
-    return head.substr( open + 1, close - open - 1 );
-}
 }
 
 bool tResourceManager::BrowserPrefetchBegin( char const * uri, char const * spec )
@@ -406,18 +445,8 @@ bool tResourceManager::BrowserPrefetchBegin( char const * uri, char const * spec
     tBrowserFetch & f = st_fetch;
     if ( !spec || !spec[0] )
         return false;
-    // "path(url)" (MAP_FILE with the download URL in brackets): the path is the
-    // resource, the URL is tried first, as locateResource reads it
-    std::string const whole( spec );
-    size_t const open = whole.find( '(' );
-    std::string const path = whole.substr( 0, open );
-    std::string inlineUrl;
-    if ( open != std::string::npos )
-    {
-        size_t const close = whole.find( ')', open + 1 );
-        if ( close != std::string::npos )
-            inlineUrl = whole.substr( open + 1, close - open - 1 );
-    }
+    std::string path, inlineUrl;
+    SplitResource( spec, path, inlineUrl );
     char const * file = path.c_str();
     if ( !file[0] || !tPath::IsValidPath( file ) )
         return false;
@@ -575,9 +604,14 @@ tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostrea
         // activate SSL verification
         curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 2L);
-        // shorten timeouts (10s connect, 30s total)
+        // shorten timeouts (30s total; to connect 10s, less when the caller has another address)
         curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
-        curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 10L);
+        curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, options.connectSeconds);
+        if ( options.stallSeconds > 0 )
+        {
+            curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 1L);
+            curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, options.stallSeconds);
+        }
         // set user agent
         curl_easy_setopt(handle, CURLOPT_USERAGENT, "Armagetron Advanced"); // using that instead of the variable progtitle so servers always know what to expect
         // Perform the request
@@ -597,7 +631,9 @@ tResourceManager::Result tResourceManager::FetchURI(const char* URI, std::ostrea
         if (result != CURLE_OK)
         {
             st_FetchError( error, http_code == 404 ? "file not found (404)" : curl_easy_strerror(result) );
-            return Result::ERROR_Unknown;
+            bool const unreachable = result == CURLE_COULDNT_RESOLVE_HOST || result == CURLE_COULDNT_CONNECT ||
+                                     result == CURLE_OPERATION_TIMEDOUT || result == CURLE_SSL_CONNECT_ERROR;
+            return unreachable ? Result::ERROR_Unreachable : Result::ERROR_Unknown;
         }
         if ( http_code >= 300 && http_code < 400 )
         {
@@ -663,102 +699,407 @@ static tResourceManager::FetchOptions st_ResourceFetchOptions()
     return options;
 }
 
-static int myHTTPFetch(const char* URI, const char* filename, const char* savepath)
+namespace
+{
+//! one resource to download: the addresses in order, and what each one gave
+struct tResourceFetch
+{
+    struct Attempt
+    {
+        std::string url;
+        tResourceManager::Result result;
+        std::string error;
+    };
+
+    std::string file;                   // the resource
+    std::string savePath;               // where it goes
+    std::string part;                   // the download beside it
+    std::vector< std::string > urls;
+    tResourceManager::FetchOptions options;
+    std::vector< Attempt > attempts;
+    bool ok;
+
+    tResourceFetch(): options( tResourceManager::MaxResourceBytes ), ok( false ) {}
+};
+
+//! the host of an address, lower case, with its port
+std::string UrlHost( std::string const & url )
+{
+    size_t const scheme = url.find( "://" );
+    if ( scheme == std::string::npos )
+        return std::string();
+    size_t const end = url.find_first_of( "/?#", scheme + 3 );
+    std::string host = url.substr( scheme + 3, end == std::string::npos ? end : end - scheme - 3 );
+    for ( size_t i = 0; i < host.size(); ++i )
+        host[i] = static_cast< char >( tolower( static_cast< unsigned char >( host[i] ) ) );
+    return host;
+}
+
+void AddUrl( std::vector< std::string > & urls, std::string const & url )
+{
+    for ( size_t i = 0; i < urls.size(); ++i )
+    {
+        if ( urls[i] == url )
+            return;
+    }
+    urls.push_back( url );
+}
+
+//! the addresses in a list with semicolons, without the spaces around them
+void AddUrls( std::vector< std::string > & urls, std::string const & list )
+{
+    size_t start = 0;
+    while ( start <= list.size() )
+    {
+        size_t end = list.find( ';', start );
+        if ( end == std::string::npos )
+            end = list.size();
+        size_t const first = list.find_first_not_of( ' ', start );
+        if ( first != std::string::npos && first < end )
+        {
+            size_t const last = list.find_last_not_of( ' ', end - 1 );
+            AddUrl( urls, list.substr( first, last - first + 1 ) );
+        }
+        start = end + 1;
+    }
+}
+
+#ifdef tRESOURCE_BACKGROUND
+char const st_officialHost[] = "resource.armagetronad.net";
+
+//! the address of the copy of a map or DTD of the official repository, empty when there is none
+std::string CopyUrl( std::string const & url )
+{
+    std::string base( static_cast< char const * >( st_resourceCopies ) );
+    if ( base.empty() || base == "0" || UrlHost( url ) != st_officialHost || url.size() < 5 )
+        return std::string();
+    std::string const extension = url.substr( url.size() - 4 );
+    if ( ( extension != ".xml" && extension != ".dtd" ) || url.find_first_of( "?#" ) != std::string::npos )
+        return std::string();
+    if ( base[base.size() - 1] != '/' )
+        base += '/';
+    size_t const path = url.find( '/', url.find( "://" ) + 3 );
+    return path == std::string::npos ? std::string() : base + st_officialHost + url.substr( path );
+}
+
+// the hosts that did not answer, and when: for a while they are asked last. Main thread only
+std::map< std::string, std::chrono::steady_clock::time_point > st_silentHosts;
+
+bool Silent( std::string const & host )
+{
+    std::map< std::string, std::chrono::steady_clock::time_point >::iterator found = st_silentHosts.find( host );
+    if ( found == st_silentHosts.end() )
+        return false;
+    if ( std::chrono::steady_clock::now() - found->second < std::chrono::minutes( 10 ) )
+        return true;
+    st_silentHosts.erase( found );
+    return false;
+}
+#endif
+
+}
+
+std::vector< std::string > tResourceManager::ResourceUrls( std::string const & named, char const * file )
+{
+    std::vector< std::string > urls;
+    AddUrls( urls, named );
+    tString const repoServer( st_SecureRepository( resRepoServer ) );
+    tString const repoClient( st_SecureRepository( resRepoClient ) );
+    if ( repoServer.Len() > 2 )
+        AddUrls( urls, std::string( static_cast< char const * >( repoServer ) ) + file );
+    if ( repoClient.Len() > 2 )
+        AddUrls( urls, std::string( static_cast< char const * >( repoClient ) ) + file );
+
+#ifdef tRESOURCE_BACKGROUND
+    size_t const first = urls.size();
+    for ( size_t i = 0; i < first; ++i )
+    {
+        std::string const copy = CopyUrl( urls[i] );
+        if ( !copy.empty() )
+            AddUrl( urls, copy );
+    }
+    // the hosts that gave no answer a short time ago go last
+    std::vector< std::string > answering, silent;
+    for ( size_t i = 0; i < urls.size(); ++i )
+        ( Silent( UrlHost( urls[i] ) ) ? silent : answering ).push_back( urls[i] );
+    answering.insert( answering.end(), silent.begin(), silent.end() );
+    urls.swap( answering );
+#endif
+    return urls;
+}
+
+namespace
+{
+void ReportStart( std::string const & url )
+{
+    con << tOutput( "$resource_downloading", url.c_str() );
+}
+
+void ReportEnd( tResourceFetch::Attempt const & attempt )
+{
+    if ( attempt.result == tResourceManager::RESULT_Ok )
+    {
+        con << "OK\n";
+        return;
+    }
+    con << tOutput( "$resource_fetch_failed", attempt.url.c_str(), attempt.error.c_str() );
+#ifndef DEDICATED
+    if ( attempt.result == tResourceManager::ERROR_Refused )
+        con << tOutput( "$resource_private_refused" );
+#endif
+}
+
+//! downloads from one address
+tResourceFetch::Attempt FetchFrom( tResourceFetch const & fetch, std::string const & url )
 {
     // the answer goes beside the resource first and takes its name only when it is whole: a game that ends during the
     // download leaves no broken resource in the cache, which would be read from then on
-    std::string const part = std::string(savepath) + ".part";
-
-    con << tOutput("$resource_downloading", URI);
-    // con << "Downloading " << URI << "...\n";
+    tResourceFetch::Attempt attempt;
+    attempt.url = url;
+    attempt.result = tResourceManager::ERROR_FileAccess;
+    attempt.error = "the file could not be written";
+    char const * const part = fetch.part.c_str();
+    char const * const savePath = fetch.savePath.c_str();
 
     try
     {
-        std::ofstream o{part};
-        tString error;
-        tResourceManager::Result ret = tResourceManager::FetchURI(URI, o, st_ResourceFetchOptions(), &error);
-        bool const empty = o.tellp() <= std::streampos(0);
-        o.close();
-        if (ret == tResourceManager::Result::RESULT_Ok)
+        tResourceManager::FetchOptions options = fetch.options;
+#ifdef tRESOURCE_BACKGROUND
+        // the copy comes next: no long wait for a host that is down
+        if ( UrlHost( url ) == st_officialHost && fetch.urls.size() > 1 )
         {
-            if (!o)
-            {
-                error = "the file could not be written";
-                ret = tResourceManager::Result::ERROR_FileAccess;
-            }
-            else if (empty)
-            {
-                error = "the answer is empty";
-                ret = tResourceManager::Result::ERROR_Unknown;
-            }
-            else
-            {
-                // rename does not replace a file on Windows
-                remove(savepath);
-                if (rename(part.c_str(), savepath) != 0)
-                {
-                    error = "the file could not be written";
-                    ret = tResourceManager::Result::ERROR_FileAccess;
-                }
-            }
+            options.connectSeconds = 4;
+            options.stallSeconds = 5;
         }
-        if (ret == tResourceManager::Result::RESULT_Ok)
-        {
-            con << "OK\n";
-            return 0;
-        }
-
-        // some error
-        con << tOutput("$resource_fetch_failed", URI, error);
-#ifndef DEDICATED
-        if ( ret == tResourceManager::Result::ERROR_Refused )
-            con << tOutput("$resource_private_refused");
 #endif
-        remove(part.c_str());
-        return ret;
-    }
-    catch (...)
-    {
-        remove(part.c_str());
-
-        return tResourceManager::Result::ERROR_FileAccess;
-    }
-
-    return 0;
-}
-
-static int myFetch(const char *URIs, const char *filename, const char *savepath) {
-    const char *r = URIs, *p, *n;
-    char *u;
-    size_t len;
-    int rv = -1;
-    // r = unprocessed data		p = end-of-item + 1		u = item
-    // n = to-be r				len = length of item	savepath = result filepath
-
-    while (r[0] != '\0') {
-        while (r[0] == ' ') ++r;			// skip spaces at the start of the item
-        p = strchr(r, ';');
-        if ( !p )
-            p = strchr(r, '\0');
-        n = (p[0] == '\0') ? p : (p + 1);	// next item starts after the semicolon
-        // NOTE: skip semicolons, *NOT* nulls
-        while (p > r && p[-1] == ' ')
-            --p;   // skip spaces at the end of the item
-        if (p > r) // skip this for null-length items
+        std::ofstream o( part, std::ios::out );
+        tString error;
+        tResourceManager::Result const result = tResourceManager::FetchURI( url.c_str(), o, options, &error );
+        bool const empty = o.tellp() <= std::streampos( 0 );
+        o.close();
+        if ( result != tResourceManager::RESULT_Ok )
         {
-            len = (size_t)(p - r);
-            u = (char*)malloc((len + 1) * sizeof(char));
-            strncpy(u, r, len);
-            u[len] = '\0';					// u now contains the individual URI
-            rv = myHTTPFetch(u, filename, savepath);	// TODO: handle other protocols?
-            free(u);
-            if (rv == 0) return 0;		// If successful, return the file retrieved
+            attempt.result = result;
+            attempt.error = static_cast< char const * >( error );
         }
-        r = n;								// move onto the next item
+        else if ( o && empty )
+        {
+            attempt.result = tResourceManager::ERROR_Unknown;
+            attempt.error = "the answer is empty";
+        }
+        else if ( o )
+        {
+            // rename does not replace a file on Windows
+            remove( savePath );
+            if ( rename( part, savePath ) == 0 )
+            {
+                attempt.result = tResourceManager::RESULT_Ok;
+                attempt.error.clear();
+                return attempt;
+            }
+        }
+    }
+    catch ( ... )
+    {
+    }
+    remove( part );
+    return attempt;
+}
+
+//! tries the addresses in order until one gives the resource. console: report each step (main thread only)
+void Fetch( tResourceFetch & fetch, bool console )
+{
+    std::vector< std::string > silent;
+    for ( size_t i = 0; i < fetch.urls.size() && !fetch.ok; ++i )
+    {
+        // a second address on a host that did not answer now is not worth another wait
+        std::string const host = UrlHost( fetch.urls[i] );
+        bool skip = false;
+        for ( size_t k = 0; k < silent.size(); ++k )
+            skip = skip || silent[k] == host;
+        if ( skip )
+            continue;
+
+        if ( console )
+            ReportStart( fetch.urls[i] );
+        fetch.attempts.push_back( FetchFrom( fetch, fetch.urls[i] ) );
+        tResourceFetch::Attempt const & attempt = fetch.attempts.back();
+        if ( console )
+            ReportEnd( attempt );
+        fetch.ok = attempt.result == tResourceManager::RESULT_Ok;
+        if ( attempt.result == tResourceManager::ERROR_Unreachable )
+            silent.push_back( host );
+    }
+}
+
+//! after a fetch, on the main thread: which hosts answer
+void RememberHosts( tResourceFetch const & fetch )
+{
+#ifdef tRESOURCE_BACKGROUND
+    for ( size_t i = 0; i < fetch.attempts.size(); ++i )
+    {
+        std::string const host = UrlHost( fetch.attempts[i].url );
+        if ( fetch.attempts[i].result == tResourceManager::ERROR_Unreachable )
+            st_silentHosts[host] = std::chrono::steady_clock::now();
+        else
+            st_silentHosts.erase( host );
+    }
+#else
+    (void) fetch;
+#endif
+}
+
+#ifdef tRESOURCE_BACKGROUND
+//! a download on its own thread. The thread holds it too: a game that ends meanwhile only lets go of it
+struct tBackgroundFetch: public tResourceFetch
+{
+    std::atomic< bool > done;
+    bool chained;                       // the DTD of the map fetched before
+    std::string dtd;                    // the DOCTYPE's file, when the download gave one
+
+    tBackgroundFetch(): done( false ), chained( false ) {}
+};
+std::shared_ptr< tBackgroundFetch > st_background;
+
+//! the downloads that just failed: the code that needs the file next reports them and does not wait for them again
+struct tFailedFetch
+{
+    std::vector< tResourceFetch::Attempt > attempts;
+    std::chrono::steady_clock::time_point when;
+};
+std::map< std::string, tFailedFetch > st_failedFetches;
+
+//! true if the file just failed to download in the background; the console gets the reasons
+bool TakeFailedFetch( char const * file )
+{
+    std::map< std::string, tFailedFetch >::iterator found = st_failedFetches.find( file );
+    if ( found == st_failedFetches.end() )
+        return false;
+    tFailedFetch const failed = found->second;
+    st_failedFetches.erase( found );
+    if ( std::chrono::steady_clock::now() - failed.when > std::chrono::seconds( 10 ) )
+        return false;
+    for ( size_t i = 0; i < failed.attempts.size(); ++i )
+    {
+        ReportStart( failed.attempts[i].url );
+        ReportEnd( failed.attempts[i] );
+    }
+    return true;
+}
+#endif
+}
+
+#ifdef tRESOURCE_BACKGROUND
+bool tResourceManager::BrowserPrefetchBegin( char const * uri, char const * spec )
+{
+    // a recording holds what the game does frame by frame, not when a download ends: there the game waits for it
+    if ( !spec || !spec[0] || tRecorder::IsRunning() )
+        return false;
+    std::string path, inlineUrl;
+    SplitResource( spec, path, inlineUrl );
+    if ( path.empty() || !tPath::IsValidPath( path.c_str() ) || BrowserResourceLocal( path.c_str() ) )
+        return false;
+    // still on its way from before (the player left the game and came back)
+    if ( st_background && st_background->file == path )
+        return true;
+    tString const savePath = tDirectories::Resource().GetWritePath( path.c_str() );
+    if ( savePath.Len() <= 1 )
+        return false;
+
+    std::string named = inlineUrl;
+    if ( uri && uri[0] && strcmp( "0", uri ) )
+        named += std::string( ";" ) + uri;
+
+    std::shared_ptr< tBackgroundFetch > const fetch = std::make_shared< tBackgroundFetch >();
+    fetch->file = path;
+    fetch->savePath = static_cast< char const * >( savePath );
+    // a download that was left can still write: each one has its own file
+    static int count = 0;
+    fetch->part = fetch->savePath + ".part" + std::to_string( ++count );
+    fetch->urls = tResourceManager::ResourceUrls( named, path.c_str() );
+    fetch->options = st_ResourceFetchOptions();
+    if ( fetch->urls.empty() )
+        return false;
+    // here, not on the thread: the first use sets curl up
+    tCurlLocal curl;
+    try
+    {
+        std::thread( [fetch]
+        {
+            Fetch( *fetch, false );
+            // read here: the first open of a new file can take a second on Windows (a virus scanner), which would be a
+            // still frame in the game. The next open is quick
+            if ( fetch->ok )
+                fetch->dtd = BrowserDoctypeSystem( fetch->savePath.c_str() );
+            fetch->done = true;
+        } ).detach();
+    }
+    catch ( std::system_error const & )
+    {
+        return false;
+    }
+    st_failedFetches.erase( path );
+    st_background = fetch;
+    con << tOutput( "$resource_not_cached", path.c_str() );
+    return true;
+}
+
+bool tResourceManager::BrowserPrefetchPoll()
+{
+    if ( !st_background )
+        return true;
+    if ( !st_background->done )
+        return false;
+    std::shared_ptr< tBackgroundFetch > const fetch = st_background;
+    st_background.reset();
+    RememberHosts( *fetch );
+    if ( !fetch->ok )
+    {
+        tFailedFetch & failed = st_failedFetches[fetch->file];
+        failed.attempts = fetch->attempts;
+        failed.when = std::chrono::steady_clock::now();
+        return true;
+    }
+    for ( size_t i = 0; i < fetch->attempts.size(); ++i )
+    {
+        ReportStart( fetch->attempts[i].url );
+        ReportEnd( fetch->attempts[i] );
     }
 
-    return rv;	// last error
+    // the map's DTD, if it is not local either
+    std::string const dtd = fetch->chained ? std::string() : fetch->dtd;
+    if ( !dtd.empty() && dtd.find( "://" ) == std::string::npos && BrowserPrefetchBegin( NULL, dtd.c_str() ) )
+    {
+        st_background->chained = true;
+        return false;
+    }
+    return true;
 }
+
+tString const & tResourceManager::BrowserPrefetchFile()
+{
+    static tString file;
+    file = st_background ? st_background->file.c_str() : "";
+    return file;
+}
+#elif defined(AA_PAGE_HOST) && !defined(__EMSCRIPTEN__)
+// a desktop client without libcurl: every download waits in locateResource
+bool tResourceManager::BrowserPrefetchBegin( char const *, char const * )
+{
+    return false;
+}
+
+bool tResourceManager::BrowserPrefetchPoll()
+{
+    return true;
+}
+
+tString const & tResourceManager::BrowserPrefetchFile()
+{
+    static tString const none;
+    return none;
+}
+#endif
 
 /*
 Allows for the fetching and caching of ressources available on the web,
@@ -775,7 +1116,6 @@ NOTE: There must be *at least* one directory level, even if it is ./
 */
 tString tResourceManager::locateResource(const char *uri, const char *file) {
     tString filepath, a_uri = tString(), savepath;
-    int rv;
 
     char * to_free = NULL; // string to delete later
 
@@ -833,27 +1173,32 @@ tString tResourceManager::locateResource(const char *uri, const char *file) {
         return filepath;
     }
 
+    con << tOutput( "$resource_not_cached", file );
+#ifdef tRESOURCE_BACKGROUND
+    if ( TakeFailedFetch( file ) )
+    {
+        free( to_free );
+        return (tString) NULL;
+    }
+#endif
+
     // Some sort of File not found
     if (uri && strcmp("0", uri))
         a_uri << uri << ';';
 
-    // add repositories to uri
-    tString const repoServer( st_SecureRepository( resRepoServer ) );
-    tString const repoClient( st_SecureRepository( resRepoClient ) );
-    if ( repoServer.Len() > 2 )
-        a_uri << repoServer << file << ';';
-
-    if ( repoClient.Len() > 2 && repoClient != repoServer )
-        a_uri << repoClient << file << ';';
-
-    con << tOutput( "$resource_not_cached", file );
-
-    rv = myFetch((const char *)a_uri, file, (const char *)savepath);
+    tResourceFetch fetch;
+    fetch.file = file;
+    fetch.savePath = static_cast<char const *>(savepath);
+    fetch.part = fetch.savePath + ".part";
+    fetch.urls = ResourceUrls( std::string( static_cast<char const *>(a_uri) ), file );
+    fetch.options = st_ResourceFetchOptions();
+    Fetch( fetch, true );
+    RememberHosts( fetch );
 
     if ( NULL != to_free )
         free( to_free );
 
-    if (rv)
+    if (!fetch.ok)
         return (tString) NULL;
     return savepath;
 }

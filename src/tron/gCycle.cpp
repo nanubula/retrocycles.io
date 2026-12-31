@@ -38,12 +38,14 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "rFont.h"
 #include "gSensor.h"
 #include "ePlayer.h"
+#include "eShownNames.h"
 #include "eSound.h"
 #include "eGrid.h"
 #include "eFloor.h"
 #include "gSparks.h"
 #include "gExplosion.h"
 #include "gWall.h"
+#include "gWallEnd.h"
 #include "nKrawall.h"
 #include "gAIBase.h"
 #include "eDebugLine.h"
@@ -3557,6 +3559,24 @@ bool gCycle::EdgeIsDangerous(const eWall* ww, REAL time, REAL a) const{
         if( nw == currentWall || nw == lastWall || ( nw == lastNetWall && Owner() != sn_myNetID ) )
             return false;
 
+        // clients: another player's cycle whose line goes through a wall's end exactly is not stopped there. The server
+        // has no rule for this tie and more often than not lets the cycle past, with no update for it, so here it would
+        // stand at the corner until the next regular one, up to a second. Where the server does stop it, its turn or its
+        // death comes at once. Never for the player's own cycle, and never on a server: a U-turn of
+        // no width runs back on its own wall exactly.
+        if ( sn_GetNetState() == nCLIENT && Owner() != sn_myNetID && nw )
+        {
+            gCycle const * builder = w->Cycle();
+            bool const growing = builder && builder->currentWall == nw;     // its end is no corner yet
+            if ( gPathMeetsPoint( pos, dirDrive, nw->EndPoint( 0 ) ) ||
+                    ( !growing && gPathMeetsPoint( pos, dirDrive, nw->EndPoint( 1 ) ) ) )
+                return false;
+
+            // past such a corner it drives on the line of the corner's other wall, and a turn there starts on that wall
+            if ( gStandsOnWall( nw->EndPoint( 0 ), nw->EndPoint( 1 ), lastTurnPos_ ) )
+                return false;
+        }
+
         // see if the wall is from another player and from the future.
         // if it is, it's not dangerous, this cycle was here first.
         // on passing the wall later, the other cycle will be pushed back
@@ -5231,56 +5251,6 @@ static tConfItem< REAL > sg_fadeOutNameOpacity( "FADEOUT_NAME_OPACITY", fadeOutN
 static bool sg_displayColoredNameOverCycles = false;
 static tConfItem< bool > sg_displayColoredNameOverCyclesConf( "DISPLAY_COLORED_NAMES_OVER_CYCLES", sg_displayColoredNameOverCycles );
 
-// the names this viewer sees over other players' cycles in a network game instead of their own (the page's "tronstats
-// nicknames" setting, web/wasm/API.md SHOWN_NAMES): entries "<network id>=<name>" split by ";". Only what this client
-// draws changes: nothing is sent, and it is never saved
-class gShownNamesConf: public tConfItemLine
-{
-public:
-    gShownNamesConf( char const * title, tString & s ): tConfItemBase( title ), tConfItemLine( title, s ) {}
-    bool Save() override { return false; }
-};
-static tString sg_shownNames;
-static gShownNamesConf sg_shownNamesConf( "SHOWN_NAMES", sg_shownNames );
-
-//! the name SHOWN_NAMES gives the player with this network id; false: none
-static bool sg_ShownName( unsigned short id, tString & shown )
-{
-    static std::string parsedFrom;
-    static std::map< unsigned short, std::string > names;
-    // read again only when the value changed (each name tag of each frame asks)
-    char const * const value = static_cast< char const * >( sg_shownNames );
-    if ( parsedFrom != value )
-    {
-        parsedFrom = value;
-        std::string const & config = parsedFrom;
-        names.clear();
-        size_t from = 0;
-        while ( from < config.size() )
-        {
-            size_t end = config.find( ';', from );
-            if ( end == std::string::npos )
-                end = config.size();
-            std::string const entry = config.substr( from, end - from );
-            from = end + 1;
-            size_t const eq = entry.find( '=' );
-            if ( eq == std::string::npos || eq + 1 >= entry.size() )
-                continue;
-            int const key = atoi( entry.substr( 0, eq ).c_str() );
-            if ( key > 0 && key < 65536 )
-                names[ static_cast< unsigned short >( key ) ] = entry.substr( eq + 1 );
-        }
-    }
-    if ( names.empty() || sn_GetNetState() != nCLIENT )
-        return false;
-    auto const it = names.find( id );
-    if ( it == names.end() )
-        return false;
-    shown = tString( it->second.c_str() );
-    return true;
-}
-
-
 void gCycle::RenderName( const eCamera* cam ) {
     if ( !this->Player() )
         return;
@@ -5289,6 +5259,8 @@ void gCycle::RenderName( const eCamera* cam ) {
         return;
     // a replay's drop in judge is never seen (gReplayWhatIf.h)
     if ( se_replayMode && gReplayWhatIf::IsJudge( *this ) )
+        return;
+    if ( gReplay::NameHidden( this ) )
         return;
 
     float modelviewMatrix[16], projectionMatrix[16];
@@ -5366,11 +5338,11 @@ void gCycle::RenderName( const eCamera* cam ) {
     // a replay can show the tournament's name for the player (gReplay.h ShownName)
     tString name = this->player->GetName();
     std::string shown;
-    tString nickname;
+    std::string nickname;
     if ( gReplay::ShownName( std::string( static_cast< char const * >( name ) ), shown ) )
         name = tString( shown.c_str() );
-    else if ( sg_ShownName( this->player->ID(), nickname ) )
-        name = nickname;
+    else if ( se_ShownNick( this->player, nickname ) )
+        name = tString( nickname.c_str() );
     else if ( sg_displayColoredNameOverCycles )
         name = this->player->GetColoredName();
     // the name follows the cycle smoothly: on whole pixels it stepped as the cycle moved, and shook

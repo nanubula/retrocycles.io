@@ -104,6 +104,7 @@ private:
     REAL OffsetAverage() const { return startTimeOffset_.GetAverage() - pingShare_; }
     REAL lastRawStartTime_ = 0;         //!< the start the last sync gave without the ping (the clock rate)
     REAL lastRawRemoteTime_ = 0;        //!< the last received time without the ping
+    bool rateBase_ = false;             //!< the last sync was measured on the start time of now (not from before a Reset)
     int syncCount_ = 0;                 //!< syncs processed (GetDiag)
     bool resync_ = false;               //!< the client's clock had a break: the next sync starts the estimate again
     int clockJumps_ = 0;                //!< the clock jumps tSysTime had caught at the last SyncTime

@@ -33,6 +33,7 @@ GNU General Public License for more details.
 #include "gBrowser.h"
 #include "gClipViewer.h"
 #include "ePlayer.h"
+#include "eShownNames.h"
 #include "eTeam.h"
 #include "nNetwork.h"
 #include "rDisplayList.h"
@@ -124,7 +125,7 @@ void Read( gMenuState & state )
         ePlayerNetID * p = se_PlayerNetIDs(i);
         gMenuPlayer entry;
         entry.id = p->ID();
-        entry.name = gScoreStripColours( std::string( static_cast< char const * >( p->GetName() ) ) );
+        entry.name = gScoreStripColours( std::string( static_cast< char const * >( se_ShownName( p ) ) ) );
         entry.r = p->r;
         entry.g = p->g;
         entry.b = p->b;
@@ -137,7 +138,7 @@ void Read( gMenuState & state )
             if ( eTeam::teams(t) == team )
             {
                 entry.team = t;
-                entry.teamName = gScoreStripColours( std::string( static_cast< char const * >( team->Name() ) ) ); // Latin-1, as the names
+                entry.teamName = gScoreStripColours( std::string( static_cast< char const * >( se_ShownTeamName( team ) ) ) ); // Latin-1, as the names
                 entry.tr = team->R();
                 entry.tg = team->G();
                 entry.tb = team->B();
